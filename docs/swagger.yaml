@@ -57,6 +57,19 @@ definitions:
       status:
         $ref: '#/definitions/catalog.GenerationStatus'
     type: object
+  catalog.ImportGenerationPage:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/catalog.ImportGeneration'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+    type: object
   catalog.ImportLibraryOptions:
     properties:
       formats:
@@ -78,6 +91,8 @@ definitions:
       generation:
         $ref: '#/definitions/catalog.ImportGeneration'
       importedCount:
+        type: integer
+      issueCount:
         type: integer
     type: object
   catalog.Library:
@@ -204,6 +219,36 @@ definitions:
       pageSize:
         type: integer
     type: object
+  catalog.ScanIssue:
+    properties:
+      code:
+        type: string
+      createdAt:
+        type: string
+      generationId:
+        type: string
+      id:
+        type: string
+      libraryId:
+        type: string
+      message:
+        type: string
+      path:
+        type: string
+    type: object
+  catalog.ScanIssuePage:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/catalog.ScanIssue'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+    type: object
   catalog.SourceType:
     enum:
     - inpx
@@ -305,6 +350,48 @@ paths:
       summary: Создать библиотеку
       tags:
       - libraries
+  /api/v1/libraries/generations:
+    get:
+      description: Возвращает import generations одной библиотеки или всех библиотек,
+        начиная с последних.
+      parameters:
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ImportGenerationPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: История импортов
+      tags:
+      - imports
   /api/v1/libraries/import:
     post:
       consumes:
@@ -338,6 +425,48 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Импортировать библиотеку
+      tags:
+      - imports
+  /api/v1/libraries/issues:
+    get:
+      description: Возвращает scan issues для одной библиотеки, import generation
+        или всего каталога.
+      parameters:
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: UUID import generation
+        in: query
+        name: generationId
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ScanIssuePage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Ошибки импорта
       tags:
       - imports
   /api/v1/libraries/publications:

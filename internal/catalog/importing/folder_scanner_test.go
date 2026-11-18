@@ -18,10 +18,16 @@ func TestOSFolderScannerFindsBookFilesOnly(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "ignore.txt"), "ignore")
 
 	publications := make([]catalog.Publication, 0)
-	err := OSFolderScanner{}.Scan(context.Background(), root, catalog.DefaultImportOptions(), func(publication catalog.Publication) error {
-		publications = append(publications, publication)
-		return nil
-	})
+	err := OSFolderScanner{}.Scan(
+		context.Background(),
+		root,
+		catalog.DefaultImportOptions(),
+		func(publication catalog.Publication) error {
+			publications = append(publications, publication)
+			return nil
+		},
+		func(catalog.ScanIssue) error { return nil },
+	)
 	if err != nil {
 		t.Fatalf("Scan() error = %v", err)
 	}
@@ -54,10 +60,61 @@ func TestOSFolderScannerFindsBookFilesOnly(t *testing.T) {
 	}
 }
 
+func TestOSFolderScannerReportsMetadataParseIssue(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "broken.fb2"), "not xml")
+	writeTestFile(t, filepath.Join(root, "Valid Book.epub"), "not an epub")
+
+	publications := make([]catalog.Publication, 0)
+	issues := make([]catalog.ScanIssue, 0)
+	err := OSFolderScanner{}.Scan(
+		context.Background(),
+		root,
+		catalog.DefaultImportOptions(),
+		func(publication catalog.Publication) error {
+			publications = append(publications, publication)
+			return nil
+		},
+		func(issue catalog.ScanIssue) error {
+			issues = append(issues, issue)
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	if len(publications) != 2 {
+		t.Fatalf("publications = %d, want 2", len(publications))
+	}
+	if len(issues) != 2 {
+		t.Fatalf("issues = %d, want 2: %+v", len(issues), issues)
+	}
+	issuesByPath := make(map[string]catalog.ScanIssue, len(issues))
+	for _, issue := range issues {
+		issuesByPath[issue.Path] = issue
+	}
+	brokenIssue, ok := issuesByPath["broken.fb2"]
+	if !ok || brokenIssue.Code != string(catalog.ScanIssueCodeMetadataParse) {
+		t.Errorf("broken FB2 issue = %+v", brokenIssue)
+	}
+	epubIssue, ok := issuesByPath["Valid Book.epub"]
+	if !ok || epubIssue.Message == "" {
+		t.Errorf("EPUB issue = %+v", epubIssue)
+	}
+}
+
 func TestOSFolderScannerRequiresRoot(t *testing.T) {
 	t.Parallel()
 
-	err := OSFolderScanner{}.Scan(context.Background(), " ", catalog.DefaultImportOptions(), func(catalog.Publication) error { return nil })
+	err := OSFolderScanner{}.Scan(
+		context.Background(),
+		" ",
+		catalog.DefaultImportOptions(),
+		func(catalog.Publication) error { return nil },
+		func(catalog.ScanIssue) error { return nil },
+	)
 	if err == nil {
 		t.Fatal("Scan() error = nil, want a validation error")
 	}

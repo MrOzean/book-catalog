@@ -116,6 +116,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/libraries/generations": {
+            "get": {
+                "description": "Возвращает import generations одной библиотеки или всех библиотек, начиная с последних.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "История импортов",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ImportGenerationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/import": {
             "post": {
                 "description": "Создаёт новое import generation, сканирует источник и атомарно публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.",
@@ -155,6 +216,67 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/issues": {
+            "get": {
+                "description": "Возвращает scan issues для одной библиотеки, import generation или всего каталога.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "Ошибки импорта",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "UUID import generation",
+                        "name": "generationId",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ScanIssuePage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -426,6 +548,26 @@ const docTemplate = `{
                 }
             }
         },
+        "catalog.ImportGenerationPage": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ImportGeneration"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                }
+            }
+        },
         "catalog.ImportLibraryOptions": {
             "type": "object",
             "properties": {
@@ -458,6 +600,9 @@ const docTemplate = `{
                     "$ref": "#/definitions/catalog.ImportGeneration"
                 },
                 "importedCount": {
+                    "type": "integer"
+                },
+                "issueCount": {
                     "type": "integer"
                 }
             }
@@ -638,6 +783,52 @@ const docTemplate = `{
                 },
                 "nextCursor": {
                     "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.ScanIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "generationId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ScanIssuePage": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ScanIssue"
+                    }
                 },
                 "page": {
                     "type": "integer"

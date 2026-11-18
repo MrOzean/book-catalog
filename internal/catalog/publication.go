@@ -159,9 +159,91 @@ type PublicationPage struct {
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
+type ScanIssueCode string
+
+const (
+	ScanIssueCodeFileInfo      ScanIssueCode = "file_info_error"
+	ScanIssueCodeFileRead      ScanIssueCode = "file_read_error"
+	ScanIssueCodeMetadataParse ScanIssueCode = "metadata_parse_error"
+)
+
+type ScanIssue struct {
+	ID           uuid.UUID  `json:"id"`
+	LibraryID    uuid.UUID  `json:"libraryId"`
+	GenerationID *uuid.UUID `json:"generationId,omitempty"`
+	Path         string     `json:"path"`
+	Code         string     `json:"code"`
+	Message      string     `json:"message,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+}
+
+type ImportGenerationQuery struct {
+	LibraryID uuid.UUID
+	Page      int
+	PageSize  int
+	Offset    int
+}
+
+func NormalizeImportGenerationQuery(query *ImportGenerationQuery) error {
+	if query.Page == 0 {
+		query.Page = 1
+	}
+	if query.Page < 1 {
+		return ValidationError("page must be greater than or equal to 1")
+	}
+	if query.PageSize == 0 {
+		query.PageSize = DefaultPublicationLimit
+	}
+	if query.PageSize < 1 || query.PageSize > MaxPublicationLimit {
+		return ValidationError(fmt.Sprintf("pageSize must be between 1 and %d", MaxPublicationLimit))
+	}
+	query.Offset = (query.Page - 1) * query.PageSize
+	return nil
+}
+
+type ImportGenerationPage struct {
+	Items    []ImportGeneration `json:"items"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"pageSize"`
+	HasMore  bool               `json:"hasMore"`
+}
+
+type ScanIssueQuery struct {
+	LibraryID    uuid.UUID
+	GenerationID uuid.UUID
+	Page         int
+	PageSize     int
+	Offset       int
+}
+
+func NormalizeScanIssueQuery(query *ScanIssueQuery) error {
+	if query.Page == 0 {
+		query.Page = 1
+	}
+	if query.Page < 1 {
+		return ValidationError("page must be greater than or equal to 1")
+	}
+	if query.PageSize == 0 {
+		query.PageSize = DefaultPublicationLimit
+	}
+	if query.PageSize < 1 || query.PageSize > MaxPublicationLimit {
+		return ValidationError(fmt.Sprintf("pageSize must be between 1 and %d", MaxPublicationLimit))
+	}
+	query.Offset = (query.Page - 1) * query.PageSize
+	return nil
+}
+
+type ScanIssuePage struct {
+	Items    []ScanIssue `json:"items"`
+	Page     int         `json:"page"`
+	PageSize int         `json:"pageSize"`
+	HasMore  bool        `json:"hasMore"`
+}
+
 type ImportResult struct {
 	Generation    ImportGeneration `json:"generation"`
 	ImportedCount int              `json:"importedCount"`
+	IssueCount    int              `json:"issueCount"`
 }
 
 type ImportLibraryOptions struct {
@@ -215,7 +297,9 @@ func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 type PublicationImportSession interface {
 	Generation() ImportGeneration
 	AddPublication(ctx context.Context, publication Publication) error
+	AddIssue(ctx context.Context, issue ScanIssue) error
 	Commit(ctx context.Context) error
 	Rollback() error
 	ImportedCount() int
+	IssueCount() int
 }

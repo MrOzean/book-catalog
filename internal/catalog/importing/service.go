@@ -14,6 +14,8 @@ type PublicationRepository interface {
 	BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error)
 	FailImport(ctx context.Context, generation catalog.ImportGeneration, reason string) error
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
+	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
 }
 
 type FolderScanner interface {
@@ -21,7 +23,8 @@ type FolderScanner interface {
 		ctx context.Context,
 		rootPath string,
 		options catalog.ImportOptions,
-		emit func(publication catalog.Publication) error,
+		emitPublication func(publication catalog.Publication) error,
+		emitIssue func(issue catalog.ScanIssue) error,
 	) error
 }
 
@@ -71,13 +74,28 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	}
 	generation := session.Generation()
 
-	scanErr := service.scanner.Scan(ctx, library.RootPath, options, func(publication catalog.Publication) error {
-		publication.LibraryID = library.ID
-		if err := session.AddPublication(ctx, publication); err != nil {
-			return fmt.Errorf("import %q: %w", publication.SourceItemKey, err)
-		}
-		return nil
-	})
+	scanErr := service.scanner.Scan(
+		ctx,
+		library.RootPath,
+		options,
+		func(publication catalog.Publication) error {
+			publication.LibraryID = library.ID
+			if err := session.AddPublication(ctx, publication); err != nil {
+				return fmt.Errorf("import %q: %w", publication.SourceItemKey, err)
+			}
+			return nil
+		},
+		func(issue catalog.ScanIssue) error {
+			issue.LibraryID = library.ID
+			if issue.GenerationID == nil {
+				issue.GenerationID = &generation.ID
+			}
+			if err := session.AddIssue(ctx, issue); err != nil {
+				return fmt.Errorf("record issue for %q: %w", issue.Path, err)
+			}
+			return nil
+		},
+	)
 	if scanErr != nil {
 		rollbackErr := session.Rollback()
 		failErr := service.publications.FailImport(ctx, generation, scanErr.Error())
@@ -101,6 +119,7 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	return catalog.ImportResult{
 		Generation:    session.Generation(),
 		ImportedCount: session.ImportedCount(),
+		IssueCount:    session.IssueCount(),
 	}, nil
 }
 
@@ -117,4 +136,26 @@ func (service *Service) ListPublications(ctx context.Context, query catalog.Publ
 		query.LibraryID = library.ID
 	}
 	return service.publications.ListPublications(ctx, query)
+}
+
+func (service *Service) ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error) {
+	if err := catalog.NormalizeImportGenerationQuery(&query); err != nil {
+		return catalog.ImportGenerationPage{}, err
+	}
+
+	if query.LibraryID != uuid.Nil {
+		library, err := service.libraries.Get(ctx, query.LibraryID)
+		if err != nil {
+			return catalog.ImportGenerationPage{}, err
+		}
+		query.LibraryID = library.ID
+	}
+	return service.publications.ListGenerations(ctx, query)
+}
+
+func (service *Service) ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error) {
+	if err := catalog.NormalizeScanIssueQuery(&query); err != nil {
+		return catalog.ScanIssuePage{}, err
+	}
+	return service.publications.ListScanIssues(ctx, query)
 }

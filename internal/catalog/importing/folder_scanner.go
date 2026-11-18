@@ -19,7 +19,8 @@ func (OSFolderScanner) Scan(
 	ctx context.Context,
 	rootPath string,
 	options catalog.ImportOptions,
-	emit func(publication catalog.Publication) error,
+	emitPublication func(publication catalog.Publication) error,
+	emitIssue func(issue catalog.ScanIssue) error,
 ) error {
 	if strings.TrimSpace(rootPath) == "" {
 		return catalog.ValidationError("folder root path is required")
@@ -33,7 +34,14 @@ func (OSFolderScanner) Scan(
 
 	return fs.WalkDir(libraryFS, ".", func(filePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			if filePath == "." {
+				return walkErr
+			}
+			return emitIssue(catalog.ScanIssue{
+				Path:    filePath,
+				Code:    string(catalog.ScanIssueCodeFileRead),
+				Message: walkErr.Error(),
+			})
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -52,16 +60,28 @@ func (OSFolderScanner) Scan(
 			return nil
 		}
 
+		relativePath := path.Clean(filePath)
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			if issueErr := emitIssue(catalog.ScanIssue{
+				Path:    relativePath,
+				Code:    string(catalog.ScanIssueCodeFileInfo),
+				Message: err.Error(),
+			}); issueErr != nil {
+				return issueErr
+			}
+			return nil
 		}
 
-		relativePath := path.Clean(filePath)
 		bookMetadata, err := readFileMetadata(libraryFS, relativePath, format, info.Size())
 		if err != nil {
-			// Повреждённый файл не должен откатывать весь источник. Пока диагностика
-			// отдельными scan issues не реализована, используем fallback на имя файла.
+			if issueErr := emitIssue(catalog.ScanIssue{
+				Path:    relativePath,
+				Code:    string(catalog.ScanIssueCodeMetadataParse),
+				Message: err.Error(),
+			}); issueErr != nil {
+				return issueErr
+			}
 			bookMetadata = metadata.Metadata{}
 		}
 
@@ -70,7 +90,7 @@ func (OSFolderScanner) Scan(
 			title = titleFromFileName(relativePath)
 		}
 		now := info.ModTime().UTC()
-		publication := catalog.Publication{
+		return emitPublication(catalog.Publication{
 			SourceItemKey: relativePath,
 			Title:         title,
 			SortTitle:     strings.ToLower(title),
@@ -90,8 +110,7 @@ func (OSFolderScanner) Scan(
 				Mtime:         now,
 				Availability:  "available",
 			},
-		}
-		return emit(publication)
+		})
 	})
 }
 

@@ -230,6 +230,84 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 	}
 }
 
+func TestFolderImportPersistsScanIssues(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tempDir := t.TempDir()
+	database, err := sqlite.Open(filepath.Join(tempDir, "catalog.sqlite"), 2)
+	if err != nil {
+		t.Fatalf("sqlite.Open() error = %v", err)
+	}
+	defer database.Close()
+	if err := storage.MigrateCatalog(ctx, database); err != nil {
+		t.Fatalf("MigrateCatalog() error = %v", err)
+	}
+
+	libraryStore := NewLibraryStore(database)
+	publicationStore := NewPublicationStore(database)
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	library := catalog.Library{
+		ID:         libraryID,
+		Name:       "Issues",
+		Kind:       catalog.LibraryKindBooks,
+		SourceType: catalog.SourceTypeFolder,
+		RootPath:   filepath.Join(tempDir, "library"),
+		Enabled:    true,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	if err := libraryStore.Create(ctx, library); err != nil {
+		t.Fatalf("Create(library) error = %v", err)
+	}
+	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title></title-info></description></FictionBook>`)
+	writeFile(t, filepath.Join(library.RootPath, "broken.fb2"), "not xml")
+
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	result, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ImportLibrary() error = %v", err)
+	}
+	if result.ImportedCount != 2 || result.IssueCount != 1 {
+		t.Fatalf("import result = %+v, want 2 publications and 1 issue", result)
+	}
+
+	generationPage, err := importer.ListGenerations(ctx, catalog.ImportGenerationQuery{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ListGenerations() error = %v", err)
+	}
+	if len(generationPage.Items) != 1 {
+		t.Fatalf("generations = %+v, want one", generationPage.Items)
+	}
+	if generationPage.Items[0].ID != result.Generation.ID || generationPage.Items[0].Revision != 1 || generationPage.Items[0].Status != catalog.GenerationStatusPublished {
+		t.Errorf("generation = %+v", generationPage.Items[0])
+	}
+
+	issuePage, err := importer.ListScanIssues(ctx, catalog.ScanIssueQuery{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ListScanIssues() error = %v", err)
+	}
+	if len(issuePage.Items) != 1 {
+		t.Fatalf("scan issues = %+v, want one", issuePage.Items)
+	}
+	issue := issuePage.Items[0]
+	if issue.Path != "broken.fb2" || issue.Code != string(catalog.ScanIssueCodeMetadataParse) {
+		t.Errorf("scan issue = %+v", issue)
+	}
+	if issue.GenerationID == nil || *issue.GenerationID != result.Generation.ID {
+		t.Errorf("scan issue generation = %v, want %s", issue.GenerationID, result.Generation.ID)
+	}
+
+	generationIssues, err := importer.ListScanIssues(ctx, catalog.ScanIssueQuery{GenerationID: result.Generation.ID})
+	if err != nil {
+		t.Fatalf("ListScanIssues(generation) error = %v", err)
+	}
+	if len(generationIssues.Items) != 1 || generationIssues.Items[0].ID != issue.ID {
+		t.Errorf("generation scan issues = %+v", generationIssues.Items)
+	}
+}
+
 func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	t.Parallel()
 

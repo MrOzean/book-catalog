@@ -339,13 +339,139 @@ func TestListPublicationsMapsError(t *testing.T) {
 	}
 }
 
+func TestListGenerationsParsesQuery(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	generationID := uuid.Must(uuid.NewV7())
+	startedAt := time.Now().UTC()
+	importer := &fakeImporter{
+		generationPage: catalog.ImportGenerationPage{
+			Items: []catalog.ImportGeneration{{
+				ID:        generationID,
+				LibraryID: libraryID,
+				Revision:  2,
+				Status:    catalog.GenerationStatusPublished,
+				StartedAt: startedAt,
+			}},
+			Page:     1,
+			PageSize: 10,
+			HasMore:  false,
+		},
+	}
+	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	target := "/api/v1/libraries/generations?libraryId=" + libraryID.String() + "&page=1&pageSize=10"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body catalog.ImportGenerationPage
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != generationID {
+		t.Errorf("response = %+v", body)
+	}
+	query := importer.generationQuery
+	if query.LibraryID != libraryID || query.Page != 1 || query.PageSize != 10 {
+		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestListGenerationsRejectsInvalidLibraryID(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{Importer: &fakeImporter{}}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries/generations?libraryId=not-a-uuid", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+func TestListScanIssuesParsesQuery(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	generationID := uuid.Must(uuid.NewV7())
+	issueID := uuid.Must(uuid.NewV7())
+	createdAt := time.Now().UTC()
+	importer := &fakeImporter{
+		scanPage: catalog.ScanIssuePage{
+			Items: []catalog.ScanIssue{{
+				ID:           issueID,
+				LibraryID:    libraryID,
+				GenerationID: &generationID,
+				Path:         "broken.fb2",
+				Code:         "metadata_parse_error",
+				Message:      "invalid XML",
+				CreatedAt:    createdAt,
+			}},
+			Page:     2,
+			PageSize: 10,
+			HasMore:  false,
+		},
+	}
+	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	target := "/api/v1/libraries/issues" +
+		"?libraryId=" + libraryID.String() +
+		"&generationId=" + generationID.String() +
+		"&page=2&pageSize=10"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body catalog.ScanIssuePage
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != issueID {
+		t.Errorf("response = %+v", body)
+	}
+	query := importer.scanIssueQuery
+	if query.LibraryID != libraryID || query.GenerationID != generationID || query.Page != 2 || query.PageSize != 10 {
+		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestListScanIssuesRejectsInvalidGenerationID(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{Importer: &fakeImporter{}}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries/issues?generationId=not-a-uuid", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
 type fakeImporter struct {
 	result           catalog.ImportResult
 	err              error
 	page             catalog.PublicationPage
 	listErr          error
+	scanPage         catalog.ScanIssuePage
+	scanErr          error
+	generationPage   catalog.ImportGenerationPage
+	generationErr    error
 	importRequest    catalog.ImportLibraryRequest
 	publicationQuery catalog.PublicationQuery
+	generationQuery  catalog.ImportGenerationQuery
+	scanIssueQuery   catalog.ScanIssueQuery
 }
 
 func (importer *fakeImporter) ImportLibrary(_ context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
@@ -356,4 +482,14 @@ func (importer *fakeImporter) ImportLibrary(_ context.Context, request catalog.I
 func (importer *fakeImporter) ListPublications(_ context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
 	importer.publicationQuery = query
 	return importer.page, importer.listErr
+}
+
+func (importer *fakeImporter) ListGenerations(_ context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error) {
+	importer.generationQuery = query
+	return importer.generationPage, importer.generationErr
+}
+
+func (importer *fakeImporter) ListScanIssues(_ context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error) {
+	importer.scanIssueQuery = query
+	return importer.scanPage, importer.scanErr
 }

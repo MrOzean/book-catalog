@@ -38,6 +38,8 @@ type HealthChecker interface {
 type Importer interface {
 	ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
+	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
 }
 
 type Dependencies struct {
@@ -86,6 +88,8 @@ func (s *Server) routes() {
 	if s.deps.Importer != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/import", s.handleImportLibrary)
 		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.handleListPublications)
+		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.handleListGenerations)
+		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.handleListScanIssues)
 	}
 }
 
@@ -163,7 +167,7 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 // handleCreateLibrary создаёт новый источник библиотеки.
 //
 //	@Summary		Создать библиотеку
-//	@Description	Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile. 
+//	@Description	Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile.
 //	@Tags			libraries
 //	@Accept			json
 //	@Produce		json
@@ -322,6 +326,129 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, pageResult)
+}
+
+// handleListGenerations возвращает историю импортов каталога.
+//
+//	@Summary		История импортов
+//	@Description	Возвращает import generations одной библиотеки или всех библиотек, начиная с последних.
+//	@Tags			imports
+//	@Produce		json
+//	@Param			libraryId	query	string	false	"UUID библиотеки"
+//	@Param			page		query	int		false	"Номер страницы"	minimum(1)
+//	@Param			pageSize	query	int		false	"Размер страницы"	minimum(1)	maximum(200)
+//	@Success		200			{object}	catalog.ImportGenerationPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		404			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/libraries/generations [get]
+func (s *Server) handleListGenerations(w http.ResponseWriter, r *http.Request) {
+	queryValues := r.URL.Query()
+
+	query := catalog.ImportGenerationQuery{}
+	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+			return
+		}
+		query.LibraryID = libraryID
+	}
+	page, err := parsePositiveQueryInt(queryValues.Get("page"), 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page must be a positive integer"})
+		return
+	}
+	pageSize, err := parsePositiveQueryInt(queryValues.Get("pageSize"), catalog.DefaultPublicationLimit)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pageSize must be a positive integer"})
+		return
+	}
+	query.Page = page
+	query.PageSize = pageSize
+
+	if err := catalog.NormalizeImportGenerationQuery(&query); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid import generation query"})
+		return
+	}
+
+	generationPage, err := s.deps.Importer.ListGenerations(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "list import generations")
+		return
+	}
+	writeJSON(w, http.StatusOK, generationPage)
+}
+
+// handleListScanIssues возвращает ошибки сканирования и разбора метаданных.
+//
+//	@Summary		Ошибки импорта
+//	@Description	Возвращает scan issues для одной библиотеки, import generation или всего каталога.
+//	@Tags			imports
+//	@Produce		json
+//	@Param			libraryId		query	string	false	"UUID библиотеки"
+//	@Param			generationId	query	string	false	"UUID import generation"
+//	@Param			page			query	int		false	"Номер страницы"	minimum(1)
+//	@Param			pageSize		query	int		false	"Размер страницы"	minimum(1)	maximum(200)
+//	@Success		200				{object}	catalog.ScanIssuePage
+//	@Failure		400				{object}	ErrorResponse
+//	@Failure		500				{object}	ErrorResponse
+//	@Router			/api/v1/libraries/issues [get]
+func (s *Server) handleListScanIssues(w http.ResponseWriter, r *http.Request) {
+	queryValues := r.URL.Query()
+
+	query := catalog.ScanIssueQuery{}
+	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+			return
+		}
+		query.LibraryID = libraryID
+	}
+	if rawGenerationID := queryValues.Get("generationId"); rawGenerationID != "" {
+		generationID, err := uuid.Parse(rawGenerationID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "generationId must be a valid UUID"})
+			return
+		}
+		query.GenerationID = generationID
+	}
+
+	page, err := parsePositiveQueryInt(queryValues.Get("page"), 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page must be a positive integer"})
+		return
+	}
+	pageSize, err := parsePositiveQueryInt(queryValues.Get("pageSize"), catalog.DefaultPublicationLimit)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pageSize must be a positive integer"})
+		return
+	}
+	query.Page = page
+	query.PageSize = pageSize
+
+	if err := catalog.NormalizeScanIssueQuery(&query); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid scan issue query"})
+		return
+	}
+
+	issuePage, err := s.deps.Importer.ListScanIssues(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "list scan issues")
+		return
+	}
+	writeJSON(w, http.StatusOK, issuePage)
 }
 
 func parsePositiveQueryInt(value string, fallback int) (int, error) {

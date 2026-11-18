@@ -157,6 +157,15 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		return nil, rollback(fmt.Errorf("prepare contributor link insert: %w", err))
 	}
 
+	insertScanIssue, err := tx.PrepareContext(ctx, `
+		INSERT INTO scan_issues (
+			id, library_id, generation_id, path, code, message, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare scan issue insert: %w", err))
+	}
+
 	return &publicationImportSession{
 		tx:                    tx,
 		generation:            generation,
@@ -165,6 +174,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		insertMediaFile:       insertMediaFile,
 		insertContributor:     insertContributor,
 		insertContributorLink: insertContributorLink,
+		insertScanIssue:       insertScanIssue,
 		now:                   func() time.Time { return store.now().UTC() },
 	}, nil
 }
@@ -177,7 +187,9 @@ type publicationImportSession struct {
 	insertMediaFile       *sql.Stmt
 	insertContributor     *sql.Stmt
 	insertContributorLink *sql.Stmt
+	insertScanIssue       *sql.Stmt
 	importedCount         int
+	issueCount            int
 	now                   func() time.Time
 }
 
@@ -449,8 +461,47 @@ func (session *publicationImportSession) Rollback() error {
 	return session.tx.Rollback()
 }
 
+func (session *publicationImportSession) AddIssue(ctx context.Context, issue catalog.ScanIssue) error {
+	if issue.LibraryID != session.libraryID {
+		return fmt.Errorf("issue belongs to library %s, import session belongs to %s", issue.LibraryID, session.libraryID)
+	}
+	if issue.Path == "" || issue.Code == "" {
+		return errors.New("scan issue path and code are required")
+	}
+	if issue.ID == uuid.Nil {
+		issueID, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate scan issue UUIDv7: %w", err)
+		}
+		issue.ID = issueID
+	}
+	generationID := session.generation.ID
+	if issue.GenerationID != nil {
+		generationID = *issue.GenerationID
+	}
+
+	_, err := session.insertScanIssue.ExecContext(ctx,
+		encodeUUID(issue.ID),
+		encodeUUID(issue.LibraryID),
+		encodeUUID(generationID),
+		issue.Path,
+		issue.Code,
+		issue.Message,
+		formatTime(session.now()),
+	)
+	if err != nil {
+		return fmt.Errorf("insert scan issue for %q: %w", issue.Path, err)
+	}
+	session.issueCount++
+	return nil
+}
+
 func (session *publicationImportSession) ImportedCount() int {
 	return session.importedCount
+}
+
+func (session *publicationImportSession) IssueCount() int {
+	return session.issueCount
 }
 
 func (store *PublicationStore) FailImport(
@@ -603,6 +654,197 @@ func (store *PublicationStore) ListPublications(
 		HasMore:    hasMore,
 		NextCursor: nextCursor,
 	}, nil
+}
+
+func (store *PublicationStore) ListGenerations(
+	ctx context.Context,
+	query catalog.ImportGenerationQuery,
+) (catalog.ImportGenerationPage, error) {
+	where := strings.Builder{}
+	where.WriteString("WHERE 1 = 1")
+	args := make([]any, 0, 4)
+	if query.LibraryID != uuid.Nil {
+		where.WriteString(" AND library_id = ?")
+		args = append(args, encodeUUID(query.LibraryID))
+	}
+
+	args = append(args, query.PageSize+1, query.Offset)
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT id, library_id, revision, status, fingerprint, started_at, finished_at, error
+		FROM import_generations
+		`+where.String()+`
+		ORDER BY started_at DESC, id DESC
+		LIMIT ? OFFSET ?
+	`, args...)
+	if err != nil {
+		return catalog.ImportGenerationPage{}, fmt.Errorf("query import generations: %w", err)
+	}
+	defer rows.Close()
+
+	generations := make([]catalog.ImportGeneration, 0, query.PageSize)
+	for rows.Next() {
+		generation, err := scanImportGeneration(rows)
+		if err != nil {
+			return catalog.ImportGenerationPage{}, err
+		}
+		generations = append(generations, generation)
+	}
+	if err := rows.Err(); err != nil {
+		return catalog.ImportGenerationPage{}, fmt.Errorf("iterate import generations: %w", err)
+	}
+
+	hasMore := len(generations) > query.PageSize
+	if hasMore {
+		generations = generations[:query.PageSize]
+	}
+	return catalog.ImportGenerationPage{
+		Items:    generations,
+		Page:     query.Page,
+		PageSize: query.PageSize,
+		HasMore:  hasMore,
+	}, nil
+}
+
+func scanImportGeneration(scanner interface{ Scan(dest ...any) error }) (catalog.ImportGeneration, error) {
+	var (
+		generation      catalog.ImportGeneration
+		id              []byte
+		libraryID       []byte
+		startedAt       string
+		finishedAt      sql.NullString
+		generationError sql.NullString
+	)
+	err := scanner.Scan(
+		&id,
+		&libraryID,
+		&generation.Revision,
+		&generation.Status,
+		&generation.Fingerprint,
+		&startedAt,
+		&finishedAt,
+		&generationError,
+	)
+	if err != nil {
+		return catalog.ImportGeneration{}, fmt.Errorf("scan import generation: %w", err)
+	}
+	generation.ID, err = decodeUUID(id)
+	if err != nil {
+		return catalog.ImportGeneration{}, fmt.Errorf("decode import generation ID: %w", err)
+	}
+	generation.LibraryID, err = decodeUUID(libraryID)
+	if err != nil {
+		return catalog.ImportGeneration{}, fmt.Errorf("decode import generation library ID: %w", err)
+	}
+	generation.StartedAt, err = parseTime(startedAt)
+	if err != nil {
+		return catalog.ImportGeneration{}, fmt.Errorf("parse import generation started_at: %w", err)
+	}
+	if finishedAt.Valid {
+		finished, err := parseTime(finishedAt.String)
+		if err != nil {
+			return catalog.ImportGeneration{}, fmt.Errorf("parse import generation finished_at: %w", err)
+		}
+		generation.FinishedAt = &finished
+	}
+	if generationError.Valid {
+		generation.Error = generationError.String
+	}
+	return generation, nil
+}
+
+func (store *PublicationStore) ListScanIssues(
+	ctx context.Context,
+	query catalog.ScanIssueQuery,
+) (catalog.ScanIssuePage, error) {
+	where := strings.Builder{}
+	where.WriteString("WHERE 1 = 1")
+	args := make([]any, 0, 4)
+	if query.LibraryID != uuid.Nil {
+		where.WriteString(" AND library_id = ?")
+		args = append(args, encodeUUID(query.LibraryID))
+	}
+	if query.GenerationID != uuid.Nil {
+		where.WriteString(" AND generation_id = ?")
+		args = append(args, encodeUUID(query.GenerationID))
+	}
+
+	args = append(args, query.PageSize+1, query.Offset)
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT id, library_id, generation_id, path, code, message, created_at
+		FROM scan_issues
+		`+where.String()+`
+		ORDER BY created_at DESC, id DESC
+		LIMIT ? OFFSET ?
+	`, args...)
+	if err != nil {
+		return catalog.ScanIssuePage{}, fmt.Errorf("query scan issues: %w", err)
+	}
+	defer rows.Close()
+
+	issues := make([]catalog.ScanIssue, 0, query.PageSize)
+	for rows.Next() {
+		issue, err := scanScanIssue(rows)
+		if err != nil {
+			return catalog.ScanIssuePage{}, err
+		}
+		issues = append(issues, issue)
+	}
+	if err := rows.Err(); err != nil {
+		return catalog.ScanIssuePage{}, fmt.Errorf("iterate scan issues: %w", err)
+	}
+
+	hasMore := len(issues) > query.PageSize
+	if hasMore {
+		issues = issues[:query.PageSize]
+	}
+	return catalog.ScanIssuePage{
+		Items:    issues,
+		Page:     query.Page,
+		PageSize: query.PageSize,
+		HasMore:  hasMore,
+	}, nil
+}
+
+func scanScanIssue(scanner interface{ Scan(dest ...any) error }) (catalog.ScanIssue, error) {
+	var (
+		issue        catalog.ScanIssue
+		id           []byte
+		libraryID    []byte
+		generationID []byte
+		createdAt    string
+	)
+	err := scanner.Scan(
+		&id,
+		&libraryID,
+		&generationID,
+		&issue.Path,
+		&issue.Code,
+		&issue.Message,
+		&createdAt,
+	)
+	if err != nil {
+		return catalog.ScanIssue{}, fmt.Errorf("scan scan issue: %w", err)
+	}
+	issue.ID, err = decodeUUID(id)
+	if err != nil {
+		return catalog.ScanIssue{}, fmt.Errorf("decode scan issue ID: %w", err)
+	}
+	issue.LibraryID, err = decodeUUID(libraryID)
+	if err != nil {
+		return catalog.ScanIssue{}, fmt.Errorf("decode scan issue library ID: %w", err)
+	}
+	if len(generationID) != 0 {
+		id, err := decodeUUID(generationID)
+		if err != nil {
+			return catalog.ScanIssue{}, fmt.Errorf("decode scan issue generation ID: %w", err)
+		}
+		issue.GenerationID = &id
+	}
+	issue.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return catalog.ScanIssue{}, fmt.Errorf("parse scan issue created_at: %w", err)
+	}
+	return issue, nil
 }
 
 func (store *PublicationStore) loadPublicationAuthors(

@@ -190,6 +190,33 @@ Content-Type: application/json
 
 Настройки можно опустить — по умолчанию сканируются `fb2` и `epub` рекурсивно. Символические ссылки не следуются. Для folder-источника `sourceItemKey` равен относительному пути; повторный импорт сохраняет UUID публикации и файла, а исчезнувшие файлы исключаются из активного поколения.
 
+Ответ импорта содержит `issueCount` — количество ошибок сканирования/разбора, которые не прервали весь импорт.
+
+### История импортов
+
+```http
+GET /api/v1/libraries/generations
+GET /api/v1/libraries/generations?libraryId=...
+```
+
+Параметр `libraryId` опционален. Список возвращается от последних generation к первым и содержит `id`, `revision`, `status`, `startedAt`, `finishedAt` и `error`.
+
+### Ошибки импорта
+
+```http
+GET /api/v1/libraries/issues
+GET /api/v1/libraries/issues?libraryId=...
+GET /api/v1/libraries/issues?generationId=...
+```
+
+Параметры `libraryId` и `generationId` опциональны. Поддерживаются `page` и `pageSize`.
+
+Сейчас фиксируются коды:
+
+- `file_read_error` — ошибка доступа к файлу во время обхода;
+- `file_info_error` — не удалось получить размер/mtime файла;
+- `metadata_parse_error` — FB2/EPUB не удалось разобрать; публикация в этом случае получает fallback-название из имени файла.
+
 ### Публикации библиотеки
 
 Базовый запрос:
