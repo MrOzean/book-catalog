@@ -189,11 +189,24 @@ type fakeLibraryRepository struct {
 	libraries []catalog.Library
 	created   []catalog.Library
 	listErr   error
+	getErr    error
 	createErr error
 }
 
 func (repository *fakeLibraryRepository) List(context.Context) ([]catalog.Library, error) {
 	return repository.libraries, repository.listErr
+}
+
+func (repository *fakeLibraryRepository) Get(_ context.Context, id uuid.UUID) (catalog.Library, error) {
+	if repository.getErr != nil {
+		return catalog.Library{}, repository.getErr
+	}
+	for _, library := range repository.libraries {
+		if library.ID == id {
+			return library, nil
+		}
+	}
+	return catalog.Library{}, catalog.ErrLibraryNotFound
 }
 
 func (repository *fakeLibraryRepository) Create(_ context.Context, library catalog.Library) error {

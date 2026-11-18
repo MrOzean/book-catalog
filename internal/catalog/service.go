@@ -11,6 +11,7 @@ import (
 
 type LibraryRepository interface {
 	List(ctx context.Context) ([]Library, error)
+	Get(ctx context.Context, id uuid.UUID) (Library, error)
 	Create(ctx context.Context, library Library) error
 }
 

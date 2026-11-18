@@ -1,12 +1,15 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+var ErrLibraryNotFound = errors.New("library not found")
 
 type LibraryKind string
 

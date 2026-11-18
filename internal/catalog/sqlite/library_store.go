@@ -2,6 +2,8 @@ package catalogsqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -41,6 +43,26 @@ func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) 
 		return fmt.Errorf("insert library: %w", err)
 	}
 	return nil
+}
+
+func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Library, error) {
+	row := store.db.Reader().QueryRowContext(ctx, `
+		SELECT
+			id, name, kind, source_type, root_path, catalog_path,
+			parser_profile, enabled, active_generation_id,
+			created_at, updated_at
+		FROM libraries
+		WHERE id = ?
+	`, encodeUUID(id))
+
+	library, err := scanLibrary(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.Library{}, fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, id)
+	}
+	if err != nil {
+		return catalog.Library{}, fmt.Errorf("get library: %w", err)
+	}
+	return library, nil
 }
 
 func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) {

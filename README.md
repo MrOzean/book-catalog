@@ -8,7 +8,8 @@ Self-hosted сервер книг и комиксов: Go API, Angular UI, SQLit
 .
 ├── cmd/book-catalog/    # точка входа Go-приложения
 ├── internal/
-│   ├── catalog/         # домен каталога: источники библиотек
+│   ├── catalog/         # домен каталога: библиотеки, публикации, импорт
+│   │   ├── importing/   # folder scanner и сценарии импорта
 │   │   └── sqlite/      # SQLite-реализация репозитория catalog
 │   ├── config/          # конфигурация из переменных окружения
 │   ├── httpserver/      # HTTP API и middleware
@@ -136,6 +137,73 @@ INPX-источник:
 
 `parserProfile`: `manga`, `comic` или `comic_vine`.
 
+### Импорт библиотеки
+
+Импорт выполняется JSON-телом, чтобы не смешивать параметры операции с иерархией ресурсов:
+
+```http
+POST /api/v1/libraries/import
+Content-Type: application/json
+
+{
+  "libraryId": "01a1ed29-5063-7c52-a713-92ee831aa040",
+  "options": {
+    "formats": ["fb2", "epub"],
+    "includeSubdirectories": true
+  }
+}
+```
+
+Настройки можно опустить — по умолчанию сканируются `fb2` и `epub` рекурсивно. Символические ссылки не следуются. Для folder-источника `sourceItemKey` равен относительному пути; повторный импорт сохраняет UUID публикации и файла, а исчезнувшие файлы исключаются из активного поколения.
+
+### Публикации библиотеки
+
+Базовый запрос:
+
+```http
+GET /api/v1/libraries/publications?libraryId=01a1ed29-5063-7c52-a713-92ee831aa040
+```
+
+Параметры:
+
+| Параметр | По умолчанию | Назначение |
+|---|---|---|
+| `libraryId` | нет | Фильтр по UUID библиотеки; без него возвращаются публикации всех библиотек |
+| `page` | `1` | Номер страницы для постраничного UI |
+| `pageSize` | `50` | Размер страницы, максимум `200` |
+| `cursor` | нет | Режим бесконечного скролла; нельзя сочетать с `page` |
+| `query` | нет | Простой поиск по названию и пути |
+| `format` | нет | Фильтр формата: `fb2`, `epub` |
+| `sort` | `id` | `id`, `title` или `createdAt` |
+| `order` | `asc` | `asc` или `desc` |
+
+Пример нумерованных страниц:
+
+```http
+GET /api/v1/libraries/publications?libraryId=...&page=2&pageSize=50&sort=id&order=asc
+```
+
+Пример бесконечного скролла:
+
+```http
+GET /api/v1/libraries/publications?libraryId=...&pageSize=50
+GET /api/v1/libraries/publications?libraryId=...&pageSize=50&cursor=<nextCursor>
+```
+
+Ответ:
+
+```json
+{
+  "items": [],
+  "page": 2,
+  "pageSize": 50,
+  "hasMore": true,
+  "nextCursor": "..."
+}
+```
+
+Для `cursor`-режима поле `page` опускается. При смене `query`, `format`, `sort` или `order` текущий курсор нужно сбрасывать. Курсор несовместим с изменёнными параметрами и возвращает `400`.
+
 ## Запуск Angular
 
 ```shell
@@ -159,8 +227,7 @@ npm run build
 
 ## Ближайшие шаги
 
-1. Реализовать импортёр folder-источника и публикации с UUIDv7.
-2. Добавить атомарные import generations и сохранение идентичности после reimport.
-3. Подключить Bleve с русским analyzer и source filters.
-4. Сделать страницу списка источников и первую страницу каталога в Angular.
-5. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
+1. Парсить метаданные FB2/EPUB и заполнять авторов, серии, язык и ISBN.
+2. Подключить Bleve с русским analyzer и source filters.
+3. Сделать страницу списка источников и первую страницу каталога в Angular.
+4. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.

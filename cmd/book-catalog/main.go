@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/importing"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/httpserver"
@@ -54,12 +55,20 @@ func run() error {
 	}
 	logger.Info("databases opened", "dataDir", cfg.DataDir)
 
-	catalogService := catalog.NewService(catalogstore.NewLibraryStore(databases.Catalog))
+	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
+	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
+	catalogService := catalog.NewService(libraryStore)
+	importer := importing.NewService(
+		libraryStore,
+		publicationStore,
+		importing.OSFolderScanner{},
+	)
 
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
 			Catalog:   catalogService,
+			Importer:  importer,
 			Readiness: databases,
 		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,

@@ -1,0 +1,660 @@
+package catalogsqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/storage/sqlite"
+)
+
+type PublicationStore struct {
+	db  *sqlite.DB
+	now func() time.Time
+}
+
+func NewPublicationStore(db *sqlite.DB) *PublicationStore {
+	return &PublicationStore{db: db, now: time.Now}
+}
+
+func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error) {
+	now := store.now().UTC()
+
+	var revision int64
+	err := store.db.Writer().QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(revision), 0) + 1
+		FROM import_generations
+		WHERE library_id = ?
+	`, encodeUUID(libraryID)).Scan(&revision)
+	if err != nil {
+		return nil, fmt.Errorf("calculate import revision: %w", err)
+	}
+
+	generationID, err := uuid.NewV7()
+	if err != nil {
+		return nil, fmt.Errorf("generate import generation UUIDv7: %w", err)
+	}
+	generation := catalog.ImportGeneration{
+		ID:        generationID,
+		LibraryID: libraryID,
+		Revision:  revision,
+		Status:    catalog.GenerationStatusStaging,
+		StartedAt: now,
+	}
+
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin import transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO import_generations (
+			id, library_id, revision, status, fingerprint,
+			started_at, finished_at, error
+		) VALUES (?, ?, ?, ?, ?, ?, NULL, '')
+	`,
+		encodeUUID(generation.ID),
+		encodeUUID(generation.LibraryID),
+		generation.Revision,
+		string(generation.Status),
+		generation.Fingerprint,
+		formatTime(generation.StartedAt),
+	)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("insert import generation: %w", err))
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE publications
+		SET deleted = 1
+		WHERE library_id = ?
+	`, encodeUUID(libraryID))
+	if err != nil {
+		return nil, rollback(fmt.Errorf("mark previous publications deleted: %w", err))
+	}
+
+	insertPublication, err := tx.PrepareContext(ctx, `
+		INSERT INTO publications (
+			id, library_id, generation_id, source_item_key,
+			title, sort_title, language, publication_type,
+			year, isbn, series_name, series_number,
+			raw_data, deleted, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', '', '', '{}', 0, ?, ?)
+		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
+			generation_id = excluded.generation_id,
+			title = excluded.title,
+			sort_title = excluded.sort_title,
+			language = excluded.language,
+			publication_type = excluded.publication_type,
+			raw_data = excluded.raw_data,
+			deleted = 0,
+			updated_at = excluded.updated_at
+		RETURNING id, created_at
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare publication upsert: %w", err))
+	}
+
+	insertMediaFile, err := tx.PrepareContext(ctx, `
+		INSERT INTO media_files (
+			id, publication_id, generation_id, source_item_key,
+			relative_path, archive_path, inner_path, insno,
+			container_kind, format, size, mtime, hash,
+			availability, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, '', '', 0, '', ?, ?, ?, '', ?, ?, ?)
+		ON CONFLICT (publication_id, relative_path) DO UPDATE SET
+			generation_id = excluded.generation_id,
+			source_item_key = excluded.source_item_key,
+			format = excluded.format,
+			size = excluded.size,
+			mtime = excluded.mtime,
+			availability = excluded.availability,
+			updated_at = excluded.updated_at
+		RETURNING id, created_at
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare media insert: %w", err))
+	}
+
+	return &publicationImportSession{
+		tx:                tx,
+		generation:        generation,
+		libraryID:         libraryID,
+		insertPublication: insertPublication,
+		insertMediaFile:   insertMediaFile,
+		now:               func() time.Time { return store.now().UTC() },
+	}, nil
+}
+
+type publicationImportSession struct {
+	tx                *sql.Tx
+	generation        catalog.ImportGeneration
+	libraryID         uuid.UUID
+	insertPublication *sql.Stmt
+	insertMediaFile   *sql.Stmt
+	importedCount     int
+	now               func() time.Time
+}
+
+func (session *publicationImportSession) Generation() catalog.ImportGeneration {
+	return session.generation
+}
+
+func (session *publicationImportSession) AddPublication(
+	ctx context.Context,
+	publication catalog.Publication,
+) error {
+	if publication.LibraryID != session.libraryID {
+		return fmt.Errorf("publication belongs to library %s, import session belongs to %s", publication.LibraryID, session.libraryID)
+	}
+	if publication.SourceItemKey == "" || publication.Title == "" {
+		return errors.New("publication source item key and title are required")
+	}
+
+	candidateID := publication.ID
+	if candidateID == uuid.Nil {
+		var err error
+		candidateID, err = uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate publication UUIDv7: %w", err)
+		}
+	}
+	now := session.now()
+
+	var (
+		publicationID []byte
+		createdAt     string
+	)
+	err := session.insertPublication.QueryRowContext(ctx,
+		encodeUUID(candidateID),
+		encodeUUID(publication.LibraryID),
+		encodeUUID(session.generation.ID),
+		publication.SourceItemKey,
+		publication.Title,
+		publication.SortTitle,
+		"",
+		"",
+		formatTime(now),
+		formatTime(now),
+	).Scan(&publicationID, &createdAt)
+	if err != nil {
+		return fmt.Errorf("upsert publication: %w", err)
+	}
+
+	publication.ID, err = decodeUUID(publicationID)
+	if err != nil {
+		return fmt.Errorf("decode imported publication ID: %w", err)
+	}
+	publication.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return fmt.Errorf("parse imported publication created_at: %w", err)
+	}
+	publication.UpdatedAt = now
+	publication.GenerationID = &session.generation.ID
+
+	if publication.File != nil {
+		file := publication.File
+		if file.ID == uuid.Nil {
+			fileID, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generate media file UUIDv7: %w", err)
+			}
+			file.ID = fileID
+		}
+		if file.SourceItemKey == "" {
+			file.SourceItemKey = publication.SourceItemKey
+		}
+		if file.RelativePath == "" {
+			file.RelativePath = publication.SourceItemKey
+		}
+		if file.Format == "" {
+			return fmt.Errorf("media file format is required for %q", publication.SourceItemKey)
+		}
+		if file.Availability == "" {
+			file.Availability = "available"
+		}
+		file.PublicationID = publication.ID
+		file.CreatedAt = publication.CreatedAt
+		file.UpdatedAt = publication.UpdatedAt
+
+		var (
+			fileID    []byte
+			createdAt string
+		)
+		err = session.insertMediaFile.QueryRowContext(ctx,
+			encodeUUID(file.ID),
+			encodeUUID(file.PublicationID),
+			encodeUUID(session.generation.ID),
+			file.SourceItemKey,
+			file.RelativePath,
+			file.Format,
+			file.Size,
+			file.Mtime.Unix(),
+			file.Availability,
+			formatTime(file.CreatedAt),
+			formatTime(file.UpdatedAt),
+		).Scan(&fileID, &createdAt)
+		if err != nil {
+			return fmt.Errorf("upsert media file: %w", err)
+		}
+		file.ID, err = decodeUUID(fileID)
+		if err != nil {
+			return fmt.Errorf("decode media file ID: %w", err)
+		}
+		file.CreatedAt, err = parseTime(createdAt)
+		if err != nil {
+			return fmt.Errorf("parse media file created_at: %w", err)
+		}
+	}
+
+	session.importedCount++
+	return nil
+}
+
+func (session *publicationImportSession) Commit(ctx context.Context) error {
+	now := session.now()
+
+	_, err := session.tx.ExecContext(ctx, `
+		DELETE FROM media_files
+		WHERE publication_id IN (
+			SELECT id FROM publications WHERE library_id = ?
+		)
+		AND (generation_id IS NULL OR generation_id != ?)
+	`,
+		encodeUUID(session.libraryID),
+		encodeUUID(session.generation.ID),
+	)
+	if err != nil {
+		return fmt.Errorf("remove files from previous generations: %w", err)
+	}
+
+	_, err = session.tx.ExecContext(ctx, `
+		UPDATE libraries
+		SET active_generation_id = ?, updated_at = ?
+		WHERE id = ?
+	`,
+		encodeUUID(session.generation.ID),
+		formatTime(now),
+		encodeUUID(session.libraryID),
+	)
+	if err != nil {
+		return fmt.Errorf("activate import generation: %w", err)
+	}
+
+	_, err = session.tx.ExecContext(ctx, `
+		UPDATE import_generations
+		SET status = ?, finished_at = ?, error = ''
+		WHERE id = ?
+	`,
+		string(catalog.GenerationStatusPublished),
+		formatTime(now),
+		encodeUUID(session.generation.ID),
+	)
+	if err != nil {
+		return fmt.Errorf("publish import generation: %w", err)
+	}
+
+	if err := session.tx.Commit(); err != nil {
+		return fmt.Errorf("commit import transaction: %w", err)
+	}
+
+	session.generation.Status = catalog.GenerationStatusPublished
+	session.generation.FinishedAt = &now
+	return nil
+}
+
+func (session *publicationImportSession) Rollback() error {
+	return session.tx.Rollback()
+}
+
+func (session *publicationImportSession) ImportedCount() int {
+	return session.importedCount
+}
+
+func (store *PublicationStore) FailImport(
+	ctx context.Context,
+	generation catalog.ImportGeneration,
+	reason string,
+) error {
+	finishedAt := store.now().UTC()
+	_, err := store.db.Writer().ExecContext(ctx, `
+		INSERT INTO import_generations (
+			id, library_id, revision, status, fingerprint,
+			started_at, finished_at, error
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		encodeUUID(generation.ID),
+		encodeUUID(generation.LibraryID),
+		generation.Revision,
+		string(catalog.GenerationStatusFailed),
+		generation.Fingerprint,
+		formatTime(generation.StartedAt),
+		formatTime(finishedAt),
+		reason,
+	)
+	if err != nil {
+		return fmt.Errorf("mark import generation failed: %w", err)
+	}
+	return nil
+}
+
+func (store *PublicationStore) ListPublications(
+	ctx context.Context,
+	query catalog.PublicationQuery,
+) (catalog.PublicationPage, error) {
+	where := strings.Builder{}
+	where.WriteString("WHERE p.deleted = 0")
+	args := make([]any, 0, 8)
+	if query.LibraryID != uuid.Nil {
+		where.WriteString(" AND p.library_id = ?")
+		args = append(args, encodeUUID(query.LibraryID))
+	}
+
+	if query.Search != "" {
+		pattern := "%" + escapeLikePattern(query.Search) + "%"
+		where.WriteString(" AND (p.title LIKE ? ESCAPE '\\' OR p.sort_title LIKE ? ESCAPE '\\' OR p.source_item_key LIKE ? ESCAPE '\\')")
+		args = append(args, pattern, pattern, pattern)
+	}
+	if query.Format != "" {
+		where.WriteString(" AND f.format = ?")
+		args = append(args, query.Format)
+	}
+
+	var cursor *publicationCursor
+	if query.Cursor != "" {
+		decodedCursor, err := decodePublicationCursor(query.Cursor)
+		if err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		if err := decodedCursor.matches(query); err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		cursor = decodedCursor
+		where.WriteString(cursor.whereClause())
+		args = append(args, cursor.args()...)
+	}
+
+	orderColumn := "p.id"
+	switch query.Sort {
+	case catalog.PublicationSortTitle:
+		orderColumn = "p.sort_title"
+	case catalog.PublicationSortCreatedAt:
+		orderColumn = "p.created_at"
+	}
+	orderDirection := "ASC"
+	if query.Order == catalog.SortOrderDescending {
+		orderDirection = "DESC"
+	}
+
+	limitClause := "LIMIT ?"
+	args = append(args, query.PageSize+1)
+	if query.Cursor == "" {
+		limitClause += " OFFSET ?"
+		args = append(args, query.Offset)
+	}
+
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT
+			p.id, p.library_id, p.generation_id,
+			p.source_item_key, p.title, p.sort_title,
+			p.created_at, p.updated_at,
+			f.id, f.source_item_key, f.relative_path, f.format,
+			f.size, f.mtime, f.availability, f.created_at, f.updated_at
+		FROM publications p
+		LEFT JOIN media_files f
+			ON f.publication_id = p.id AND f.generation_id = p.generation_id
+		`+where.String()+`
+		ORDER BY `+orderColumn+` `+orderDirection+`, p.id ASC
+		`+limitClause+`
+	`, args...)
+	if err != nil {
+		return catalog.PublicationPage{}, fmt.Errorf("query publications: %w", err)
+	}
+	defer rows.Close()
+
+	publications := make([]catalog.Publication, 0, query.PageSize)
+	for rows.Next() {
+		publication, err := scanPublication(rows)
+		if err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		publications = append(publications, publication)
+	}
+	if err := rows.Err(); err != nil {
+		return catalog.PublicationPage{}, fmt.Errorf("iterate publications: %w", err)
+	}
+
+	hasMore := len(publications) > query.PageSize
+	nextCursor := ""
+	if hasMore {
+		publications = publications[:query.PageSize]
+	}
+	if hasMore && len(publications) != 0 {
+		nextCursor = encodePublicationCursor(query, publications[len(publications)-1])
+	}
+
+	page := query.Page
+	if query.Cursor != "" {
+		page = 0
+	}
+	return catalog.PublicationPage{
+		Items:      publications,
+		Page:       page,
+		PageSize:   query.PageSize,
+		HasMore:    hasMore,
+		NextCursor: nextCursor,
+	}, nil
+}
+
+type publicationCursor struct {
+	Version   int                     `json:"v"`
+	Sort      catalog.PublicationSort `json:"sort"`
+	Order     catalog.SortOrder       `json:"order"`
+	Search    string                  `json:"search,omitempty"`
+	Format    string                  `json:"format,omitempty"`
+	ID        string                  `json:"id"`
+	Title     string                  `json:"title,omitempty"`
+	CreatedAt string                  `json:"createdAt,omitempty"`
+}
+
+func encodePublicationCursor(query catalog.PublicationQuery, last catalog.Publication) string {
+	cursor := publicationCursor{
+		Version:   1,
+		Sort:      query.Sort,
+		Order:     query.Order,
+		Search:    query.Search,
+		Format:    query.Format,
+		ID:        last.ID.String(),
+		Title:     last.SortTitle,
+		CreatedAt: formatTime(last.CreatedAt),
+	}
+	encoded, err := json.Marshal(cursor)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded)
+}
+
+func decodePublicationCursor(value string) (*publicationCursor, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return nil, catalog.ValidationError("cursor is invalid")
+	}
+	var cursor publicationCursor
+	if err := json.Unmarshal(decoded, &cursor); err != nil {
+		return nil, catalog.ValidationError("cursor is invalid")
+	}
+	if cursor.Version != 1 {
+		return nil, catalog.ValidationError("cursor version is not supported")
+	}
+	if _, err := uuid.Parse(cursor.ID); err != nil {
+		return nil, catalog.ValidationError("cursor contains invalid id")
+	}
+	return &cursor, nil
+}
+
+func (cursor *publicationCursor) matches(query catalog.PublicationQuery) error {
+	if cursor.Sort != query.Sort || cursor.Order != query.Order ||
+		cursor.Search != query.Search || cursor.Format != query.Format {
+		return catalog.ValidationError("cursor does not match the current query")
+	}
+	return nil
+}
+
+func (cursor *publicationCursor) whereClause() string {
+	comparison := ">"
+	if cursor.Order == catalog.SortOrderDescending {
+		comparison = "<"
+	}
+
+	switch cursor.Sort {
+	case catalog.PublicationSortTitle:
+		return " AND (p.sort_title " + comparison + " ? OR (p.sort_title = ? AND p.id > ?))"
+	case catalog.PublicationSortCreatedAt:
+		return " AND (p.created_at " + comparison + " ? OR (p.created_at = ? AND p.id > ?))"
+	default:
+		return " AND p.id " + comparison + " ?"
+	}
+}
+
+func (cursor *publicationCursor) args() []any {
+	id, err := uuid.Parse(cursor.ID)
+	if err != nil {
+		return nil
+	}
+	encodedID := encodeUUID(id)
+
+	switch cursor.Sort {
+	case catalog.PublicationSortTitle, catalog.PublicationSortCreatedAt:
+		return []any{cursor.value(), cursor.value(), encodedID}
+	default:
+		return []any{encodedID}
+	}
+}
+
+func (cursor *publicationCursor) value() string {
+	if cursor.Sort == catalog.PublicationSortCreatedAt {
+		return cursor.CreatedAt
+	}
+	return cursor.Title
+}
+
+func escapeLikePattern(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `%`, `\%`)
+	value = strings.ReplaceAll(value, `_`, `\_`)
+	return value
+}
+
+func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publication, error) {
+	var (
+		publication   catalog.Publication
+		publicationID []byte
+		libraryID     []byte
+		generationID  []byte
+		createdAt     string
+		updatedAt     string
+
+		fileID           []byte
+		fileSourceKey    sql.NullString
+		fileRelativePath sql.NullString
+		fileFormat       sql.NullString
+		fileSize         sql.NullInt64
+		fileMtime        sql.NullInt64
+		fileAvailability sql.NullString
+		fileCreatedAt    sql.NullString
+		fileUpdatedAt    sql.NullString
+	)
+
+	err := scanner.Scan(
+		&publicationID,
+		&libraryID,
+		&generationID,
+		&publication.SourceItemKey,
+		&publication.Title,
+		&publication.SortTitle,
+		&createdAt,
+		&updatedAt,
+		&fileID,
+		&fileSourceKey,
+		&fileRelativePath,
+		&fileFormat,
+		&fileSize,
+		&fileMtime,
+		&fileAvailability,
+		&fileCreatedAt,
+		&fileUpdatedAt,
+	)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("scan publication: %w", err)
+	}
+
+	publication.ID, err = decodeUUID(publicationID)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("decode publication ID: %w", err)
+	}
+	publication.LibraryID, err = decodeUUID(libraryID)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("decode publication library ID: %w", err)
+	}
+	if len(generationID) != 0 {
+		id, err := decodeUUID(generationID)
+		if err != nil {
+			return catalog.Publication{}, fmt.Errorf("decode publication generation ID: %w", err)
+		}
+		publication.GenerationID = &id
+	}
+	publication.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("parse publication created_at: %w", err)
+	}
+	publication.UpdatedAt, err = parseTime(updatedAt)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("parse publication updated_at: %w", err)
+	}
+
+	if len(fileID) != 0 {
+		file := &catalog.MediaFile{
+			SourceItemKey: fileSourceKey.String,
+			RelativePath:  fileRelativePath.String,
+			Format:        fileFormat.String,
+			Size:          fileSize.Int64,
+			Availability:  fileAvailability.String,
+		}
+		file.ID, err = decodeUUID(fileID)
+		if err != nil {
+			return catalog.Publication{}, fmt.Errorf("decode media file ID: %w", err)
+		}
+		file.PublicationID = publication.ID
+		if fileMtime.Valid {
+			file.Mtime = time.Unix(fileMtime.Int64, 0).UTC()
+		}
+		if fileCreatedAt.Valid {
+			file.CreatedAt, err = parseTime(fileCreatedAt.String)
+			if err != nil {
+				return catalog.Publication{}, fmt.Errorf("parse media file created_at: %w", err)
+			}
+		}
+		if fileUpdatedAt.Valid {
+			file.UpdatedAt, err = parseTime(fileUpdatedAt.String)
+			if err != nil {
+				return catalog.Publication{}, fmt.Errorf("parse media file updated_at: %w", err)
+			}
+		}
+		publication.File = file
+	}
+
+	return publication, nil
+}

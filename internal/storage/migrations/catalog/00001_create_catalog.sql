@@ -76,6 +76,7 @@ CREATE TABLE publication_contributors (
 CREATE TABLE media_files (
     id BLOB(16) PRIMARY KEY CHECK (length(id) = 16),
     publication_id BLOB(16) NOT NULL REFERENCES publications(id) ON DELETE CASCADE CHECK (length(publication_id) = 16),
+    generation_id BLOB(16) REFERENCES import_generations(id) ON DELETE SET NULL CHECK (generation_id IS NULL OR length(generation_id) = 16),
     source_item_key TEXT NOT NULL DEFAULT '',
     relative_path TEXT NOT NULL DEFAULT '',
     archive_path TEXT NOT NULL DEFAULT '',
@@ -88,11 +89,15 @@ CREATE TABLE media_files (
     hash TEXT NOT NULL DEFAULT '',
     availability TEXT NOT NULL DEFAULT 'available' CHECK (availability IN ('available', 'missing')),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    UNIQUE (publication_id, relative_path)
 ) WITHOUT ROWID;
 
 CREATE INDEX media_files_publication_idx
     ON media_files (publication_id);
+
+CREATE INDEX media_files_generation_idx
+    ON media_files (generation_id);
 
 CREATE TABLE scan_issues (
     id BLOB(16) PRIMARY KEY CHECK (length(id) = 16),

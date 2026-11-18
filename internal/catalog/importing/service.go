@@ -1,0 +1,120 @@
+package importing
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+)
+
+type PublicationRepository interface {
+	BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error)
+	FailImport(ctx context.Context, generation catalog.ImportGeneration, reason string) error
+	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+}
+
+type FolderScanner interface {
+	Scan(
+		ctx context.Context,
+		rootPath string,
+		options catalog.ImportOptions,
+		emit func(publication catalog.Publication) error,
+	) error
+}
+
+type Service struct {
+	libraries    catalog.LibraryRepository
+	publications PublicationRepository
+	scanner      FolderScanner
+}
+
+func NewService(
+	libraries catalog.LibraryRepository,
+	publications PublicationRepository,
+	scanner FolderScanner,
+) *Service {
+	return &Service{
+		libraries:    libraries,
+		publications: publications,
+		scanner:      scanner,
+	}
+}
+
+func (service *Service) ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
+	if request.LibraryID == uuid.Nil {
+		return catalog.ImportResult{}, catalog.ValidationError("libraryId is required")
+	}
+	options, err := request.NormalizedOptions()
+	if err != nil {
+		return catalog.ImportResult{}, err
+	}
+
+	library, err := service.libraries.Get(ctx, request.LibraryID)
+	if err != nil {
+		return catalog.ImportResult{}, err
+	}
+	if !library.Enabled {
+		return catalog.ImportResult{}, catalog.ValidationError("library is disabled")
+	}
+	if library.Kind != catalog.LibraryKindBooks || library.SourceType != catalog.SourceTypeFolder {
+		return catalog.ImportResult{}, catalog.ValidationError(
+			"folder import is supported only for enabled book libraries with folder source",
+		)
+	}
+
+	session, err := service.publications.BeginImport(ctx, library.ID)
+	if err != nil {
+		return catalog.ImportResult{}, fmt.Errorf("begin import: %w", err)
+	}
+	generation := session.Generation()
+
+	scanErr := service.scanner.Scan(ctx, library.RootPath, options, func(publication catalog.Publication) error {
+		publication.LibraryID = library.ID
+		if err := session.AddPublication(ctx, publication); err != nil {
+			return fmt.Errorf("import %q: %w", publication.SourceItemKey, err)
+		}
+		return nil
+	})
+	if scanErr != nil {
+		rollbackErr := session.Rollback()
+		failErr := service.publications.FailImport(ctx, generation, scanErr.Error())
+		return catalog.ImportResult{}, errors.Join(
+			fmt.Errorf("scan folder: %w", scanErr),
+			rollbackErr,
+			failErr,
+		)
+	}
+
+	if err := session.Commit(ctx); err != nil {
+		rollbackErr := session.Rollback()
+		failErr := service.publications.FailImport(ctx, generation, err.Error())
+		return catalog.ImportResult{}, errors.Join(
+			fmt.Errorf("commit import: %w", err),
+			rollbackErr,
+			failErr,
+		)
+	}
+
+	return catalog.ImportResult{
+		Generation:    session.Generation(),
+		ImportedCount: session.ImportedCount(),
+	}, nil
+}
+
+func (service *Service) ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	if err := catalog.NormalizePublicationQuery(&query); err != nil {
+		return catalog.PublicationPage{}, err
+	}
+
+	if query.LibraryID != uuid.Nil {
+		library, err := service.libraries.Get(ctx, query.LibraryID)
+		if err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		query.LibraryID = library.ID
+	}
+	return service.publications.ListPublications(ctx, query)
+}
