@@ -11,6 +11,7 @@ type Metadata struct {
 	Genres       []string
 	Keywords     []string
 	Year         int
+	Rating       int
 	ISBN         string
 	SeriesName   string
 	SeriesNumber string

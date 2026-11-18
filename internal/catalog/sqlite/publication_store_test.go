@@ -228,6 +228,43 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 	if len(authorSearch.Items) != 1 || authorSearch.Items[0].ID != publication.ID {
 		t.Errorf("author search items = %+v", authorSearch.Items)
 	}
+
+	filterTests := []struct {
+		name  string
+		query catalog.PublicationQuery
+	}{
+		{name: "author", query: catalog.PublicationQuery{LibraryID: library.ID, Author: "Иван Петров"}},
+		{name: "series", query: catalog.PublicationQuery{LibraryID: library.ID, Series: "Серия метаданных"}},
+		{name: "genre", query: catalog.PublicationQuery{LibraryID: library.ID, Genre: "sf_action"}},
+		{name: "keyword", query: catalog.PublicationQuery{LibraryID: library.ID, Keyword: "metadata"}},
+		{name: "isbn", query: catalog.PublicationQuery{LibraryID: library.ID, ISBN: "9785171234567"}},
+		{name: "year", query: catalog.PublicationQuery{LibraryID: library.ID, Year: 2020}},
+	}
+	for _, filterTest := range filterTests {
+		filtered, err := importer.ListPublications(ctx, filterTest.query)
+		if err != nil {
+			t.Fatalf("%s filter error = %v", filterTest.name, err)
+		}
+		if len(filtered.Items) != 1 || filtered.Items[0].ID != publication.ID {
+			t.Errorf("%s filter items = %+v", filterTest.name, filtered.Items)
+		}
+	}
+
+	filtered, err := importer.ListPublications(ctx, catalog.PublicationQuery{
+		LibraryID: library.ID,
+		Author:    "Иван Петров",
+		Series:    "Серия метаданных",
+		Genre:     "sf_action",
+		Keyword:   "metadata",
+		ISBN:      "9785171234567",
+		Year:      2020,
+	})
+	if err != nil {
+		t.Fatalf("filtered ListPublications() error = %v", err)
+	}
+	if len(filtered.Items) != 1 || filtered.Items[0].ID != publication.ID {
+		t.Errorf("filtered items = %+v", filtered.Items)
+	}
 }
 
 func TestFolderImportPersistsScanIssues(t *testing.T) {

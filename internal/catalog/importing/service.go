@@ -30,22 +30,32 @@ type FolderScanner interface {
 	) error
 }
 
+type SearchSync interface {
+	SyncLibrary(ctx context.Context, libraryID uuid.UUID) error
+}
+
 type Service struct {
 	libraries    catalog.LibraryRepository
 	publications PublicationRepository
 	scanner      FolderScanner
+	searchSync   SearchSync
 }
 
 func NewService(
 	libraries catalog.LibraryRepository,
 	publications PublicationRepository,
 	scanner FolderScanner,
+	searchSync ...SearchSync,
 ) *Service {
-	return &Service{
+	service := &Service{
 		libraries:    libraries,
 		publications: publications,
 		scanner:      scanner,
 	}
+	if len(searchSync) != 0 {
+		service.searchSync = searchSync[0]
+	}
+	return service
 }
 
 func (service *Service) ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
@@ -105,6 +115,7 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 			fmt.Errorf("scan folder: %w", scanErr),
 			rollbackErr,
 			failErr,
+			service.syncLibraryIndex(ctx, library.ID),
 		)
 	}
 
@@ -115,14 +126,26 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 			fmt.Errorf("commit import: %w", err),
 			rollbackErr,
 			failErr,
+			service.syncLibraryIndex(ctx, library.ID),
 		)
 	}
 
-	return catalog.ImportResult{
+	result := catalog.ImportResult{
 		Generation:    session.Generation(),
 		ImportedCount: session.ImportedCount(),
 		IssueCount:    session.IssueCount(),
-	}, nil
+	}
+	if err := service.syncLibraryIndex(ctx, library.ID); err != nil {
+		return result, fmt.Errorf("sync search index: %w", err)
+	}
+	return result, nil
+}
+
+func (service *Service) syncLibraryIndex(ctx context.Context, libraryID uuid.UUID) error {
+	if service.searchSync == nil {
+		return nil
+	}
+	return service.searchSync.SyncLibrary(ctx, libraryID)
 }
 
 func (service *Service) ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {

@@ -157,6 +157,9 @@ func TestParseEPUB(t *testing.T) {
 	if result.Year != 2021 {
 		t.Errorf("Year = %d, want 2021", result.Year)
 	}
+	if result.Rating != 8 {
+		t.Errorf("Rating = %d, want 8", result.Rating)
+	}
 	if result.ISBN != "9781234567890" {
 		t.Errorf("ISBN = %q", result.ISBN)
 	}
@@ -199,6 +202,7 @@ func createTestEPUB(t *testing.T) string {
     <meta name="calibre:series" content="Digital Series"/>
     <meta name="calibre:series_index" content="3"/>
     <meta name="calibre:keywords" content="test, epub"/>
+    <meta name="calibre:rating" content="8"/>
   </metadata>
 </package>`)
 	if err := archive.Close(); err != nil {

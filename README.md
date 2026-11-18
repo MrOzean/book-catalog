@@ -59,7 +59,7 @@ ORM и Redis не используются. Доступ к SQLite будет ч
 | `pdfjs-dist` | `6.5.438` | Отображение PDF через PDF.js |
 | `openapi-typescript-codegen` | `0.31.0` | Генерация Angular API-клиента из Swagger/OpenAPI без Java |
 
-Backend SQLite уже подключён к lifecycle приложения. Bleve, кэши, читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
+Backend SQLite и Bleve уже подключены к lifecycle приложения. Кэши, читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
 
 ### Идентификаторы
 
@@ -322,6 +322,78 @@ GET /api/v1/libraries/publications?libraryId=...&pageSize=50&cursor=<nextCursor>
 
 Для `cursor`-режима поле `page` опускается. При смене `query`, `format`, `sort` или `order` текущий курсор нужно сбрасывать. Курсор несовместим с изменёнными параметрами и возвращает `400`.
 
+### Полнотекстовый поиск
+
+Bleve возвращает ID подходящих публикаций, карточки загружаются из SQLite:
+
+```http
+GET /api/v1/search/publications?query=Хорус
+GET /api/v1/search/publications?query=Horus&libraryId=...&format=epub&language=en&page=1&pageSize=50
+```
+
+`query` выполняется через Bleve по названию, авторам, серии, жанрам и ключевым словам. Дополнительные необязательные фильтры:
+
+| Параметр | Назначение |
+|---|---|
+| `author` | точный автор |
+| `series` | точная серия |
+| `genre` | жанр |
+| `keyword` | ключевое слово |
+| `isbn` | нормализованный ISBN |
+| `year` | год издания |
+| `rating` | точная оценка `0–10` |
+| `ratingMin` | минимальная оценка `0–10` |
+| `format` | тип файла: `fb2`, `epub` |
+| `language` | язык метаданных |
+
+Для assisted search в UI есть справочник значений фильтров:
+
+```http
+GET /api/v1/search/filters?field=authors&query=Дэн&libraryId=...&limit=20
+GET /api/v1/search/filters?field=series&query=Horus
+GET /api/v1/search/filters?field=genres&query=sf
+GET /api/v1/search/filters?field=keywords&query=heresy
+GET /api/v1/search/filters?field=languages
+GET /api/v1/search/filters?field=formats
+```
+
+Ответ:
+
+```json
+{
+  "items": ["Дэн Абнетт", "Грэм Макнилл"]
+}
+```
+
+Значения подсказок читаются из Bleve из raw/display keyword-полей; `DISTINCT` по миллиону публикаций в SQLite не выполняется.
+
+Язык текста выбирается по метаданным книги:
+
+- `ru` — русский analyzer;
+- `en` — английский;
+- `de` — немецкий;
+- `es` — испанский;
+- `zh`, `ko`, `ja` — CJK analyzer;
+- `uk`, `be`, `kk` и прочие без отдельного analyzer в Bleve — standard Unicode analyzer без неправильного русского стемминга;
+- пустой/неизвестный язык — standard analyzer.
+
+Импорт автоматически синхронизирует индекс библиотеки. Ручное перестроение:
+
+```http
+POST /api/v1/search/reindex
+Content-Type: application/json
+
+{}
+```
+
+или для одной библиотеки:
+
+```json
+{
+  "libraryId": "..."
+}
+```
+
 ## Запуск Angular
 
 ```shell
@@ -345,6 +417,6 @@ npm run build
 
 ## Ближайшие шаги
 
-1. Подключить Bleve с русским analyzer и source filters.
-2. Сделать страницу списка источников и первую страницу каталога в Angular.
-3. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
+1. Сделать страницу списка источников и первую страницу каталога в Angular.
+2. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
+3. Заменить page/pageSize поиска на SearchAfter/cursor для глубоких выдач.

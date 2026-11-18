@@ -82,6 +82,7 @@ type Publication struct {
 	Genres        []string      `json:"genres,omitempty"`
 	Keywords      []string      `json:"keywords,omitempty"`
 	Year          int           `json:"year,omitempty"`
+	Rating        int           `json:"rating,omitempty"`
 	ISBN          string        `json:"isbn,omitempty"`
 	SeriesName    string        `json:"seriesName,omitempty"`
 	SeriesNumber  string        `json:"seriesNumber,omitempty"`
@@ -94,6 +95,15 @@ type PublicationQuery struct {
 	LibraryID uuid.UUID
 	Search    string
 	Format    string
+	Language  string
+	Author    string
+	Series    string
+	Genre     string
+	Keyword   string
+	ISBN      string
+	Year      int
+	Rating    int
+	RatingMin int
 	Sort      PublicationSort
 	Order     SortOrder
 	Page      int
@@ -108,6 +118,24 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
 	}
 	query.Format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(query.Format)), ".")
+	query.Language = strings.ToLower(strings.TrimSpace(query.Language))
+	query.Author = strings.ToLower(strings.TrimSpace(query.Author))
+	query.Series = strings.ToLower(strings.TrimSpace(query.Series))
+	query.Genre = strings.ToLower(strings.TrimSpace(query.Genre))
+	query.Keyword = strings.ToLower(strings.TrimSpace(query.Keyword))
+	query.ISBN = normalizePublicationISBN(query.ISBN)
+	if query.Year < 0 {
+		return ValidationError("year must be greater than or equal to 0")
+	}
+	if query.Rating < 0 || query.Rating > 10 {
+		return ValidationError("rating must be between 0 and 10")
+	}
+	if query.RatingMin < 0 || query.RatingMin > 10 {
+		return ValidationError("ratingMin must be between 0 and 10")
+	}
+	if query.Rating != 0 && query.RatingMin != 0 && query.Rating < query.RatingMin {
+		return ValidationError("rating must be greater than or equal to ratingMin")
+	}
 
 	if query.Sort == "" {
 		query.Sort = PublicationSortID
@@ -149,6 +177,66 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError(fmt.Sprintf("pageSize must be between 1 and %d", MaxPublicationLimit))
 	}
 	return nil
+}
+
+func normalizePublicationISBN(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	var builder strings.Builder
+	for _, r := range value {
+		switch {
+		case r >= '0' && r <= '9':
+			builder.WriteRune(r)
+		case r == 'X':
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
+}
+
+type FilterValueField string
+
+const (
+	FilterValueLanguages FilterValueField = "languages"
+	FilterValueAuthors   FilterValueField = "authors"
+	FilterValueSeries    FilterValueField = "series"
+	FilterValueGenres    FilterValueField = "genres"
+	FilterValueKeywords  FilterValueField = "keywords"
+	FilterValueFormats   FilterValueField = "formats"
+)
+
+const (
+	DefaultFilterValueLimit = 20
+	MaxFilterValueLimit     = 100
+)
+
+type FilterValueQuery struct {
+	Field     FilterValueField
+	Search    string
+	LibraryID uuid.UUID
+	Limit     int
+}
+
+func NormalizeFilterValueQuery(query *FilterValueQuery) error {
+	switch query.Field {
+	case FilterValueLanguages, FilterValueAuthors, FilterValueSeries, FilterValueGenres, FilterValueKeywords, FilterValueFormats:
+	default:
+		return ValidationError("field must be languages, authors, series, genres, keywords or formats")
+	}
+	query.Search = strings.ToLower(strings.TrimSpace(query.Search))
+	if len(query.Search) > MaxPublicationSearch {
+		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
+	}
+	if query.Limit == 0 {
+		query.Limit = DefaultFilterValueLimit
+	}
+	if query.Limit < 1 || query.Limit > MaxFilterValueLimit {
+		return ValidationError(fmt.Sprintf("limit must be between 1 and %d", MaxFilterValueLimit))
+	}
+	return nil
+}
+
+type FilterValuePage struct {
+	Items []string `json:"items"`
 }
 
 type PublicationPage struct {

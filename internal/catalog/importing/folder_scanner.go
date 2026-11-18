@@ -99,6 +99,7 @@ func (OSFolderScanner) Scan(
 			Genres:        bookMetadata.Genres,
 			Keywords:      bookMetadata.Keywords,
 			Year:          bookMetadata.Year,
+			Rating:        bookMetadata.Rating,
 			ISBN:          bookMetadata.ISBN,
 			SeriesName:    bookMetadata.SeriesName,
 			SeriesNumber:  bookMetadata.SeriesNumber,

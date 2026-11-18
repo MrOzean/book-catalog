@@ -122,6 +122,10 @@ func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 			}
 		case name == "calibre:keywords" || name == "keywords":
 			result.Keywords = append(result.Keywords, splitKeywordString(content)...)
+		case name == "calibre:rating" || name == "rating":
+			if rating := parseRating(content); rating != 0 {
+				result.Rating = rating
+			}
 		}
 	}
 

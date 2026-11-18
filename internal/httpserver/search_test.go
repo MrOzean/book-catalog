@@ -1,0 +1,189 @@
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/search"
+)
+
+func TestSearchPublicationsEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	publicationID := uuid.Must(uuid.NewV7())
+	searcher := &fakePublicationSearcher{
+		page: catalog.PublicationPage{
+			Items:    []catalog.Publication{{ID: publicationID, LibraryID: libraryID, Title: "Horus Rising"}},
+			Page:     1,
+			PageSize: 25,
+			HasMore:  false,
+		},
+	}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	target := "/api/v1/search/publications" +
+		"?libraryId=" + libraryID.String() +
+		"&query=horus&format=epub&language=en&sort=title&order=desc&page=1&pageSize=25"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body catalog.PublicationPage
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != publicationID {
+		t.Errorf("response = %+v", body)
+	}
+	query := searcher.query
+	if query.LibraryID != libraryID || query.Search != "horus" || query.Format != "epub" || query.Language != "en" ||
+		query.Sort != catalog.PublicationSortTitle || query.Order != catalog.SortOrderDescending ||
+		query.Page != 1 || query.PageSize != 25 {
+		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestSearchPublicationsParsesMetadataFilters(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	searcher := &fakePublicationSearcher{}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	target := "/api/v1/search/publications" +
+		"?libraryId=" + libraryID.String() +
+		"&author=Dan%20Abnett" +
+		"&series=Horus%20Heresy" +
+		"&genre=sf_action" +
+		"&keyword=imperium" +
+		"&isbn=978-1-234-56789-0" +
+		"&year=2006&rating=8&ratingMin=4"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	query := searcher.query
+	if query.Author != "dan abnett" || query.Series != "horus heresy" || query.Genre != "sf_action" ||
+		query.Keyword != "imperium" || query.ISBN != "9781234567890" ||
+		query.Year != 2006 || query.Rating != 8 || query.RatingMin != 4 {
+		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestListSearchFiltersEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	searcher := &fakePublicationSearcher{
+		filterValues: catalog.FilterValuePage{Items: []string{"Дэн Абнетт", "Грэм Макнилл"}},
+	}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	target := "/api/v1/search/filters" +
+		"?field=authors" +
+		"&query=" + url.QueryEscape("Дэн") +
+		"&libraryId=" + libraryID.String() +
+		"&limit=10"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body catalog.FilterValuePage
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 2 || body.Items[0] != "Дэн Абнетт" {
+		t.Errorf("response = %+v", body)
+	}
+	filterQuery := searcher.filterValueQuery
+	if filterQuery.Field != catalog.FilterValueAuthors || filterQuery.Search != "дэн" ||
+		filterQuery.LibraryID != libraryID || filterQuery.Limit != 10 {
+		t.Errorf("query = %+v", filterQuery)
+	}
+}
+
+func TestListSearchFiltersRequiresField(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{Search: &fakePublicationSearcher{}}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/filters", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+func TestReindexSearchEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	searcher := &fakePublicationSearcher{reindexResult: search.ReindexResult{ReindexedLibraries: 1}}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/search/reindex", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body search.ReindexResult
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.ReindexedLibraries != 1 {
+		t.Errorf("response = %+v", body)
+	}
+	if searcher.reindexRequest.LibraryID != libraryID {
+		t.Errorf("request = %+v", searcher.reindexRequest)
+	}
+}
+
+type fakePublicationSearcher struct {
+	page             catalog.PublicationPage
+	searchErr        error
+	filterValues     catalog.FilterValuePage
+	filterValueErr   error
+	reindexRequest   search.ReindexRequest
+	reindexResult    search.ReindexResult
+	reindexErr       error
+	query            catalog.PublicationQuery
+	filterValueQuery catalog.FilterValueQuery
+}
+
+func (searcher *fakePublicationSearcher) Search(_ context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	searcher.query = query
+	return searcher.page, searcher.searchErr
+}
+
+func (searcher *fakePublicationSearcher) ListFilterValues(_ context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error) {
+	searcher.filterValueQuery = query
+	return searcher.filterValues, searcher.filterValueErr
+}
+
+func (searcher *fakePublicationSearcher) Reindex(_ context.Context, request search.ReindexRequest) (search.ReindexResult, error) {
+	searcher.reindexRequest = request
+	return searcher.reindexResult, searcher.reindexErr
+}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"bookcatalog/docs"
@@ -15,6 +16,7 @@ import (
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/importing"
+	"bookcatalog/internal/catalog/search"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/httpserver"
@@ -37,7 +39,9 @@ import (
 // @tag.name imports
 // @tag.description Импорт источников и import generations.
 // @tag.name publications
-// @tag.description Каталог публикаций, поиск, фильтры и пагинация.
+// @tag.description Каталог публикаций, фильтры и пагинация.
+// @tag.name search
+// @tag.description Полнотекстовый поиск и перестроение поискового индекса.
 func main() {
 	if err := run(); err != nil {
 		slog.Error("application stopped with an error", "error", err)
@@ -77,11 +81,22 @@ func run() error {
 
 	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
 	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
+	searchEngine, err := search.Open(filepath.Join(cfg.DataDir, "search", "publications.bleve"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := searchEngine.Close(); err != nil {
+			logger.Error("close search engine", "error", err)
+		}
+	}()
+	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
+		searchService,
 	)
 
 	server := &http.Server{
@@ -89,6 +104,7 @@ func run() error {
 		Handler: httpserver.New(logger, httpserver.Dependencies{
 			Catalog:         catalogService,
 			Importer:        importer,
+			Search:          searchService,
 			Readiness:       databases,
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,

@@ -560,6 +560,65 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Фильтр языка, например ru или en",
+                        "name": "language",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр автора",
+                        "name": "author",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр серии",
+                        "name": "series",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр жанра",
+                        "name": "genre",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр ключевого слова",
+                        "name": "keyword",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр ISBN",
+                        "name": "isbn",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Фильтр года издания",
+                        "name": "year",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 10,
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Фильтр точной оценки",
+                        "name": "rating",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 10,
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Минимальная оценка",
+                        "name": "ratingMin",
+                        "in": "query"
+                    },
+                    {
                         "enum": [
                             "id",
                             "title",
@@ -629,6 +688,278 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/search/filters": {
+            "get": {
+                "description": "Возвращает подсказки по авторам, сериям, жанрам, ключевым словам, языкам и форматам из агрегатов активного каталога.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "search"
+                ],
+                "summary": "Значения фильтров",
+                "parameters": [
+                    {
+                        "enum": [
+                            "authors",
+                            "series",
+                            "genres",
+                            "keywords",
+                            "languages",
+                            "formats"
+                        ],
+                        "type": "string",
+                        "description": "Тип значений",
+                        "name": "field",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "maxLength": 500,
+                        "type": "string",
+                        "description": "Начало значения",
+                        "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Максимум значений",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.FilterValuePage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search/publications": {
+            "get": {
+                "description": "Выполняет полнотекстовый поиск по названию, авторам, серии, жанрам и ключевым словам. Bleve возвращает ID, карточки загружаются из SQLite.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "search"
+                ],
+                "summary": "Поиск публикаций",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "maxLength": 500,
+                        "type": "string",
+                        "description": "Поисковый запрос",
+                        "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "fb2",
+                            "epub"
+                        ],
+                        "type": "string",
+                        "description": "Фильтр формата",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "ru",
+                            "en"
+                        ],
+                        "type": "string",
+                        "description": "Фильтр языка",
+                        "name": "language",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр автора",
+                        "name": "author",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр серии",
+                        "name": "series",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр жанра",
+                        "name": "genre",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр ключевого слова",
+                        "name": "keyword",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Фильтр ISBN",
+                        "name": "isbn",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Фильтр года издания",
+                        "name": "year",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 10,
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Фильтр точной оценки",
+                        "name": "rating",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 10,
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Минимальная оценка",
+                        "name": "ratingMin",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "id",
+                            "title",
+                            "createdAt"
+                        ],
+                        "type": "string",
+                        "description": "Поле сортировки",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "Направление сортировки",
+                        "name": "order",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.PublicationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search/reindex": {
+            "post": {
+                "description": "Если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "search"
+                ],
+                "summary": "Перестроить поисковый индекс",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки; пустой объект означает все библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/bookcatalog_internal_catalog_search.ReindexRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/bookcatalog_internal_catalog_search.ReindexResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/healthz": {
             "get": {
                 "description": "Проверяет, что HTTP-процесс жив. Не проверяет SQLite и подходит для Docker healthcheck.",
@@ -677,6 +1008,22 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "bookcatalog_internal_catalog_search.ReindexRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
+                    "type": "string"
+                }
+            }
+        },
+        "bookcatalog_internal_catalog_search.ReindexResult": {
+            "type": "object",
+            "properties": {
+                "reindexedLibraries": {
+                    "type": "integer"
+                }
+            }
+        },
         "catalog.CleanupResult": {
             "type": "object",
             "properties": {
@@ -745,6 +1092,17 @@ const docTemplate = `{
                 },
                 "libraryId": {
                     "type": "string"
+                }
+            }
+        },
+        "catalog.FilterValuePage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -1006,6 +1364,9 @@ const docTemplate = `{
                 "libraryId": {
                     "type": "string"
                 },
+                "rating": {
+                    "type": "integer"
+                },
                 "seriesName": {
                     "type": "string"
                 },
@@ -1162,8 +1523,12 @@ const docTemplate = `{
             "name": "imports"
         },
         {
-            "description": "Каталог публикаций, поиск, фильтры и пагинация.",
+            "description": "Каталог публикаций, фильтры и пагинация.",
             "name": "publications"
+        },
+        {
+            "description": "Полнотекстовый поиск и перестроение поискового индекса.",
+            "name": "search"
         }
     ]
 }`

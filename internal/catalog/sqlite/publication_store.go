@@ -89,9 +89,9 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		INSERT INTO publications (
 			id, library_id, generation_id, source_item_key,
 			title, sort_title, language, publication_type,
-			year, isbn, series_name, series_number,
+			year, rating, isbn, series_name, sort_series_name, series_number,
 			genres, keywords, raw_data, deleted, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
 		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			title = excluded.title,
@@ -99,8 +99,10 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			language = excluded.language,
 			publication_type = excluded.publication_type,
 			year = excluded.year,
+			rating = excluded.rating,
 			isbn = excluded.isbn,
 			series_name = excluded.series_name,
+			sort_series_name = excluded.sort_series_name,
 			series_number = excluded.series_number,
 			genres = excluded.genres,
 			keywords = excluded.keywords,
@@ -244,8 +246,10 @@ func (session *publicationImportSession) AddPublication(
 		publication.Language,
 		"",
 		yearValue,
+		publication.Rating,
 		publication.ISBN,
 		publication.SeriesName,
+		strings.ToLower(publication.SeriesName),
 		publication.SeriesNumber,
 		genresJSON,
 		keywordsJSON,
@@ -565,6 +569,50 @@ func (store *PublicationStore) ListPublications(
 		where.WriteString(" AND f.format = ?")
 		args = append(args, query.Format)
 	}
+	if query.Language != "" {
+		where.WriteString(" AND p.language = ?")
+		args = append(args, query.Language)
+	}
+	if query.Author != "" {
+		where.WriteString(`
+			AND EXISTS (
+				SELECT 1
+				FROM publication_contributors pc
+				JOIN contributors c ON c.id = pc.contributor_id
+				WHERE pc.publication_id = p.id
+				AND c.sort_name = ?
+			)
+		`)
+		args = append(args, query.Author)
+	}
+	if query.Series != "" {
+		where.WriteString(" AND p.sort_series_name = ?")
+		args = append(args, query.Series)
+	}
+	if query.Genre != "" {
+		where.WriteString(" AND EXISTS (SELECT 1 FROM json_each(p.genres) WHERE lower(value) = ?)")
+		args = append(args, query.Genre)
+	}
+	if query.Keyword != "" {
+		where.WriteString(" AND EXISTS (SELECT 1 FROM json_each(p.keywords) WHERE lower(value) = ?)")
+		args = append(args, query.Keyword)
+	}
+	if query.ISBN != "" {
+		where.WriteString(" AND p.isbn = ?")
+		args = append(args, query.ISBN)
+	}
+	if query.Year != 0 {
+		where.WriteString(" AND p.year = ?")
+		args = append(args, query.Year)
+	}
+	if query.Rating != 0 {
+		where.WriteString(" AND p.rating = ?")
+		args = append(args, query.Rating)
+	}
+	if query.RatingMin != 0 {
+		where.WriteString(" AND p.rating >= ?")
+		args = append(args, query.RatingMin)
+	}
 
 	var cursor *publicationCursor
 	if query.Cursor != "" {
@@ -603,7 +651,7 @@ func (store *PublicationStore) ListPublications(
 		SELECT
 			p.id, p.library_id, p.generation_id,
 			p.source_item_key, p.title, p.sort_title,
-			p.language, p.year, p.isbn, p.series_name, p.series_number,
+			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
 			p.genres, p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
@@ -837,6 +885,55 @@ func deleteRows(ctx context.Context, executor interface {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+func (store *PublicationStore) ListPublicationsByIDs(
+	ctx context.Context,
+	ids []uuid.UUID,
+) ([]catalog.Publication, error) {
+	if len(ids) == 0 {
+		return []catalog.Publication{}, nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, encodeUUID(id))
+	}
+
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT
+			p.id, p.library_id, p.generation_id,
+			p.source_item_key, p.title, p.sort_title,
+			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
+			p.genres, p.keywords, p.created_at, p.updated_at,
+			f.id, f.source_item_key, f.relative_path, f.format,
+			f.size, f.mtime, f.availability, f.created_at, f.updated_at
+		FROM publications p
+		LEFT JOIN media_files f
+			ON f.publication_id = p.id AND f.generation_id = p.generation_id
+		WHERE p.id IN (`+placeholders+`)
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query publications by IDs: %w", err)
+	}
+	defer rows.Close()
+
+	publications := make([]catalog.Publication, 0, len(ids))
+	for rows.Next() {
+		publication, err := scanPublication(rows)
+		if err != nil {
+			return nil, err
+		}
+		publications = append(publications, publication)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate publications by IDs: %w", err)
+	}
+	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
+		return nil, err
+	}
+	return publications, nil
 }
 
 func (store *PublicationStore) ListGenerations(
@@ -1203,6 +1300,7 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		libraryID     []byte
 		generationID  []byte
 		year          sql.NullInt64
+		rating        int
 		isbn          string
 		seriesName    string
 		seriesNumber  string
@@ -1231,6 +1329,7 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		&publication.SortTitle,
 		&publication.Language,
 		&year,
+		&rating,
 		&isbn,
 		&seriesName,
 		&seriesNumber,
@@ -1270,6 +1369,7 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 	if year.Valid {
 		publication.Year = int(year.Int64)
 	}
+	publication.Rating = rating
 	publication.ISBN = isbn
 	publication.SeriesName = seriesName
 	publication.SeriesNumber = seriesNumber

@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/xml"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -132,6 +133,17 @@ func parseYear(value string) int {
 		return 0
 	}
 	return year
+}
+
+func parseRating(value string) int {
+	var rating int
+	if _, err := fmt.Sscanf(strings.TrimSpace(value), "%d", &rating); err != nil {
+		return 0
+	}
+	if rating < 1 || rating > 10 {
+		return 0
+	}
+	return rating
 }
 
 func normalizeISBN(value string) string {

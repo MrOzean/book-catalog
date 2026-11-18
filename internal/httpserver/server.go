@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/search"
 )
 
 const maxRequestBodySize = 1 << 20 // 1 MiB
@@ -44,9 +45,16 @@ type Importer interface {
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
+type PublicationSearcher interface {
+	Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+	ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error)
+	Reindex(ctx context.Context, request search.ReindexRequest) (search.ReindexResult, error)
+}
+
 type Dependencies struct {
 	Catalog         *catalog.Service
 	Importer        Importer
+	Search          PublicationSearcher
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
 	OpenAPIDocument func() string
@@ -96,6 +104,11 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.handleCleanupImportGenerations)
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.handleListScanIssues)
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.handleCleanupScanIssues)
+	}
+	if s.deps.Search != nil {
+		s.mux.HandleFunc("GET /api/v1/search/publications", s.handleSearchPublications)
+		s.mux.HandleFunc("GET /api/v1/search/filters", s.handleListSearchFilters)
+		s.mux.HandleFunc("POST /api/v1/search/reindex", s.handleReindexSearch)
 	}
 }
 
@@ -274,6 +287,12 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		s.writeCatalogError(w, err, "delete library")
 		return
 	}
+	if s.deps.Search != nil {
+		if _, err := s.deps.Search.Reindex(r.Context(), search.ReindexRequest{LibraryID: request.LibraryID}); err != nil {
+			s.writeCatalogError(w, err, "remove deleted library from search index")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -321,6 +340,15 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 //	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
 //	@Param			query		query		string	false	"Поиск по названию и исходному пути"	maxlength(500)
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			language	query		string	false	"Фильтр языка, например ru или en"
+//	@Param			author		query		string	false	"Фильтр автора"
+//	@Param			series		query		string	false	"Фильтр серии"
+//	@Param			genre		query		string	false	"Фильтр жанра"
+//	@Param			keyword		query		string	false	"Фильтр ключевого слова"
+//	@Param			isbn		query		string	false	"Фильтр ISBN"
+//	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
+//	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
+//	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
 //	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
 //	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
 //	@Success		200			{object}	catalog.PublicationPage
@@ -329,6 +357,141 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 //	@Failure		500			{object}	ErrorResponse
 //	@Router			/api/v1/libraries/publications [get]
 func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) {
+	query, ok := parsePublicationQuery(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.Importer.ListPublications(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "list publications")
+		return
+	}
+	writeJSON(w, http.StatusOK, pageResult)
+}
+
+// handleSearchPublications выполняет полнотекстовый поиск публикаций через Bleve.
+//
+//	@Summary		Поиск публикаций
+//	@Description	Выполняет полнотекстовый поиск по названию, авторам, серии, жанрам и ключевым словам. Bleve возвращает ID, карточки загружаются из SQLite.
+//	@Tags			search
+//	@Produce		json
+//	@Param			libraryId	query		string	false	"UUID библиотеки"
+//	@Param			page		query		int		false	"Номер страницы"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			query		query		string	false	"Поисковый запрос"	maxlength(500)
+//	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			language	query		string	false	"Фильтр языка"	Enums(ru,en)
+//	@Param			author		query		string	false	"Фильтр автора"
+//	@Param			series		query		string	false	"Фильтр серии"
+//	@Param			genre		query		string	false	"Фильтр жанра"
+//	@Param			keyword		query		string	false	"Фильтр ключевого слова"
+//	@Param			isbn		query		string	false	"Фильтр ISBN"
+//	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
+//	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
+//	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
+//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
+//	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
+//	@Success		200			{object}	catalog.PublicationPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/search/publications [get]
+func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request) {
+	query, ok := parsePublicationQuery(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.Search.Search(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "search publications")
+		return
+	}
+	writeJSON(w, http.StatusOK, pageResult)
+}
+
+// handleListSearchFilters возвращает значения фильтров для assisted search.
+//
+//	@Summary		Значения фильтров
+//	@Description	Возвращает подсказки по авторам, сериям, жанрам, ключевым словам, языкам и форматам из агрегатов активного каталога.
+//	@Tags			search
+//	@Produce		json
+//	@Param			field		query		string	true	"Тип значений"	Enums(authors,series,genres,keywords,languages,formats)
+//	@Param			query		query		string	false	"Начало значения"	maxlength(500)
+//	@Param			libraryId	query		string	false	"UUID библиотеки"
+//	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(100)
+//	@Success		200			{object}	catalog.FilterValuePage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/search/filters [get]
+func (s *Server) handleListSearchFilters(w http.ResponseWriter, r *http.Request) {
+	queryValues := r.URL.Query()
+	query := catalog.FilterValueQuery{
+		Field:  catalog.FilterValueField(queryValues.Get("field")),
+		Search: queryValues.Get("query"),
+	}
+	if query.Field == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "field is required"})
+		return
+	}
+	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+			return
+		}
+		query.LibraryID = libraryID
+	}
+	limit, err := parsePositiveQueryInt(queryValues.Get("limit"), 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive integer"})
+		return
+	}
+	query.Limit = limit
+
+	if err := catalog.NormalizeFilterValueQuery(&query); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid filter value query"})
+		return
+	}
+
+	filterValues, err := s.deps.Search.ListFilterValues(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "list search filters")
+		return
+	}
+	writeJSON(w, http.StatusOK, filterValues)
+}
+
+// handleReindexSearch перестраивает поисковый индекс.
+//
+//	@Summary		Перестроить поисковый индекс
+//	@Description	Если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически.
+//	@Tags			search
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		search.ReindexRequest	false	"UUID библиотеки; пустой объект означает все библиотеки"
+//	@Success		200		{object}	search.ReindexResult
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/search/reindex [post]
+func (s *Server) handleReindexSearch(w http.ResponseWriter, r *http.Request) {
+	var request search.ReindexRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	result, err := s.deps.Search.Reindex(r.Context(), request)
+	if err != nil {
+		s.writeCatalogError(w, err, "reindex search")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.PublicationQuery, bool) {
 	queryValues := r.URL.Query()
 
 	libraryID := uuid.Nil
@@ -336,7 +499,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 		parsedLibraryID, err := uuid.Parse(rawLibraryID)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
-			return
+			return catalog.PublicationQuery{}, false
 		}
 		libraryID = parsedLibraryID
 	}
@@ -345,24 +508,48 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 	cursor := queryValues.Get("cursor")
 	if cursor != "" && rawPage != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page and cursor cannot be used together"})
-		return
+		return catalog.PublicationQuery{}, false
 	}
 
 	page, err := parsePositiveQueryInt(rawPage, 0)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page must be a positive integer"})
-		return
+		return catalog.PublicationQuery{}, false
 	}
 	pageSize, err := parsePositiveQueryInt(queryValues.Get("pageSize"), catalog.DefaultPublicationLimit)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pageSize must be a positive integer"})
-		return
+		return catalog.PublicationQuery{}, false
+	}
+	year, err := parseNonNegativeQueryInt(queryValues.Get("year"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "year must be a non-negative integer"})
+		return catalog.PublicationQuery{}, false
+	}
+	rating, err := parseNonNegativeQueryInt(queryValues.Get("rating"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rating must be a non-negative integer"})
+		return catalog.PublicationQuery{}, false
+	}
+	ratingMin, err := parseNonNegativeQueryInt(queryValues.Get("ratingMin"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ratingMin must be a non-negative integer"})
+		return catalog.PublicationQuery{}, false
 	}
 
 	query := catalog.PublicationQuery{
 		LibraryID: libraryID,
 		Search:    queryValues.Get("query"),
 		Format:    queryValues.Get("format"),
+		Language:  queryValues.Get("language"),
+		Author:    queryValues.Get("author"),
+		Series:    queryValues.Get("series"),
+		Genre:     queryValues.Get("genre"),
+		Keyword:   queryValues.Get("keyword"),
+		ISBN:      queryValues.Get("isbn"),
+		Year:      year,
+		Rating:    rating,
+		RatingMin: ratingMin,
 		Sort:      catalog.PublicationSort(queryValues.Get("sort")),
 		Order:     catalog.SortOrder(queryValues.Get("order")),
 		Page:      page,
@@ -373,18 +560,12 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 		var validationErr catalog.ValidationError
 		if errors.As(err, &validationErr) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
-			return
+			return catalog.PublicationQuery{}, false
 		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "invalid publication query"})
-		return
+		return catalog.PublicationQuery{}, false
 	}
-
-	pageResult, err := s.deps.Importer.ListPublications(r.Context(), query)
-	if err != nil {
-		s.writeCatalogError(w, err, "list publications")
-		return
-	}
-	writeJSON(w, http.StatusOK, pageResult)
+	return query, true
 }
 
 // handleListGenerations возвращает историю импортов каталога.
@@ -583,6 +764,17 @@ func parsePositiveQueryInt(value string, fallback int) (int, error) {
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed < 1 {
 		return 0, fmt.Errorf("invalid positive integer %q", value)
+	}
+	return parsed, nil
+}
+
+func parseNonNegativeQueryInt(value string) (int, error) {
+	if value == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 {
+		return 0, fmt.Errorf("invalid non-negative integer %q", value)
 	}
 	return parsed, nil
 }

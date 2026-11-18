@@ -1,5 +1,15 @@
 basePath: /
 definitions:
+  bookcatalog_internal_catalog_search.ReindexRequest:
+    properties:
+      libraryId:
+        type: string
+    type: object
+  bookcatalog_internal_catalog_search.ReindexResult:
+    properties:
+      reindexedLibraries:
+        type: integer
+    type: object
   catalog.CleanupResult:
     properties:
       removedContributors:
@@ -45,6 +55,13 @@ definitions:
         type: string
       libraryId:
         type: string
+    type: object
+  catalog.FilterValuePage:
+    properties:
+      items:
+        items:
+          type: string
+        type: array
     type: object
   catalog.GenerationStatus:
     enum:
@@ -219,6 +236,8 @@ definitions:
         type: string
       libraryId:
         type: string
+      rating:
+        type: integer
       seriesName:
         type: string
       seriesNumber:
@@ -689,6 +708,47 @@ paths:
         in: query
         name: format
         type: string
+      - description: Фильтр языка, например ru или en
+        in: query
+        name: language
+        type: string
+      - description: Фильтр автора
+        in: query
+        name: author
+        type: string
+      - description: Фильтр серии
+        in: query
+        name: series
+        type: string
+      - description: Фильтр жанра
+        in: query
+        name: genre
+        type: string
+      - description: Фильтр ключевого слова
+        in: query
+        name: keyword
+        type: string
+      - description: Фильтр ISBN
+        in: query
+        name: isbn
+        type: string
+      - description: Фильтр года издания
+        in: query
+        minimum: 0
+        name: year
+        type: integer
+      - description: Фильтр точной оценки
+        in: query
+        maximum: 10
+        minimum: 0
+        name: rating
+        type: integer
+      - description: Минимальная оценка
+        in: query
+        maximum: 10
+        minimum: 0
+        name: ratingMin
+        type: integer
       - description: Поле сортировки
         enum:
         - id
@@ -740,6 +800,196 @@ paths:
       summary: OpenAPI JSON
       tags:
       - system
+  /api/v1/search/filters:
+    get:
+      description: Возвращает подсказки по авторам, сериям, жанрам, ключевым словам,
+        языкам и форматам из агрегатов активного каталога.
+      parameters:
+      - description: Тип значений
+        enum:
+        - authors
+        - series
+        - genres
+        - keywords
+        - languages
+        - formats
+        in: query
+        name: field
+        required: true
+        type: string
+      - description: Начало значения
+        in: query
+        maxLength: 500
+        name: query
+        type: string
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Максимум значений
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.FilterValuePage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Значения фильтров
+      tags:
+      - search
+  /api/v1/search/publications:
+    get:
+      description: Выполняет полнотекстовый поиск по названию, авторам, серии, жанрам
+        и ключевым словам. Bleve возвращает ID, карточки загружаются из SQLite.
+      parameters:
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Поисковый запрос
+        in: query
+        maxLength: 500
+        name: query
+        type: string
+      - description: Фильтр формата
+        enum:
+        - fb2
+        - epub
+        in: query
+        name: format
+        type: string
+      - description: Фильтр языка
+        enum:
+        - ru
+        - en
+        in: query
+        name: language
+        type: string
+      - description: Фильтр автора
+        in: query
+        name: author
+        type: string
+      - description: Фильтр серии
+        in: query
+        name: series
+        type: string
+      - description: Фильтр жанра
+        in: query
+        name: genre
+        type: string
+      - description: Фильтр ключевого слова
+        in: query
+        name: keyword
+        type: string
+      - description: Фильтр ISBN
+        in: query
+        name: isbn
+        type: string
+      - description: Фильтр года издания
+        in: query
+        minimum: 0
+        name: year
+        type: integer
+      - description: Фильтр точной оценки
+        in: query
+        maximum: 10
+        minimum: 0
+        name: rating
+        type: integer
+      - description: Минимальная оценка
+        in: query
+        maximum: 10
+        minimum: 0
+        name: ratingMin
+        type: integer
+      - description: Поле сортировки
+        enum:
+        - id
+        - title
+        - createdAt
+        in: query
+        name: sort
+        type: string
+      - description: Направление сортировки
+        enum:
+        - asc
+        - desc
+        in: query
+        name: order
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.PublicationPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Поиск публикаций
+      tags:
+      - search
+  /api/v1/search/reindex:
+    post:
+      consumes:
+      - application/json
+      description: Если libraryId не передан, индекс перестраивается для всех библиотек.
+        Импорт также выполняет синхронизацию индекса автоматически.
+      parameters:
+      - description: UUID библиотеки; пустой объект означает все библиотеки
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/bookcatalog_internal_catalog_search.ReindexRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/bookcatalog_internal_catalog_search.ReindexResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Перестроить поисковый индекс
+      tags:
+      - search
   /healthz:
     get:
       description: Проверяет, что HTTP-процесс жив. Не проверяет SQLite и подходит
@@ -780,5 +1030,7 @@ tags:
   name: libraries
 - description: Импорт источников и import generations.
   name: imports
-- description: Каталог публикаций, поиск, фильтры и пагинация.
+- description: Каталог публикаций, фильтры и пагинация.
   name: publications
+- description: Полнотекстовый поиск и перестроение поискового индекса.
+  name: search
