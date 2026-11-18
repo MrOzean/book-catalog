@@ -201,6 +201,63 @@ GET /api/v1/libraries/generations?libraryId=...
 
 Параметр `libraryId` опционален. Список возвращается от последних generation к первым и содержит `id`, `revision`, `status`, `startedAt`, `finishedAt` и `error`.
 
+### Очистка и удаление
+
+Очистить старые данные библиотеки, сохранив активный каталог:
+
+```http
+POST /api/v1/libraries/cleanup
+Content-Type: application/json
+
+{
+  "libraryId": "..."
+}
+```
+
+Ответ возвращает количество удалённых публикаций, файлов, поколений, ошибок и неиспользуемых авторов.
+
+Удалить неактивные и уже неиспользуемые generations:
+
+```http
+POST /api/v1/libraries/generations/cleanup
+Content-Type: application/json
+
+{
+  "libraryId": "..."
+}
+```
+
+Удалить scan issues по фильтру:
+
+```http
+POST /api/v1/libraries/issues/cleanup
+Content-Type: application/json
+
+{
+  "libraryId": "..."
+}
+```
+
+или:
+
+```json
+{
+  "generationId": "..."
+}
+```
+
+Полностью удалить библиотеку и её catalog-данные можно только при явном совпадении `confirm` с текущим именем этой библиотеки:
+
+```http
+POST /api/v1/libraries/delete
+Content-Type: application/json
+
+{
+  "libraryId": "...",
+  "confirm": "Имя удаляемой библиотеки"
+}
+```
+
 ### Ошибки импорта
 
 ```http

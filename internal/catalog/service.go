@@ -16,19 +16,54 @@ type LibraryRepository interface {
 }
 
 type Service struct {
-	libraries LibraryRepository
-	now       func() time.Time
+	libraries   LibraryRepository
+	maintenance MaintenanceRepository
+	now         func() time.Time
 }
 
-func NewService(libraries LibraryRepository) *Service {
-	return &Service{
+func NewService(libraries LibraryRepository, maintenance ...MaintenanceRepository) *Service {
+	service := &Service{
 		libraries: libraries,
 		now:       time.Now,
 	}
+	if len(maintenance) != 0 {
+		service.maintenance = maintenance[0]
+	}
+	return service
 }
 
 func (service *Service) ListLibraries(ctx context.Context) ([]Library, error) {
 	return service.libraries.List(ctx)
+}
+
+func (service *Service) CleanupLibrary(ctx context.Context, libraryID uuid.UUID) (CleanupResult, error) {
+	if libraryID == uuid.Nil {
+		return CleanupResult{}, ValidationError("libraryId is required")
+	}
+	if service.maintenance == nil {
+		return CleanupResult{}, ValidationError("maintenance is not configured")
+	}
+	if _, err := service.libraries.Get(ctx, libraryID); err != nil {
+		return CleanupResult{}, err
+	}
+	return service.maintenance.CleanupLibrary(ctx, libraryID)
+}
+
+func (service *Service) DeleteLibrary(ctx context.Context, request DeleteLibraryRequest) error {
+	if request.LibraryID == uuid.Nil {
+		return ValidationError("libraryId is required")
+	}
+	if service.maintenance == nil {
+		return ValidationError("maintenance is not configured")
+	}
+	library, err := service.libraries.Get(ctx, request.LibraryID)
+	if err != nil {
+		return err
+	}
+	if err := request.Validate(library.Name); err != nil {
+		return err
+	}
+	return service.maintenance.DeleteLibrary(ctx, request.LibraryID)
 }
 
 func (service *Service) CreateLibrary(ctx context.Context, input CreateLibraryInput) (Library, error) {

@@ -1,5 +1,18 @@
 basePath: /
 definitions:
+  catalog.CleanupResult:
+    properties:
+      removedContributors:
+        type: integer
+      removedGenerations:
+        type: integer
+      removedMediaFiles:
+        type: integer
+      removedPublications:
+        type: integer
+      removedScanIssues:
+        type: integer
+    type: object
   catalog.Contributor:
     properties:
       id:
@@ -25,6 +38,13 @@ definitions:
         type: string
       sourceType:
         $ref: '#/definitions/catalog.SourceType'
+    type: object
+  catalog.DeleteLibraryRequest:
+    properties:
+      confirm:
+        type: string
+      libraryId:
+        type: string
     type: object
   catalog.GenerationStatus:
     enum:
@@ -56,6 +76,11 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/catalog.GenerationStatus'
+    type: object
+  catalog.ImportGenerationCleanupRequest:
+    properties:
+      libraryId:
+        type: string
     type: object
   catalog.ImportGenerationPage:
     properties:
@@ -118,6 +143,11 @@ definitions:
       sourceType:
         $ref: '#/definitions/catalog.SourceType'
       updatedAt:
+        type: string
+    type: object
+  catalog.LibraryCleanupRequest:
+    properties:
+      libraryId:
         type: string
     type: object
   catalog.LibraryKind:
@@ -236,6 +266,13 @@ definitions:
       path:
         type: string
     type: object
+  catalog.ScanIssueCleanupRequest:
+    properties:
+      generationId:
+        type: string
+      libraryId:
+        type: string
+    type: object
   catalog.ScanIssuePage:
     properties:
       hasMore:
@@ -350,6 +387,80 @@ paths:
       summary: Создать библиотеку
       tags:
       - libraries
+  /api/v1/libraries/cleanup:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет неактивные import generations, неактивные и удалённые публикации,
+        старые media files, scan issues и неиспользуемых авторов. Активный каталог
+        и сама библиотека сохраняются.
+      parameters:
+      - description: UUID библиотеки
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.LibraryCleanupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.CleanupResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Очистить библиотеку
+      tags:
+      - libraries
+  /api/v1/libraries/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет источник, публикации, media files, import generations и
+        scan issues библиотеки. Для подтверждения confirm должен совпадать с именем
+        библиотеки.
+      parameters:
+      - description: UUID библиотеки и подтверждение
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.DeleteLibraryRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить библиотеку
+      tags:
+      - libraries
   /api/v1/libraries/generations:
     get:
       description: Возвращает import generations одной библиотеки или всех библиотек,
@@ -390,6 +501,44 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: История импортов
+      tags:
+      - imports
+  /api/v1/libraries/generations/cleanup:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет неактивные import generations, которые больше не связаны
+        с публикациями, media files и scan issues. Активное поколение не удаляется.
+      parameters:
+      - description: UUID библиотеки
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.ImportGenerationCleanupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              format: int64
+              type: integer
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Очистить generations
       tags:
       - imports
   /api/v1/libraries/import:
@@ -467,6 +616,40 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Ошибки импорта
+      tags:
+      - imports
+  /api/v1/libraries/issues/cleanup:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет scan issues по libraryId или generationId. Хотя бы один
+        фильтр обязателен.
+      parameters:
+      - description: Фильтр ошибок импорта
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.ScanIssueCleanupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              format: int64
+              type: integer
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Очистить ошибки импорта
       tags:
       - imports
   /api/v1/libraries/publications:

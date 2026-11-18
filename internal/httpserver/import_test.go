@@ -459,19 +459,92 @@ func TestListScanIssuesRejectsInvalidGenerationID(t *testing.T) {
 	}
 }
 
+func TestCleanupImportGenerationsEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	importer := &fakeImporter{cleanupRemoved: 3}
+	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/generations/cleanup", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body map[string]int64
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["removed"] != 3 {
+		t.Errorf("removed = %d, want 3", body["removed"])
+	}
+	if importer.cleanupGenerationRequest.LibraryID != libraryID {
+		t.Errorf("request = %+v", importer.cleanupGenerationRequest)
+	}
+}
+
+func TestCleanupScanIssuesEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	importer := &fakeImporter{cleanupRemoved: 2}
+	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/issues/cleanup", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body map[string]int64
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["removed"] != 2 {
+		t.Errorf("removed = %d, want 2", body["removed"])
+	}
+	if importer.cleanupIssueRequest.LibraryID != libraryID {
+		t.Errorf("request = %+v", importer.cleanupIssueRequest)
+	}
+}
+
+func TestCleanupScanIssuesRequiresFilter(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{Importer: &fakeImporter{}}).Handler()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/issues/cleanup", bytes.NewReader([]byte(`{}`)))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
 type fakeImporter struct {
-	result           catalog.ImportResult
-	err              error
-	page             catalog.PublicationPage
-	listErr          error
-	scanPage         catalog.ScanIssuePage
-	scanErr          error
-	generationPage   catalog.ImportGenerationPage
-	generationErr    error
-	importRequest    catalog.ImportLibraryRequest
-	publicationQuery catalog.PublicationQuery
-	generationQuery  catalog.ImportGenerationQuery
-	scanIssueQuery   catalog.ScanIssueQuery
+	result                   catalog.ImportResult
+	err                      error
+	page                     catalog.PublicationPage
+	listErr                  error
+	scanPage                 catalog.ScanIssuePage
+	scanErr                  error
+	generationPage           catalog.ImportGenerationPage
+	generationErr            error
+	cleanupResult            catalog.CleanupResult
+	cleanupRemoved           int64
+	cleanupErr               error
+	cleanupGenerationRequest catalog.ImportGenerationCleanupRequest
+	cleanupIssueRequest      catalog.ScanIssueCleanupRequest
+	importRequest            catalog.ImportLibraryRequest
+	publicationQuery         catalog.PublicationQuery
+	generationQuery          catalog.ImportGenerationQuery
+	scanIssueQuery           catalog.ScanIssueQuery
 }
 
 func (importer *fakeImporter) ImportLibrary(_ context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
@@ -492,4 +565,14 @@ func (importer *fakeImporter) ListGenerations(_ context.Context, query catalog.I
 func (importer *fakeImporter) ListScanIssues(_ context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error) {
 	importer.scanIssueQuery = query
 	return importer.scanPage, importer.scanErr
+}
+
+func (importer *fakeImporter) CleanupImportGenerations(_ context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error) {
+	importer.cleanupGenerationRequest = request
+	return importer.cleanupRemoved, importer.cleanupErr
+}
+
+func (importer *fakeImporter) CleanupScanIssues(_ context.Context, request catalog.ScanIssueCleanupRequest) (int64, error) {
+	importer.cleanupIssueRequest = request
+	return importer.cleanupRemoved, importer.cleanupErr
 }

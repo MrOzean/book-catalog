@@ -40,6 +40,8 @@ type Importer interface {
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
+	CleanupImportGenerations(ctx context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error)
+	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
 type Dependencies struct {
@@ -84,12 +86,16 @@ func (s *Server) routes() {
 	if s.deps.Catalog != nil {
 		s.mux.HandleFunc("GET /api/v1/libraries", s.handleListLibraries)
 		s.mux.HandleFunc("POST /api/v1/libraries", s.handleCreateLibrary)
+		s.mux.HandleFunc("POST /api/v1/libraries/cleanup", s.handleCleanupLibrary)
+		s.mux.HandleFunc("POST /api/v1/libraries/delete", s.handleDeleteLibrary)
 	}
 	if s.deps.Importer != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/import", s.handleImportLibrary)
 		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.handleListPublications)
 		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.handleListGenerations)
+		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.handleCleanupImportGenerations)
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.handleListScanIssues)
+		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.handleCleanupScanIssues)
 	}
 }
 
@@ -216,6 +222,59 @@ func (s *Server) handleOpenAPIDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = io.WriteString(w, document)
+}
+
+// handleCleanupLibrary удаляет старые данные импорта, сохраняя активный каталог.
+//
+//	@Summary		Очистить библиотеку
+//	@Description	Удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются.
+//	@Tags			libraries
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		catalog.LibraryCleanupRequest	true	"UUID библиотеки"
+//	@Success		200		{object}	catalog.CleanupResult
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/cleanup [post]
+func (s *Server) handleCleanupLibrary(w http.ResponseWriter, r *http.Request) {
+	var request catalog.LibraryCleanupRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	result, err := s.deps.Catalog.CleanupLibrary(r.Context(), request.LibraryID)
+	if err != nil {
+		s.writeCatalogError(w, err, "cleanup library")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// handleDeleteLibrary полностью удаляет библиотеку и её catalog-данные.
+//
+//	@Summary		Удалить библиотеку
+//	@Description	Удаляет источник, публикации, media files, import generations и scan issues библиотеки. Для подтверждения confirm должен совпадать с именем библиотеки.
+//	@Tags			libraries
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body	catalog.DeleteLibraryRequest	true	"UUID библиотеки и подтверждение"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/delete [post]
+func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
+	var request catalog.DeleteLibraryRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.Catalog.DeleteLibrary(r.Context(), request); err != nil {
+		s.writeCatalogError(w, err, "delete library")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 // handleImportLibrary запускает импорт выбранной библиотеки.
@@ -383,6 +442,72 @@ func (s *Server) handleListGenerations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, generationPage)
+}
+
+// handleCleanupImportGenerations удаляет старые неиспользуемые import generations.
+//
+//	@Summary		Очистить generations
+//	@Description	Удаляет неактивные import generations, которые больше не связаны с публикациями, media files и scan issues. Активное поколение не удаляется.
+//	@Tags			imports
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body	catalog.ImportGenerationCleanupRequest	true	"UUID библиотеки"
+//	@Success		200		{object}	map[string]int64
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/generations/cleanup [post]
+func (s *Server) handleCleanupImportGenerations(w http.ResponseWriter, r *http.Request) {
+	var request catalog.ImportGenerationCleanupRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if request.LibraryID == uuid.Nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
+		return
+	}
+	removed, err := s.deps.Importer.CleanupImportGenerations(r.Context(), request)
+	if err != nil {
+		s.writeCatalogError(w, err, "cleanup import generations")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"removed": removed})
+}
+
+// handleCleanupScanIssues удаляет scan issues по выбранному фильтру.
+//
+//	@Summary		Очистить ошибки импорта
+//	@Description	Удаляет scan issues по libraryId или generationId. Хотя бы один фильтр обязателен.
+//	@Tags			imports
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body	catalog.ScanIssueCleanupRequest	true	"Фильтр ошибок импорта"
+//	@Success		200		{object}	map[string]int64
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/issues/cleanup [post]
+func (s *Server) handleCleanupScanIssues(w http.ResponseWriter, r *http.Request) {
+	var request catalog.ScanIssueCleanupRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := request.Validate(); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid scan issue cleanup request"})
+		return
+	}
+	removed, err := s.deps.Importer.CleanupScanIssues(r.Context(), request)
+	if err != nil {
+		s.writeCatalogError(w, err, "cleanup scan issues")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"removed": removed})
 }
 
 // handleListScanIssues возвращает ошибки сканирования и разбора метаданных.

@@ -77,7 +77,7 @@ func run() error {
 
 	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
 	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
-	catalogService := catalog.NewService(libraryStore)
+	catalogService := catalog.NewService(libraryStore, publicationStore)
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,

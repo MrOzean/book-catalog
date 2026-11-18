@@ -185,6 +185,116 @@ func TestListLibrariesMapsRepositoryError(t *testing.T) {
 	}
 }
 
+func TestCleanupLibraryEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	maintenance := &fakeMaintenanceRepository{
+		cleanupResult: catalog.CleanupResult{
+			RemovedPublications: 10,
+			RemovedMediaFiles:   8,
+			RemovedGenerations:  2,
+			RemovedScanIssues:   3,
+			RemovedContributors: 1,
+		},
+	}
+	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID}}}
+	service := catalog.NewService(repository, maintenance)
+	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/cleanup", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body catalog.CleanupResult
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.RemovedPublications != 10 || body.RemovedScanIssues != 3 {
+		t.Errorf("response = %+v", body)
+	}
+	if maintenance.cleanupLibraryID != libraryID {
+		t.Errorf("cleanup library ID = %s, want %s", maintenance.cleanupLibraryID, libraryID)
+	}
+}
+
+func TestDeleteLibraryEndpoint(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	maintenance := &fakeMaintenanceRepository{}
+	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID, Name: "Own books"}}}
+	service := catalog.NewService(repository, maintenance)
+	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+	requestBody := []byte(`{
+		"libraryId": "` + libraryID.String() + `",
+		"confirm": "Own books"
+	}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/delete", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if maintenance.deletedLibraryID != libraryID {
+		t.Errorf("deleted library ID = %s, want %s", maintenance.deletedLibraryID, libraryID)
+	}
+}
+
+func TestDeleteLibraryRequiresLibraryNameConfirmation(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	service := catalog.NewService(&fakeLibraryRepository{
+		libraries: []catalog.Library{{ID: libraryID, Name: "Own books"}},
+	}, &fakeMaintenanceRepository{})
+	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+	requestBody := []byte(`{
+		"libraryId": "` + libraryID.String() + `",
+		"confirm": "Another library"
+	}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/delete", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+type fakeMaintenanceRepository struct {
+	cleanupResult    catalog.CleanupResult
+	cleanupErr       error
+	deleteErr        error
+	cleanupLibraryID uuid.UUID
+	deletedLibraryID uuid.UUID
+}
+
+func (repository *fakeMaintenanceRepository) CleanupLibrary(_ context.Context, libraryID uuid.UUID) (catalog.CleanupResult, error) {
+	repository.cleanupLibraryID = libraryID
+	return repository.cleanupResult, repository.cleanupErr
+}
+
+func (repository *fakeMaintenanceRepository) DeleteLibrary(_ context.Context, libraryID uuid.UUID) error {
+	repository.deletedLibraryID = libraryID
+	return repository.deleteErr
+}
+
+func (repository *fakeMaintenanceRepository) CleanupImportGenerations(context.Context, catalog.ImportGenerationCleanupRequest) (int64, error) {
+	return 0, repository.cleanupErr
+}
+
+func (repository *fakeMaintenanceRepository) CleanupScanIssues(context.Context, catalog.ScanIssueCleanupRequest) (int64, error) {
+	return 0, repository.cleanupErr
+}
+
 type fakeLibraryRepository struct {
 	libraries []catalog.Library
 	created   []catalog.Library

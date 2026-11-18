@@ -656,6 +656,189 @@ func (store *PublicationStore) ListPublications(
 	}, nil
 }
 
+func (store *PublicationStore) CleanupLibrary(
+	ctx context.Context,
+	libraryID uuid.UUID,
+) (catalog.CleanupResult, error) {
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return catalog.CleanupResult{}, fmt.Errorf("begin library cleanup transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		return err
+	}
+
+	var activeGenerationID []byte
+	err = tx.QueryRowContext(ctx, `
+		SELECT active_generation_id
+		FROM libraries
+		WHERE id = ?
+	`, encodeUUID(libraryID)).Scan(&activeGenerationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, libraryID))
+	}
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("load active generation: %w", err))
+	}
+
+	result := catalog.CleanupResult{}
+	result.RemovedMediaFiles, err = deleteRows(ctx, tx, `
+		DELETE FROM media_files
+		WHERE publication_id IN (
+			SELECT id
+			FROM publications
+			WHERE library_id = ?
+			AND (CAST(? AS BLOB) IS NULL OR generation_id != CAST(? AS BLOB))
+		)
+	`, encodeUUID(libraryID), activeGenerationID, activeGenerationID)
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove old media files: %w", err))
+	}
+
+	result.RemovedPublications, err = deleteRows(ctx, tx, `
+		DELETE FROM publications
+		WHERE library_id = ?
+		AND (CAST(? AS BLOB) IS NULL OR generation_id != CAST(? AS BLOB))
+	`, encodeUUID(libraryID), activeGenerationID, activeGenerationID)
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove old publications: %w", err))
+	}
+
+	result.RemovedGenerations, err = deleteRows(ctx, tx, `
+		DELETE FROM import_generations
+		WHERE library_id = ?
+		AND (CAST(? AS BLOB) IS NULL OR id != CAST(? AS BLOB))
+	`, encodeUUID(libraryID), activeGenerationID, activeGenerationID)
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove old import generations: %w", err))
+	}
+
+	result.RemovedScanIssues, err = deleteRows(ctx, tx, `
+		DELETE FROM scan_issues
+		WHERE library_id = ?
+	`, encodeUUID(libraryID))
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove scan issues: %w", err))
+	}
+
+	result.RemovedContributors, err = deleteRows(ctx, tx, `
+		DELETE FROM contributors
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM publication_contributors
+			WHERE publication_contributors.contributor_id = contributors.id
+		)
+	`)
+	if err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove orphan contributors: %w", err))
+	}
+
+	if err := tx.Commit(); err != nil {
+		return catalog.CleanupResult{}, fmt.Errorf("commit library cleanup transaction: %w", err)
+	}
+	return result, nil
+}
+
+func (store *PublicationStore) DeleteLibrary(ctx context.Context, libraryID uuid.UUID) error {
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin library delete transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		return err
+	}
+
+	removed, err := deleteRows(ctx, tx, `
+		DELETE FROM libraries
+		WHERE id = ?
+	`, encodeUUID(libraryID))
+	if err != nil {
+		return rollback(fmt.Errorf("delete library: %w", err))
+	}
+	if removed == 0 {
+		return rollback(fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, libraryID))
+	}
+
+	_, err = deleteRows(ctx, tx, `
+		DELETE FROM contributors
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM publication_contributors
+			WHERE publication_contributors.contributor_id = contributors.id
+		)
+	`)
+	if err != nil {
+		return rollback(fmt.Errorf("remove orphan contributors: %w", err))
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit library delete transaction: %w", err)
+	}
+	return nil
+}
+
+func (store *PublicationStore) CleanupImportGenerations(
+	ctx context.Context,
+	request catalog.ImportGenerationCleanupRequest,
+) (int64, error) {
+	removed, err := deleteRows(ctx, store.db.Writer(), `
+		DELETE FROM import_generations
+		WHERE library_id = ?
+		AND id != COALESCE((SELECT active_generation_id FROM libraries WHERE id = ?), x'')
+		AND NOT EXISTS (
+			SELECT 1 FROM publications WHERE publications.generation_id = import_generations.id
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM media_files WHERE media_files.generation_id = import_generations.id
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM scan_issues WHERE scan_issues.generation_id = import_generations.id
+		)
+	`, encodeUUID(request.LibraryID), encodeUUID(request.LibraryID))
+	if err != nil {
+		return 0, fmt.Errorf("clean import generations: %w", err)
+	}
+	return removed, nil
+}
+
+func (store *PublicationStore) CleanupScanIssues(
+	ctx context.Context,
+	request catalog.ScanIssueCleanupRequest,
+) (int64, error) {
+	where := strings.Builder{}
+	where.WriteString("WHERE 1 = 1")
+	args := make([]any, 0, 2)
+	if request.LibraryID != uuid.Nil {
+		where.WriteString(" AND library_id = ?")
+		args = append(args, encodeUUID(request.LibraryID))
+	}
+	if request.GenerationID != uuid.Nil {
+		where.WriteString(" AND generation_id = ?")
+		args = append(args, encodeUUID(request.GenerationID))
+	}
+
+	removed, err := deleteRows(ctx, store.db.Writer(), `
+		DELETE FROM scan_issues
+		`+where.String()+`
+	`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("clean scan issues: %w", err)
+	}
+	return removed, nil
+}
+
+func deleteRows(ctx context.Context, executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, query string, args ...any) (int64, error) {
+	result, err := executor.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func (store *PublicationStore) ListGenerations(
 	ctx context.Context,
 	query catalog.ImportGenerationQuery,

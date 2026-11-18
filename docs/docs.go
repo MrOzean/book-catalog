@@ -116,6 +116,113 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/libraries/cleanup": {
+            "post": {
+                "description": "Удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Очистить библиотеку",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.LibraryCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.CleanupResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/delete": {
+            "post": {
+                "description": "Удаляет источник, публикации, media files, import generations и scan issues библиотеки. Для подтверждения confirm должен совпадать с именем библиотеки.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Удалить библиотеку",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки и подтверждение",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.DeleteLibraryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/generations": {
             "get": {
                 "description": "Возвращает import generations одной библиотеки или всех библиотек, начиная с последних.",
@@ -154,6 +261,62 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/catalog.ImportGenerationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/generations/cleanup": {
+            "post": {
+                "description": "Удаляет неактивные import generations, которые больше не связаны с публикациями, media files и scan issues. Активное поколение не удаляется.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "Очистить generations",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ImportGenerationCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
                         }
                     },
                     "400": {
@@ -273,6 +436,56 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/catalog.ScanIssuePage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/issues/cleanup": {
+            "post": {
+                "description": "Удаляет scan issues по libraryId или generationId. Хотя бы один фильтр обязателен.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "Очистить ошибки импорта",
+                "parameters": [
+                    {
+                        "description": "Фильтр ошибок импорта",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ScanIssueCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer",
+                                "format": "int64"
+                            }
                         }
                     },
                     "400": {
@@ -464,6 +677,26 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "catalog.CleanupResult": {
+            "type": "object",
+            "properties": {
+                "removedContributors": {
+                    "type": "integer"
+                },
+                "removedGenerations": {
+                    "type": "integer"
+                },
+                "removedMediaFiles": {
+                    "type": "integer"
+                },
+                "removedPublications": {
+                    "type": "integer"
+                },
+                "removedScanIssues": {
+                    "type": "integer"
+                }
+            }
+        },
         "catalog.Contributor": {
             "type": "object",
             "properties": {
@@ -501,6 +734,17 @@ const docTemplate = `{
                 },
                 "sourceType": {
                     "$ref": "#/definitions/catalog.SourceType"
+                }
+            }
+        },
+        "catalog.DeleteLibraryRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "string"
+                },
+                "libraryId": {
+                    "type": "string"
                 }
             }
         },
@@ -545,6 +789,14 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/catalog.GenerationStatus"
+                }
+            }
+        },
+        "catalog.ImportGenerationCleanupRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
+                    "type": "string"
                 }
             }
         },
@@ -641,6 +893,14 @@ const docTemplate = `{
                     "$ref": "#/definitions/catalog.SourceType"
                 },
                 "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.LibraryCleanupRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
                     "type": "string"
                 }
             }
@@ -814,6 +1074,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ScanIssueCleanupRequest": {
+            "type": "object",
+            "properties": {
+                "generationId": {
+                    "type": "string"
+                },
+                "libraryId": {
                     "type": "string"
                 }
             }

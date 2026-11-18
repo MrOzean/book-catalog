@@ -261,7 +261,7 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	if err := libraryStore.Create(ctx, library); err != nil {
 		t.Fatalf("Create(library) error = %v", err)
 	}
-	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title></title-info></description></FictionBook>`)
+	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title><author><first-name>Old</first-name><last-name>Author</last-name></author></title-info></description></FictionBook>`)
 	writeFile(t, filepath.Join(library.RootPath, "broken.fb2"), "not xml")
 
 	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
@@ -305,6 +305,60 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	}
 	if len(generationIssues.Items) != 1 || generationIssues.Items[0].ID != issue.ID {
 		t.Errorf("generation scan issues = %+v", generationIssues.Items)
+	}
+
+	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title><author><first-name>New</first-name><last-name>Author</last-name></author></title-info></description></FictionBook>`)
+	secondResult, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("second ImportLibrary() error = %v", err)
+	}
+	if secondResult.Generation.Revision != 2 || secondResult.IssueCount != 1 {
+		t.Fatalf("second import result = %+v", secondResult)
+	}
+
+	cleanupResult, err := publicationStore.CleanupLibrary(ctx, library.ID)
+	if err != nil {
+		t.Fatalf("CleanupLibrary() error = %v", err)
+	}
+	expectedCleanup := catalog.CleanupResult{
+		RemovedPublications: 0,
+		RemovedMediaFiles:   0,
+		RemovedGenerations:  1,
+		RemovedScanIssues:   2,
+		RemovedContributors: 1,
+	}
+	if cleanupResult != expectedCleanup {
+		t.Errorf("cleanup result = %+v, want %+v", cleanupResult, expectedCleanup)
+	}
+
+	remainingPublications := listAllPublications(t, importer, library.ID)
+	if len(remainingPublications) != 2 {
+		t.Fatalf("remaining publications = %+v", remainingPublications)
+	}
+	validPublication := publicationsByKey(remainingPublications)["valid.fb2"]
+	if len(validPublication.Authors) != 1 || validPublication.Authors[0].Name != "New Author" {
+		t.Errorf("valid publication after cleanup = %+v", validPublication)
+	}
+	remainingGenerations, err := importer.ListGenerations(ctx, catalog.ImportGenerationQuery{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ListGenerations() after cleanup error = %v", err)
+	}
+	if len(remainingGenerations.Items) != 1 || remainingGenerations.Items[0].ID != secondResult.Generation.ID {
+		t.Errorf("remaining generations = %+v", remainingGenerations.Items)
+	}
+	remainingIssues, err := importer.ListScanIssues(ctx, catalog.ScanIssueQuery{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ListScanIssues() after cleanup error = %v", err)
+	}
+	if len(remainingIssues.Items) != 0 {
+		t.Errorf("remaining issues = %+v", remainingIssues.Items)
+	}
+
+	if err := publicationStore.DeleteLibrary(ctx, library.ID); err != nil {
+		t.Fatalf("DeleteLibrary() error = %v", err)
+	}
+	if _, err := libraryStore.Get(ctx, library.ID); !errors.Is(err, catalog.ErrLibraryNotFound) {
+		t.Errorf("Get() after delete error = %v, want ErrLibraryNotFound", err)
 	}
 }
 

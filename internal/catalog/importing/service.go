@@ -16,6 +16,8 @@ type PublicationRepository interface {
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
+	CleanupImportGenerations(ctx context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error)
+	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
 type FolderScanner interface {
@@ -158,4 +160,27 @@ func (service *Service) ListScanIssues(ctx context.Context, query catalog.ScanIs
 		return catalog.ScanIssuePage{}, err
 	}
 	return service.publications.ListScanIssues(ctx, query)
+}
+
+func (service *Service) CleanupImportGenerations(
+	ctx context.Context,
+	request catalog.ImportGenerationCleanupRequest,
+) (int64, error) {
+	if request.LibraryID == uuid.Nil {
+		return 0, catalog.ValidationError("libraryId is required")
+	}
+	if _, err := service.libraries.Get(ctx, request.LibraryID); err != nil {
+		return 0, err
+	}
+	return service.publications.CleanupImportGenerations(ctx, request)
+}
+
+func (service *Service) CleanupScanIssues(
+	ctx context.Context,
+	request catalog.ScanIssueCleanupRequest,
+) (int64, error) {
+	if err := request.Validate(); err != nil {
+		return 0, err
+	}
+	return service.publications.CleanupScanIssues(ctx, request)
 }
