@@ -15,6 +15,7 @@
 web/node_modules/
 web/dist/
 web/.angular/
+web/src/app/api/generated/
 web/npm-debug.log*
 
 # Editors and OS

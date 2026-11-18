@@ -19,6 +19,18 @@ import (
 
 const maxRequestBodySize = 1 << 20 // 1 MiB
 
+type HealthResponse struct {
+	Status string `json:"status"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+type LibrariesResponse struct {
+	Items []catalog.Library `json:"items"`
+}
+
 type HealthChecker interface {
 	PingContext(ctx context.Context) error
 }
@@ -29,9 +41,11 @@ type Importer interface {
 }
 
 type Dependencies struct {
-	Catalog   *catalog.Service
-	Importer  Importer
-	Readiness HealthChecker
+	Catalog         *catalog.Service
+	Importer        Importer
+	Readiness       HealthChecker
+	SwaggerUI       http.Handler
+	OpenAPIDocument func() string
 }
 
 type Server struct {
@@ -56,8 +70,14 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleLiveness)
+	if s.deps.SwaggerUI != nil {
+		s.mux.Handle("GET /swagger/", s.deps.SwaggerUI)
+	}
+	if s.deps.OpenAPIDocument != nil {
+		s.mux.HandleFunc("GET /api/v1/openapi.json", s.handleOpenAPIDocument)
+	}
 	s.mux.HandleFunc("GET /readyz", s.handleReadiness)
-	s.mux.HandleFunc("GET /api/v1/health", s.handleReadiness)
+	s.mux.HandleFunc("GET /api/v1/health", s.handleAPIHealth)
 
 	if s.deps.Catalog != nil {
 		s.mux.HandleFunc("GET /api/v1/libraries", s.handleListLibraries)
@@ -69,26 +89,62 @@ func (s *Server) routes() {
 	}
 }
 
+// handleLiveness возвращает состояние процесса без проверки зависимостей.
+//
+//	@Summary		Liveness
+//	@Description	Проверяет, что HTTP-процесс жив. Не проверяет SQLite и подходит для Docker healthcheck.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{object}	HealthResponse
+//	@Router			/healthz [get]
 func (s *Server) handleLiveness(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
 }
 
+// handleReadiness проверяет готовность API и доступность баз данных.
+//
+//	@Summary		Readiness
+//	@Description	Проверяет catalog.sqlite и users.sqlite. Используется UI и оркестратором перед направлением трафика.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{object}	HealthResponse
+//	@Failure		503	{object}	ErrorResponse
+//	@Router			/readyz [get]
 func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Readiness == nil {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
 		return
 	}
 	if err := s.deps.Readiness.PingContext(r.Context()); err != nil {
 		s.logger.Warn("readiness check failed", "error", err)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"status": "error",
-			"error":  "database unavailable",
-		})
+		writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "database unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
 }
 
+// handleAPIHealth является API-вариантом readiness-проверки.
+//
+//	@Summary		Health API
+//	@Description	Проверяет готовность API и доступность SQLite. Используется Angular UI.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{object}	HealthResponse
+//	@Failure		503	{object}	ErrorResponse
+//	@Router			/api/v1/health [get]
+func (s *Server) handleAPIHealth(w http.ResponseWriter, r *http.Request) {
+	s.handleReadiness(w, r)
+}
+
+// handleListLibraries возвращает все источники библиотек.
+//
+//	@Summary		Список библиотек
+//	@Description	Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта.
+//	@Tags			libraries
+//	@Produce		json
+//	@Success		200	{object}	LibrariesResponse
+//	@Failure		500	{object}	ErrorResponse
+//	@Router			/api/v1/libraries [get]
 func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	libraries, err := s.deps.Catalog.ListLibraries(r.Context())
 	if err != nil {
@@ -101,9 +157,21 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	if libraries == nil {
 		libraries = []catalog.Library{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": libraries})
+	writeJSON(w, http.StatusOK, LibrariesResponse{Items: libraries})
 }
 
+// handleCreateLibrary создаёт новый источник библиотеки.
+//
+//	@Summary		Создать библиотеку
+//	@Description	Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile. 
+//	@Tags			libraries
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		catalog.CreateLibraryInput	true	"Параметры библиотеки"
+//	@Success		201		{object}	catalog.Library
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries [post]
 func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	var input catalog.CreateLibraryInput
 	if err := decodeJSON(w, r, &input); err != nil {
@@ -128,6 +196,37 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, library)
 }
 
+// handleOpenAPIDocument возвращает сгенерированную OpenAPI-схему.
+//
+//	@Summary		OpenAPI JSON
+//	@Description	Возвращает OpenAPI 2.0 JSON, сгенерированный из аннотаций backend. Используется для генерации клиентов и внешних интеграций.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{string}	string
+//	@Router			/api/v1/openapi.json [get]
+func (s *Server) handleOpenAPIDocument(w http.ResponseWriter, r *http.Request) {
+	document := s.deps.OpenAPIDocument()
+	if document == "" {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "OpenAPI document is not available"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = io.WriteString(w, document)
+}
+
+// handleImportLibrary запускает импорт выбранной библиотеки.
+//
+//	@Summary		Импортировать библиотеку
+//	@Description	Создаёт новое import generation, сканирует источник и атомарно публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.
+//	@Tags			imports
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		catalog.ImportLibraryRequest	true	"UUID библиотеки и настройки импорта"
+//	@Success		200		{object}	catalog.ImportResult
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/import [post]
 func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 	var request catalog.ImportLibraryRequest
 	if err := decodeJSON(w, r, &request); err != nil {
@@ -147,6 +246,25 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// handleListPublications возвращает страницу публикаций каталога.
+//
+//	@Summary		Список публикаций
+//	@Description	Возвращает публикации всех библиотек или одной библиотеки. Поддерживает нумерованные страницы через page/pageSize и бесконечный скролл через cursor.
+//	@Tags			publications
+//	@Produce		json
+//	@Param			libraryId	query		string	false	"UUID библиотеки; без параметра возвращаются все библиотеки"
+//	@Param			page		query		int		false	"Номер страницы, начиная с 1; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Param			query		query		string	false	"Поиск по названию и исходному пути"	maxlength(500)
+//	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
+//	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
+//	@Success		200			{object}	catalog.PublicationPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		404			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/libraries/publications [get]
 func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) {
 	queryValues := r.URL.Query()
 

@@ -10,6 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"bookcatalog/docs"
+	httpSwagger "github.com/swaggo/http-swagger/v2"
+
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/importing"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
@@ -18,6 +21,23 @@ import (
 	"bookcatalog/internal/storage"
 )
 
+//go:generate go run github.com/swaggo/swag/cmd/swag init -g main.go -d .,../../internal --parseDependency --parseInternal -o ../../docs
+
+// @title Book Catalog API
+// @version 1.0
+// @description API self-hosted сервера каталога книг и комиксов.
+// @contact.name Book Catalog Maintainers
+// @license.name AGPLv3
+// @host localhost:8080
+// @BasePath /
+// @tag.name system
+// @tag.description Служебные endpoint'ы healthcheck и OpenAPI.
+// @tag.name libraries
+// @tag.description Управление источниками библиотек.
+// @tag.name imports
+// @tag.description Импорт источников и import generations.
+// @tag.name publications
+// @tag.description Каталог публикаций, поиск, фильтры и пагинация.
 func main() {
 	if err := run(); err != nil {
 		slog.Error("application stopped with an error", "error", err)
@@ -67,9 +87,11 @@ func run() error {
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
-			Catalog:   catalogService,
-			Importer:  importer,
-			Readiness: databases,
+			Catalog:         catalogService,
+			Importer:        importer,
+			Readiness:       databases,
+			SwaggerUI:       httpSwagger.WrapHandler,
+			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,
 		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

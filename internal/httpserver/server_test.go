@@ -63,6 +63,29 @@ func TestReadinessReportsUnavailableDatabase(t *testing.T) {
 	}
 }
 
+func TestOpenAPIDocumentEndpoint(t *testing.T) {
+	t.Parallel()
+
+	document := `{"swagger":"2.0","paths":{}}`
+	handler := New(testLogger(), Dependencies{
+		OpenAPIDocument: func() string { return document },
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if contentType := response.Header().Get("Content-Type"); contentType != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q", contentType)
+	}
+	if body := response.Body.String(); body != document {
+		t.Errorf("body = %q, want %q", body, document)
+	}
+}
+
 func TestUnknownRouteReturnsNotFound(t *testing.T) {
 	t.Parallel()
 

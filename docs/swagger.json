@@ -1,0 +1,651 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "API self-hosted сервера каталога книг и комиксов.",
+        "title": "Book Catalog API",
+        "contact": {
+            "name": "Book Catalog Maintainers"
+        },
+        "license": {
+            "name": "MIT"
+        },
+        "version": "1.0"
+    },
+    "host": "localhost:8080",
+    "basePath": "/",
+    "paths": {
+        "/api/v1/health": {
+            "get": {
+                "description": "Проверяет готовность API и доступность SQLite. Используется Angular UI.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Health API",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.HealthResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries": {
+            "get": {
+                "description": "Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Список библиотек",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.LibrariesResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile. ",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Создать библиотеку",
+                "parameters": [
+                    {
+                        "description": "Параметры библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.CreateLibraryInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Library"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/import": {
+            "post": {
+                "description": "Создаёт новое import generation, сканирует источник и атомарно публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "Импортировать библиотеку",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки и настройки импорта",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ImportLibraryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ImportResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/publications": {
+            "get": {
+                "description": "Возвращает публикации всех библиотек или одной библиотеки. Поддерживает нумерованные страницы через page/pageSize и бесконечный скролл через cursor.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Список публикаций",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки; без параметра возвращаются все библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы, начиная с 1; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor; режим бесконечного скролла",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "maxLength": 500,
+                        "type": "string",
+                        "description": "Поиск по названию и исходному пути",
+                        "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "fb2",
+                            "epub"
+                        ],
+                        "type": "string",
+                        "description": "Фильтр формата",
+                        "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "id",
+                            "title",
+                            "createdAt"
+                        ],
+                        "type": "string",
+                        "description": "Поле сортировки",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "Направление сортировки",
+                        "name": "order",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.PublicationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/openapi.json": {
+            "get": {
+                "description": "Возвращает OpenAPI 2.0 JSON, сгенерированный из аннотаций backend. Используется для генерации клиентов и внешних интеграций.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "OpenAPI JSON",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/healthz": {
+            "get": {
+                "description": "Проверяет, что HTTP-процесс жив. Не проверяет SQLite и подходит для Docker healthcheck.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Liveness",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.HealthResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/readyz": {
+            "get": {
+                "description": "Проверяет catalog.sqlite и users.sqlite. Используется UI и оркестратором перед направлением трафика.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Readiness",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.HealthResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "catalog.CreateLibraryInput": {
+            "type": "object",
+            "properties": {
+                "catalogPath": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/catalog.LibraryKind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parserProfile": {
+                    "$ref": "#/definitions/catalog.ParserProfile"
+                },
+                "rootPath": {
+                    "type": "string"
+                },
+                "sourceType": {
+                    "$ref": "#/definitions/catalog.SourceType"
+                }
+            }
+        },
+        "catalog.GenerationStatus": {
+            "type": "string",
+            "enum": [
+                "staging",
+                "published",
+                "failed",
+                "archived"
+            ],
+            "x-enum-varnames": [
+                "GenerationStatusStaging",
+                "GenerationStatusPublished",
+                "GenerationStatusFailed",
+                "GenerationStatusArchived"
+            ]
+        },
+        "catalog.ImportGeneration": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "fingerprint": {
+                    "type": "string"
+                },
+                "finishedAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/catalog.GenerationStatus"
+                }
+            }
+        },
+        "catalog.ImportLibraryOptions": {
+            "type": "object",
+            "properties": {
+                "formats": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "includeSubdirectories": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "catalog.ImportLibraryRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
+                    "type": "string"
+                },
+                "options": {
+                    "$ref": "#/definitions/catalog.ImportLibraryOptions"
+                }
+            }
+        },
+        "catalog.ImportResult": {
+            "type": "object",
+            "properties": {
+                "generation": {
+                    "$ref": "#/definitions/catalog.ImportGeneration"
+                },
+                "importedCount": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.Library": {
+            "type": "object",
+            "properties": {
+                "activeGenerationId": {
+                    "type": "string"
+                },
+                "catalogPath": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/catalog.LibraryKind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parserProfile": {
+                    "$ref": "#/definitions/catalog.ParserProfile"
+                },
+                "rootPath": {
+                    "type": "string"
+                },
+                "sourceType": {
+                    "$ref": "#/definitions/catalog.SourceType"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.LibraryKind": {
+            "type": "string",
+            "enum": [
+                "books",
+                "comics"
+            ],
+            "x-enum-varnames": [
+                "LibraryKindBooks",
+                "LibraryKindComics"
+            ]
+        },
+        "catalog.MediaFile": {
+            "type": "object",
+            "properties": {
+                "availability": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "mtime": {
+                    "type": "string"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "relativePath": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "sourceItemKey": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ParserProfile": {
+            "type": "string",
+            "enum": [
+                "manga",
+                "comic",
+                "comic_vine"
+            ],
+            "x-enum-varnames": [
+                "ParserProfileManga",
+                "ParserProfileComic",
+                "ParserProfileComicVine"
+            ]
+        },
+        "catalog.Publication": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "file": {
+                    "$ref": "#/definitions/catalog.MediaFile"
+                },
+                "generationId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "sortTitle": {
+                    "type": "string"
+                },
+                "sourceItemKey": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.PublicationPage": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Publication"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.SourceType": {
+            "type": "string",
+            "enum": [
+                "inpx",
+                "folder"
+            ],
+            "x-enum-varnames": [
+                "SourceTypeINPX",
+                "SourceTypeFolder"
+            ]
+        },
+        "httpserver.ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.HealthResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.LibrariesResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Library"
+                    }
+                }
+            }
+        }
+    },
+    "tags": [
+        {
+            "description": "Служебные endpoint'ы healthcheck и OpenAPI.",
+            "name": "system"
+        },
+        {
+            "description": "Управление источниками библиотек.",
+            "name": "libraries"
+        },
+        {
+            "description": "Импорт источников и import generations.",
+            "name": "imports"
+        },
+        {
+            "description": "Каталог публикаций, поиск, фильтры и пагинация.",
+            "name": "publications"
+        }
+    ]
+}

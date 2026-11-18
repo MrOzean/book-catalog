@@ -39,6 +39,8 @@ Go-пакеты развиваются по доменным возможнос�
 | `github.com/maypok86/otter` | `1.2.4` | In-memory cache с лимитами и стоимостью записей |
 | `golang.org/x/sync/singleflight` | `0.25.0` | Объединение параллельной одинаковой фоновой работы |
 | `github.com/google/uuid` | `1.6.0` | Стабильные внешние идентификаторы сущностей |
+| `github.com/swaggo/swag` | `1.16.6` | Генерация OpenAPI/Swagger из аннотаций Go |
+| `github.com/swaggo/http-swagger/v2` | `2.0.2` | Встроенный Swagger UI для `net/http` |
 
 ORM и Redis не используются. Доступ к SQLite будет через `database/sql`; Bleve собирается без build tag `vectors`.
 
@@ -54,6 +56,7 @@ ORM и Redis не используются. Доступ к SQLite будет ч
 | `@angular/service-worker` | `22.2.6` | Кэширование application shell для offline-режима |
 | `foliate-js` | `1.0.1` | Браузерный engine для электронных книг |
 | `pdfjs-dist` | `6.5.438` | Отображение PDF через PDF.js |
+| `openapi-typescript-codegen` | `0.31.0` | Генерация Angular API-клиента из Swagger/OpenAPI без Java |
 
 Backend SQLite уже подключён к lifecycle приложения. Bleve, кэши, читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
 
@@ -88,6 +91,36 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_SHUTDOWN_TIMEOUT` | `10s` | Лимит graceful shutdown |
 
 При запуске применяются embedded-миграции catalog. Для SQLite включаются WAL, `synchronous=NORMAL`, `foreign_keys=1` и `busy_timeout=5000`; writer ограничен одним подключением, readers используют отдельный пул.
+
+### Swagger / OpenAPI
+
+После запуска backend:
+
+- Swagger UI: `http://127.0.0.1:8080/swagger/`;
+- OpenAPI JSON: `http://127.0.0.1:8080/api/v1/openapi.json`.
+
+Спецификация генерируется из аннотаций рядом с Go handlers:
+
+```shell
+go generate ./cmd/book-catalog
+```
+
+Результат фиксируется в `docs/`:
+
+- `docs/docs.go` — embedded spec для Go;
+- `docs/swagger.json`;
+- `docs/swagger.yaml`.
+
+Сгенерированный `docs/swagger.json` можно использовать для генерации TypeScript API-клиента Angular или передачи контракта внешним системам.
+
+Angular client создаётся автоматически перед production build:
+
+```shell
+cd web
+npm run api:generate
+```
+
+Результат генерируется в `web/src/app/api/generated/` и не коммитится. Для генерации используется Angular HTTP client, поэтому типы и services напрямую совместимы с текущим приложением.
 
 ### API источников библиотек
 
