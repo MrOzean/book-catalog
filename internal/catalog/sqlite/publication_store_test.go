@@ -142,6 +142,94 @@ func TestFolderImportPublishesAndPreservesPublicationIdentity(t *testing.T) {
 	}
 }
 
+func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tempDir := t.TempDir()
+	database, err := sqlite.Open(filepath.Join(tempDir, "catalog.sqlite"), 2)
+	if err != nil {
+		t.Fatalf("sqlite.Open() error = %v", err)
+	}
+	defer database.Close()
+	if err := storage.MigrateCatalog(ctx, database); err != nil {
+		t.Fatalf("MigrateCatalog() error = %v", err)
+	}
+
+	libraryStore := NewLibraryStore(database)
+	publicationStore := NewPublicationStore(database)
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	library := catalog.Library{
+		ID:         libraryID,
+		Name:       "Metadata",
+		Kind:       catalog.LibraryKindBooks,
+		SourceType: catalog.SourceTypeFolder,
+		RootPath:   filepath.Join(tempDir, "library"),
+		Enabled:    true,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	if err := libraryStore.Create(ctx, library); err != nil {
+		t.Fatalf("Create(library) error = %v", err)
+	}
+	writeFile(t, filepath.Join(library.RootPath, "metadata.fb2"), `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <genre>sf_action</genre>
+      <author><first-name>Иван</first-name><last-name>Петров</last-name></author>
+      <book-title>Книга метаданных</book-title>
+      <date>2020-01-01</date>
+      <keywords>тест, metadata</keywords>
+      <lang>ru</lang>
+      <sequence name="Серия метаданных" number="1"/>
+    </title-info>
+    <publish-info><isbn>9785171234567</isbn></publish-info>
+  </description>
+</FictionBook>`)
+
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
+		t.Fatalf("ImportLibrary() error = %v", err)
+	}
+
+	page, err := importer.ListPublications(ctx, catalog.PublicationQuery{LibraryID: library.ID})
+	if err != nil {
+		t.Fatalf("ListPublications() error = %v", err)
+	}
+	if len(page.Items) != 1 {
+		t.Fatalf("publications = %+v, want one", page.Items)
+	}
+	publication := page.Items[0]
+	if publication.Title != "Книга метаданных" || publication.Language != "ru" || publication.Year != 2020 {
+		t.Errorf("metadata = %+v", publication)
+	}
+	if publication.ISBN != "9785171234567" || publication.SeriesName != "Серия метаданных" || publication.SeriesNumber != "1" {
+		t.Errorf("identifiers/series = %+v", publication)
+	}
+	if len(publication.Genres) != 1 || publication.Genres[0] != "sf_action" {
+		t.Errorf("genres = %+v", publication.Genres)
+	}
+	if len(publication.Keywords) != 2 || publication.Keywords[1] != "metadata" {
+		t.Errorf("keywords = %+v", publication.Keywords)
+	}
+	if len(publication.Authors) != 1 || publication.Authors[0].Name != "Иван Петров" || publication.Authors[0].Role != "author" {
+		t.Errorf("authors = %+v", publication.Authors)
+	}
+
+	authorSearch, err := importer.ListPublications(ctx, catalog.PublicationQuery{
+		LibraryID: library.ID,
+		Search:    "Иван Петров",
+	})
+	if err != nil {
+		t.Fatalf("author search error = %v", err)
+	}
+	if len(authorSearch.Items) != 1 || authorSearch.Items[0].ID != publication.ID {
+		t.Errorf("author search items = %+v", authorSearch.Items)
+	}
+}
+
 func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	t.Parallel()
 

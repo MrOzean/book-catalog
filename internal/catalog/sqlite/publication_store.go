@@ -90,14 +90,20 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			id, library_id, generation_id, source_item_key,
 			title, sort_title, language, publication_type,
 			year, isbn, series_name, series_number,
-			raw_data, deleted, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '', '', '', '{}', 0, ?, ?)
+			genres, keywords, raw_data, deleted, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
 		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			title = excluded.title,
 			sort_title = excluded.sort_title,
 			language = excluded.language,
 			publication_type = excluded.publication_type,
+			year = excluded.year,
+			isbn = excluded.isbn,
+			series_name = excluded.series_name,
+			series_number = excluded.series_number,
+			genres = excluded.genres,
+			keywords = excluded.keywords,
 			raw_data = excluded.raw_data,
 			deleted = 0,
 			updated_at = excluded.updated_at
@@ -128,24 +134,51 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		return nil, rollback(fmt.Errorf("prepare media insert: %w", err))
 	}
 
+	insertContributor, err := tx.PrepareContext(ctx, `
+		INSERT INTO contributors (id, canonical_name, sort_name)
+		VALUES (?, ?, ?)
+		ON CONFLICT (canonical_name) DO UPDATE SET
+			sort_name = CASE
+				WHEN excluded.sort_name != '' THEN excluded.sort_name
+				ELSE contributors.sort_name
+			END
+		RETURNING id
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare contributor upsert: %w", err))
+	}
+
+	insertContributorLink, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO publication_contributors (
+			publication_id, contributor_id, role
+		) VALUES (?, ?, ?)
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare contributor link insert: %w", err))
+	}
+
 	return &publicationImportSession{
-		tx:                tx,
-		generation:        generation,
-		libraryID:         libraryID,
-		insertPublication: insertPublication,
-		insertMediaFile:   insertMediaFile,
-		now:               func() time.Time { return store.now().UTC() },
+		tx:                    tx,
+		generation:            generation,
+		libraryID:             libraryID,
+		insertPublication:     insertPublication,
+		insertMediaFile:       insertMediaFile,
+		insertContributor:     insertContributor,
+		insertContributorLink: insertContributorLink,
+		now:                   func() time.Time { return store.now().UTC() },
 	}, nil
 }
 
 type publicationImportSession struct {
-	tx                *sql.Tx
-	generation        catalog.ImportGeneration
-	libraryID         uuid.UUID
-	insertPublication *sql.Stmt
-	insertMediaFile   *sql.Stmt
-	importedCount     int
-	now               func() time.Time
+	tx                    *sql.Tx
+	generation            catalog.ImportGeneration
+	libraryID             uuid.UUID
+	insertPublication     *sql.Stmt
+	insertMediaFile       *sql.Stmt
+	insertContributor     *sql.Stmt
+	insertContributorLink *sql.Stmt
+	importedCount         int
+	now                   func() time.Time
 }
 
 func (session *publicationImportSession) Generation() catalog.ImportGeneration {
@@ -171,21 +204,39 @@ func (session *publicationImportSession) AddPublication(
 			return fmt.Errorf("generate publication UUIDv7: %w", err)
 		}
 	}
+	if publication.SortTitle == "" {
+		publication.SortTitle = strings.ToLower(publication.Title)
+	}
 	now := session.now()
+
+	var yearValue any
+	if publication.Year != 0 {
+		yearValue = publication.Year
+	}
+	genresJSON, keywordsJSON, err := encodeStringLists(publication.Genres, publication.Keywords)
+	if err != nil {
+		return err
+	}
 
 	var (
 		publicationID []byte
 		createdAt     string
 	)
-	err := session.insertPublication.QueryRowContext(ctx,
+	err = session.insertPublication.QueryRowContext(ctx,
 		encodeUUID(candidateID),
 		encodeUUID(publication.LibraryID),
 		encodeUUID(session.generation.ID),
 		publication.SourceItemKey,
 		publication.Title,
 		publication.SortTitle,
+		publication.Language,
 		"",
-		"",
+		yearValue,
+		publication.ISBN,
+		publication.SeriesName,
+		publication.SeriesNumber,
+		genresJSON,
+		keywordsJSON,
 		formatTime(now),
 		formatTime(now),
 	).Scan(&publicationID, &createdAt)
@@ -203,6 +254,10 @@ func (session *publicationImportSession) AddPublication(
 	}
 	publication.UpdatedAt = now
 	publication.GenerationID = &session.generation.ID
+
+	if err := session.replaceAuthors(ctx, publication); err != nil {
+		return err
+	}
 
 	if publication.File != nil {
 		file := publication.File
@@ -261,6 +316,81 @@ func (session *publicationImportSession) AddPublication(
 
 	session.importedCount++
 	return nil
+}
+
+func (session *publicationImportSession) replaceAuthors(
+	ctx context.Context,
+	publication catalog.Publication,
+) error {
+	_, err := session.tx.ExecContext(ctx, `
+		DELETE FROM publication_contributors
+		WHERE publication_id = ? AND role = 'author'
+	`, encodeUUID(publication.ID))
+	if err != nil {
+		return fmt.Errorf("remove previous authors: %w", err)
+	}
+
+	for index := range publication.Authors {
+		author := &publication.Authors[index]
+		if strings.TrimSpace(author.Name) == "" {
+			continue
+		}
+		if author.ID == uuid.Nil {
+			authorID, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generate contributor UUIDv7: %w", err)
+			}
+			author.ID = authorID
+		}
+		if author.Role == "" {
+			author.Role = "author"
+		}
+		if author.SortName == "" {
+			author.SortName = strings.ToLower(author.Name)
+		}
+
+		var contributorID []byte
+		err = session.insertContributor.QueryRowContext(ctx,
+			encodeUUID(author.ID),
+			author.Name,
+			author.SortName,
+		).Scan(&contributorID)
+		if err != nil {
+			return fmt.Errorf("upsert contributor %q: %w", author.Name, err)
+		}
+		author.ID, err = decodeUUID(contributorID)
+		if err != nil {
+			return fmt.Errorf("decode contributor ID: %w", err)
+		}
+
+		_, err = session.insertContributorLink.ExecContext(ctx,
+			encodeUUID(publication.ID),
+			encodeUUID(author.ID),
+			author.Role,
+		)
+		if err != nil {
+			return fmt.Errorf("link contributor %q: %w", author.Name, err)
+		}
+	}
+	return nil
+}
+
+func encodeStringLists(genres []string, keywords []string) (string, string, error) {
+	if genres == nil {
+		genres = []string{}
+	}
+	if keywords == nil {
+		keywords = []string{}
+	}
+	genresJSON, err := json.Marshal(genres)
+	if err != nil {
+		return "", "", fmt.Errorf("encode genres: %w", err)
+	}
+	keywordsJSON, err := json.Marshal(keywords)
+	if err != nil {
+		return "", "", fmt.Errorf("encode keywords: %w", err)
+	}
+	return string(genresJSON), string(keywordsJSON), nil
 }
 
 func (session *publicationImportSession) Commit(ctx context.Context) error {
@@ -364,8 +494,21 @@ func (store *PublicationStore) ListPublications(
 
 	if query.Search != "" {
 		pattern := "%" + escapeLikePattern(query.Search) + "%"
-		where.WriteString(" AND (p.title LIKE ? ESCAPE '\\' OR p.sort_title LIKE ? ESCAPE '\\' OR p.source_item_key LIKE ? ESCAPE '\\')")
-		args = append(args, pattern, pattern, pattern)
+		where.WriteString(`
+			AND (
+				p.title LIKE ? ESCAPE '\'
+				OR p.sort_title LIKE ? ESCAPE '\'
+				OR p.source_item_key LIKE ? ESCAPE '\'
+				OR EXISTS (
+					SELECT 1
+					FROM publication_contributors pc
+					JOIN contributors c ON c.id = pc.contributor_id
+					WHERE pc.publication_id = p.id
+					AND c.canonical_name LIKE ? ESCAPE '\'
+				)
+			)
+		`)
+		args = append(args, pattern, pattern, pattern, pattern)
 	}
 	if query.Format != "" {
 		where.WriteString(" AND f.format = ?")
@@ -409,7 +552,8 @@ func (store *PublicationStore) ListPublications(
 		SELECT
 			p.id, p.library_id, p.generation_id,
 			p.source_item_key, p.title, p.sort_title,
-			p.created_at, p.updated_at,
+			p.language, p.year, p.isbn, p.series_name, p.series_number,
+			p.genres, p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
 		FROM publications p
@@ -435,6 +579,9 @@ func (store *PublicationStore) ListPublications(
 	if err := rows.Err(); err != nil {
 		return catalog.PublicationPage{}, fmt.Errorf("iterate publications: %w", err)
 	}
+	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
+		return catalog.PublicationPage{}, err
+	}
 
 	hasMore := len(publications) > query.PageSize
 	nextCursor := ""
@@ -456,6 +603,72 @@ func (store *PublicationStore) ListPublications(
 		HasMore:    hasMore,
 		NextCursor: nextCursor,
 	}, nil
+}
+
+func (store *PublicationStore) loadPublicationAuthors(
+	ctx context.Context,
+	publications []catalog.Publication,
+) error {
+	if len(publications) == 0 {
+		return nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(publications)), ",")
+	args := make([]any, 0, len(publications))
+	publicationIndex := make(map[uuid.UUID]int, len(publications))
+	for index, publication := range publications {
+		args = append(args, encodeUUID(publication.ID))
+		publicationIndex[publication.ID] = index
+	}
+
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT
+			pc.publication_id, c.id, c.canonical_name, c.sort_name, pc.role
+		FROM publication_contributors pc
+		JOIN contributors c ON c.id = pc.contributor_id
+		WHERE pc.publication_id IN (`+placeholders+`)
+		ORDER BY pc.publication_id, c.sort_name, c.canonical_name
+	`, args...)
+	if err != nil {
+		return fmt.Errorf("query publication authors: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			publicationID []byte
+			contributorID []byte
+			contributor   catalog.Contributor
+		)
+		if err := rows.Scan(
+			&publicationID,
+			&contributorID,
+			&contributor.Name,
+			&contributor.SortName,
+			&contributor.Role,
+		); err != nil {
+			return fmt.Errorf("scan publication author: %w", err)
+		}
+
+		publicationUUID, err := decodeUUID(publicationID)
+		if err != nil {
+			return fmt.Errorf("decode author publication ID: %w", err)
+		}
+		contributor.ID, err = decodeUUID(contributorID)
+		if err != nil {
+			return fmt.Errorf("decode author contributor ID: %w", err)
+		}
+
+		index, ok := publicationIndex[publicationUUID]
+		if !ok {
+			continue
+		}
+		publications[index].Authors = append(publications[index].Authors, contributor)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate publication authors: %w", err)
+	}
+	return nil
 }
 
 type publicationCursor struct {
@@ -564,6 +777,12 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		publicationID []byte
 		libraryID     []byte
 		generationID  []byte
+		year          sql.NullInt64
+		isbn          string
+		seriesName    string
+		seriesNumber  string
+		genresJSON    string
+		keywordsJSON  string
 		createdAt     string
 		updatedAt     string
 
@@ -585,6 +804,13 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		&publication.SourceItemKey,
 		&publication.Title,
 		&publication.SortTitle,
+		&publication.Language,
+		&year,
+		&isbn,
+		&seriesName,
+		&seriesNumber,
+		&genresJSON,
+		&keywordsJSON,
 		&createdAt,
 		&updatedAt,
 		&fileID,
@@ -615,6 +841,20 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 			return catalog.Publication{}, fmt.Errorf("decode publication generation ID: %w", err)
 		}
 		publication.GenerationID = &id
+	}
+	if year.Valid {
+		publication.Year = int(year.Int64)
+	}
+	publication.ISBN = isbn
+	publication.SeriesName = seriesName
+	publication.SeriesNumber = seriesNumber
+	publication.Genres, err = decodeStringListJSON(genresJSON)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("decode publication genres: %w", err)
+	}
+	publication.Keywords, err = decodeStringListJSON(keywordsJSON)
+	if err != nil {
+		return catalog.Publication{}, fmt.Errorf("decode publication keywords: %w", err)
 	}
 	publication.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
@@ -657,4 +897,18 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 	}
 
 	return publication, nil
+}
+
+func decodeStringListJSON(value string) ([]string, error) {
+	if strings.TrimSpace(value) == "" {
+		return []string{}, nil
+	}
+	var result []string
+	if err := json.Unmarshal([]byte(value), &result); err != nil {
+		return nil, err
+	}
+	if result == nil {
+		result = []string{}
+	}
+	return result, nil
 }

@@ -41,6 +41,8 @@ CREATE TABLE publications (
     isbn TEXT NOT NULL DEFAULT '',
     series_name TEXT NOT NULL DEFAULT '',
     series_number TEXT NOT NULL DEFAULT '',
+    genres TEXT NOT NULL DEFAULT '[]',
+    keywords TEXT NOT NULL DEFAULT '[]',
     raw_data TEXT NOT NULL DEFAULT '{}',
     deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
     created_at TEXT NOT NULL,
@@ -59,8 +61,9 @@ CREATE INDEX publications_generation_idx
 
 CREATE TABLE contributors (
     id BLOB(16) PRIMARY KEY CHECK (length(id) = 16),
-    canonical_name TEXT NOT NULL,
-    sort_name TEXT NOT NULL DEFAULT ''
+    canonical_name TEXT NOT NULL COLLATE NOCASE,
+    sort_name TEXT NOT NULL DEFAULT '',
+    UNIQUE (canonical_name)
 ) WITHOUT ROWID;
 
 CREATE INDEX contributors_canonical_name_idx

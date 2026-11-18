@@ -63,16 +63,31 @@ type MediaFile struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+type Contributor struct {
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	SortName string    `json:"sortName,omitempty"`
+	Role     string    `json:"role"`
+}
+
 type Publication struct {
-	ID            uuid.UUID  `json:"id"`
-	LibraryID     uuid.UUID  `json:"libraryId"`
-	GenerationID  *uuid.UUID `json:"generationId,omitempty"`
-	SourceItemKey string     `json:"sourceItemKey"`
-	Title         string     `json:"title"`
-	SortTitle     string     `json:"sortTitle"`
-	File          *MediaFile `json:"file,omitempty"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	ID            uuid.UUID     `json:"id"`
+	LibraryID     uuid.UUID     `json:"libraryId"`
+	GenerationID  *uuid.UUID    `json:"generationId,omitempty"`
+	SourceItemKey string        `json:"sourceItemKey"`
+	Title         string        `json:"title"`
+	SortTitle     string        `json:"sortTitle"`
+	Authors       []Contributor `json:"authors,omitempty"`
+	Language      string        `json:"language,omitempty"`
+	Genres        []string      `json:"genres,omitempty"`
+	Keywords      []string      `json:"keywords,omitempty"`
+	Year          int           `json:"year,omitempty"`
+	ISBN          string        `json:"isbn,omitempty"`
+	SeriesName    string        `json:"seriesName,omitempty"`
+	SeriesNumber  string        `json:"seriesNumber,omitempty"`
+	File          *MediaFile    `json:"file,omitempty"`
+	CreatedAt     time.Time     `json:"createdAt"`
+	UpdatedAt     time.Time     `json:"updatedAt"`
 }
 
 type PublicationQuery struct {

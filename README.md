@@ -41,6 +41,7 @@ Go-пакеты развиваются по доменным возможнос�
 | `github.com/google/uuid` | `1.6.0` | Стабильные внешние идентификаторы сущностей |
 | `github.com/swaggo/swag` | `1.16.6` | Генерация OpenAPI/Swagger из аннотаций Go |
 | `github.com/swaggo/http-swagger/v2` | `2.0.2` | Встроенный Swagger UI для `net/http` |
+| `golang.org/x/net` | `0.63.0` | Поддержка declared encoding в XML |
 
 ORM и Redis не используются. Доступ к SQLite будет через `database/sql`; Bleve собирается без build tag `vectors`.
 
@@ -260,7 +261,6 @@ npm run build
 
 ## Ближайшие шаги
 
-1. Парсить метаданные FB2/EPUB и заполнять авторов, серии, язык и ISBN.
-2. Подключить Bleve с русским analyzer и source filters.
-3. Сделать страницу списка источников и первую страницу каталога в Angular.
-4. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
+1. Подключить Bleve с русским analyzer и source filters.
+2. Сделать страницу списка источников и первую страницу каталога в Angular.
+3. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.

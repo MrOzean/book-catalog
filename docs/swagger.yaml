@@ -1,5 +1,16 @@
 basePath: /
 definitions:
+  catalog.Contributor:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      role:
+        type: string
+      sortName:
+        type: string
+    type: object
   catalog.CreateLibraryInput:
     properties:
       catalogPath:
@@ -137,15 +148,35 @@ definitions:
     - ParserProfileComicVine
   catalog.Publication:
     properties:
+      authors:
+        items:
+          $ref: '#/definitions/catalog.Contributor'
+        type: array
       createdAt:
         type: string
       file:
         $ref: '#/definitions/catalog.MediaFile'
       generationId:
         type: string
+      genres:
+        items:
+          type: string
+        type: array
       id:
         type: string
+      isbn:
+        type: string
+      keywords:
+        items:
+          type: string
+        type: array
+      language:
+        type: string
       libraryId:
+        type: string
+      seriesName:
+        type: string
+      seriesNumber:
         type: string
       sortTitle:
         type: string
@@ -155,6 +186,8 @@ definitions:
         type: string
       updatedAt:
         type: string
+      year:
+        type: integer
     type: object
   catalog.PublicationPage:
     properties:
@@ -200,11 +233,9 @@ host: localhost:8080
 info:
   contact:
     name: Book Catalog Maintainers
-  description: |-
-    API self-hosted сервера каталога книг и комиксов.
-    Идентификаторы сущностей используют UUIDv7.
+  description: API self-hosted сервера каталога книг и комиксов.
   license:
-    name: MIT
+    name: AGPLv3
   title: Book Catalog API
   version: "1.0"
 paths:
@@ -248,7 +279,7 @@ paths:
       consumes:
       - application/json
       description: Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку
-        с parser profile. 
+        с parser profile.
       parameters:
       - description: Параметры библиотеки
         in: body

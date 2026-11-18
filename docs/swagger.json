@@ -7,7 +7,7 @@
             "name": "Book Catalog Maintainers"
         },
         "license": {
-            "name": "MIT"
+            "name": "AGPLv3"
         },
         "version": "1.0"
     },
@@ -66,7 +66,7 @@
                 }
             },
             "post": {
-                "description": "Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile. ",
+                "description": "Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile.",
                 "consumes": [
                     "application/json"
                 ],
@@ -336,6 +336,23 @@
         }
     },
     "definitions": {
+        "catalog.Contributor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "sortName": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.CreateLibraryInput": {
             "type": "object",
             "properties": {
@@ -539,6 +556,12 @@
         "catalog.Publication": {
             "type": "object",
             "properties": {
+                "authors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Contributor"
+                    }
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -548,10 +571,34 @@
                 "generationId": {
                     "type": "string"
                 },
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "string"
                 },
+                "isbn": {
+                    "type": "string"
+                },
+                "keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                },
                 "libraryId": {
+                    "type": "string"
+                },
+                "seriesName": {
+                    "type": "string"
+                },
+                "seriesNumber": {
                     "type": "string"
                 },
                 "sortTitle": {
@@ -565,6 +612,9 @@
                 },
                 "updatedAt": {
                     "type": "string"
+                },
+                "year": {
+                    "type": "integer"
                 }
             }
         },

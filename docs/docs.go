@@ -13,7 +13,7 @@ const docTemplate = `{
             "name": "Book Catalog Maintainers"
         },
         "license": {
-            "name": "MIT"
+            "name": "AGPLv3"
         },
         "version": "{{.Version}}"
     },
@@ -72,7 +72,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile. ",
+                "description": "Создаёт книжный INPX/folder-источник или комиксную folder-библиотеку с parser profile.",
                 "consumes": [
                     "application/json"
                 ],
@@ -342,6 +342,23 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "catalog.Contributor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "sortName": {
+                    "type": "string"
+                }
+            }
+        },
         "catalog.CreateLibraryInput": {
             "type": "object",
             "properties": {
@@ -545,6 +562,12 @@ const docTemplate = `{
         "catalog.Publication": {
             "type": "object",
             "properties": {
+                "authors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Contributor"
+                    }
+                },
                 "createdAt": {
                     "type": "string"
                 },
@@ -554,10 +577,34 @@ const docTemplate = `{
                 "generationId": {
                     "type": "string"
                 },
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "string"
                 },
+                "isbn": {
+                    "type": "string"
+                },
+                "keywords": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                },
                 "libraryId": {
+                    "type": "string"
+                },
+                "seriesName": {
+                    "type": "string"
+                },
+                "seriesNumber": {
                     "type": "string"
                 },
                 "sortTitle": {
@@ -571,6 +618,9 @@ const docTemplate = `{
                 },
                 "updatedAt": {
                     "type": "string"
+                },
+                "year": {
+                    "type": "integer"
                 }
             }
         },
