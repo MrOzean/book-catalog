@@ -11,6 +11,7 @@ Self-hosted сервер книг и комиксов: Go API, Angular UI, SQLit
 │   ├── catalog/         # домен каталога: библиотеки, публикации, импорт
 │   │   ├── importing/   # folder scanner и сценарии импорта
 │   │   └── sqlite/      # SQLite-реализация репозитория catalog
+│   ├── archives/        # ZIP/7z/RAR и одиночные compressed streams
 │   ├── config/          # конфигурация из переменных окружения
 │   ├── httpserver/      # HTTP API и middleware
 │   └── storage/         # lifecycle SQLite, пулы и embedded-миграции
@@ -42,6 +43,9 @@ Go-пакеты развиваются по доменным возможнос�
 | `github.com/swaggo/swag` | `1.16.6` | Генерация OpenAPI/Swagger из аннотаций Go |
 | `github.com/swaggo/http-swagger/v2` | `2.0.2` | Встроенный Swagger UI для `net/http` |
 | `golang.org/x/net` | `0.63.0` | Поддержка declared encoding в XML |
+| `github.com/bodgit/sevenzip` | `1.6.5` | Pure-Go чтение 7z, включая PPMd внутри 7z |
+| `github.com/nwaples/rardecode/v2` | `2.4.6` | Pure-Go чтение RAR/CBR |
+| `github.com/ulikunitz/xz` | `0.5.17` | Pure-Go чтение xz streams |
 
 ORM и Redis не используются. Доступ к SQLite будет через `database/sql`; Bleve собирается без build tag `vectors`.
 
@@ -90,8 +94,20 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_CACHE_DIR` | `cache` | Каталог обложек, prepared books и временных файлов |
 | `BOOKCATALOG_DB_READERS` | `8` | Максимум reader-подключений на SQLite-файл |
 | `BOOKCATALOG_SHUTDOWN_TIMEOUT` | `10s` | Лимит graceful shutdown |
+| `BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS` | — | Если `1`, отключает external 7z fallback для ZIP/PPMd |
 
 При запуске применяются embedded-миграции catalog. Для SQLite включаются WAL, `synchronous=NORMAL`, `foreign_keys=1` и `busy_timeout=5000`; writer ограничен одним подключением, readers используют отдельный пул.
+
+### Archive adapters
+
+Пакет `internal/archives` определяет формат по magic bytes и даёт единый доступ к записям:
+
+- ZIP Store/Deflate — стандартный Go;
+- 7z — `bodgit/sevenzip`, включая PPMd внутри 7z;
+- RAR/CBR — `rardecode`;
+- gzip/bzip2/xz — одиночные compressed streams.
+
+ZIP/PPMd (method 98, PPMd I1) пока открывается через optional external `7z`, если он есть в `PATH`. Это fallback: при отсутствии внешнего archiver метод явно возвращает `ErrUnsupportedCompression`. В отличие от PPMdH/H7Z внутри 7z, ZIP method 98 — это другой вариант PPMd; pure-Go decoder для него будет добавлен позже. Отключить external fallback можно через `BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS=1`.
 
 ### Swagger / OpenAPI
 
