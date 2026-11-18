@@ -1,0 +1,25 @@
+# Go build and test artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+/coverage.out
+
+# Runtime data
+/data/
+/cache/
+.env
+
+# Angular
+web/node_modules/
+web/dist/
+web/.angular/
+web/npm-debug.log*
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

@@ -1,0 +1,58 @@
+<main class="shell">
+  <header class="hero">
+    <p class="eyebrow">Self-hosted library</p>
+    <h1>Book Catalog</h1>
+    <p class="hero__description">
+      Книги и комиксы в одном каталоге. Go backend, Angular frontend,
+      локальное хранение и чтение на разных устройствах.
+    </p>
+  </header>
+
+  <section class="status" aria-label="Состояние backend" aria-live="polite">
+    @switch (healthState()) {
+      @case ('checking') {
+        <span class="status__indicator status__indicator--checking"></span>
+        <div>
+          <h2>Проверяем соединение</h2>
+          <p>Запрашиваем состояние Go API…</p>
+        </div>
+      }
+      @case ('online') {
+        <span class="status__indicator status__indicator--online"></span>
+        <div>
+          <h2>Backend на связи</h2>
+          <p><code>GET /api/v1/health</code> вернул успешный ответ.</p>
+        </div>
+      }
+      @case ('offline') {
+        <span class="status__indicator status__indicator--offline"></span>
+        <div>
+          <h2>Backend недоступен</h2>
+          <p>Запустите <code>go run ./cmd/book-catalog</code> в корне проекта.</p>
+          <button type="button" (click)="checkHealth()">Проверить снова</button>
+        </div>
+      }
+    }
+  </section>
+
+  <section class="foundation" aria-labelledby="foundation-title">
+    <h2 id="foundation-title">Фундамент проекта</h2>
+    <div class="foundation__grid">
+      <article>
+        <span class="card__number">01</span>
+        <h3>Go API</h3>
+        <p>Модульный монолит, структурированные логи, тесты и graceful shutdown.</p>
+      </article>
+      <article>
+        <span class="card__number">02</span>
+        <h3>Angular</h3>
+        <p>Standalone components, Signals, HttpClient и proxy для локальной разработки.</p>
+      </article>
+      <article>
+        <span class="card__number">03</span>
+        <h3>Дальше</h3>
+        <p>Доменная модель каталога, SQLite, импорт источников и поисковый вертикальный срез.</p>
+      </article>
+    </div>
+  </section>
+</main>
