@@ -10,8 +10,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	"bookcatalog/internal/catalog"
+	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/httpserver"
+	"bookcatalog/internal/storage"
 )
 
 func main() {
@@ -32,9 +35,33 @@ func run() error {
 	}))
 	slog.SetDefault(logger)
 
+	if err := os.MkdirAll(cfg.CacheDir, 0o755); err != nil {
+		return fmt.Errorf("create cache directory: %w", err)
+	}
+
+	databases, err := storage.Open(cfg.DataDir, cfg.MaxDBReaders)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := databases.Close(); err != nil {
+			logger.Error("close databases", "error", err)
+		}
+	}()
+
+	if err := databases.Migrate(context.Background()); err != nil {
+		return fmt.Errorf("migrate databases: %w", err)
+	}
+	logger.Info("databases opened", "dataDir", cfg.DataDir)
+
+	catalogService := catalog.NewService(catalogstore.NewLibraryStore(databases.Catalog))
+
 	server := &http.Server{
-		Addr:              cfg.Address(),
-		Handler:           httpserver.New(logger).Handler(),
+		Addr: cfg.Address(),
+		Handler: httpserver.New(logger, httpserver.Dependencies{
+			Catalog:   catalogService,
+			Readiness: databases,
+		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 	}

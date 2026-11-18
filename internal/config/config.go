@@ -14,12 +14,16 @@ const (
 	defaultReadHeaderTimeout = 5 * time.Second
 	defaultIdleTimeout       = 60 * time.Second
 	defaultShutdownTimeout   = 10 * time.Second
+	defaultMaxDBReaders      = 8
 )
 
 type Config struct {
 	HTTPHost          string
 	HTTPPort          int
 	LogLevel          slog.Level
+	DataDir           string
+	CacheDir          string
+	MaxDBReaders      int
 	ReadHeaderTimeout time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
@@ -34,6 +38,9 @@ func load(getenv func(string) string) (Config, error) {
 		HTTPHost:          valueOrDefault(getenv("BOOKCATALOG_HTTP_HOST"), "127.0.0.1"),
 		HTTPPort:          defaultHTTPPort,
 		LogLevel:          slog.LevelInfo,
+		DataDir:           valueOrDefault(getenv("BOOKCATALOG_DATA_DIR"), "data"),
+		CacheDir:          valueOrDefault(getenv("BOOKCATALOG_CACHE_DIR"), "cache"),
+		MaxDBReaders:      defaultMaxDBReaders,
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
 		IdleTimeout:       defaultIdleTimeout,
 		ShutdownTimeout:   defaultShutdownTimeout,
@@ -45,6 +52,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_HTTP_PORT must be a number between 1 and 65535")
 		}
 		cfg.HTTPPort = port
+	}
+
+	if value := getenv("BOOKCATALOG_DB_READERS"); value != "" {
+		readers, err := strconv.Atoi(value)
+		if err != nil || readers < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_DB_READERS must be a positive number")
+		}
+		cfg.MaxDBReaders = readers
 	}
 
 	if value := getenv("BOOKCATALOG_LOG_LEVEL"); value != "" {

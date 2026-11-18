@@ -1,7 +1,9 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,8 +14,8 @@ import (
 func TestHealthEndpoints(t *testing.T) {
 	t.Parallel()
 
-	handler := New(testLogger()).Handler()
-	for _, path := range []string{"/healthz", "/api/v1/health"} {
+	handler := New(testLogger(), Dependencies{Readiness: healthChecker{}}).Handler()
+	for _, path := range []string{"/healthz", "/readyz", "/api/v1/health"} {
 		t.Run(path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, path, nil)
 			response := httptest.NewRecorder()
@@ -38,24 +40,47 @@ func TestHealthEndpoints(t *testing.T) {
 	}
 }
 
+func TestReadinessReportsUnavailableDatabase(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Readiness: healthChecker{err: errors.New("catalog is locked")},
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["error"] != "database unavailable" {
+		t.Errorf("error = %q, want %q", body["error"], "database unavailable")
+	}
+}
+
 func TestUnknownRouteReturnsNotFound(t *testing.T) {
 	t.Parallel()
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/unknown", nil)
 	response := httptest.NewRecorder()
-	New(testLogger()).Handler().ServeHTTP(response, request)
+	New(testLogger(), Dependencies{}).Handler().ServeHTTP(response, request)
 
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusNotFound)
 	}
 }
 
-func TestHealthRejectsUnsupportedMethod(t *testing.T) {
+func TestReadinessRejectsUnsupportedMethod(t *testing.T) {
 	t.Parallel()
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/health", nil)
 	response := httptest.NewRecorder()
-	New(testLogger()).Handler().ServeHTTP(response, request)
+	New(testLogger(), Dependencies{}).Handler().ServeHTTP(response, request)
 
 	if response.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
@@ -63,6 +88,14 @@ func TestHealthRejectsUnsupportedMethod(t *testing.T) {
 	if allow := response.Header().Get("Allow"); allow != "GET, HEAD" {
 		t.Errorf("Allow = %q, want %q", allow, "GET, HEAD")
 	}
+}
+
+type healthChecker struct {
+	err error
+}
+
+func (checker healthChecker) PingContext(context.Context) error {
+	return checker.err
 }
 
 func testLogger() *slog.Logger {

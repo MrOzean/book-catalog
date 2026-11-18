@@ -20,6 +20,15 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelInfo)
 	}
+	if cfg.DataDir != "data" {
+		t.Errorf("DataDir = %q, want %q", cfg.DataDir, "data")
+	}
+	if cfg.CacheDir != "cache" {
+		t.Errorf("CacheDir = %q, want %q", cfg.CacheDir, "cache")
+	}
+	if cfg.MaxDBReaders != 8 {
+		t.Errorf("MaxDBReaders = %d, want %d", cfg.MaxDBReaders, 8)
+	}
 	if cfg.ShutdownTimeout != 10*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want %v", cfg.ShutdownTimeout, 10*time.Second)
 	}
@@ -32,6 +41,9 @@ func TestLoadCustomValues(t *testing.T) {
 		"BOOKCATALOG_HTTP_HOST":        "0.0.0.0",
 		"BOOKCATALOG_HTTP_PORT":        "9090",
 		"BOOKCATALOG_LOG_LEVEL":        "debug",
+		"BOOKCATALOG_DATA_DIR":         `D:\book-catalog\data`,
+		"BOOKCATALOG_CACHE_DIR":        `D:\book-catalog\cache`,
+		"BOOKCATALOG_DB_READERS":       "12",
 		"BOOKCATALOG_SHUTDOWN_TIMEOUT": "3s",
 	}
 	cfg, err := load(func(key string) string { return values[key] })
@@ -44,6 +56,15 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("LogLevel = %v, want %v", cfg.LogLevel, slog.LevelDebug)
+	}
+	if cfg.DataDir != values["BOOKCATALOG_DATA_DIR"] {
+		t.Errorf("DataDir = %q", cfg.DataDir)
+	}
+	if cfg.CacheDir != values["BOOKCATALOG_CACHE_DIR"] {
+		t.Errorf("CacheDir = %q", cfg.CacheDir)
+	}
+	if cfg.MaxDBReaders != 12 {
+		t.Errorf("MaxDBReaders = %d, want %d", cfg.MaxDBReaders, 12)
 	}
 	if cfg.ShutdownTimeout != 3*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want %v", cfg.ShutdownTimeout, 3*time.Second)
@@ -61,5 +82,19 @@ func TestLoadRejectsInvalidPort(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid port error")
+	}
+}
+
+func TestLoadRejectsInvalidMaxDBReaders(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_DB_READERS" {
+			return "0"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid readers error")
 	}
 }

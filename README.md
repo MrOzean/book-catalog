@@ -7,9 +7,14 @@ Self-hosted сервер книг и комиксов: Go API, Angular UI, SQLit
 ```text
 .
 ├── cmd/book-catalog/    # точка входа Go-приложения
-├── internal/            # внутренние пакеты backend
+├── internal/
+│   ├── catalog/         # домен каталога: источники библиотек
+│   │   └── sqlite/      # SQLite-реализация репозитория catalog
 │   ├── config/          # конфигурация из переменных окружения
-│   └── httpserver/      # HTTP API и middleware
+│   ├── httpserver/      # HTTP API и middleware
+│   └── storage/         # lifecycle SQLite, пулы и embedded-миграции
+│       ├── migrations/  # SQL-миграции catalog/users
+│       └── sqlite/      # pure-Go SQLite: writer/readers
 └── web/                 # Angular standalone application
 ```
 
@@ -49,7 +54,11 @@ ORM и Redis не используются. Доступ к SQLite будет ч
 | `foliate-js` | `1.0.1` | Браузерный engine для электронных книг |
 | `pdfjs-dist` | `6.5.438` | Отображение PDF через PDF.js |
 
-Сейчас зависимости установлены и зафиксированы, но их доменные адаптеры ещё не подключены. SQLite, Bleve, кэши и читалки будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
+Backend SQLite уже подключён к lifecycle приложения. Bleve, кэши, читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
+
+### Идентификаторы
+
+Идентификаторы сущностей генерируются как **UUIDv7** через `uuid.NewV7()` и являются единственными первичными ключами. В SQLite они хранятся как `BLOB(16)`, таблицы создаются `WITHOUT ROWID`; отдельные integer rowid и дублирующий текстовый UUID не используются. JSON API отдаёт UUID в обычном строковом виде, а внутренние связи между сущностями выполняются через те же UUID.
 
 ## Запуск backend
 
@@ -72,7 +81,60 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_HTTP_HOST` | `127.0.0.1` | Адрес прослушивания |
 | `BOOKCATALOG_HTTP_PORT` | `8080` | HTTP-порт |
 | `BOOKCATALOG_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `BOOKCATALOG_DATA_DIR` | `data` | Каталог `catalog.sqlite` и `users.sqlite` |
+| `BOOKCATALOG_CACHE_DIR` | `cache` | Каталог обложек, prepared books и временных файлов |
+| `BOOKCATALOG_DB_READERS` | `8` | Максимум reader-подключений на SQLite-файл |
 | `BOOKCATALOG_SHUTDOWN_TIMEOUT` | `10s` | Лимит graceful shutdown |
+
+При запуске применяются embedded-миграции catalog. Для SQLite включаются WAL, `synchronous=NORMAL`, `foreign_keys=1` и `busy_timeout=5000`; writer ограничен одним подключением, readers используют отдельный пул.
+
+### API источников библиотек
+
+Список источников:
+
+```http
+GET /api/v1/libraries
+```
+
+Folder-источник для FB2/EPUB:
+
+```http
+POST /api/v1/libraries
+Content-Type: application/json
+
+{
+  "name": "Own books",
+  "kind": "books",
+  "sourceType": "folder",
+  "rootPath": "F:\\library\\own"
+}
+```
+
+INPX-источник:
+
+```json
+{
+  "name": "Flibusta",
+  "kind": "books",
+  "sourceType": "inpx",
+  "rootPath": "F:\\library\\flibusta",
+  "catalogPath": "F:\\library\\flibusta\\flibusta.inpx"
+}
+```
+
+Комиксный источник:
+
+```json
+{
+  "name": "Comics",
+  "kind": "comics",
+  "sourceType": "folder",
+  "rootPath": "F:\\library\\comics",
+  "parserProfile": "comic"
+}
+```
+
+`parserProfile`: `manga`, `comic` или `comic_vine`.
 
 ## Запуск Angular
 
@@ -97,7 +159,8 @@ npm run build
 
 ## Ближайшие шаги
 
-1. Определить первый вертикальный срез и контракты REST API.
-2. Добавить доменный пакет `catalog` и SQLite-миграции.
-3. Подключить production-сборку Angular через `go:embed`.
-4. Добавить multi-stage Dockerfile с одним итоговым контейнером.
+1. Реализовать импортёр folder-источника и публикации с UUIDv7.
+2. Добавить атомарные import generations и сохранение идентичности после reimport.
+3. Подключить Bleve с русским analyzer и source filters.
+4. Сделать страницу списка источников и первую страницу каталога в Angular.
+5. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.

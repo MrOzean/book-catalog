@@ -1,0 +1,202 @@
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+)
+
+func TestCreateLibrary(t *testing.T) {
+	t.Parallel()
+
+	repository := &fakeLibraryRepository{}
+	service := catalog.NewService(repository)
+	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+
+	requestBody := []byte(`{
+		"name": "Own books",
+		"kind": "books",
+		"sourceType": "folder",
+		"rootPath": "library/own"
+	}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d; body: %s", response.Code, http.StatusCreated, response.Body.String())
+	}
+
+	var library catalog.Library
+	if err := json.NewDecoder(response.Body).Decode(&library); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if library.ID.Version() != 7 {
+		t.Errorf("ID UUID version = %d, want 7", library.ID.Version())
+	}
+	if library.Name != "Own books" || library.Kind != catalog.LibraryKindBooks || !library.Enabled {
+		t.Errorf("created library = %+v", library)
+	}
+	if library.CreatedAt.IsZero() || library.UpdatedAt.IsZero() {
+		t.Errorf("timestamps are not set: %+v", library)
+	}
+	if len(repository.created) != 1 {
+		t.Fatalf("repository received %d creates, want 1", len(repository.created))
+	}
+}
+
+func TestCreateLibraryReturnsValidationError(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(&fakeLibraryRepository{}),
+	}).Handler()
+	requestBody := []byte(`{
+		"name": "Broken",
+		"kind": "books",
+		"sourceType": "inpx",
+		"rootPath": "library/broken"
+	}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["error"] == "" {
+		t.Error("validation error is empty")
+	}
+}
+
+func TestCreateLibraryRejectsUnknownJSONField(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(&fakeLibraryRepository{}),
+	}).Handler()
+	requestBody := []byte(`{
+		"name": "Own",
+		"kind": "books",
+		"sourceType": "folder",
+		"rootPath": "library/own",
+		"unknown": true
+	}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries", bytes.NewReader(requestBody))
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+func TestListLibraries(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	createdAt := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	repository := &fakeLibraryRepository{
+		libraries: []catalog.Library{{
+			ID:         libraryID,
+			Name:       "Flibusta",
+			Kind:       catalog.LibraryKindBooks,
+			SourceType: catalog.SourceTypeINPX,
+			RootPath:   `\\library\flibusta`,
+			Enabled:    true,
+			CreatedAt:  createdAt,
+			UpdatedAt:  createdAt,
+		}},
+	}
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(repository),
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body struct {
+		Items []catalog.Library `json:"items"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(body.Items))
+	}
+	if body.Items[0].ID != libraryID {
+		t.Errorf("ID = %s, want %s", body.Items[0].ID, libraryID)
+	}
+}
+
+func TestListLibrariesReturnsEmptyArray(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(&fakeLibraryRepository{}),
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if body := response.Body.String(); body != "{\"items\":[]}\n" {
+		t.Errorf("body = %q, want empty items array", body)
+	}
+}
+
+func TestListLibrariesMapsRepositoryError(t *testing.T) {
+	t.Parallel()
+
+	repository := &fakeLibraryRepository{listErr: errors.New("database unavailable")}
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(repository),
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+	}
+}
+
+type fakeLibraryRepository struct {
+	libraries []catalog.Library
+	created   []catalog.Library
+	listErr   error
+	createErr error
+}
+
+func (repository *fakeLibraryRepository) List(context.Context) ([]catalog.Library, error) {
+	return repository.libraries, repository.listErr
+}
+
+func (repository *fakeLibraryRepository) Create(_ context.Context, library catalog.Library) error {
+	repository.created = append(repository.created, library)
+	return repository.createErr
+}

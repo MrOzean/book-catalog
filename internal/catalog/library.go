@@ -1,0 +1,129 @@
+package catalog
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type LibraryKind string
+
+const (
+	LibraryKindBooks  LibraryKind = "books"
+	LibraryKindComics LibraryKind = "comics"
+)
+
+func (kind LibraryKind) valid() bool {
+	switch kind {
+	case LibraryKindBooks, LibraryKindComics:
+		return true
+	default:
+		return false
+	}
+}
+
+type SourceType string
+
+const (
+	SourceTypeINPX   SourceType = "inpx"
+	SourceTypeFolder SourceType = "folder"
+)
+
+func (sourceType SourceType) valid() bool {
+	switch sourceType {
+	case SourceTypeINPX, SourceTypeFolder:
+		return true
+	default:
+		return false
+	}
+}
+
+type ParserProfile string
+
+const (
+	ParserProfileManga     ParserProfile = "manga"
+	ParserProfileComic     ParserProfile = "comic"
+	ParserProfileComicVine ParserProfile = "comic_vine"
+)
+
+func (profile ParserProfile) valid() bool {
+	switch profile {
+	case ParserProfileManga, ParserProfileComic, ParserProfileComicVine:
+		return true
+	default:
+		return false
+	}
+}
+
+type Library struct {
+	ID                 uuid.UUID     `json:"id"`
+	Name               string        `json:"name"`
+	Kind               LibraryKind   `json:"kind"`
+	SourceType         SourceType    `json:"sourceType"`
+	RootPath           string        `json:"rootPath"`
+	CatalogPath        string        `json:"catalogPath,omitempty"`
+	ParserProfile      ParserProfile `json:"parserProfile,omitempty"`
+	Enabled            bool          `json:"enabled"`
+	ActiveGenerationID *uuid.UUID    `json:"activeGenerationId,omitempty"`
+	CreatedAt          time.Time     `json:"createdAt"`
+	UpdatedAt          time.Time     `json:"updatedAt"`
+}
+
+type CreateLibraryInput struct {
+	Name          string        `json:"name"`
+	Kind          LibraryKind   `json:"kind"`
+	SourceType    SourceType    `json:"sourceType"`
+	RootPath      string        `json:"rootPath"`
+	CatalogPath   string        `json:"catalogPath,omitempty"`
+	ParserProfile ParserProfile `json:"parserProfile,omitempty"`
+}
+
+type ValidationError string
+
+func (err ValidationError) Error() string {
+	return string(err)
+}
+
+func (input CreateLibraryInput) validate() error {
+	if strings.TrimSpace(input.Name) == "" {
+		return ValidationError("name is required")
+	}
+	if !input.Kind.valid() {
+		return ValidationError(fmt.Sprintf("kind must be %q or %q", LibraryKindBooks, LibraryKindComics))
+	}
+	if !input.SourceType.valid() {
+		return ValidationError(fmt.Sprintf("sourceType must be %q or %q", SourceTypeINPX, SourceTypeFolder))
+	}
+	if strings.TrimSpace(input.RootPath) == "" {
+		return ValidationError("rootPath is required")
+	}
+
+	switch input.Kind {
+	case LibraryKindBooks:
+		if input.ParserProfile != "" {
+			return ValidationError("parserProfile is supported only for comic libraries")
+		}
+		if input.SourceType == SourceTypeINPX && strings.TrimSpace(input.CatalogPath) == "" {
+			return ValidationError("catalogPath is required for an INPX library")
+		}
+	case LibraryKindComics:
+		if input.SourceType != SourceTypeFolder {
+			return ValidationError("comic libraries currently support folder sources only")
+		}
+		if !input.ParserProfile.valid() {
+			return ValidationError(fmt.Sprintf(
+				"parserProfile must be %q, %q or %q",
+				ParserProfileManga,
+				ParserProfileComic,
+				ParserProfileComicVine,
+			))
+		}
+	}
+
+	if input.SourceType == SourceTypeFolder && strings.TrimSpace(input.CatalogPath) != "" {
+		return ValidationError("catalogPath is supported only for INPX libraries")
+	}
+	return nil
+}
