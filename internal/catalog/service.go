@@ -85,6 +85,7 @@ func (service *Service) CreateLibrary(ctx context.Context, input CreateLibraryIn
 	input.Name = strings.TrimSpace(input.Name)
 	input.RootPath = strings.TrimSpace(input.RootPath)
 	input.CatalogPath = strings.TrimSpace(input.CatalogPath)
+	input.CoversPath = strings.TrimSpace(input.CoversPath)
 
 	if err := input.validate(); err != nil {
 		return Library{}, err
@@ -105,6 +106,7 @@ func (service *Service) CreateLibrary(ctx context.Context, input CreateLibraryIn
 		SourceType:    input.SourceType,
 		RootPath:      input.RootPath,
 		CatalogPath:   input.CatalogPath,
+		CoversPath:    input.CoversPath,
 		ParserProfile: input.ParserProfile,
 		Enabled:       true,
 		CreatedAt:     now,

@@ -486,6 +486,7 @@ func inpxRecordToPublication(
 		Rating:        rating,
 		SeriesName:    record["SERIES"],
 		SeriesNumber:  record["SERNO"],
+		LibID:         record["LIBID"],
 	}, &catalog.MediaFile{
 		SourceItemKey: key,
 		RelativePath:  archivePath,

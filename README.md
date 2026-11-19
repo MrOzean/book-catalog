@@ -13,8 +13,13 @@ Self-hosted сервер книг и комиксов: Go API, Angular UI, SQLit
 │   │   └── sqlite/      # SQLite-реализация репозитория catalog
 │   ├── archives/        # ZIP/7z/RAR и одиночные compressed streams
 │   ├── config/          # конфигурация из переменных окружения
-│   ├── httpserver/      # HTTP API и middleware
+│   ├── content/         # файловый слой: открытие книг по локатору
+│   ├── covers/          # извлечение и дисковый кэш обложек
+│   ├── bookimages/      # внешние иллюстрации FLibrary (images/covers, packed EPUB)
+│   ├── httpserver/      # HTTP API, middleware, аутентификация
 │   ├── jobs/            # фоновые задачи долгих операций: импорт, удаление, реиндекс
+│   ├── oidc/            # вход через внешних OIDC-провайдеров (PKCE, JWKS)
+│   ├── users/           # пользователи, Argon2id-пароли, долгоживущие сессии
 │   └── storage/         # lifecycle SQLite, пулы и embedded-миграции
 │       ├── migrations/  # SQL-миграции catalog/users
 │       └── sqlite/      # pure-Go SQLite: writer/readers
@@ -42,11 +47,14 @@ Go-пакеты развиваются по доменным возможнос�
 | `golang.org/x/sync/singleflight` | `0.25.0` | Объединение параллельной одинаковой фоновой работы |
 | `github.com/google/uuid` | `1.6.0` | Стабильные внешние идентификаторы сущностей |
 | `github.com/swaggo/swag` | `1.16.6` | Генерация OpenAPI/Swagger из аннотаций Go |
+| `github.com/zitadel/oidc/v3` | `3.52.0` | OIDC-клиент (RP): discovery, JWKS с ротацией ключей, PKCE, валидация токенов |
 | `github.com/swaggo/http-swagger/v2` | `2.0.2` | Встроенный Swagger UI для `net/http` |
 | `golang.org/x/net` | `0.63.0` | Поддержка declared encoding в XML |
 | `github.com/bodgit/sevenzip` | `1.6.5` | Pure-Go чтение 7z, включая PPMd внутри 7z |
 | `github.com/nwaples/rardecode/v2` | `2.4.6` | Pure-Go чтение RAR/CBR |
 | `github.com/ulikunitz/xz` | `0.5.17` | Pure-Go чтение xz streams |
+| `golang.org/x/crypto` | `0.59.0` | Argon2id-хэширование паролей |
+| `golang.org/x/sync/singleflight` | `0.25.0` | Объединение параллельного извлечения обложек |
 
 ORM и Redis не используются. Доступ к SQLite будет через `database/sql`; Bleve собирается без build tag `vectors`.
 
@@ -64,7 +72,7 @@ ORM и Redis не используются. Доступ к SQLite будет ч
 | `pdfjs-dist` | `6.5.438` | Отображение PDF через PDF.js |
 | `openapi-typescript-codegen` | `0.31.0` | Генерация Angular API-клиента из Swagger/OpenAPI без Java |
 
-Backend SQLite и Bleve уже подключены к lifecycle приложения. Кэши, читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
+Backend SQLite и Bleve уже подключены к lifecycle приложения, как и кэш обложек с аутентификацией (пользователи, сессии, OIDC). Читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
 
 ### Идентификаторы
 
@@ -96,6 +104,16 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_DB_READERS` | `8` | Максимум reader-подключений на SQLite-файл |
 | `BOOKCATALOG_SHUTDOWN_TIMEOUT` | `10s` | Лимит graceful shutdown |
 | `BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS` | — | Если `1`, отключает external 7z fallback для ZIP/PPMd |
+| `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
+| `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |
+| `BOOKCATALOG_SESSION_TTL` | `180d` | Срок жизни сессии с продлением при активности; должен переживать длительное offline-чтение |
+| `BOOKCATALOG_OIDC_ISSUER` | — | Включение OIDC-входа (Authelia, Keycloak, Authentik, PocketID); URL провайдера |
+| `BOOKCATALOG_OIDC_CLIENT_ID` / `BOOKCATALOG_OIDC_CLIENT_SECRET` | — | Клиентские настройки OIDC (обязательны с OIDC) |
+| `BOOKCATALOG_OIDC_REDIRECT_URI` | — | Зарегистрированный у провайдера callback, например `http://127.0.0.1:8080/api/v1/auth/oidc/callback` |
+| `BOOKCATALOG_OIDC_UI_BASE_URL` | `/` | Куда перенаправлять браузер после успешного OIDC-входа |
+| `BOOKCATALOG_OIDC_SCOPES` | `openid profile email` | Пробел-разделённый список scope |
+| `BOOKCATALOG_OIDC_USERNAME_CLAIM` | `preferred_username` | Claim для локального логина пользователя |
+| `BOOKCATALOG_OIDC_ADMIN_CLAIM` / `BOOKCATALOG_OIDC_ADMIN_VALUE` | — | Маппинг роли admin: если у пользователя claim равен значению, выдаётся admin |
 
 При запуске применяются embedded-миграции catalog. Для SQLite включаются WAL, `synchronous=NORMAL`, `foreign_keys=1` и `busy_timeout=5000`; writer ограничен одним подключением, readers используют отдельный пул.
 
@@ -186,7 +204,76 @@ INPX-источник:
 }
 ```
 
+INPX-источник с внешними обложками Traum (файлы `<LIBID>.jpg` в каталоге `covers` рядом с архивами):
+
+```json
+{
+  "name": "Traum",
+  "kind": "books",
+  "sourceType": "inpx",
+  "rootPath": "F:\\library\\traum",
+  "catalogPath": "F:\\library\\traum\\traum.inpx",
+  "coversPath": "covers"
+}
+```
+
+`coversPath` — абсолютный путь или относительно `rootPath`; поддерживается только для книжных INPX-библиотек. Обложка ищется как `<coversPath>/<LIBID>.<jpg|jpeg|png|gif|webp>`, при отсутствии — извлекается встроенная обложка книги.
+
 `parserProfile`: `manga`, `comic` или `comic_vine`.
+
+### Пользователи и аутентификация
+
+Режим по умолчанию — **open mode** (`BOOKCATALOG_AUTH_MODE=auto`): пока в системе нет ни одного пользователя, API работает без авторизации. Это удобно для домашнего NAS и разработки. Как только создан первый пользователь (bootstrap через env или OIDC-вход), весь `/api/v1` начинает требовать сессию; исключения — только health и login.
+
+Локальный вход (Argon2id, rate limit 5 попыток/минуту):
+
+```http
+POST /api/v1/auth/login
+{"login": "admin", "password": "…"}
+
+→ {"token": "…", "expiresAt": "…", "user": {"login": "admin", "role": "admin"}}
+```
+
+Ответ устанавливает HttpOnly-куки `bookcatalog_session` и возвращает Bearer-токен для API-клиентов (OPDS, KOSync, будущий sync). Дальше авторизация — заголовок `Authorization: Bearer <token>` или куки.
+
+```http
+GET  /api/v1/auth/me      — текущий пользователь
+POST /api/v1/auth/logout  — завершить текущую сессию
+```
+
+Сессии долгоживущие: TTL `BOOKCATALOG_SESSION_TTL` (по умолчанию 180 дней) с продлением при активности, поэтому сценарий «скачал книгу и читаешь офлайн неделю» работает без повторного входа. В базе хранится SHA-256 токена; при смене пароля все сессии пользователя завершаются.
+
+Управление пользователями (только admin):
+
+```http
+GET  /api/v1/users
+POST /api/v1/users                      {"login", "password", "role": "admin|reader"}
+POST /api/v1/users/password             {"userId", "password"}
+POST /api/v1/users/role                 {"userId", "role"}
+```
+
+Роли: `admin` управляет источниками, импортом, индексом и пользователями; `reader` читает каталог, ищет и скачивает книги.
+
+### Сброс администратора
+
+Если доступ к admin утрачен, не нужно править `users.sqlite` вручную — есть служебная команда бинарника:
+
+```shell
+book-catalog reset-admin -login admin -password "новый пароль"
+```
+
+Команда создаёт admin, если его нет, иначе устанавливает новый пароль и гарантирует роль `admin`; все прежние сессии этого пользователя завершаются. Путь к базам берётся из `BOOKCATALOG_DATA_DIR`, сервер при этом запускать не нужно.
+
+### OIDC-вход
+
+Включён заданием `BOOKCATALOG_OIDC_ISSUER`. Клиент построен на `zitadel/oidc v3`: authorization code flow с PKCE, верификация ID-токена по JWKS со скачиванием ключей при неизвестном `kid` (ротация), сверка iss/aud/exp/at_hash/nonce, допуск по времени ±1 минута.
+
+```http
+GET /api/v1/auth/oidc/login     → 302 на провайдера
+GET /api/v1/auth/oidc/callback  → сессия + 302 в UI
+```
+
+Пользователь провизионируется автоматически по паре (issuer, subject): локальный логин берётся из `preferred_username` (настраивается), при коллизии дополняется суффиксом. Роль `admin` выдаётся через маппинг claim (`BOOKCATALOG_OIDC_ADMIN_CLAIM`/`_VALUE`, например группу `book-catalog-admins`); без маппинга все новые OIDC-пользователи — `reader`. Повторные входы той же идентичности не создают дубликатов.
 
 ### Импорт библиотеки
 
@@ -241,6 +328,35 @@ GET /api/v1/publications/file?fileId=<publication.file.id>&format=fb2
 ```
 
 `format` опционален; при указании должен совпадать с форматом файла. Для folder-источника ответ идёт через `http.ServeContent` с поддержкой HTTP Range; для записей внутри архивов (INPX) — потоковая отдача всего файла без Range. Файл из отсутствующего архива отдаётся со статусом `410 Gone`, неизвестный `fileId` — `404`.
+
+### Обложки
+
+```http
+GET /api/v1/publications/cover?fileId=<publication.file.id>
+```
+
+Источники по приоритету: внешний каталог обложек библиотеки (`coversPath`, адресация по LIBID — дёшево, без распаковки архивов), затем встроенная обложка FB2 (`<coverpage>` → `<binary>`) или EPUB (manifest `cover-image` / `meta name="cover"`; записи архивов сбрасываются во временный файл, а не в память). Результат кэшируется на диске (`cache/covers/<fileId>.<mtime>.<ext>`, атомарная публикация `.part → rename`, singleflight на файл) — повторные запросы не трогают архивы. Ответ — `image/jpeg|png|gif|webp` с `Cache-Control: private, max-age=86400`; `404`, если обложки нет, `410` для записей с отсутствующим архивом.
+
+### Внешние иллюстрации книг (FLibrary images)
+
+Реальные коллекции (Flibusta, Traum) хранят иллюстрации вне книг — во вложенных ZIP рядом с архивами:
+
+```text
+images/<имя-книжного-архива>.zip   записи <FILE>/<n>   — иллюстрации
+covers/<имя-книжного-архива>.zip   запись <FILE>       — обложка
+```
+
+Книги ссылаются на них двумя способами: FB2 — через `<image l:href="#cover">` и `<image l:href="#N">` при полностью вырезанных `<binary>`-секциях; «packed EPUB» (запись `.epub` в архиве — вложенный 7z с распакованным контентом) — через манифест `FLibraryImageIndex.json` вида `[{"id":"coverpg.jpg","num":-1},…]`, где `num=-1` — обложка, `num≥0` — иллюстрация `<FILE>/<num>`.
+
+```http
+GET /api/v1/publications/resource?fileId=<publication.file.id>
+→ {"items":[{"id":"cover","num":-1},{"id":"1","num":1},…]}
+
+GET /api/v1/publications/resource?fileId=…&name=cover
+→ байты ресурса (image/jpeg|png|gif|webp)
+```
+
+Самодостаточные EPUB возвращают пустой список. Ресурсы кэшируются на диске (`cache/resources`), манифест packed EPUB — отдельно. Контент-тайп определяется по magic bytes, т.к. записи в архивах без расширений.
 
 ### История импортов
 
@@ -592,6 +708,7 @@ npm run build
 
 ## Ближайшие шаги
 
-1. Сделать страницу списка источников и первую страницу каталога в Angular.
-2. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
-3. Заменить page/pageSize поиска на SearchAfter/cursor для глубоких выдач.
+1. Страницы каталога в Angular (источники, карточки, поиск) поверх нового API.
+2. Login-страница и OIDC-кнопка в UI; передача токена в generated-клиент.
+3. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
+4. SearchAfter/cursor-пагинация поискового endpoint для глубоких выдач.

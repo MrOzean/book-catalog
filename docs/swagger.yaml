@@ -5,6 +5,13 @@ definitions:
       libraryId:
         type: string
     type: object
+  bookimages.ImageRef:
+    properties:
+      id:
+        type: string
+      num:
+        type: integer
+    type: object
   catalog.Contributor:
     properties:
       id:
@@ -19,6 +26,8 @@ definitions:
   catalog.CreateLibraryInput:
     properties:
       catalogPath:
+        type: string
+      coversPath:
         type: string
       kind:
         $ref: '#/definitions/catalog.LibraryKind'
@@ -146,6 +155,8 @@ definitions:
       activeGenerationId:
         type: string
       catalogPath:
+        type: string
+      coversPath:
         type: string
       createdAt:
         type: string
@@ -363,6 +374,17 @@ definitions:
       name:
         type: string
     type: object
+  httpserver.CreateUserRequest:
+    properties:
+      displayName:
+        type: string
+      login:
+        type: string
+      password:
+        type: string
+      role:
+        $ref: '#/definitions/users.Role'
+    type: object
   httpserver.ErrorResponse:
     properties:
       error:
@@ -379,6 +401,36 @@ definitions:
         items:
           $ref: '#/definitions/catalog.Library'
         type: array
+    type: object
+  httpserver.LoginRequest:
+    properties:
+      login:
+        type: string
+      password:
+        type: string
+    type: object
+  httpserver.LoginResponse:
+    properties:
+      expiresAt:
+        type: string
+      token:
+        type: string
+      user:
+        $ref: '#/definitions/users.User'
+    type: object
+  httpserver.SetUserPasswordRequest:
+    properties:
+      password:
+        type: string
+      userId:
+        type: string
+    type: object
+  httpserver.SetUserRoleRequest:
+    properties:
+      role:
+        $ref: '#/definitions/users.Role'
+      userId:
+        type: string
     type: object
   jobs.CancelRequest:
     properties:
@@ -466,6 +518,33 @@ definitions:
       startedAt:
         type: string
     type: object
+  users.Role:
+    enum:
+    - admin
+    - reader
+    type: string
+    x-enum-varnames:
+    - RoleAdmin
+    - RoleReader
+  users.User:
+    properties:
+      createdAt:
+        type: string
+      displayName:
+        type: string
+      id:
+        type: string
+      login:
+        type: string
+      oidcIssuer:
+        type: string
+      oidcSubject:
+        type: string
+      role:
+        $ref: '#/definitions/users.Role'
+      updatedAt:
+        type: string
+    type: object
 host: localhost:8080
 info:
   contact:
@@ -476,6 +555,133 @@ info:
   title: Book Catalog API
   version: "1.0"
 paths:
+  /api/v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Аутентифицирует пользователя по логину и паролю, возвращает Bearer-токен
+        и устанавливает сессионную куки. При включённом open mode вход не требуется.
+      parameters:
+      - description: Логин и пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.LoginResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Вход
+      tags:
+      - auth
+  /api/v1/auth/logout:
+    post:
+      description: Инвалидирует сессию из Bearer-токена или куки и очищает куки.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Выход
+      tags:
+      - auth
+  /api/v1/auth/me:
+    get:
+      description: Возвращает пользователя активной сессии. В open mode возвращает
+        синтетического админа.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/users.User'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Текущий пользователь
+      tags:
+      - auth
+  /api/v1/auth/oidc/callback:
+    get:
+      description: 'Точка возврата провайдера: обменивает код на ID-токен, создаёт
+        сессию и перенаправляет в UI.'
+      parameters:
+      - description: Authorization code
+        in: query
+        name: code
+        required: true
+        type: string
+      - description: Login state
+        in: query
+        name: state
+        required: true
+        type: string
+      produces:
+      - text/plain
+      responses:
+        "302":
+          description: Redirect в UI с сессионной куки
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: OIDC callback
+      tags:
+      - auth
+  /api/v1/auth/oidc/login:
+    get:
+      description: Перенаправляет на внешнего провайдера (Authelia, Keycloak, Authentik,
+        PocketID). Требуется конфигурация BOOKCATALOG_OIDC_ISSUER.
+      produces:
+      - text/plain
+      responses:
+        "302":
+          description: Redirect на провайдера
+          schema:
+            type: string
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Вход через OIDC
+      tags:
+      - auth
   /api/v1/health:
     get:
       description: Проверяет готовность API и доступность SQLite. Используется Angular
@@ -1126,6 +1332,43 @@ paths:
       summary: OpenAPI JSON
       tags:
       - system
+  /api/v1/publications/cover:
+    get:
+      description: Возвращает обложку по UUID media-файла. Сначала проверяется внешний
+        каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка
+        FB2/EPUB. 404, если обложки нет.
+      parameters:
+      - description: UUID media-файла из publication.file.id
+        in: query
+        name: fileId
+        required: true
+        type: string
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: Изображение обложки
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Обложка публикации
+      tags:
+      - publications
   /api/v1/publications/file:
     get:
       description: Открывает файл по файловому локатору каталога. Для folder-источника
@@ -1164,6 +1407,44 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Скачать файл публикации
+      tags:
+      - publications
+  /api/v1/publications/resource:
+    get:
+      description: 'Возвращает список внешних ресурсов книги (id и номера записей)
+        или, с параметром name, содержимое ресурса. Ресурсы резолвятся по конвенции
+        FLibrary: images/<архив>.zip#<FILE>/<n> и covers/<архив>.zip#<FILE>.'
+      parameters:
+      - description: UUID media-файла из publication.file.id
+        in: query
+        name: fileId
+        required: true
+        type: string
+      - description: id ресурса (cover, 1, coverpg.jpg, …); без него возвращается
+          список
+        in: query
+        name: name
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Содержимое ресурса (с name)
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Внешние ресурсы книги
       tags:
       - publications
   /api/v1/search/filters:
@@ -1377,6 +1658,134 @@ paths:
       summary: Перестроить поисковый индекс
       tags:
       - search
+  /api/v1/users:
+    get:
+      description: Возвращает локальных и OIDC-пользователей. Только для admin.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/users.User'
+              type: array
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Список пользователей
+      tags:
+      - auth
+    post:
+      consumes:
+      - application/json
+      description: Создаёт локального пользователя с паролем и ролью admin или reader.
+        Только для admin.
+      parameters:
+      - description: Параметры пользователя
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.CreateUserRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/users.User'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать пользователя
+      tags:
+      - auth
+  /api/v1/users/password:
+    post:
+      consumes:
+      - application/json
+      description: Устанавливает новый пароль локальному пользователю. Только для
+        admin.
+      parameters:
+      - description: UUID пользователя и новый пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.SetUserPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сменить пароль
+      tags:
+      - auth
+  /api/v1/users/role:
+    post:
+      consumes:
+      - application/json
+      description: Назначает пользователю роль admin или reader. Только для admin.
+      parameters:
+      - description: UUID пользователя и новая роль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.SetUserRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сменить роль
+      tags:
+      - auth
   /healthz:
     get:
       description: Проверяет, что HTTP-процесс жив. Не проверяет SQLite и подходит

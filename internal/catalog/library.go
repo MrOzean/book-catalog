@@ -69,6 +69,7 @@ type Library struct {
 	SourceType         SourceType    `json:"sourceType"`
 	RootPath           string        `json:"rootPath"`
 	CatalogPath        string        `json:"catalogPath,omitempty"`
+	CoversPath         string        `json:"coversPath,omitempty"`
 	ParserProfile      ParserProfile `json:"parserProfile,omitempty"`
 	Enabled            bool          `json:"enabled"`
 	ActiveGenerationID *uuid.UUID    `json:"activeGenerationId,omitempty"`
@@ -82,6 +83,7 @@ type CreateLibraryInput struct {
 	SourceType    SourceType    `json:"sourceType"`
 	RootPath      string        `json:"rootPath"`
 	CatalogPath   string        `json:"catalogPath,omitempty"`
+	CoversPath    string        `json:"coversPath,omitempty"`
 	ParserProfile ParserProfile `json:"parserProfile,omitempty"`
 }
 
@@ -112,6 +114,10 @@ func (input CreateLibraryInput) validate() error {
 		}
 		if input.SourceType == SourceTypeINPX && strings.TrimSpace(input.CatalogPath) == "" {
 			return ValidationError("catalogPath is required for an INPX library")
+		}
+		if strings.TrimSpace(input.CoversPath) != "" &&
+			(input.SourceType != SourceTypeINPX || input.Kind != LibraryKindBooks) {
+			return ValidationError("coversPath is supported only for INPX book libraries")
 		}
 	case LibraryKindComics:
 		if input.SourceType != SourceTypeFolder {

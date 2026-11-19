@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,11 +15,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/covers"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
+	"bookcatalog/internal/oidc"
+	"bookcatalog/internal/users"
 )
 
 const maxRequestBodySize = 1 << 20 // 1 MiB
@@ -61,6 +66,18 @@ type ContentService interface {
 	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
 }
 
+// CoverService отдаёт обложку публикации (встроенную в книгу или внешнюю).
+type CoverService interface {
+	Cover(ctx context.Context, fileID uuid.UUID) (content.Cover, error)
+}
+
+// BookImageService резолвит внешние ресурсы книг по конвенции FLibrary
+// (images/<архив>.zip, covers/<архив>.zip и манифест packed EPUB).
+type BookImageService interface {
+	Index(ctx context.Context, fileID uuid.UUID) ([]bookimages.ImageRef, error)
+	Resource(ctx context.Context, fileID uuid.UUID, name string) (content.Cover, error)
+}
+
 // MaintenanceReporter возвращает состояние фонового обслуживания SQLite.
 type MaintenanceReporter interface {
 	Status() maintenance.Status
@@ -71,24 +88,36 @@ type Dependencies struct {
 	Importer        Importer
 	Search          PublicationSearcher
 	Content         ContentService
+	Covers          CoverService
+	BookImages      BookImageService
 	Maintenance     MaintenanceReporter
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
 	OpenAPIDocument func() string
+
+	// Users включает аутентификацию. AuthMode: "auto" (open mode, пока нет
+	// пользователей), "open" или "required". OIDC — опциональный внешний
+	// вход; UIBaseURL — куда перенаправлять после OIDC callback.
+	Users     *users.Service
+	OIDC      *oidc.Client
+	AuthMode  string
+	UIBaseURL string
 }
 
 type Server struct {
-	logger *slog.Logger
-	deps   Dependencies
-	mux    *http.ServeMux
+	logger       *slog.Logger
+	deps         Dependencies
+	mux          *http.ServeMux
+	loginLimiter *loginRate
 }
 
 func New(logger *slog.Logger, deps Dependencies) *Server {
 	server := &Server{
-		logger: logger,
-		deps:   deps,
-		mux:    http.NewServeMux(),
+		logger:       logger,
+		deps:         deps,
+		mux:          http.NewServeMux(),
+		loginLimiter: newLoginRate(),
 	}
 	server.routes()
 	return server
@@ -109,37 +138,60 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /readyz", s.handleReadiness)
 	s.mux.HandleFunc("GET /api/v1/health", s.handleAPIHealth)
 
+	// Открытые endpoint'ы аутентификации: доступны без сессии даже в
+	// закрытом режиме. Остальной /api/v1 проходит через requireAuth.
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	if s.deps.OIDC != nil && s.deps.OIDC.Enabled() {
+		s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
+		s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
+	}
+	if s.deps.Users != nil {
+		s.mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleLogout))
+		s.mux.HandleFunc("GET /api/v1/auth/me", s.requireAuth(s.handleMe))
+
+		s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
+		s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
+		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
+		s.mux.HandleFunc("POST /api/v1/users/role", s.requireAdmin(s.handleSetUserRole))
+	}
+
 	if s.deps.Catalog != nil {
-		s.mux.HandleFunc("GET /api/v1/libraries", s.handleListLibraries)
-		s.mux.HandleFunc("POST /api/v1/libraries", s.handleCreateLibrary)
-		s.mux.HandleFunc("POST /api/v1/libraries/cleanup", s.handleCleanupLibrary)
-		s.mux.HandleFunc("POST /api/v1/libraries/delete", s.handleDeleteLibrary)
+		s.mux.HandleFunc("GET /api/v1/libraries", s.requireAuth(s.handleListLibraries))
+		s.mux.HandleFunc("POST /api/v1/libraries", s.requireAdmin(s.handleCreateLibrary))
+		s.mux.HandleFunc("POST /api/v1/libraries/cleanup", s.requireAdmin(s.handleCleanupLibrary))
+		s.mux.HandleFunc("POST /api/v1/libraries/delete", s.requireAdmin(s.handleDeleteLibrary))
 	}
 	if s.deps.Importer != nil {
-		s.mux.HandleFunc("POST /api/v1/libraries/import", s.handleImportLibrary)
-		s.mux.HandleFunc("GET /api/v1/libraries/import/status", s.handleImportStatuses)
-		s.mux.HandleFunc("GET /api/v1/libraries/stats", s.handleLibraryStats)
-		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.handleListPublications)
-		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.handleListGenerations)
-		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.handleCleanupImportGenerations)
-		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.handleListScanIssues)
-		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.handleCleanupScanIssues)
+		s.mux.HandleFunc("POST /api/v1/libraries/import", s.requireAdmin(s.handleImportLibrary))
+		s.mux.HandleFunc("GET /api/v1/libraries/import/status", s.requireAuth(s.handleImportStatuses))
+		s.mux.HandleFunc("GET /api/v1/libraries/stats", s.requireAuth(s.handleLibraryStats))
+		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.requireAuth(s.handleListPublications))
+		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.requireAuth(s.handleListGenerations))
+		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.requireAdmin(s.handleCleanupImportGenerations))
+		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
+		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 	}
 	if s.deps.Search != nil {
-		s.mux.HandleFunc("GET /api/v1/search/publications", s.handleSearchPublications)
-		s.mux.HandleFunc("GET /api/v1/search/filters", s.handleListSearchFilters)
-		s.mux.HandleFunc("POST /api/v1/search/reindex", s.handleReindexSearch)
+		s.mux.HandleFunc("GET /api/v1/search/publications", s.requireAuth(s.handleSearchPublications))
+		s.mux.HandleFunc("GET /api/v1/search/filters", s.requireAuth(s.handleListSearchFilters))
+		s.mux.HandleFunc("POST /api/v1/search/reindex", s.requireAdmin(s.handleReindexSearch))
 	}
 	if s.deps.Content != nil {
-		s.mux.HandleFunc("GET /api/v1/publications/file", s.handleDownloadPublicationFile)
+		s.mux.HandleFunc("GET /api/v1/publications/file", s.requireAuth(s.handleDownloadPublicationFile))
+	}
+	if s.deps.Covers != nil {
+		s.mux.HandleFunc("GET /api/v1/publications/cover", s.requireAuth(s.handleDownloadCover))
+	}
+	if s.deps.BookImages != nil {
+		s.mux.HandleFunc("GET /api/v1/publications/resource", s.requireAuth(s.handleBookResources))
 	}
 	if s.deps.Maintenance != nil {
-		s.mux.HandleFunc("GET /api/v1/maintenance/status", s.handleMaintenanceStatus)
+		s.mux.HandleFunc("GET /api/v1/maintenance/status", s.requireAdmin(s.handleMaintenanceStatus))
 	}
 	if s.deps.Jobs != nil {
-		s.mux.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
-		s.mux.HandleFunc("GET /api/v1/jobs/status", s.handleJobStatus)
-		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.handleCancelJob)
+		s.mux.HandleFunc("GET /api/v1/jobs", s.requireAuth(s.handleListJobs))
+		s.mux.HandleFunc("GET /api/v1/jobs/status", s.requireAuth(s.handleJobStatus))
+		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.requireAdmin(s.handleCancelJob))
 	}
 }
 
@@ -618,6 +670,53 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	if _, err := io.Copy(w, file.Reader); err != nil {
 		s.logger.Error("stream publication file", "fileId", fileID, "error", err)
 	}
+}
+
+// handleDownloadCover отдаёт обложку публикации: встроенную в FB2/EPUB или
+// внешнюю из каталога обложек библиотеки (Traum covers/images). Результат
+// кэшируется на диске в cacheDir/covers, поэтому повторные запросы не
+// распаковывают архив заново.
+//
+//	@Summary		Обложка публикации
+//	@Description	Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. 404, если обложки нет.
+//	@Tags			publications
+//	@Produce		jpeg
+//	@Param			fileId	query	string	true	"UUID media-файла из publication.file.id"
+//	@Success		200	{file}	binary	"Изображение обложки"
+//	@Failure		400	{object}	ErrorResponse
+//	@Failure		404	{object}	ErrorResponse
+//	@Failure		410	{object}	ErrorResponse
+//	@Failure		500	{object}	ErrorResponse
+//	@Router			/api/v1/publications/cover [get]
+func (s *Server) handleDownloadCover(w http.ResponseWriter, r *http.Request) {
+	rawFileID := r.URL.Query().Get("fileId")
+	if rawFileID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId is required"})
+		return
+	}
+	fileID, err := uuid.Parse(rawFileID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId must be a valid UUID"})
+		return
+	}
+
+	cover, err := s.deps.Covers.Cover(r.Context(), fileID)
+	if err != nil {
+		switch {
+		case errors.Is(err, catalog.ErrMediaFileNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
+		case errors.Is(err, content.ErrFileUnavailable):
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+		case errors.Is(err, covers.ErrNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "cover not found"})
+		default:
+			s.writeCatalogError(w, err, "load cover")
+		}
+		return
+	}
+	w.Header().Set("Content-Type", cover.ContentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeContent(w, r, "cover", time.Time{}, bytes.NewReader(cover.Data))
 }
 
 // handleMaintenanceStatus возвращает состояние фонового обслуживания SQLite.

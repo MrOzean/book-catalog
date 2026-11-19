@@ -319,6 +319,49 @@ func (store *PublicationStore) GetMediaFile(
 	return file, libraryID, nil
 }
 
+// GetCoverSource возвращает контекст извлечения обложки media-файла:
+// внешний каталог обложек библиотеки (по LIBID) и формат для встроенного
+// извлечения. Используется сервисом covers.
+func (store *PublicationStore) GetCoverSource(
+	ctx context.Context,
+	fileID uuid.UUID,
+) (catalog.CoverSource, error) {
+	var (
+		source catalog.CoverSource
+		mtime  sql.NullInt64
+	)
+	err := store.db.Reader().QueryRowContext(ctx, `
+		SELECT
+			f.format, f.availability, f.mtime, f.source_item_key,
+			f.archive_path, f.inner_path,
+			l.root_path, l.covers_path, p.libid
+		FROM media_files f
+		JOIN publications p ON p.id = f.publication_id
+		JOIN libraries l ON l.id = p.library_id
+		WHERE f.id = ?
+	`, encodeUUID(fileID)).Scan(
+		&source.Format,
+		&source.Availability,
+		&mtime,
+		&source.SourceItemKey,
+		&source.ArchivePath,
+		&source.InnerPath,
+		&source.RootPath,
+		&source.CoversPath,
+		&source.LibID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.CoverSource{}, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
+	}
+	if err != nil {
+		return catalog.CoverSource{}, fmt.Errorf("query cover source: %w", err)
+	}
+	if mtime.Valid {
+		source.Mtime = time.Unix(mtime.Int64, 0).UTC()
+	}
+	return source, nil
+}
+
 func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error) {
 	now := store.now().UTC()
 
@@ -384,8 +427,8 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			id, library_id, generation_id, source_item_key,
 			title, sort_title, language, publication_type,
 			year, rating, isbn, series_name, sort_series_name, series_number,
-			genres, keywords, raw_data, deleted, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
+			genres, keywords, libid, raw_data, deleted, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
 		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			title = excluded.title,
@@ -400,6 +443,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			series_number = excluded.series_number,
 			genres = excluded.genres,
 			keywords = excluded.keywords,
+			libid = excluded.libid,
 			raw_data = excluded.raw_data,
 			deleted = 0,
 			updated_at = excluded.updated_at
@@ -551,6 +595,7 @@ func (session *publicationImportSession) AddPublication(
 		publication.SeriesNumber,
 		genresJSON,
 		keywordsJSON,
+		publication.LibID,
 		formatTime(now),
 		formatTime(now),
 	).Scan(&publicationID, &createdAt)

@@ -42,14 +42,23 @@ func NewService(files MediaFileRepository, libraries LibraryRepository) *Service
 }
 
 // File — открытый поток книги. Seeker заполнен только для обычных файлов
-// folder-источника; записи архивов читаются последовательно.
+// folder-источника; записи архивов читаются последовательно. ReaderAt
+// заполнен там же, где Seeker, и нужен форматам со случайным доступом
+// (EPUB — zip.Reader).
 type File struct {
-	Reader  io.ReadCloser
-	Seeker  io.ReadSeeker
-	Name    string
-	Format  string
-	Size    int64
-	ModTime time.Time
+	Reader   io.ReadCloser
+	Seeker   io.ReadSeeker
+	ReaderAt io.ReaderAt
+	Name     string
+	Format   string
+	Size     int64
+	ModTime  time.Time
+}
+
+// Cover — изображение обложки публикации и его MIME-тип.
+type Cover struct {
+	Data        []byte
+	ContentType string
 }
 
 func (service *Service) OpenFile(
@@ -99,12 +108,13 @@ func openPlainFile(rootPath string, mediaFile catalog.MediaFile) (File, error) {
 		return File{}, fmt.Errorf("stat file %q: %w", fullPath, err)
 	}
 	return File{
-		Reader:  handle,
-		Seeker:  handle,
-		Name:    path.Base(filepath.ToSlash(mediaFile.RelativePath)),
-		Format:  mediaFile.Format,
-		Size:    info.Size(),
-		ModTime: info.ModTime().UTC(),
+		Reader:   handle,
+		Seeker:   handle,
+		ReaderAt: handle,
+		Name:     path.Base(filepath.ToSlash(mediaFile.RelativePath)),
+		Format:   mediaFile.Format,
+		Size:     info.Size(),
+		ModTime:  info.ModTime().UTC(),
 	}, nil
 }
 

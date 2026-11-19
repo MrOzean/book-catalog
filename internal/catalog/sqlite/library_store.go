@@ -26,8 +26,8 @@ func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) 
 	_, err := store.db.Writer().ExecContext(ctx, `
 		INSERT INTO libraries (
 			id, name, kind, source_type, root_path, catalog_path,
-			parser_profile, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			covers_path, parser_profile, enabled, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		encodeUUID(library.ID),
 		library.Name,
@@ -35,6 +35,7 @@ func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) 
 		string(library.SourceType),
 		library.RootPath,
 		library.CatalogPath,
+		library.CoversPath,
 		string(library.ParserProfile),
 		library.Enabled,
 		formatTime(library.CreatedAt),
@@ -50,7 +51,7 @@ func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Libra
 	row := store.db.Reader().QueryRowContext(ctx, `
 		SELECT
 			id, name, kind, source_type, root_path, catalog_path,
-			parser_profile, enabled, active_generation_id,
+			covers_path, parser_profile, enabled, active_generation_id,
 			created_at, updated_at
 		FROM libraries
 		WHERE id = ?
@@ -70,7 +71,7 @@ func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) 
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT
 			id, name, kind, source_type, root_path, catalog_path,
-			parser_profile, enabled, active_generation_id,
+			covers_path, parser_profile, enabled, active_generation_id,
 			created_at, updated_at
 		FROM libraries
 		ORDER BY name COLLATE NOCASE, id
@@ -115,6 +116,7 @@ func scanLibrary(scanner libraryScanner) (catalog.Library, error) {
 		&library.SourceType,
 		&library.RootPath,
 		&library.CatalogPath,
+		&library.CoversPath,
 		&library.ParserProfile,
 		&enabled,
 		&activeIDValue,

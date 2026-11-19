@@ -1,0 +1,93 @@
+// Package users — локальные пользователи, сессии и внешняя OIDC-идентичность.
+// Пользовательские данные живут в отдельной users.sqlite, чтобы перестроение
+// каталога их не затрагивало. Сервис является единственной точкой, через
+// которую HTTP-слой и OIDC-клиент создают и проверяют сессии.
+package users
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Role string
+
+const (
+	RoleAdmin  Role = "admin"
+	RoleReader Role = "reader"
+)
+
+func (role Role) valid() bool {
+	return role == RoleAdmin || role == RoleReader
+}
+
+// User — локальная учётная запись. OIDC-пользователи имеют пустой
+// PasswordHash и заполненную пару OIDCIssuer/OIDCSubject.
+type User struct {
+	ID          uuid.UUID `json:"id"`
+	Login       string    `json:"login"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Role        Role      `json:"role"`
+	OIDCIssuer  string    `json:"oidcIssuer,omitempty"`
+	OIDCSubject string    `json:"oidcSubject,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+var (
+	ErrUserNotFound       = errors.New("user not found")
+	ErrInvalidCredentials = errors.New("invalid login or password")
+	ErrLoginTaken         = errors.New("login is already taken")
+	ErrWeakPassword       = errors.New("password must be at least 8 characters")
+)
+
+type ValidationError string
+
+func (err ValidationError) Error() string {
+	return string(err)
+}
+
+type CreateUserInput struct {
+	Login       string
+	Password    string
+	Role        Role
+	DisplayName string
+}
+
+// Session — выданная клиенту сессия. Token виден только один раз при login;
+// в базе хранится SHA-256 от токена.
+type Session struct {
+	Token     string
+	UserID    uuid.UUID
+	ExpiresAt time.Time
+}
+
+// Store — персистентность users.sqlite. Контракт нужен сервису; SQLite —
+// реализация в подпакете sqlite.
+type Store interface {
+	Count(ctx context.Context) (int64, error)
+	Create(ctx context.Context, user User, passwordHash string) error
+	List(ctx context.Context) ([]User, error)
+	GetByID(ctx context.Context, id uuid.UUID) (User, error)
+	FindByLogin(ctx context.Context, login string) (User, error)
+	FindByOIDCIdentity(ctx context.Context, issuer, subject string) (User, error)
+	PasswordHashByID(ctx context.Context, id uuid.UUID) (string, error)
+	SetPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error
+	SetRole(ctx context.Context, id uuid.UUID, role Role) error
+	// CreateOIDCUser создаёт или обновляет пользователя по внешней
+	// идентичности. Login обязан быть уникальным: при коллизии store
+	// возвращает ErrLoginTaken, сервис тогда подбирает другой логин.
+	CreateOIDCUser(ctx context.Context, user User) (uuid.UUID, error)
+	UpdateOIDCProfile(ctx context.Context, id uuid.UUID, login, displayName string) error
+
+	CreateSession(ctx context.Context, tokenHash [32]byte, userID uuid.UUID, now, expiresAt time.Time) error
+	// FindSessionUser возвращает пользователя и last_seen_at активной сессии.
+	FindSessionUser(ctx context.Context, tokenHash [32]byte, now time.Time) (User, time.Time, error)
+	// TouchSession продлевает сессию: last_seen_at = now, expires_at = now+ttl.
+	TouchSession(ctx context.Context, tokenHash [32]byte, now time.Time, ttl time.Duration) error
+	DeleteSession(ctx context.Context, tokenHash [32]byte) error
+	// DeleteUserSessions завершает все сессии пользователя (смена пароля).
+	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
+}

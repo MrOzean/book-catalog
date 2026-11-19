@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,7 @@ const (
 	defaultMaxDBReaders          = 8
 	defaultMaintenanceInterval   = time.Hour
 	defaultMaintenanceRunTimeout = 5 * time.Minute
+	defaultSessionTTL            = 180 * 24 * time.Hour
 )
 
 type Config struct {
@@ -34,6 +36,32 @@ type Config struct {
 	MaintenanceEnabled    bool
 	MaintenanceInterval   time.Duration
 	MaintenanceRunTimeout time.Duration
+
+	// AuthMode: "auto" (по умолчанию — открытый доступ, пока нет ни одного
+	// пользователя), "open" (всегда открытый) или "required" (всегда требовать
+	// авторизацию). Admin-учётка создаётся bootstrap'ом при первом старте.
+	AuthMode      string
+	AdminUsername string
+	AdminPassword string
+	// SessionTTL — срок жизни сессии с продлением при активности. Должен
+	// переживать длительное offline-чтение: по умолчанию 180 дней.
+	SessionTTL time.Duration
+
+	// OIDC — вход через внешнего провайдера (Authelia, Keycloak, Authentik,
+	// PocketID). Включён, когда задан Issuer.
+	OIDC OIDCConfig
+}
+
+type OIDCConfig struct {
+	Issuer        string
+	ClientID      string
+	ClientSecret  string
+	RedirectURI   string
+	UIBaseURL     string
+	Scopes        []string
+	UsernameClaim string
+	AdminClaim    string
+	AdminValue    string
 }
 
 func Load() (Config, error) {
@@ -102,7 +130,54 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.MaintenanceInterval = interval
 	}
 
+	cfg.AuthMode = valueOrDefault(getenv("BOOKCATALOG_AUTH_MODE"), "auto")
+	switch cfg.AuthMode {
+	case "auto", "open", "required":
+	default:
+		return Config{}, fmt.Errorf("BOOKCATALOG_AUTH_MODE must be \"auto\", \"open\" or \"required\"")
+	}
+	cfg.AdminUsername = getenv("BOOKCATALOG_ADMIN_USERNAME")
+	cfg.AdminPassword = getenv("BOOKCATALOG_ADMIN_PASSWORD")
+	cfg.SessionTTL = defaultSessionTTL
+	if value := getenv("BOOKCATALOG_SESSION_TTL"); value != "" {
+		ttl, err := time.ParseDuration(value)
+		if err != nil || ttl <= 0 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_SESSION_TTL must be a positive duration")
+		}
+		cfg.SessionTTL = ttl
+	}
+
+	if err := cfg.OIDC.load(getenv); err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
+}
+
+func (config *OIDCConfig) load(getenv func(string) string) error {
+	config.Issuer = strings.TrimSpace(getenv("BOOKCATALOG_OIDC_ISSUER"))
+	config.ClientID = getenv("BOOKCATALOG_OIDC_CLIENT_ID")
+	config.ClientSecret = getenv("BOOKCATALOG_OIDC_CLIENT_SECRET")
+	config.RedirectURI = getenv("BOOKCATALOG_OIDC_REDIRECT_URI")
+	config.UIBaseURL = valueOrDefault(getenv("BOOKCATALOG_OIDC_UI_BASE_URL"), "/")
+	config.UsernameClaim = getenv("BOOKCATALOG_OIDC_USERNAME_CLAIM")
+	config.AdminClaim = getenv("BOOKCATALOG_OIDC_ADMIN_CLAIM")
+	config.AdminValue = getenv("BOOKCATALOG_OIDC_ADMIN_VALUE")
+	if scopes := strings.TrimSpace(getenv("BOOKCATALOG_OIDC_SCOPES")); scopes != "" {
+		config.Scopes = strings.Fields(scopes)
+	}
+
+	if config.Issuer == "" {
+		// OIDC выключен: остальные параметры не обязательны.
+		return nil
+	}
+	if config.ClientID == "" || config.ClientSecret == "" {
+		return fmt.Errorf("BOOKCATALOG_OIDC_CLIENT_ID and BOOKCATALOG_OIDC_CLIENT_SECRET are required when BOOKCATALOG_OIDC_ISSUER is set")
+	}
+	if config.RedirectURI == "" {
+		return fmt.Errorf("BOOKCATALOG_OIDC_REDIRECT_URI is required when BOOKCATALOG_OIDC_ISSUER is set")
+	}
+	return nil
 }
 
 func (c Config) Address() string {

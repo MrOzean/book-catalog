@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,16 +15,21 @@ import (
 	"bookcatalog/docs"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
+	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/importing"
 	"bookcatalog/internal/catalog/search"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/covers"
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
+	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/storage"
+	"bookcatalog/internal/users"
+	userssqlite "bookcatalog/internal/users/sqlite"
 )
 
 //go:generate go run github.com/swaggo/swag/cmd/swag init -g main.go -d .,../../internal --parseDependency --parseInternal -o ../../docs
@@ -48,9 +54,73 @@ import (
 // @tag.name jobs
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
 func main() {
+	if len(os.Args) > 1 {
+		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
+			slog.Error("command failed", "command", os.Args[1], "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("application stopped with an error", "error", err)
 		os.Exit(1)
+	}
+}
+
+// openUsersService открывает базы и мигрирует их для служебных команд,
+// которым нужен только users.sqlite (без поискового движка и HTTP).
+func openUsersService(cfg config.Config, logger *slog.Logger) (*storage.Databases, *users.Service, error) {
+	databases, err := storage.Open(cfg.DataDir, cfg.MaxDBReaders)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := databases.Migrate(context.Background()); err != nil {
+		_ = databases.Close()
+		return nil, nil, fmt.Errorf("migrate databases: %w", err)
+	}
+	userService := users.NewService(userssqlite.NewStore(databases.Users), logger, cfg.SessionTTL)
+	return databases, userService, nil
+}
+
+// runCommand выполняет служебные команды бинарника:
+//
+//	book-catalog reset-admin [-login admin] -password <new>
+//
+// Сбрасывает пароль локального админа (создаёт его при отсутствии) и
+// завершает его сессии — способ восстановить доступ без правки users.sqlite.
+func runCommand(command string, arguments []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+
+	switch command {
+	case "reset-admin":
+		flags := flag.NewFlagSet("reset-admin", flag.ExitOnError)
+		login := flags.String("login", "admin", "логин администратора")
+		password := flags.String("password", "", "новый пароль (минимум 8 символов)")
+		if err := flags.Parse(arguments); err != nil {
+			return err
+		}
+		if *password == "" {
+			return errors.New("flag -password is required")
+		}
+
+		databases, userService, err := openUsersService(cfg, logger)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = databases.Close() }()
+
+		user, err := userService.ResetAdmin(context.Background(), *login, *password)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("admin ready: login=%s role=%s\n", user.Login, user.Role)
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q (available: reset-admin)", command)
 	}
 }
 
@@ -98,6 +168,18 @@ func run() error {
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	contentService := content.NewService(publicationStore, libraryStore)
+	coverService := covers.NewService(
+		publicationStore,
+		contentService,
+		filepath.Join(cfg.CacheDir, "covers"),
+		logger,
+	)
+	bookImagesService := bookimages.NewService(
+		publicationStore,
+		contentService,
+		filepath.Join(cfg.CacheDir, "resources"),
+		logger,
+	)
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,
@@ -105,6 +187,31 @@ func run() error {
 		importing.OSINPXScanner{},
 		searchService,
 	)
+
+	// Пользователи и сессии. Open mode: пока ни одного пользователя не
+	// создано, API работает без авторизации; bootstrap-admin через env.
+	userService := users.NewService(userssqlite.NewStore(databases.Users), logger, cfg.SessionTTL)
+	if err := userService.LoadHasUsers(context.Background()); err != nil {
+		return fmt.Errorf("check users: %w", err)
+	}
+	if err := userService.BootstrapAdmin(context.Background(), cfg.AdminUsername, cfg.AdminPassword); err != nil {
+		return err
+	}
+
+	var oidcClient *oidc.Client
+	if cfg.OIDC.Issuer != "" {
+		oidcClient = oidc.NewClient(oidc.Config{
+			Issuer:        cfg.OIDC.Issuer,
+			ClientID:      cfg.OIDC.ClientID,
+			ClientSecret:  cfg.OIDC.ClientSecret,
+			RedirectURI:   cfg.OIDC.RedirectURI,
+			Scopes:        cfg.OIDC.Scopes,
+			UsernameClaim: cfg.OIDC.UsernameClaim,
+			AdminClaim:    cfg.OIDC.AdminClaim,
+			AdminValue:    cfg.OIDC.AdminValue,
+		})
+		logger.Info("OIDC login enabled", "issuer", cfg.OIDC.Issuer)
+	}
 
 	maintenanceInterval := cfg.MaintenanceInterval
 	if !cfg.MaintenanceEnabled {
@@ -135,11 +242,17 @@ func run() error {
 			Importer:        importer,
 			Search:          searchService,
 			Content:         contentService,
+			Covers:          coverService,
+			BookImages:      bookImagesService,
 			Maintenance:     maintenanceService,
 			Jobs:            jobsManager,
 			Readiness:       databases,
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,
+			Users:           userService,
+			OIDC:            oidcClient,
+			AuthMode:        cfg.AuthMode,
+			UIBaseURL:       cfg.OIDC.UIBaseURL,
 		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

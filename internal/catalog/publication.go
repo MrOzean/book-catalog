@@ -91,6 +91,22 @@ type MediaFile struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
+// CoverSource — контекст извлечения обложки одного media-файла.
+// Внешние обложки FLibrary/Heimdall: sidecar-ZIP <coversPath>/<архив>.zip
+// с записью <FILE> (внутренний путь книги без расширения). В JSON не
+// сериализуется.
+type CoverSource struct {
+	RootPath      string
+	CoversPath    string
+	SourceItemKey string
+	Format        string
+	Availability  string
+	LibID         string
+	ArchivePath   string
+	InnerPath     string
+	Mtime         time.Time
+}
+
 type Contributor struct {
 	ID       uuid.UUID `json:"id"`
 	Name     string    `json:"name"`
@@ -117,6 +133,11 @@ type Publication struct {
 	File          *MediaFile    `json:"file,omitempty"`
 	CreatedAt     time.Time     `json:"createdAt"`
 	UpdatedAt     time.Time     `json:"updatedAt"`
+
+	// LibID — внешний идентификатор записи INPX (поле LIBID). Используется
+	// для адресации внешних обложек <coversPath>/<LIBID>.<ext>; в JSON не
+	// сериализуется.
+	LibID string `json:"-"`
 }
 
 type PublicationQuery struct {
