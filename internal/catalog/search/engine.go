@@ -120,10 +120,14 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	documentMapping.AddFieldMappingsAt("series_raw", keywordField(false))
 	documentMapping.AddFieldMappingsAt("genres_raw", keywordField(false))
 	documentMapping.AddFieldMappingsAt("keywords_raw", keywordField(false))
-	documentMapping.AddFieldMappingsAt("authors_display", keywordField(false))
-	documentMapping.AddFieldMappingsAt("series_display", keywordField(false))
-	documentMapping.AddFieldMappingsAt("genres_display", keywordField(false))
-	documentMapping.AddFieldMappingsAt("keywords_display", keywordField(false))
+	// *_display — источник фасетов значений фильтров. DocValues обязательны:
+	// без них фасет Bleve читает термы из инвертированного индекса (медленный
+	// путь), и на миллионных каталогах пустой фасетный запрос занимает
+	// секунды вместо ~1 мс. 
+	documentMapping.AddFieldMappingsAt("authors_display", keywordField(true))
+	documentMapping.AddFieldMappingsAt("series_display", keywordField(true))
+	documentMapping.AddFieldMappingsAt("genres_display", keywordField(true))
+	documentMapping.AddFieldMappingsAt("keywords_display", keywordField(true))
 	documentMapping.AddFieldMappingsAt("createdAt", datetimeField(true))
 
 	documentMapping.AddFieldMappingsAt("title", textField(""))
@@ -156,12 +160,12 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	return indexMapping
 }
 
-func keywordField(sortable bool) *mapping.FieldMapping {
+func keywordField(docValues bool) *mapping.FieldMapping {
 	field := bleve.NewKeywordFieldMapping()
 	field.Store = false
 	field.IncludeTermVectors = false
 	field.IncludeInAll = false
-	field.DocValues = sortable
+	field.DocValues = docValues
 	return field
 }
 
