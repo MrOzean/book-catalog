@@ -1000,25 +1000,25 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Фильтр автора",
+                        "description": "Фильтр автора (по префиксу)",
                         "name": "author",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Фильтр серии",
+                        "description": "Фильтр серии (по префиксу)",
                         "name": "series",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Фильтр жанра",
+                        "description": "Фильтр жанра (по префиксу)",
                         "name": "genre",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Фильтр ключевого слова",
+                        "description": "Фильтр ключевого слова (по префиксу)",
                         "name": "keyword",
                         "in": "query"
                     },

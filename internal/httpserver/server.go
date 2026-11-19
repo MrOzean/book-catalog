@@ -467,10 +467,10 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
 //	@Param			language	query		string	false	"Фильтр языка"	Enums(ru,en)
-//	@Param			author		query		string	false	"Фильтр автора"
-//	@Param			series		query		string	false	"Фильтр серии"
-//	@Param			genre		query		string	false	"Фильтр жанра"
-//	@Param			keyword		query		string	false	"Фильтр ключевого слова"
+//	@Param			author		query		string	false	"Фильтр автора (по префиксу)"
+//	@Param			series		query		string	false	"Фильтр серии (по префиксу)"
+//	@Param			genre		query		string	false	"Фильтр жанра (по префиксу)"
+//	@Param			keyword		query		string	false	"Фильтр ключевого слова (по префиксу)"
 //	@Param			isbn		query		string	false	"Фильтр ISBN"
 //	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
 //	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)

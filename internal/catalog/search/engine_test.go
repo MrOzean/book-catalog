@@ -153,9 +153,15 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 	}{
 		{name: "author", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "Дэн Абнетт", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
 		{name: "author lower", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "dan abnett", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
+		{name: "author prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "дэн", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "author single letter", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "д", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "author surname substring", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "abnett", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
 		{name: "series", query: catalog.PublicationQuery{LibraryID: libraryID, Series: "ересь хоруса", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "series prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Series: "ересь", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
 		{name: "genre", query: catalog.PublicationQuery{LibraryID: libraryID, Genre: "sf_action", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "genre prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Genre: "sf", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
 		{name: "keyword", query: catalog.PublicationQuery{LibraryID: libraryID, Keyword: "heresy", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "keyword prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Keyword: "her", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
 		{name: "isbn", query: catalog.PublicationQuery{LibraryID: libraryID, ISBN: "978-5-17-012345-6", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
 		{name: "year", query: catalog.PublicationQuery{LibraryID: libraryID, Year: 2006, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
 		{name: "rating", query: catalog.PublicationQuery{LibraryID: libraryID, Rating: 8, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
@@ -188,6 +194,11 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 		{
 			name:      "authors",
 			query:     catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, LibraryID: libraryID, Search: "дэн", Limit: 10},
+			wantItems: []string{"Дэн Абнетт"},
+		},
+		{
+			name:      "authors by surname substring",
+			query:     catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, LibraryID: libraryID, Search: "абнетт", Limit: 10},
 			wantItems: []string{"Дэн Абнетт"},
 		},
 		{

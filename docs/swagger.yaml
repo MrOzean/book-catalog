@@ -1117,19 +1117,19 @@ paths:
         in: query
         name: language
         type: string
-      - description: Фильтр автора
+      - description: Фильтр автора (по префиксу)
         in: query
         name: author
         type: string
-      - description: Фильтр серии
+      - description: Фильтр серии (по префиксу)
         in: query
         name: series
         type: string
-      - description: Фильтр жанра
+      - description: Фильтр жанра (по префиксу)
         in: query
         name: genre
         type: string
-      - description: Фильтр ключевого слова
+      - description: Фильтр ключевого слова (по префиксу)
         in: query
         name: keyword
         type: string

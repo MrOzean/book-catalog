@@ -516,7 +516,9 @@ func (engine *Engine) FilterValues(
 		must = append(must, termFilter("libraryId", filterQuery.LibraryID.String()))
 	}
 	if filterQuery.Search != "" {
-		wildcard := bleve.NewWildcardQuery(sanitizeWildcardValue(filterQuery.Search) + "*")
+		// Подстрока, а не префикс: по фамилии («пушкин») должны находиться
+		// авторы с полным именем «Александр Сергеевич Пушкин».
+		wildcard := bleve.NewWildcardQuery("*" + sanitizeWildcardValue(filterQuery.Search) + "*")
 		wildcard.SetField(matchField)
 		must = append(must, wildcard)
 	} else {
@@ -569,16 +571,16 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 		must = append(must, termFilter("language", strings.ToLower(publicationQuery.Language)))
 	}
 	if publicationQuery.Author != "" {
-		must = append(must, termFilter("authors_raw", publicationQuery.Author))
+		must = append(must, containsFilter("authors_raw", publicationQuery.Author))
 	}
 	if publicationQuery.Series != "" {
-		must = append(must, termFilter("series_raw", publicationQuery.Series))
+		must = append(must, containsFilter("series_raw", publicationQuery.Series))
 	}
 	if publicationQuery.Genre != "" {
-		must = append(must, termFilter("genres_raw", publicationQuery.Genre))
+		must = append(must, containsFilter("genres_raw", publicationQuery.Genre))
 	}
 	if publicationQuery.Keyword != "" {
-		must = append(must, termFilter("keywords_raw", publicationQuery.Keyword))
+		must = append(must, containsFilter("keywords_raw", publicationQuery.Keyword))
 	}
 	if publicationQuery.ISBN != "" {
 		must = append(must, termFilter("isbn", publicationQuery.ISBN))
@@ -613,6 +615,17 @@ func termFilter(field string, value string) query.Query {
 	term := bleve.NewTermQuery(value)
 	term.SetField(field)
 	return term
+}
+
+// containsFilter сопоставляет значение по подстроке. Фильтры author/series/
+// genre/keyword принимают не только точное значение из подсказок, но и
+// произвольный ввод пользователя: author=пушкин должен найти «Александр
+// Сергеевич Пушкин», хотя фамилия не является началом полного имени.
+// Полные значения из подсказок продолжают совпадать как подстроки самих себя.
+func containsFilter(field string, value string) query.Query {
+	wildcard := bleve.NewWildcardQuery("*" + sanitizeWildcardValue(value) + "*")
+	wildcard.SetField(field)
+	return wildcard
 }
 
 func numericFilter(field string, min int, max int) query.Query {
