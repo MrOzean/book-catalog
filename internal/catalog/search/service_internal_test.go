@@ -14,6 +14,7 @@ import (
 type fakePublicationRepository struct {
 	page       catalog.PublicationPage
 	byIDs      map[uuid.UUID]catalog.Publication
+	byLibrary  map[uuid.UUID]catalog.PublicationPage
 	listCalls  int
 	byIDsCalls int
 	err        error
@@ -26,6 +27,9 @@ func (fake *fakePublicationRepository) ListPublications(
 	fake.listCalls++
 	if fake.err != nil {
 		return catalog.PublicationPage{}, fake.err
+	}
+	if fake.byLibrary != nil {
+		return fake.byLibrary[query.LibraryID], nil
 	}
 	return fake.page, nil
 }
@@ -80,6 +84,140 @@ func TestSearchBrowseQueryUsesCatalogRepository(t *testing.T) {
 	if repository.byIDsCalls != 0 {
 		t.Errorf("ListPublicationsByIDs calls = %d, want 0", repository.byIDsCalls)
 	}
+}
+
+func TestSearchHideDuplicatesUsesBleveDeduplication(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "service-dedup.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	first := testPublication(libraryID, "Анджело", "Александр Пушкин", "ru", "fb2", time.Now().UTC())
+	second := testPublication(libraryID, "Анджело", "Александр Пушкин", "ru", "epub", time.Now().UTC())
+	first.File.Availability = "missing"
+	second.File.Availability = "available"
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, publication := range []catalog.Publication{first, second} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	repository := &fakePublicationRepository{
+		byIDs: map[uuid.UUID]catalog.Publication{
+			first.ID:  first,
+			second.ID: second,
+		},
+	}
+	service := NewService(engine, repository, nil)
+
+	// Пустой browse-запрос с hideDuplicates=true не может пойти через SQLite:
+	// дедупликация обязана пройти через Bleve.
+	page, err := service.Search(ctx, catalog.PublicationQuery{HideDuplicates: true, PageSize: 50})
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+	if repository.listCalls != 0 {
+		t.Errorf("ListPublications calls = %d, want 0 (browse shortcut must be skipped)", repository.listCalls)
+	}
+	if repository.byIDsCalls != 1 {
+		t.Errorf("ListPublicationsByIDs calls = %d, want 1", repository.byIDsCalls)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != second.ID {
+		t.Errorf("page.Items = %+v, want one available representative %s", page.Items, second.ID)
+	}
+	if page.HasMore {
+		t.Errorf("HasMore = true, want false")
+	}
+}
+
+func TestReindexWithoutLibraryRecreatesIndex(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "service-reindex.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryA := uuid.Must(uuid.NewV7())
+	libraryB := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	bookA := testPublication(libraryA, "Анджело", "Александр Пушкин", "ru", "fb2", now)
+	bookB := testPublication(libraryB, "Борис Годунов", "Александр Пушкин", "ru", "fb2", now.Add(time.Second))
+
+	repository := &fakePublicationRepository{
+		byIDs: map[uuid.UUID]catalog.Publication{
+			bookA.ID: bookA,
+			bookB.ID: bookB,
+		},
+		byLibrary: map[uuid.UUID]catalog.PublicationPage{
+			libraryA: {Items: []catalog.Publication{bookA}, PageSize: catalog.MaxPublicationLimit},
+			libraryB: {Items: []catalog.Publication{bookB}, PageSize: catalog.MaxPublicationLimit},
+		},
+	}
+	libraries := &fakeLibraryRepository{libraries: []catalog.Library{
+		{ID: libraryA, Name: "A"},
+		{ID: libraryB, Name: "B"},
+	}}
+	service := NewService(engine, repository, libraries)
+
+	ctx := context.Background()
+	result, err := service.Reindex(ctx, ReindexRequest{})
+	if err != nil {
+		t.Fatalf("Reindex() error = %v", err)
+	}
+	if result.ReindexedLibraries != 2 {
+		t.Errorf("ReindexedLibraries = %d, want 2", result.ReindexedLibraries)
+	}
+	if !engine.schemaHasDuplicateKey {
+		t.Errorf("schemaHasDuplicateKey = false after full reindex")
+	}
+
+	countGroups := func() int {
+		page, err := service.Search(ctx, catalog.PublicationQuery{
+			Search:         "пушкин",
+			Author:         "пушкин",
+			HideDuplicates: true,
+			PageSize:       50,
+		})
+		if err != nil {
+			t.Fatalf("Search() error = %v", err)
+		}
+		return len(page.Items)
+	}
+	if groups := countGroups(); groups != 2 {
+		t.Errorf("groups after full reindex = %d, want 2", groups)
+	}
+
+	// Reindex одной библиотеки остаётся инкрементальным: документы другой
+	// библиотеки не пропадают.
+	if _, err := service.Reindex(ctx, ReindexRequest{LibraryID: libraryB}); err != nil {
+		t.Fatalf("Reindex(library) error = %v", err)
+	}
+	if groups := countGroups(); groups != 2 {
+		t.Errorf("groups after library reindex = %d, want 2 (other library must be kept)", groups)
+	}
+}
+
+type fakeLibraryRepository struct {
+	libraries []catalog.Library
+	err       error
+}
+
+func (fake *fakeLibraryRepository) List(context.Context) ([]catalog.Library, error) {
+	return fake.libraries, fake.err
 }
 
 func TestListFilterValuesUsesAndInvalidatesCache(t *testing.T) {

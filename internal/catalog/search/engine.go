@@ -2,9 +2,14 @@ package search
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +21,10 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/lang/es"
 	"github.com/blevesearch/bleve/v2/analysis/lang/ru"
 	"github.com/blevesearch/bleve/v2/mapping"
+	"github.com/blevesearch/bleve/v2/search"
 	"github.com/blevesearch/bleve/v2/search/query"
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 
 	"bookcatalog/internal/catalog"
 )
@@ -27,19 +34,49 @@ const (
 	deleteSearchSize = 10000
 )
 
+// dedupScanSize — размер внутренней порции Bleve-запроса при дедупликации до
+// пагинации. Переменная (не константа), чтобы тесты могли проверять границы
+// порций без индексации тысяч документов.
+var dedupScanSize = 1000
+
+// duplicateKeyField и availabilityField — сохраняемые служебные поля поискового
+// документа, читаемые из результатов Bleve при дедупликации.
+const (
+	duplicateKeyField = "duplicateKey"
+	availabilityField = "availability"
+	availabilityValue = "available"
+)
+
+// ErrIndexSchemaMismatch возвращается при hideDuplicates=true на индексе,
+// созданном старой схемой без duplicateKey. Лечится полным пересозданием
+// индекса: POST /api/v1/search/reindex без libraryId.
+var ErrIndexSchemaMismatch = errors.New(
+	"search index has an older schema without duplicate keys; run POST /api/v1/search/reindex without libraryId to rebuild it",
+)
+
 type Engine struct {
-	index bleve.Index
+	path string
+
+	// indexMu защищает index и schemaHasDuplicateKey. Чтение (поиск,
+	// фильтры, синхронизация библиотеки) выполняется под RLock, поэтому
+	// Recreate под Lock не закроет Bleve-экземпляр, пока идёт запрос.
+	indexMu               sync.RWMutex
+	index                 bleve.Index
+	schemaHasDuplicateKey bool
 
 	syncMu sync.Mutex
 	batch  *bleve.Batch
 }
 
 type searchDocument struct {
-	ID           string    `json:"id"`
-	LibraryID    string    `json:"libraryId"`
-	Language     string    `json:"language"`
-	Format       string    `json:"format"`
-	Availability string    `json:"availability,omitempty"`
+	ID           string `json:"id"`
+	LibraryID    string `json:"libraryId"`
+	Language     string `json:"language"`
+	Format       string `json:"format"`
+	Availability string `json:"availability,omitempty"`
+	// DuplicateKey — служебный хеш «название + язык + состав авторов»
+	// для группировки дубликатов при hideDuplicates.
+	DuplicateKey string    `json:"duplicateKey,omitempty"`
 	SortTitle    string    `json:"sortTitle"`
 	Year         int       `json:"year,omitempty"`
 	Rating       int       `json:"rating,omitempty"`
@@ -99,7 +136,23 @@ func Open(path string) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open Bleve index %q: %w", path, err)
 	}
-	return &Engine{index: index}, nil
+	return &Engine{
+		path:                  path,
+		index:                 index,
+		schemaHasDuplicateKey: indexMappingHasField(index, duplicateKeyField),
+	}, nil
+}
+
+// indexMappingHasField проверяет наличие поля в сохранённой в индексе схеме.
+// Bleve открывает индекс с mapping, зашитым при его создании, поэтому старый
+// индекс не получит новые поля простым обновлением кода.
+func indexMappingHasField(index bleve.Index, name string) bool {
+	indexMapping, ok := index.Mapping().(*mapping.IndexMappingImpl)
+	if !ok || indexMapping.DefaultMapping == nil {
+		return false
+	}
+	_, ok = indexMapping.DefaultMapping.Properties[name]
+	return ok
 }
 
 func buildIndexMapping() *mapping.IndexMappingImpl {
@@ -111,7 +164,10 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	documentMapping.AddFieldMappingsAt("libraryId", keywordField(true))
 	documentMapping.AddFieldMappingsAt("language", keywordField(true))
 	documentMapping.AddFieldMappingsAt("format", keywordField(true))
-	documentMapping.AddFieldMappingsAt("availability", keywordField(false))
+	// availability и duplicateKey сохраняются в документе (Store): дедупликация
+	// hideDuplicates читает их из hit.Fields, не обращаясь к SQLite.
+	documentMapping.AddFieldMappingsAt("availability", storedKeywordField())
+	documentMapping.AddFieldMappingsAt(duplicateKeyField, storedKeywordField())
 	documentMapping.AddFieldMappingsAt("sortTitle", keywordField(true))
 	documentMapping.AddFieldMappingsAt("year", bleve.NewNumericFieldMapping())
 	documentMapping.AddFieldMappingsAt("rating", bleve.NewNumericFieldMapping())
@@ -123,7 +179,7 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	// *_display — источник фасетов значений фильтров. DocValues обязательны:
 	// без них фасет Bleve читает термы из инвертированного индекса (медленный
 	// путь), и на миллионных каталогах пустой фасетный запрос занимает
-	// секунды вместо ~1 мс. 
+	// секунды вместо ~1 мс.
 	documentMapping.AddFieldMappingsAt("authors_display", keywordField(true))
 	documentMapping.AddFieldMappingsAt("series_display", keywordField(true))
 	documentMapping.AddFieldMappingsAt("genres_display", keywordField(true))
@@ -169,6 +225,14 @@ func keywordField(docValues bool) *mapping.FieldMapping {
 	return field
 }
 
+// storedKeywordField — keyword-поле, значение которого сохраняется в документе
+// и доступно через hit.Fields. Индекс термов при этом остаётся прежним.
+func storedKeywordField() *mapping.FieldMapping {
+	field := keywordField(false)
+	field.Store = true
+	return field
+}
+
 func textField(analyzer string) *mapping.FieldMapping {
 	field := bleve.NewTextFieldMapping()
 	if analyzer != "" {
@@ -191,12 +255,45 @@ func datetimeField(sortable bool) *mapping.FieldMapping {
 }
 
 func (engine *Engine) Close() error {
+	engine.indexMu.Lock()
+	defer engine.indexMu.Unlock()
 	return engine.index.Close()
+}
+
+// Recreate закрывает и удаляет текущий Bleve-индекс и создаёт его заново с
+// актуальной схемой. Захватывает write-lock: поисковые запросы, стартовавшие
+// до Recreate, завершатся на старом экземпляре до его закрытия.
+func (engine *Engine) Recreate() error {
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	engine.indexMu.Lock()
+	defer engine.indexMu.Unlock()
+
+	if engine.batch != nil {
+		engine.batch.Reset()
+		engine.batch = nil
+	}
+	if err := engine.index.Close(); err != nil {
+		return fmt.Errorf("close Bleve index for rebuild: %w", err)
+	}
+	if err := os.RemoveAll(engine.path); err != nil {
+		return fmt.Errorf("remove Bleve index %q: %w", engine.path, err)
+	}
+	index, err := bleve.New(engine.path, buildIndexMapping())
+	if err != nil {
+		return fmt.Errorf("create Bleve index %q: %w", engine.path, err)
+	}
+	engine.index = index
+	engine.schemaHasDuplicateKey = true
+	return nil
 }
 
 func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
+
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
 
 	if err := engine.deleteLibraryDocuments(ctx, libraryID); err != nil {
 		return err
@@ -208,6 +305,9 @@ func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID)
 func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
+
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
 
 	if engine.batch == nil {
 		return fmt.Errorf("library index sync is not started")
@@ -227,6 +327,9 @@ func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 func (engine *Engine) EndLibrarySync() error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
+
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
 
 	if engine.batch == nil {
 		return nil
@@ -280,6 +383,7 @@ func documentFromPublication(publication catalog.Publication) searchDocument {
 		ID:              publication.ID.String(),
 		LibraryID:       publication.LibraryID.String(),
 		Language:        normalizeLanguageCode(publication.Language),
+		DuplicateKey:    duplicateKeyForPublication(publication),
 		SortTitle:       publication.SortTitle,
 		Year:            publication.Year,
 		Rating:          publication.Rating,
@@ -341,6 +445,51 @@ func documentFromPublication(publication catalog.Publication) searchDocument {
 		document.Keywords = publication.Keywords
 	}
 	return document
+}
+
+// duplicateKeyForPublication вычисляет стабильный ключ группы дубликатов:
+// нормализованное название + нормализованный язык + полный состав авторов без
+// учёта порядка. Библиотека, серия, год, ISBN, рейтинг, жанры, формат и
+// доступность файла намеренно не учитываются. Компоненты кодируются с длинами
+// (чтобы исключить неоднозначность конкатенации) и хешируются SHA-256, чтобы
+// в индексе не хранить длинную составную строку.
+func duplicateKeyForPublication(publication catalog.Publication) string {
+	title := normalizeDuplicateKeyComponent(publication.Title)
+	language := normalizeLanguageCode(publication.Language)
+
+	authorKeys := make([]string, 0, len(publication.Authors))
+	for _, author := range publication.Authors {
+		name := normalizeDuplicateKeyComponent(author.Name)
+		if name != "" {
+			authorKeys = append(authorKeys, name)
+		}
+	}
+	slices.Sort(authorKeys)
+
+	var encoded strings.Builder
+	writeDuplicateKeyComponent(&encoded, title)
+	writeDuplicateKeyComponent(&encoded, language)
+	for _, authorKey := range authorKeys {
+		writeDuplicateKeyComponent(&encoded, authorKey)
+	}
+	sum := sha256.Sum256([]byte(encoded.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+// normalizeDuplicateKeyComponent приводит компонент ключа к каноническому виду:
+// Unicode NFKC, нижний регистр, схлопывание пробелов.
+func normalizeDuplicateKeyComponent(value string) string {
+	value = norm.NFKC.String(value)
+	value = strings.ToLower(value)
+	return strings.Join(strings.Fields(value), " ")
+}
+
+// writeDuplicateKeyComponent записывает компонент с префиксом длины, чтобы
+// разные наборы компонентов никогда не давали одинаковую конкатенацию.
+func writeDuplicateKeyComponent(builder *strings.Builder, value string) {
+	builder.WriteString(strconv.Itoa(len(value)))
+	builder.WriteByte(':')
+	builder.WriteString(value)
 }
 
 func authorNames(authors []catalog.Contributor) []string {
@@ -468,6 +617,9 @@ func (engine *Engine) Search(
 	request := bleve.NewSearchRequestOptions(root, publicationQuery.PageSize+1, publicationQuery.Offset, false)
 	request.SortBy(sortOrder(publicationQuery))
 
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
 		return nil, fmt.Errorf("search Bleve index: %w", err)
@@ -481,6 +633,135 @@ func (engine *Engine) Search(
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+// duplicateGroup — группа копий с одинаковым duplicateKey. Порядок группы в
+// выдаче определяется первым совпадением; representative заменяется на первую
+// доступную копию, но группа при этом не перемещается.
+type duplicateGroup struct {
+	firstID     uuid.UUID // первая найденная копия (fallback-представитель)
+	availableID uuid.UUID // первая доступная копия; uuid.Nil, если пока не найдена
+}
+
+// SearchDeduplicated выполняет поиск с группировкой дубликатов до пагинации.
+// Возвращает ID представителей уникальных групп для запрошенной страницы и
+// признак наличия следующей страницы.
+//
+// Алгоритм: исходный Bleve-запрос (все текстовые условия и фильтры применяются
+// до группировки) выполняется порциями с текущей сортировкой и SearchAfter.
+// По duplicateKey формируются уникальные группы в порядке первого совпадения.
+// Представитель — первая копия с availability=available в текущем порядке;
+// если доступных копий нет — первая найденная копия. Сканирование продолжается,
+// пока не собраны offset+pageSize+1 групп и все группы страницы не получили
+// представителя: если сначала найден missing, нужно досмотреть остальные
+// копии группы, чтобы найти доступную или достоверно установить её отсутствие.
+// В худшем случае (нет доступных копий) просматриваются все совпадения;
+// весь результат в память не загружается — только уникальные группы.
+func (engine *Engine) SearchDeduplicated(
+	ctx context.Context,
+	publicationQuery catalog.PublicationQuery,
+) ([]uuid.UUID, bool, error) {
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
+	if !engine.schemaHasDuplicateKey {
+		return nil, false, ErrIndexSchemaMismatch
+	}
+
+	root := buildSearchQuery(publicationQuery)
+	sorting := sortOrder(publicationQuery)
+	pageSize := publicationQuery.PageSize
+	// need — количество уникальных групп, достаточное для страницы и
+	// достоверного hasMore (ещё одна группа за пределами страницы).
+	need := publicationQuery.Offset + pageSize + 1
+
+	groups := make([]duplicateGroup, 0, need)
+	groupIndex := make(map[string]int, need)
+
+	var searchAfter []string
+	exhausted := false
+	for !exhausted {
+		request := bleve.NewSearchRequestOptions(root, dedupScanSize, 0, false)
+		request.SortBy(sorting)
+		request.Fields = []string{duplicateKeyField, availabilityField}
+		request.SearchAfter = searchAfter
+
+		result, err := engine.index.SearchInContext(ctx, request)
+		if err != nil {
+			return nil, false, fmt.Errorf("search Bleve index: %w", err)
+		}
+		if len(result.Hits) < dedupScanSize {
+			exhausted = true
+		}
+		if len(result.Hits) == 0 {
+			break
+		}
+		searchAfter = result.Hits[len(result.Hits)-1].Sort
+
+		for _, hit := range result.Hits {
+			availability, _ := hit.Fields[availabilityField].(string)
+			if index, ok := groupIndex[storedFieldString(hit, duplicateKeyField)]; ok {
+				group := &groups[index]
+				if group.availableID == uuid.Nil && availability == availabilityValue {
+					id, err := uuid.Parse(hit.ID)
+					if err != nil {
+						return nil, false, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+					}
+					group.availableID = id
+				}
+				continue
+			}
+
+			id, err := uuid.Parse(hit.ID)
+			if err != nil {
+				return nil, false, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+			}
+			group := duplicateGroup{firstID: id}
+			if availability == availabilityValue {
+				group.availableID = id
+			}
+			groupIndex[storedFieldString(hit, duplicateKeyField)] = len(groups)
+			groups = append(groups, group)
+		}
+
+		if len(groups) >= need && pageResolved(groups, publicationQuery.Offset+pageSize, exhausted) {
+			break
+		}
+	}
+
+	hasMore := len(groups) > publicationQuery.Offset+pageSize
+	start := min(publicationQuery.Offset, len(groups))
+	end := min(start+pageSize, len(groups))
+	ids := make([]uuid.UUID, 0, end-start)
+	for _, group := range groups[start:end] {
+		if group.availableID != uuid.Nil {
+			ids = append(ids, group.availableID)
+		} else {
+			ids = append(ids, group.firstID)
+		}
+	}
+	return ids, hasMore, nil
+}
+
+// pageResolved проверяет, что все группы до position (граница запрошенной
+// страницы) получили представителя: либо найдена доступная копия, либо
+// совпадения закончились и fallback-представитель окончателен.
+func pageResolved(groups []duplicateGroup, position int, exhausted bool) bool {
+	if exhausted {
+		return true
+	}
+	position = min(position, len(groups))
+	for index := 0; index < position; index++ {
+		if groups[index].availableID == uuid.Nil {
+			return false
+		}
+	}
+	return true
+}
+
+func storedFieldString(hit *search.DocumentMatch, field string) string {
+	value, _ := hit.Fields[field].(string)
+	return value
 }
 
 var filterValueFields = map[catalog.FilterValueField]string{
@@ -527,6 +808,10 @@ func (engine *Engine) FilterValues(
 
 	request := bleve.NewSearchRequestOptions(query.NewBooleanQuery(must, nil, nil), 0, 0, false)
 	request.AddFacet(string(filterQuery.Field), bleve.NewFacetRequest(field, filterQuery.Limit))
+
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
 		return catalog.FilterValuePage{}, fmt.Errorf("search filter values %q: %w", filterQuery.Field, err)

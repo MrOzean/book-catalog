@@ -477,14 +477,24 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
 //	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
 //	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
+//	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
+//	@Failure		409			{object}	ErrorResponse
 //	@Failure		500			{object}	ErrorResponse
 //	@Router			/api/v1/search/publications [get]
 func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request) {
 	query, ok := parsePublicationQuery(w, r)
 	if !ok {
 		return
+	}
+	if rawHideDuplicates := r.URL.Query().Get("hideDuplicates"); rawHideDuplicates != "" {
+		hideDuplicates, err := strconv.ParseBool(rawHideDuplicates)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "hideDuplicates must be a boolean"})
+			return
+		}
+		query.HideDuplicates = hideDuplicates
 	}
 	pageResult, err := s.deps.Search.Search(r.Context(), query)
 	if err != nil {
@@ -636,7 +646,7 @@ func (s *Server) handleListSearchFilters(w http.ResponseWriter, r *http.Request)
 //	@Tags			search
 //	@Accept			json
 //	@Produce		json
-//	@Param			request	body		search.ReindexRequest	false	"UUID библиотеки; пустой объект означает все библиотеки"
+//	@Param			request	body		search.ReindexRequest	false	"UUID библиотеки; пустой объект означает полное пересоздание индекса со сбросом документов всех библиотек"
 //	@Success		200		{object}	search.ReindexResult
 //	@Failure		400		{object}	ErrorResponse
 //	@Failure		500		{object}	ErrorResponse
@@ -948,6 +958,10 @@ func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation s
 	var validationErr catalog.ValidationError
 	if errors.As(err, &validationErr) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+		return
+	}
+	if errors.Is(err, search.ErrIndexSchemaMismatch) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	if errors.Is(err, catalog.ErrLibraryNotFound) {

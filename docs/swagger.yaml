@@ -1169,6 +1169,11 @@ paths:
         in: query
         name: order
         type: string
+      - description: 'Скрыть дубликаты: одна запись на группу «название + язык + авторы»;
+          требует полного reindex (409 на старой схеме индекса)'
+        in: query
+        name: hideDuplicates
+        type: boolean
       produces:
       - application/json
       responses:
@@ -1178,6 +1183,10 @@ paths:
             $ref: '#/definitions/catalog.PublicationPage'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -1194,7 +1203,8 @@ paths:
       description: Если libraryId не передан, индекс перестраивается для всех библиотек.
         Импорт также выполняет синхронизацию индекса автоматически.
       parameters:
-      - description: UUID библиотеки; пустой объект означает все библиотеки
+      - description: UUID библиотеки; пустой объект означает полное пересоздание индекса
+          со сбросом документов всех библиотек
         in: body
         name: request
         schema:

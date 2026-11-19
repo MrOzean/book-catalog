@@ -132,15 +132,18 @@ type PublicationQuery struct {
 	// Availability фильтрует по доступности файла: "available" или "missing"
 	// (записи INPX-источников, ссылающиеся на отсутствующий архив).
 	Availability string
-	Year         int
-	Rating       int
-	RatingMin    int
-	Sort         PublicationSort
-	Order        SortOrder
-	Page         int
-	PageSize     int
-	Cursor       string
-	Offset       int
+	// HideDuplicates включает дедупликацию результатов поиска по ключу
+	// «название + язык + полный состав авторов». Только поисковый endpoint.
+	HideDuplicates bool
+	Year           int
+	Rating         int
+	RatingMin      int
+	Sort           PublicationSort
+	Order          SortOrder
+	Page           int
+	PageSize       int
+	Cursor         string
+	Offset         int
 }
 
 func NormalizePublicationQuery(query *PublicationQuery) error {

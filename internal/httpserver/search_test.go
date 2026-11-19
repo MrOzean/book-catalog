@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -117,6 +118,91 @@ func TestListSearchFiltersEndpoint(t *testing.T) {
 	if filterQuery.Field != catalog.FilterValueAuthors || filterQuery.Search != "дэн" ||
 		filterQuery.LibraryID != libraryID || filterQuery.Limit != 10 {
 		t.Errorf("query = %+v", filterQuery)
+	}
+}
+
+func TestSearchPublicationsParsesHideDuplicates(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		raw       string
+		want      bool
+		wantError bool
+	}{
+		{name: "absent keeps default", raw: "", want: false},
+		{name: "true", raw: "hideDuplicates=true", want: true},
+		{name: "false", raw: "hideDuplicates=false", want: false},
+		{name: "invalid value", raw: "hideDuplicates=yes", wantError: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			searcher := &fakePublicationSearcher{}
+			handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+			target := "/api/v1/search/publications?query=horus"
+			if test.raw != "" {
+				target += "&" + test.raw
+			}
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if test.wantError {
+				if response.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+				}
+				return
+			}
+			if response.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+			}
+			if searcher.query.HideDuplicates != test.want {
+				t.Errorf("HideDuplicates = %v, want %v", searcher.query.HideDuplicates, test.want)
+			}
+		})
+	}
+}
+
+func TestSearchPublicationsSchemaMismatchReturnsConflict(t *testing.T) {
+	t.Parallel()
+
+	searcher := &fakePublicationSearcher{searchErr: search.ErrIndexSchemaMismatch}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/publications?query=horus&hideDuplicates=true", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusConflict)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !strings.Contains(body["error"], "reindex") {
+		t.Errorf("error = %q, want reindex instruction", body["error"])
+	}
+}
+
+func TestListPublicationsIgnoresHideDuplicates(t *testing.T) {
+	t.Parallel()
+
+	// hideDuplicates — параметр только поискового endpoint; каталог его
+	// не читает и некорректное значение не отклоняет.
+	importer := &fakeImporter{page: catalog.PublicationPage{Items: []catalog.Publication{}}}
+	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries/publications?hideDuplicates=yes", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if importer.publicationQuery.HideDuplicates {
+		t.Errorf("catalog query HideDuplicates = true, want false")
 	}
 }
 

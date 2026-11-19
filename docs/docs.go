@@ -1071,6 +1071,12 @@ const docTemplate = `{
                         "description": "Направление сортировки",
                         "name": "order",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Скрыть дубликаты: одна запись на группу «название + язык + авторы»; требует полного reindex (409 на старой схеме индекса)",
+                        "name": "hideDuplicates",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1082,6 +1088,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -1110,7 +1122,7 @@ const docTemplate = `{
                 "summary": "Перестроить поисковый индекс",
                 "parameters": [
                     {
-                        "description": "UUID библиотеки; пустой объект означает все библиотеки",
+                        "description": "UUID библиотеки; пустой объект означает полное пересоздание индекса со сбросом документов всех библиотек",
                         "name": "request",
                         "in": "body",
                         "schema": {

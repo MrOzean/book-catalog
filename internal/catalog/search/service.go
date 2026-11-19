@@ -132,9 +132,27 @@ func (service *Service) Search(
 	// полный обход всех документов индекса с сортировкой (~1,5 с на 2 млн
 	// документов). SQLite с keyset-пагинацией отдаёт ту же страницу за
 	// миллисекунды и с тем же порядком (byte-order UUID/строк), поэтому
-	// browse-запросы обслуживаем напрямую из каталога.
-	if isBrowseQuery(query) {
+	// browse-запросы обслуживаем напрямую из каталога. С hideDuplicates=true
+	// путь через SQLite недоступен: дедупликация обязана пройти через Bleve.
+	if isBrowseQuery(query) && !query.HideDuplicates {
 		return service.publications.ListPublications(ctx, query)
+	}
+
+	if query.HideDuplicates {
+		ids, hasMore, err := service.engine.SearchDeduplicated(ctx, query)
+		if err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		publications, err := service.hydratePublications(ctx, ids)
+		if err != nil {
+			return catalog.PublicationPage{}, err
+		}
+		return catalog.PublicationPage{
+			Items:    publications,
+			Page:     query.Page,
+			PageSize: query.PageSize,
+			HasMore:  hasMore,
+		}, nil
 	}
 
 	ids, err := service.engine.Search(ctx, query)
@@ -146,9 +164,28 @@ func (service *Service) Search(
 		ids = ids[:query.PageSize]
 	}
 
-	publications, err := service.publications.ListPublicationsByIDs(ctx, ids)
+	publications, err := service.hydratePublications(ctx, ids)
 	if err != nil {
 		return catalog.PublicationPage{}, err
+	}
+
+	return catalog.PublicationPage{
+		Items:    publications,
+		Page:     query.Page,
+		PageSize: query.PageSize,
+		HasMore:  hasMore,
+	}, nil
+}
+
+// hydratePublications загружает карточки по ID из SQLite и восстанавливает
+// порядок поисковой выдачи.
+func (service *Service) hydratePublications(
+	ctx context.Context,
+	ids []uuid.UUID,
+) ([]catalog.Publication, error) {
+	publications, err := service.publications.ListPublicationsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
 	}
 	publicationsByID := make(map[uuid.UUID]catalog.Publication, len(publications))
 	for _, publication := range publications {
@@ -160,13 +197,7 @@ func (service *Service) Search(
 			ordered = append(ordered, publication)
 		}
 	}
-
-	return catalog.PublicationPage{
-		Items:    ordered,
-		Page:     query.Page,
-		PageSize: query.PageSize,
-		HasMore:  hasMore,
-	}, nil
+	return ordered, nil
 }
 
 func (service *Service) ListFilterValues(
@@ -291,6 +322,13 @@ func (service *Service) Reindex(ctx context.Context, request ReindexRequest) (Re
 			return ReindexResult{}, fmt.Errorf("reindex library %s: %w", request.LibraryID, err)
 		}
 		return ReindexResult{ReindexedLibraries: 1}, nil
+	}
+
+	// Полный reindex пересоздаёт индекс с нуля: старая схема (например, без
+	// duplicateKey) не обновляется инкрементально. Инкрементальная
+	// синхронизация сохраняется только для reindex одной библиотеки.
+	if err := service.engine.Recreate(); err != nil {
+		return ReindexResult{}, fmt.Errorf("recreate search index: %w", err)
 	}
 
 	libraries, err := service.libraries.List(ctx)
