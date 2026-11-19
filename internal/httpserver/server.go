@@ -17,6 +17,7 @@ import (
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 )
 
@@ -71,6 +72,7 @@ type Dependencies struct {
 	Search          PublicationSearcher
 	Content         ContentService
 	Maintenance     MaintenanceReporter
+	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
 	OpenAPIDocument func() string
@@ -133,6 +135,11 @@ func (s *Server) routes() {
 	}
 	if s.deps.Maintenance != nil {
 		s.mux.HandleFunc("GET /api/v1/maintenance/status", s.handleMaintenanceStatus)
+	}
+	if s.deps.Jobs != nil {
+		s.mux.HandleFunc("GET /api/v1/jobs", s.handleListJobs)
+		s.mux.HandleFunc("GET /api/v1/jobs/status", s.handleJobStatus)
+		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.handleCancelJob)
 	}
 }
 
@@ -261,17 +268,18 @@ func (s *Server) handleOpenAPIDocument(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, document)
 }
 
-// handleCleanupLibrary удаляет старые данные импорта, сохраняя активный каталог.
+// handleCleanupLibrary ставит фоновую задачу очистки старых данных импорта,
+// сохраняя активный каталог.
 //
 //	@Summary		Очистить библиотеку
-//	@Description	Удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются.
+//	@Description	Ставит фоновую задачу library.cleanup: удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются. Результат — через /api/v1/jobs.
 //	@Tags			libraries
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		catalog.LibraryCleanupRequest	true	"UUID библиотеки"
-//	@Success		200		{object}	catalog.CleanupResult
+//	@Success		202		{object}	jobs.Job
 //	@Failure		400		{object}	ErrorResponse
-//	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
 //	@Failure		500		{object}	ErrorResponse
 //	@Router			/api/v1/libraries/cleanup [post]
 func (s *Server) handleCleanupLibrary(w http.ResponseWriter, r *http.Request) {
@@ -280,25 +288,40 @@ func (s *Server) handleCleanupLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	result, err := s.deps.Catalog.CleanupLibrary(r.Context(), request.LibraryID)
-	if err != nil {
+	if err := s.deps.Catalog.ValidateLibraryOperation(r.Context(), request.LibraryID); err != nil {
 		s.writeCatalogError(w, err, "cleanup library")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	job, err := s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:      jobs.KindLibraryCleanup,
+		LibraryID: request.LibraryID,
+		Key:       libraryJobKey(jobs.KindLibraryCleanup, request.LibraryID),
+		Run: func(ctx context.Context) (any, error) {
+			return s.deps.Catalog.CleanupLibrary(ctx, request.LibraryID)
+		},
+	})
+	if err != nil {
+		s.writeJobSubmitError(w, err, "cleanup library")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, job)
 }
 
-// handleDeleteLibrary полностью удаляет библиотеку и её catalog-данные.
+// handleDeleteLibrary ставит фоновую задачу полного удаления библиотеки.
+// Синхронно проверяются существование библиотеки и confirm-подтверждение
+// (имя библиотеки), дальше удаление каталога и синхронизация поискового
+// индекса идут в фоне, отслеживаются через GET /api/v1/jobs.
 //
 //	@Summary		Удалить библиотеку
-//	@Description	Удаляет источник, публикации, media files, import generations и scan issues библиотеки. Для подтверждения confirm должен совпадать с именем библиотеки.
+//	@Description	Ставит фоновую задачу library.delete: удаляет источник, публикации, media files, import generations и scan issues библиотеки, затем пересинхронизирует поисковый индекс. Для подтверждения confirm должен совпадать с именем библиотеки.
 //	@Tags			libraries
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body	catalog.DeleteLibraryRequest	true	"UUID библиотеки и подтверждение"
-//	@Success		200		{object}	map[string]bool
+//	@Success		202		{object}	jobs.Job
 //	@Failure		400		{object}	ErrorResponse
 //	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
 //	@Failure		500		{object}	ErrorResponse
 //	@Router			/api/v1/libraries/delete [post]
 func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
@@ -307,30 +330,49 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := s.deps.Catalog.DeleteLibrary(r.Context(), request); err != nil {
+	if err := s.deps.Catalog.ValidateDeleteRequest(r.Context(), request); err != nil {
 		s.writeCatalogError(w, err, "delete library")
 		return
 	}
-	if s.deps.Search != nil {
-		if _, err := s.deps.Search.Reindex(r.Context(), search.ReindexRequest{LibraryID: request.LibraryID}); err != nil {
-			s.writeCatalogError(w, err, "remove deleted library from search index")
-			return
-		}
+
+	job, err := s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:      jobs.KindLibraryDelete,
+		LibraryID: request.LibraryID,
+		Key:       libraryJobKey(jobs.KindLibraryDelete, request.LibraryID),
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			if err := s.deps.Catalog.DeleteLibrary(ctx, request); err != nil {
+				return nil, err
+			}
+			if s.deps.Search != nil {
+				if _, err := s.deps.Search.Reindex(ctx, search.ReindexRequest{LibraryID: request.LibraryID}); err != nil {
+					return nil, fmt.Errorf("remove deleted library from search index: %w", err)
+				}
+			}
+			return map[string]bool{"deleted": true}, nil
+		},
+	})
+	if err != nil {
+		s.writeJobSubmitError(w, err, "delete library")
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	writeJSON(w, http.StatusAccepted, job)
 }
 
-// handleImportLibrary запускает импорт выбранной библиотеки.
+// handleImportLibrary ставит фоновую задачу импорта выбранной библиотеки.
+// Импорт миллионного каталога занимает минуты, поэтому endpoint сразу
+// возвращает 202 с задачей, а итог и живой прогресс доступны через
+// GET /api/v1/jobs и GET /api/v1/libraries/import/status.
 //
 //	@Summary		Импортировать библиотеку
-//	@Description	Создаёт новое import generation, сканирует источник и атомарно публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.
+//	@Description	Ставит фоновую задачу library.import: создаёт новое import generation, сканирует источник и атомарно публикует его. Результат и ошибки — через /api/v1/jobs/{id}. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.
 //	@Tags			imports
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		catalog.ImportLibraryRequest	true	"UUID библиотеки и настройки импорта"
-//	@Success		200		{object}	catalog.ImportResult
+//	@Success		202		{object}	jobs.Job
 //	@Failure		400		{object}	ErrorResponse
-//	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
 //	@Failure		500		{object}	ErrorResponse
 //	@Router			/api/v1/libraries/import [post]
 func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
@@ -344,12 +386,20 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.deps.Importer.ImportLibrary(r.Context(), request)
+	job, err := s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:      jobs.KindLibraryImport,
+		LibraryID: request.LibraryID,
+		Key:       libraryJobKey(jobs.KindLibraryImport, request.LibraryID),
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			return s.deps.Importer.ImportLibrary(ctx, request)
+		},
+	})
 	if err != nil {
-		s.writeCatalogError(w, err, "import library")
+		s.writeJobSubmitError(w, err, "import library")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 // handleImportStatuses возвращает живое состояние импортов по библиотекам.
@@ -639,16 +689,17 @@ func (s *Server) handleListSearchFilters(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, filterValues)
 }
 
-// handleReindexSearch перестраивает поисковый индекс.
+// handleReindexSearch ставит фоновую задачу перестроения поискового индекса.
 //
 //	@Summary		Перестроить поисковый индекс
-//	@Description	Если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически.
+//	@Description	Ставит фоновую задачу search.reindex: если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически. Результат — через /api/v1/jobs.
 //	@Tags			search
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		search.ReindexRequest	false	"UUID библиотеки; пустой объект означает полное пересоздание индекса со сбросом документов всех библиотек"
-//	@Success		200		{object}	search.ReindexResult
+//	@Success		202		{object}	jobs.Job
 //	@Failure		400		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
 //	@Failure		500		{object}	ErrorResponse
 //	@Router			/api/v1/search/reindex [post]
 func (s *Server) handleReindexSearch(w http.ResponseWriter, r *http.Request) {
@@ -657,12 +708,20 @@ func (s *Server) handleReindexSearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	result, err := s.deps.Search.Reindex(r.Context(), request)
+	job, err := s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:      jobs.KindSearchReindex,
+		LibraryID: request.LibraryID,
+		Key:       libraryJobKey(jobs.KindSearchReindex, request.LibraryID),
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			return s.deps.Search.Reindex(ctx, request)
+		},
+	})
 	if err != nil {
-		s.writeCatalogError(w, err, "reindex search")
+		s.writeJobSubmitError(w, err, "reindex search")
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusAccepted, job)
 }
 
 func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.PublicationQuery, bool) {
@@ -952,6 +1011,132 @@ func parseNonNegativeQueryInt(value string) (int, error) {
 		return 0, fmt.Errorf("invalid non-negative integer %q", value)
 	}
 	return parsed, nil
+}
+
+// handleListJobs возвращает фоновые задачи, от новых к старым.
+//
+//	@Summary		Список фоновых задач
+//	@Description	Возвращает задачи импорта, удаления, очистки библиотек и перестроения индекса. Поддерживает фильтры kind, libraryId, status и limit.
+//	@Tags			jobs
+//	@Produce		json
+//	@Param			kind		query		string	false	"Тип задачи"	Enums(library.import,library.delete,library.cleanup,search.reindex)
+//	@Param			libraryId	query		string	false	"UUID библиотеки"
+//	@Param			status		query		string	false	"Статус задачи"	Enums(queued,running,succeeded,failed,canceled)
+//	@Param			limit		query		int		false	"Максимум задач"	minimum(1)	maximum(500)
+//	@Success		200			{object}	jobs.JobPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Router			/api/v1/jobs [get]
+func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	filter, ok := parseJobFilter(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, jobs.JobPage{Items: s.deps.Jobs.List(filter)})
+}
+
+// handleJobStatus возвращает состояние одной фоновой задачи.
+//
+//	@Summary		Статус фоновой задачи
+//	@Description	Возвращает снимок задачи: статус, счётчики ошибок и результат завершённой операции (catalog.ImportResult, catalog.CleanupResult, search.ReindexResult).
+//	@Tags			jobs
+//	@Produce		json
+//	@Param			jobId	query		string	true	"UUID задачи"
+//	@Success		200		{object}	jobs.Job
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/jobs/status [get]
+func (s *Server) handleJobStatus(w http.ResponseWriter, r *http.Request) {
+	jobID, ok := parseJobID(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.deps.Jobs.Get(jobID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "job not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+// handleCancelJob отменяет выполняющуюся или ожидающую задачу.
+//
+//	@Summary		Отменить фоновую задачу
+//	@Description	Отменяет задачу по UUID. Операция замечает отмену через контекст; задача переходит в статус canceled.
+//	@Tags			jobs
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		jobs.CancelRequest	true	"UUID задачи"
+//	@Success		200		{object}	jobs.Job
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/jobs/cancel [post]
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	var request jobs.CancelRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	job, err := s.deps.Jobs.Cancel(request.JobID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "job not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
+func parseJobID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	rawJobID := r.URL.Query().Get("jobId")
+	if rawJobID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "jobId is required"})
+		return uuid.Nil, false
+	}
+	jobID, err := uuid.Parse(rawJobID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "jobId must be a valid UUID"})
+		return uuid.Nil, false
+	}
+	return jobID, true
+}
+
+func parseJobFilter(w http.ResponseWriter, r *http.Request) (jobs.Filter, bool) {
+	queryValues := r.URL.Query()
+	filter := jobs.Filter{
+		Kind:   jobs.Kind(queryValues.Get("kind")),
+		Status: jobs.Status(queryValues.Get("status")),
+	}
+	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+			return jobs.Filter{}, false
+		}
+		filter.LibraryID = libraryID
+	}
+	limit, err := parsePositiveQueryInt(queryValues.Get("limit"), 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive integer"})
+		return jobs.Filter{}, false
+	}
+	filter.Limit = limit
+	return filter, true
+}
+
+// libraryJobKey формирует дедуп-ключ операции библиотеки: одна библиотека
+// не может параллельно импортироваться, удаляться и чиститься дважды.
+func libraryJobKey(kind jobs.Kind, libraryID uuid.UUID) string {
+	return string(kind) + ":" + libraryID.String()
+}
+
+// writeJobSubmitError мапит ошибки постановки задачи на HTTP-статусы.
+func (s *Server) writeJobSubmitError(w http.ResponseWriter, err error, operation string) {
+	if errors.Is(err, jobs.ErrJobAlreadyRunning) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	s.logger.Error(operation+" job submit failed", "error", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]string{
+		"error": "failed to " + operation,
+	})
 }
 
 func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation string) {

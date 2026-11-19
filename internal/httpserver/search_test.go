@@ -14,6 +14,7 @@ import (
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
+	"bookcatalog/internal/jobs"
 )
 
 func TestSearchPublicationsEndpoint(t *testing.T) {
@@ -225,22 +226,28 @@ func TestReindexSearchEndpoint(t *testing.T) {
 
 	libraryID := uuid.Must(uuid.NewV7())
 	searcher := &fakePublicationSearcher{reindexResult: search.ReindexResult{ReindexedLibraries: 1}}
-	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	handler := New(testLogger(), Dependencies{Search: searcher, Jobs: jobsManager}).Handler()
 	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/search/reindex", bytes.NewReader(requestBody))
 	response := httptest.NewRecorder()
 
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
 	}
-	var body search.ReindexResult
+	var body jobs.Job
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body.ReindexedLibraries != 1 {
-		t.Errorf("response = %+v", body)
+	if body.Kind != jobs.KindSearchReindex {
+		t.Errorf("job kind = %q, want %q", body.Kind, jobs.KindSearchReindex)
+	}
+
+	final := waitForHTTPJob(t, jobsManager, body.ID)
+	if final.Status != jobs.StatusSucceeded {
+		t.Fatalf("job status = %q, want succeeded; error = %q", final.Status, final.Error)
 	}
 	if searcher.reindexRequest.LibraryID != libraryID {
 		t.Errorf("request = %+v", searcher.reindexRequest)

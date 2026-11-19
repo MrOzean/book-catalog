@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/jobs"
 )
 
 func TestImportLibrary(t *testing.T) {
@@ -34,7 +35,8 @@ func TestImportLibrary(t *testing.T) {
 			ImportedCount: 2,
 		},
 	}
-	handler := New(testLogger(), Dependencies{Importer: importer}).Handler()
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	handler := New(testLogger(), Dependencies{Importer: importer, Jobs: jobsManager}).Handler()
 	requestBody := []byte(`{
 		"libraryId": "` + libraryID.String() + `",
 		"options": {
@@ -47,15 +49,31 @@ func TestImportLibrary(t *testing.T) {
 
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body: %s", response.Code, http.StatusOK, response.Body.String())
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d; body: %s", response.Code, http.StatusAccepted, response.Body.String())
 	}
-	var body catalog.ImportResult
+	var body jobs.Job
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body.Generation.ID != generationID || body.ImportedCount != 2 {
-		t.Errorf("response = %+v", body)
+	if body.Kind != jobs.KindLibraryImport || body.LibraryID == nil || *body.LibraryID != libraryID {
+		t.Errorf("job = %+v", body)
+	}
+
+	final := waitForHTTPJob(t, jobsManager, body.ID)
+	if final.Status != jobs.StatusSucceeded {
+		t.Fatalf("job status = %q, want succeeded; error = %q", final.Status, final.Error)
+	}
+	resultJSON, err := json.Marshal(final.Result)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var importResult catalog.ImportResult
+	if err := json.Unmarshal(resultJSON, &importResult); err != nil {
+		t.Fatalf("decode import result: %v", err)
+	}
+	if importResult.Generation.ID != generationID || importResult.ImportedCount != 2 {
+		t.Errorf("import result = %+v", importResult)
 	}
 
 	received := importer.importRequest
@@ -103,12 +121,14 @@ func TestImportLibraryRejectsUnknownJSONField(t *testing.T) {
 	}
 }
 
-func TestImportLibraryReturnsNotFound(t *testing.T) {
+func TestImportLibraryReturnsNotFoundJobFailure(t *testing.T) {
 	t.Parallel()
 
 	libraryID := uuid.Must(uuid.NewV7())
+	jobsManager := jobs.NewManager(testLogger(), 0)
 	handler := New(testLogger(), Dependencies{
 		Importer: &fakeImporter{err: catalog.ErrLibraryNotFound},
+		Jobs:     jobsManager,
 	}).Handler()
 	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/import", bytes.NewReader(requestBody))
@@ -116,8 +136,45 @@ func TestImportLibraryReturnsNotFound(t *testing.T) {
 
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusNotFound)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	var body jobs.Job
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	final := waitForHTTPJob(t, jobsManager, body.ID)
+	if final.Status != jobs.StatusFailed {
+		t.Fatalf("job status = %q, want failed", final.Status)
+	}
+}
+
+func TestImportLibraryRejectsParallelImportOfSameLibrary(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	release := make(chan struct{})
+	importer := &fakeImporter{
+		run: func(ctx context.Context) error {
+			<-release
+			return nil
+		},
+	}
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	handler := New(testLogger(), Dependencies{Importer: importer, Jobs: jobsManager}).Handler()
+	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
+	defer close(release)
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, httptest.NewRequest(http.MethodPost, "/api/v1/libraries/import", bytes.NewReader(requestBody)))
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first status = %d, want %d", first.Code, http.StatusAccepted)
+	}
+
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, httptest.NewRequest(http.MethodPost, "/api/v1/libraries/import", bytes.NewReader(requestBody)))
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second status = %d, want %d", second.Code, http.StatusConflict)
 	}
 }
 
@@ -530,6 +587,7 @@ func TestCleanupScanIssuesRequiresFilter(t *testing.T) {
 type fakeImporter struct {
 	result                   catalog.ImportResult
 	err                      error
+	run                      func(ctx context.Context) error
 	page                     catalog.PublicationPage
 	listErr                  error
 	scanPage                 catalog.ScanIssuePage
@@ -558,8 +616,13 @@ func (importer *fakeImporter) LibraryStats(_ context.Context, _ uuid.UUID) (cata
 	return importer.libraryStats, importer.statsErr
 }
 
-func (importer *fakeImporter) ImportLibrary(_ context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
+func (importer *fakeImporter) ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
 	importer.importRequest = request
+	if importer.run != nil {
+		if err := importer.run(ctx); err != nil {
+			return catalog.ImportResult{}, err
+		}
+	}
 	return importer.result, importer.err
 }
 

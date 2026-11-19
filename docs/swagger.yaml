@@ -5,24 +5,6 @@ definitions:
       libraryId:
         type: string
     type: object
-  bookcatalog_internal_catalog_search.ReindexResult:
-    properties:
-      reindexedLibraries:
-        type: integer
-    type: object
-  catalog.CleanupResult:
-    properties:
-      removedContributors:
-        type: integer
-      removedGenerations:
-        type: integer
-      removedMediaFiles:
-        type: integer
-      removedPublications:
-        type: integer
-      removedScanIssues:
-        type: integer
-    type: object
   catalog.Contributor:
     properties:
       id:
@@ -130,20 +112,6 @@ definitions:
         type: string
       options:
         $ref: '#/definitions/catalog.ImportLibraryOptions'
-    type: object
-  catalog.ImportResult:
-    properties:
-      generation:
-        $ref: '#/definitions/catalog.ImportGeneration'
-      importedCount:
-        type: integer
-      issueCount:
-        type: integer
-      skippedCount:
-        description: |-
-          SkippedCount — количество пропущенных записей источника (удалённые,
-          отфильтрованные по формату и т.п.). Заполняется INPX-импортом.
-        type: integer
     type: object
   catalog.ImportStatus:
     properties:
@@ -412,6 +380,73 @@ definitions:
           $ref: '#/definitions/catalog.Library'
         type: array
     type: object
+  jobs.CancelRequest:
+    properties:
+      jobId:
+        type: string
+    type: object
+  jobs.Job:
+    properties:
+      createdAt:
+        type: string
+      error:
+        type: string
+      finishedAt:
+        description: |-
+          FinishedAt выставляется только для завершённых задач (успех, ошибка
+          или отмена).
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/jobs.Kind'
+      libraryId:
+        description: |-
+          LibraryID nil для операций, не привязанных к одной библиотеке
+          (например, полный reindex всех библиотек).
+        type: string
+      result:
+        description: |-
+          Result — JSON-результат завершённой задачи (catalog.ImportResult,
+          catalog.CleanupResult, search.ReindexResult и т.п.).
+      startedAt:
+        type: string
+      status:
+        $ref: '#/definitions/jobs.Status'
+    type: object
+  jobs.JobPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/jobs.Job'
+        type: array
+    type: object
+  jobs.Kind:
+    enum:
+    - library.import
+    - library.delete
+    - library.cleanup
+    - search.reindex
+    type: string
+    x-enum-varnames:
+    - KindLibraryImport
+    - KindLibraryDelete
+    - KindLibraryCleanup
+    - KindSearchReindex
+  jobs.Status:
+    enum:
+    - queued
+    - running
+    - succeeded
+    - failed
+    - canceled
+    type: string
+    x-enum-varnames:
+    - StatusQueued
+    - StatusRunning
+    - StatusSucceeded
+    - StatusFailed
+    - StatusCanceled
   maintenance.Status:
     properties:
       enabled:
@@ -459,6 +494,113 @@ paths:
       summary: Health API
       tags:
       - system
+  /api/v1/jobs:
+    get:
+      description: Возвращает задачи импорта, удаления, очистки библиотек и перестроения
+        индекса. Поддерживает фильтры kind, libraryId, status и limit.
+      parameters:
+      - description: Тип задачи
+        enum:
+        - library.import
+        - library.delete
+        - library.cleanup
+        - search.reindex
+        in: query
+        name: kind
+        type: string
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Статус задачи
+        enum:
+        - queued
+        - running
+        - succeeded
+        - failed
+        - canceled
+        in: query
+        name: status
+        type: string
+      - description: Максимум задач
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.JobPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Список фоновых задач
+      tags:
+      - jobs
+  /api/v1/jobs/cancel:
+    post:
+      consumes:
+      - application/json
+      description: Отменяет задачу по UUID. Операция замечает отмену через контекст;
+        задача переходит в статус canceled.
+      parameters:
+      - description: UUID задачи
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/jobs.CancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отменить фоновую задачу
+      tags:
+      - jobs
+  /api/v1/jobs/status:
+    get:
+      description: 'Возвращает снимок задачи: статус, счётчики ошибок и результат
+        завершённой операции (catalog.ImportResult, catalog.CleanupResult, search.ReindexResult).'
+      parameters:
+      - description: UUID задачи
+        in: query
+        name: jobId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус фоновой задачи
+      tags:
+      - jobs
   /api/v1/libraries:
     get:
       description: Возвращает источники книг и комиксов, включая тип источника, parser
@@ -511,9 +653,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Удаляет неактивные import generations, неактивные и удалённые публикации,
-        старые media files, scan issues и неиспользуемых авторов. Активный каталог
-        и сама библиотека сохраняются.
+      description: 'Ставит фоновую задачу library.cleanup: удаляет неактивные import
+        generations, неактивные и удалённые публикации, старые media files, scan issues
+        и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются.
+        Результат — через /api/v1/jobs.'
       parameters:
       - description: UUID библиотеки
         in: body
@@ -524,16 +667,16 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
-            $ref: '#/definitions/catalog.CleanupResult'
+            $ref: '#/definitions/jobs.Job'
         "400":
           description: Bad Request
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
-        "404":
-          description: Not Found
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -547,9 +690,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Удаляет источник, публикации, media files, import generations и
-        scan issues библиотеки. Для подтверждения confirm должен совпадать с именем
-        библиотеки.
+      description: 'Ставит фоновую задачу library.delete: удаляет источник, публикации,
+        media files, import generations и scan issues библиотеки, затем пересинхронизирует
+        поисковый индекс. Для подтверждения confirm должен совпадать с именем библиотеки.'
       parameters:
       - description: UUID библиотеки и подтверждение
         in: body
@@ -560,18 +703,20 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
-            additionalProperties:
-              type: boolean
-            type: object
+            $ref: '#/definitions/jobs.Job'
         "400":
           description: Bad Request
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -665,8 +810,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Создаёт новое import generation, сканирует источник и атомарно
-        публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.
+      description: 'Ставит фоновую задачу library.import: создаёт новое import generation,
+        сканирует источник и атомарно публикует его. Результат и ошибки — через /api/v1/jobs/{id}.
+        Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.'
       parameters:
       - description: UUID библиотеки и настройки импорта
         in: body
@@ -677,16 +823,16 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
-            $ref: '#/definitions/catalog.ImportResult'
+            $ref: '#/definitions/jobs.Job'
         "400":
           description: Bad Request
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
-        "404":
-          description: Not Found
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -1169,8 +1315,7 @@ paths:
         in: query
         name: order
         type: string
-      - description: 'Скрыть дубликаты: одна запись на группу «название + язык + авторы»;
-          требует полного reindex (409 на старой схеме индекса)'
+      - description: 'Скрыть дубликаты: одна запись на группу «название + язык + авторы»;'
         in: query
         name: hideDuplicates
         type: boolean
@@ -1200,8 +1345,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Если libraryId не передан, индекс перестраивается для всех библиотек.
-        Импорт также выполняет синхронизацию индекса автоматически.
+      description: 'Ставит фоновую задачу search.reindex: если libraryId не передан,
+        индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию
+        индекса автоматически. Результат — через /api/v1/jobs.'
       parameters:
       - description: UUID библиотеки; пустой объект означает полное пересоздание индекса
           со сбросом документов всех библиотек
@@ -1212,12 +1358,16 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
-            $ref: '#/definitions/bookcatalog_internal_catalog_search.ReindexResult'
+            $ref: '#/definitions/jobs.Job'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -1271,3 +1421,5 @@ tags:
   name: publications
 - description: Полнотекстовый поиск и перестроение поискового индекса.
   name: search
+- description: 'Фоновые задачи долгих операций: статус, список, отмена.'
+  name: jobs

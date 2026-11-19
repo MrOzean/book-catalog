@@ -21,6 +21,7 @@ import (
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/httpserver"
+	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/storage"
 )
@@ -44,6 +45,8 @@ import (
 // @tag.description Каталог публикаций, фильтры и пагинация.
 // @tag.name search
 // @tag.description Полнотекстовый поиск и перестроение поискового индекса.
+// @tag.name jobs
+// @tag.description Фоновые задачи долгих операций: статус, список, отмена.
 func main() {
 	if err := run(); err != nil {
 		slog.Error("application stopped with an error", "error", err)
@@ -116,6 +119,15 @@ func run() error {
 	maintenanceService.Start(context.Background())
 	defer maintenanceService.Stop()
 
+	// Фоновые задачи (импорт, удаление, очистка библиотек, реиндекс):
+	// HTTP-эндпоинты только ставят задачи, работа идёт здесь.
+	jobsManager := jobs.NewManager(logger, 100)
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		jobsManager.Stop(stopCtx)
+	}()
+
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
@@ -124,6 +136,7 @@ func run() error {
 			Search:          searchService,
 			Content:         contentService,
 			Maintenance:     maintenanceService,
+			Jobs:            jobsManager,
 			Readiness:       databases,
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,

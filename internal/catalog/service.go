@@ -37,30 +37,45 @@ func (service *Service) ListLibraries(ctx context.Context) ([]Library, error) {
 }
 
 func (service *Service) CleanupLibrary(ctx context.Context, libraryID uuid.UUID) (CleanupResult, error) {
-	if libraryID == uuid.Nil {
-		return CleanupResult{}, ValidationError("libraryId is required")
+	if err := service.ValidateLibraryOperation(ctx, libraryID); err != nil {
+		return CleanupResult{}, err
 	}
 	if service.maintenance == nil {
 		return CleanupResult{}, ValidationError("maintenance is not configured")
 	}
-	if _, err := service.libraries.Get(ctx, libraryID); err != nil {
-		return CleanupResult{}, err
-	}
 	return service.maintenance.CleanupLibrary(ctx, libraryID)
 }
 
-func (service *Service) DeleteLibrary(ctx context.Context, request DeleteLibraryRequest) error {
-	if request.LibraryID == uuid.Nil {
+// ValidateLibraryOperation проверяет, что UUID библиотеки задан и библиотека
+// существует. Используется HTTP-слоем для синхронного отказа до постановки
+// фоновой задачи.
+func (service *Service) ValidateLibraryOperation(ctx context.Context, libraryID uuid.UUID) error {
+	if libraryID == uuid.Nil {
 		return ValidationError("libraryId is required")
 	}
-	if service.maintenance == nil {
-		return ValidationError("maintenance is not configured")
+	_, err := service.libraries.Get(ctx, libraryID)
+	return err
+}
+
+// ValidateDeleteRequest проверяет существование библиотеки и confirm-
+// подтверждение без удаления. Используется HTTP-слоем для отказа до
+// постановки фоновой задачи удаления.
+func (service *Service) ValidateDeleteRequest(ctx context.Context, request DeleteLibraryRequest) error {
+	if request.LibraryID == uuid.Nil {
+		return ValidationError("libraryId is required")
 	}
 	library, err := service.libraries.Get(ctx, request.LibraryID)
 	if err != nil {
 		return err
 	}
-	if err := request.Validate(library.Name); err != nil {
+	return request.Validate(library.Name)
+}
+
+func (service *Service) DeleteLibrary(ctx context.Context, request DeleteLibraryRequest) error {
+	if service.maintenance == nil {
+		return ValidationError("maintenance is not configured")
+	}
+	if err := service.ValidateDeleteRequest(ctx, request); err != nil {
 		return err
 	}
 	return service.maintenance.DeleteLibrary(ctx, request.LibraryID)

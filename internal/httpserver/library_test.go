@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/jobs"
 )
 
 func TestCreateLibrary(t *testing.T) {
@@ -200,22 +201,39 @@ func TestCleanupLibraryEndpoint(t *testing.T) {
 	}
 	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID}}}
 	service := catalog.NewService(repository, maintenance)
-	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	handler := New(testLogger(), Dependencies{Catalog: service, Jobs: jobsManager}).Handler()
 	requestBody := []byte(`{"libraryId":"` + libraryID.String() + `"}`)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/cleanup", bytes.NewReader(requestBody))
 	response := httptest.NewRecorder()
 
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
 	}
-	var body catalog.CleanupResult
+	var body jobs.Job
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body.RemovedPublications != 10 || body.RemovedScanIssues != 3 {
-		t.Errorf("response = %+v", body)
+	if body.Kind != jobs.KindLibraryCleanup {
+		t.Errorf("job kind = %q, want %q", body.Kind, jobs.KindLibraryCleanup)
+	}
+
+	final := waitForHTTPJob(t, jobsManager, body.ID)
+	if final.Status != jobs.StatusSucceeded {
+		t.Fatalf("job status = %q, want succeeded; error = %q", final.Status, final.Error)
+	}
+	resultJSON, err := json.Marshal(final.Result)
+	if err != nil {
+		t.Fatalf("marshal result: %v", err)
+	}
+	var cleanupResult catalog.CleanupResult
+	if err := json.Unmarshal(resultJSON, &cleanupResult); err != nil {
+		t.Fatalf("decode cleanup result: %v", err)
+	}
+	if cleanupResult.RemovedPublications != 10 || cleanupResult.RemovedScanIssues != 3 {
+		t.Errorf("response = %+v", cleanupResult)
 	}
 	if maintenance.cleanupLibraryID != libraryID {
 		t.Errorf("cleanup library ID = %s, want %s", maintenance.cleanupLibraryID, libraryID)
@@ -229,7 +247,8 @@ func TestDeleteLibraryEndpoint(t *testing.T) {
 	maintenance := &fakeMaintenanceRepository{}
 	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID, Name: "Own books"}}}
 	service := catalog.NewService(repository, maintenance)
-	handler := New(testLogger(), Dependencies{Catalog: service}).Handler()
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	handler := New(testLogger(), Dependencies{Catalog: service, Jobs: jobsManager}).Handler()
 	requestBody := []byte(`{
 		"libraryId": "` + libraryID.String() + `",
 		"confirm": "Own books"
@@ -239,8 +258,17 @@ func TestDeleteLibraryEndpoint(t *testing.T) {
 
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	var body jobs.Job
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	final := waitForHTTPJob(t, jobsManager, body.ID)
+	if final.Status != jobs.StatusSucceeded {
+		t.Fatalf("job status = %q, want succeeded; error = %q", final.Status, final.Error)
 	}
 	if maintenance.deletedLibraryID != libraryID {
 		t.Errorf("deleted library ID = %s, want %s", maintenance.deletedLibraryID, libraryID)

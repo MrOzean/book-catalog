@@ -46,6 +46,160 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/jobs": {
+            "get": {
+                "description": "Возвращает задачи импорта, удаления, очистки библиотек и перестроения индекса. Поддерживает фильтры kind, libraryId, status и limit.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Список фоновых задач",
+                "parameters": [
+                    {
+                        "enum": [
+                            "library.import",
+                            "library.delete",
+                            "library.cleanup",
+                            "search.reindex"
+                        ],
+                        "type": "string",
+                        "description": "Тип задачи",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "queued",
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "canceled"
+                        ],
+                        "type": "string",
+                        "description": "Статус задачи",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Максимум задач",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.JobPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/jobs/cancel": {
+            "post": {
+                "description": "Отменяет задачу по UUID. Операция замечает отмену через контекст; задача переходит в статус canceled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Отменить фоновую задачу",
+                "parameters": [
+                    {
+                        "description": "UUID задачи",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/jobs.CancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/jobs/status": {
+            "get": {
+                "description": "Возвращает снимок задачи: статус, счётчики ошибок и результат завершённой операции (catalog.ImportResult, catalog.CleanupResult, search.ReindexResult).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "jobs"
+                ],
+                "summary": "Статус фоновой задачи",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID задачи",
+                        "name": "jobId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries": {
             "get": {
                 "description": "Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта.",
@@ -118,7 +272,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/cleanup": {
             "post": {
-                "description": "Удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются.",
+                "description": "Ставит фоновую задачу library.cleanup: удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются. Результат — через /api/v1/jobs.",
                 "consumes": [
                     "application/json"
                 ],
@@ -141,10 +295,10 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/catalog.CleanupResult"
+                            "$ref": "#/definitions/jobs.Job"
                         }
                     },
                     "400": {
@@ -153,8 +307,8 @@ const docTemplate = `{
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     },
-                    "404": {
-                        "description": "Not Found",
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -170,7 +324,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/delete": {
             "post": {
-                "description": "Удаляет источник, публикации, media files, import generations и scan issues библиотеки. Для подтверждения confirm должен совпадать с именем библиотеки.",
+                "description": "Ставит фоновую задачу library.delete: удаляет источник, публикации, media files, import generations и scan issues библиотеки, затем пересинхронизирует поисковый индекс. Для подтверждения confirm должен совпадать с именем библиотеки.",
                 "consumes": [
                     "application/json"
                 ],
@@ -193,13 +347,10 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "boolean"
-                            }
+                            "$ref": "#/definitions/jobs.Job"
                         }
                     },
                     "400": {
@@ -210,6 +361,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -342,7 +499,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/import": {
             "post": {
-                "description": "Создаёт новое import generation, сканирует источник и атомарно публикует его. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.",
+                "description": "Ставит фоновую задачу library.import: создаёт новое import generation, сканирует источник и атомарно публикует его. Результат и ошибки — через /api/v1/jobs/{id}. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.",
                 "consumes": [
                     "application/json"
                 ],
@@ -365,10 +522,10 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/catalog.ImportResult"
+                            "$ref": "#/definitions/jobs.Job"
                         }
                     },
                     "400": {
@@ -377,8 +534,8 @@ const docTemplate = `{
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     },
-                    "404": {
-                        "description": "Not Found",
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -1074,7 +1231,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Скрыть дубликаты: одна запись на группу «название + язык + авторы»; требует полного reindex (409 на старой схеме индекса)",
+                        "description": "Скрыть дубликаты: одна запись на группу «название + язык + авторы»;",
                         "name": "hideDuplicates",
                         "in": "query"
                     }
@@ -1109,7 +1266,7 @@ const docTemplate = `{
         },
         "/api/v1/search/reindex": {
             "post": {
-                "description": "Если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически.",
+                "description": "Ставит фоновую задачу search.reindex: если libraryId не передан, индекс перестраивается для всех библиотек. Импорт также выполняет синхронизацию индекса автоматически. Результат — через /api/v1/jobs.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1131,14 +1288,20 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/bookcatalog_internal_catalog_search.ReindexResult"
+                            "$ref": "#/definitions/jobs.Job"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -1205,34 +1368,6 @@ const docTemplate = `{
             "properties": {
                 "libraryId": {
                     "type": "string"
-                }
-            }
-        },
-        "bookcatalog_internal_catalog_search.ReindexResult": {
-            "type": "object",
-            "properties": {
-                "reindexedLibraries": {
-                    "type": "integer"
-                }
-            }
-        },
-        "catalog.CleanupResult": {
-            "type": "object",
-            "properties": {
-                "removedContributors": {
-                    "type": "integer"
-                },
-                "removedGenerations": {
-                    "type": "integer"
-                },
-                "removedMediaFiles": {
-                    "type": "integer"
-                },
-                "removedPublications": {
-                    "type": "integer"
-                },
-                "removedScanIssues": {
-                    "type": "integer"
                 }
             }
         },
@@ -1396,24 +1531,6 @@ const docTemplate = `{
                 },
                 "options": {
                     "$ref": "#/definitions/catalog.ImportLibraryOptions"
-                }
-            }
-        },
-        "catalog.ImportResult": {
-            "type": "object",
-            "properties": {
-                "generation": {
-                    "$ref": "#/definitions/catalog.ImportGeneration"
-                },
-                "importedCount": {
-                    "type": "integer"
-                },
-                "issueCount": {
-                    "type": "integer"
-                },
-                "skippedCount": {
-                    "description": "SkippedCount — количество пропущенных записей источника (удалённые,\nотфильтрованные по формату и т.п.). Заполняется INPX-импортом.",
-                    "type": "integer"
                 }
             }
         },
@@ -1821,6 +1938,91 @@ const docTemplate = `{
                 }
             }
         },
+        "jobs.CancelRequest": {
+            "type": "object",
+            "properties": {
+                "jobId": {
+                    "type": "string"
+                }
+            }
+        },
+        "jobs.Job": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "finishedAt": {
+                    "description": "FinishedAt выставляется только для завершённых задач (успех, ошибка\nили отмена).",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/jobs.Kind"
+                },
+                "libraryId": {
+                    "description": "LibraryID nil для операций, не привязанных к одной библиотеке\n(например, полный reindex всех библиотек).",
+                    "type": "string"
+                },
+                "result": {
+                    "description": "Result — JSON-результат завершённой задачи (catalog.ImportResult,\ncatalog.CleanupResult, search.ReindexResult и т.п.)."
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/jobs.Status"
+                }
+            }
+        },
+        "jobs.JobPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/jobs.Job"
+                    }
+                }
+            }
+        },
+        "jobs.Kind": {
+            "type": "string",
+            "enum": [
+                "library.import",
+                "library.delete",
+                "library.cleanup",
+                "search.reindex"
+            ],
+            "x-enum-varnames": [
+                "KindLibraryImport",
+                "KindLibraryDelete",
+                "KindLibraryCleanup",
+                "KindSearchReindex"
+            ]
+        },
+        "jobs.Status": {
+            "type": "string",
+            "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "canceled"
+            ],
+            "x-enum-varnames": [
+                "StatusQueued",
+                "StatusRunning",
+                "StatusSucceeded",
+                "StatusFailed",
+                "StatusCanceled"
+            ]
+        },
         "maintenance.Status": {
             "type": "object",
             "properties": {
@@ -1871,6 +2073,10 @@ const docTemplate = `{
         {
             "description": "Полнотекстовый поиск и перестроение поискового индекса.",
             "name": "search"
+        },
+        {
+            "description": "Фоновые задачи долгих операций: статус, список, отмена.",
+            "name": "jobs"
         }
     ]
 }`
