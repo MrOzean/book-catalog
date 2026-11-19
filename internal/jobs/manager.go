@@ -31,6 +31,10 @@ const (
 	KindLibraryDelete Kind = "library.delete"
 	// KindLibraryCleanup — удаление неактивных данных импорта библиотеки.
 	KindLibraryCleanup Kind = "library.cleanup"
+
+	// KindLibraryRefreshAvailability пересчитывает availability архивных
+	// файлов библиотеки по фактическому набору архивов на диске.
+	KindLibraryRefreshAvailability Kind = "library.refresh_availability"
 	// KindSearchReindex — перестроение поискового индекса.
 	KindSearchReindex Kind = "search.reindex"
 )

@@ -631,6 +631,19 @@ func (importer *fakeImporter) ListPublications(_ context.Context, query catalog.
 	return importer.page, importer.listErr
 }
 
+func (importer *fakeImporter) GetPublication(_ context.Context, id uuid.UUID) (catalog.Publication, error) {
+	for _, publication := range importer.page.Items {
+		if publication.ID == id {
+			return publication, nil
+		}
+	}
+	return catalog.Publication{}, catalog.ErrPublicationNotFound
+}
+
+func (importer *fakeImporter) RefreshAvailability(_ context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error) {
+	return catalog.AvailabilityRefreshResult{LibraryID: libraryID}, importer.err
+}
+
 func (importer *fakeImporter) ListGenerations(_ context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error) {
 	importer.generationQuery = query
 	return importer.generationPage, importer.generationErr

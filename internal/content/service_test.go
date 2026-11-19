@@ -25,6 +25,10 @@ func (fake fakeFileRepository) GetMediaFile(_ context.Context, _ uuid.UUID) (cat
 	return fake.file, fake.libraryID, fake.err
 }
 
+func (fake fakeFileRepository) GetFileOrigin(_ context.Context, _ uuid.UUID) (catalog.FileOrigin, error) {
+	return catalog.FileOrigin{File: fake.file}, fake.err
+}
+
 type fakeLibraryRepository struct {
 	library catalog.Library
 	err     error

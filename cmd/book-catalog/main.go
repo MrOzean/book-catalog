@@ -11,10 +11,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"bookcatalog/docs"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
+	"bookcatalog/internal/backup"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/importing"
@@ -119,8 +121,44 @@ func runCommand(command string, arguments []string) error {
 		}
 		fmt.Printf("admin ready: login=%s role=%s\n", user.Login, user.Role)
 		return nil
+	case "backup":
+		flags := flag.NewFlagSet("backup", flag.ExitOnError)
+		outDir := flags.String("out", "", "каталог для копии (catalog.sqlite, users.sqlite, backup.json)")
+		if err := flags.Parse(arguments); err != nil {
+			return err
+		}
+		if *outDir == "" {
+			return errors.New("flag -out is required")
+		}
+		databases, err := storage.Open(cfg.DataDir, cfg.MaxDBReaders)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = databases.Close() }()
+		manifest, err := backup.Backup(context.Background(), databases, *outDir)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("backup complete: dir=%s files=%v created=%s\n",
+			*outDir, manifest.Files, manifest.CreatedAt.Format(time.RFC3339))
+		return nil
+	case "restore":
+		flags := flag.NewFlagSet("restore", flag.ExitOnError)
+		fromDir := flags.String("from", "", "каталог с копией (сервер должен быть остановлен)")
+		if err := flags.Parse(arguments); err != nil {
+			return err
+		}
+		if *fromDir == "" {
+			return errors.New("flag -from is required")
+		}
+		renamed, err := backup.Restore(context.Background(), cfg.DataDir, *fromDir)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("restore complete: dataDir=%s preserved=%d\n", cfg.DataDir, len(renamed))
+		return nil
 	default:
-		return fmt.Errorf("unknown command %q (available: reset-admin)", command)
+		return fmt.Errorf("unknown command %q (available: reset-admin, backup, restore)", command)
 	}
 }
 
@@ -242,6 +280,7 @@ func run() error {
 			Importer:        importer,
 			Search:          searchService,
 			Content:         contentService,
+			Origin:          contentService,
 			Covers:          coverService,
 			BookImages:      bookImagesService,
 			Maintenance:     maintenanceService,

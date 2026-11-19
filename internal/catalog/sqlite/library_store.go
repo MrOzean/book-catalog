@@ -47,6 +47,35 @@ func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) 
 	return nil
 }
 
+func (store *LibraryStore) Update(ctx context.Context, library catalog.Library) error {
+	result, err := store.db.Writer().ExecContext(ctx, `
+		UPDATE libraries SET
+			name = ?, root_path = ?, catalog_path = ?, covers_path = ?,
+			parser_profile = ?, enabled = ?, updated_at = ?
+		WHERE id = ?
+	`,
+		library.Name,
+		library.RootPath,
+		library.CatalogPath,
+		library.CoversPath,
+		string(library.ParserProfile),
+		library.Enabled,
+		formatTime(library.UpdatedAt),
+		encodeUUID(library.ID),
+	)
+	if err != nil {
+		return fmt.Errorf("update library: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check update result: %w", err)
+	}
+	if affected == 0 {
+		return fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, library.ID)
+	}
+	return nil
+}
+
 func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Library, error) {
 	row := store.db.Reader().QueryRowContext(ctx, `
 		SELECT

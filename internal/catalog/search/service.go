@@ -139,7 +139,7 @@ func (service *Service) Search(
 	}
 
 	if query.HideDuplicates {
-		ids, hasMore, err := service.engine.SearchDeduplicated(ctx, query)
+		ids, hasMore, nextCursor, err := service.engine.SearchDeduplicated(ctx, query)
 		if err != nil {
 			return catalog.PublicationPage{}, err
 		}
@@ -148,14 +148,15 @@ func (service *Service) Search(
 			return catalog.PublicationPage{}, err
 		}
 		return catalog.PublicationPage{
-			Items:    publications,
-			Page:     query.Page,
-			PageSize: query.PageSize,
-			HasMore:  hasMore,
+			Items:      publications,
+			Page:       query.Page,
+			PageSize:   query.PageSize,
+			HasMore:    hasMore,
+			NextCursor: nextCursor,
 		}, nil
 	}
 
-	ids, err := service.engine.Search(ctx, query)
+	ids, nextCursor, err := service.engine.Search(ctx, query)
 	if err != nil {
 		return catalog.PublicationPage{}, err
 	}
@@ -170,10 +171,11 @@ func (service *Service) Search(
 	}
 
 	return catalog.PublicationPage{
-		Items:    publications,
-		Page:     query.Page,
-		PageSize: query.PageSize,
-		HasMore:  hasMore,
+		Items:      publications,
+		Page:       query.Page,
+		PageSize:   query.PageSize,
+		HasMore:    hasMore,
+		NextCursor: nextCursor,
 	}, nil
 }
 

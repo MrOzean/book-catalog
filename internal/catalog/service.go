@@ -13,6 +13,7 @@ type LibraryRepository interface {
 	List(ctx context.Context) ([]Library, error)
 	Get(ctx context.Context, id uuid.UUID) (Library, error)
 	Create(ctx context.Context, library Library) error
+	Update(ctx context.Context, library Library) error
 }
 
 type Service struct {
@@ -117,4 +118,22 @@ func (service *Service) CreateLibrary(ctx context.Context, input CreateLibraryIn
 		return Library{}, fmt.Errorf("create library: %w", err)
 	}
 	return library, nil
+}
+
+// UpdateLibrary применяет частичное обновление библиотеки. Тип библиотеки
+// (kind/sourceType) неизменяем: он определяет схему данных поколений.
+func (service *Service) UpdateLibrary(ctx context.Context, id uuid.UUID, input UpdateLibraryInput) (Library, error) {
+	library, err := service.libraries.Get(ctx, id)
+	if err != nil {
+		return Library{}, err
+	}
+	updated := input.apply(library)
+	updated.UpdatedAt = service.now().UTC()
+	if err := updated.validate(); err != nil {
+		return Library{}, err
+	}
+	if err := service.libraries.Update(ctx, updated); err != nil {
+		return Library{}, fmt.Errorf("update library: %w", err)
+	}
+	return updated, nil
 }

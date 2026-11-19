@@ -319,6 +319,87 @@ func (store *PublicationStore) GetMediaFile(
 	return file, libraryID, nil
 }
 
+// GetFileOrigin возвращает полный контекст media-файла: локатор, библиотека-
+// владелец и публикация. Используется диагностическим endpoint'ом origin.
+func (store *PublicationStore) GetFileOrigin(
+	ctx context.Context,
+	fileID uuid.UUID,
+) (catalog.FileOrigin, error) {
+	var (
+		origin    catalog.FileOrigin
+		fileIDRaw []byte
+		libIDRaw  []byte
+		pubIDRaw  []byte
+		mtime     sql.NullInt64
+		createdAt string
+		updatedAt string
+	)
+	err := store.db.Reader().QueryRowContext(ctx, `
+		SELECT
+			f.id, f.publication_id, f.source_item_key,
+			f.relative_path, f.archive_path, f.inner_path, f.insno,
+			f.container_kind, f.format, f.size, f.mtime, f.availability,
+			f.created_at, f.updated_at,
+			l.id, l.name, l.kind, l.source_type, l.root_path,
+			p.id, p.title, p.libid
+		FROM media_files f
+		JOIN publications p ON p.id = f.publication_id
+		JOIN libraries l ON l.id = p.library_id
+		WHERE f.id = ?
+	`, encodeUUID(fileID)).Scan(
+		&fileIDRaw,
+		&pubIDRaw,
+		&origin.File.SourceItemKey,
+		&origin.File.RelativePath,
+		&origin.File.ArchivePath,
+		&origin.File.InnerPath,
+		&origin.File.Insno,
+		&origin.File.ContainerKind,
+		&origin.File.Format,
+		&origin.File.Size,
+		&mtime,
+		&origin.File.Availability,
+		&createdAt,
+		&updatedAt,
+		&libIDRaw,
+		&origin.LibraryName,
+		&origin.LibraryKind,
+		&origin.LibrarySourceType,
+		&origin.LibraryRootPath,
+		&pubIDRaw,
+		&origin.PublicationTitle,
+		&origin.PublicationLibID,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.FileOrigin{}, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
+	}
+	if err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("query file origin: %w", err)
+	}
+	if origin.File.ID, err = decodeUUID(fileIDRaw); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("decode media file ID: %w", err)
+	}
+	if origin.File.PublicationID, err = decodeUUID(pubIDRaw); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("decode publication ID: %w", err)
+	}
+	if origin.LibraryID, err = decodeUUID(libIDRaw); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("decode library ID: %w", err)
+	}
+	if origin.PublicationID, err = decodeUUID(pubIDRaw); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("decode origin publication ID: %w", err)
+	}
+	if mtime.Valid {
+		origin.File.Mtime = time.Unix(mtime.Int64, 0).UTC()
+	}
+	if origin.File.CreatedAt, err = parseTime(createdAt); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("parse media file created_at: %w", err)
+	}
+	if origin.File.UpdatedAt, err = parseTime(updatedAt); err != nil {
+		return catalog.FileOrigin{}, fmt.Errorf("parse media file updated_at: %w", err)
+	}
+	return origin, nil
+}
+
 // GetCoverSource возвращает контекст извлечения обложки media-файла:
 // внешний каталог обложек библиотеки (по LIBID) и формат для встроенного
 // извлечения. Используется сервисом covers.
@@ -1389,6 +1470,62 @@ func scanImportGeneration(scanner interface{ Scan(dest ...any) error }) (catalog
 		generation.Error = generationError.String
 	}
 	return generation, nil
+}
+
+// UpdateAvailabilityByArchives пересчитывает availability media-файлов
+// библиотеки по фактическому набору архивов на диске: присутствующие в
+// presentArchives (относительные пути) missing-записи становятся available,
+// архивные файлы, чьи архивы отсутствуют, — missing. Файлы folder-источников
+// (container_kind = ”) не затрагиваются.
+func (store *PublicationStore) UpdateAvailabilityByArchives(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	presentArchives []string,
+) (catalog.AvailabilityRefreshResult, error) {
+	result := catalog.AvailabilityRefreshResult{LibraryID: libraryID}
+	encodedID := encodeUUID(libraryID)
+	now := formatTime(store.now().UTC())
+
+	if len(presentArchives) != 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(presentArchives)), ",")
+		args := make([]any, 0, len(presentArchives)+2)
+		args = append(args, now)
+		for _, archive := range presentArchives {
+			args = append(args, archive)
+		}
+		args = append(args, encodedID)
+		affected, err := deleteRows(ctx, store.db.Writer(), `
+			UPDATE media_files SET availability = 'available', updated_at = ?
+			WHERE availability = 'missing'
+			AND archive_path IN (`+placeholders+`)
+			AND publication_id IN (SELECT id FROM publications WHERE library_id = ?)
+		`, args...)
+		if err != nil {
+			return result, fmt.Errorf("mark present archives available: %w", err)
+		}
+		result.SetAvailable = affected
+	}
+
+	markMissing := `
+		UPDATE media_files SET availability = 'missing', updated_at = ?
+		WHERE availability = 'available'
+		AND container_kind != '' AND archive_path != ''
+		AND publication_id IN (SELECT id FROM publications WHERE library_id = ?)
+	`
+	args := []any{now, encodedID}
+	if len(presentArchives) != 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(presentArchives)), ",")
+		markMissing += ` AND archive_path NOT IN (` + placeholders + `)`
+		for _, archive := range presentArchives {
+			args = append(args, archive)
+		}
+	}
+	affected, err := deleteRows(ctx, store.db.Writer(), markMissing, args...)
+	if err != nil {
+		return result, fmt.Errorf("mark absent archives missing: %w", err)
+	}
+	result.SetMissing = affected
+	return result, nil
 }
 
 func (store *PublicationStore) ListScanIssues(

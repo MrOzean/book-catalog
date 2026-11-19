@@ -401,6 +401,29 @@ type ImportResult struct {
 	SkippedCount int `json:"skippedCount,omitempty"`
 }
 
+// AvailabilityRefreshResult — итог пересчёта доступности архивных файлов
+// библиотеки (refresh availability).
+type AvailabilityRefreshResult struct {
+	LibraryID    uuid.UUID `json:"libraryId"`
+	SetAvailable int64     `json:"setAvailable"`
+	SetMissing   int64     `json:"setMissing"`
+}
+
+// FileOrigin — полный контекст происхождения media-файла: сам файл,
+// библиотека-владелец и публикация. Используется диагностическим
+// endpoint'ом origin.
+type FileOrigin struct {
+	File              MediaFile
+	LibraryID         uuid.UUID
+	LibraryName       string
+	LibraryKind       LibraryKind
+	LibrarySourceType SourceType
+	LibraryRootPath   string
+	PublicationID     uuid.UUID
+	PublicationTitle  string
+	PublicationLibID  string
+}
+
 // ImportStatus — живое состояние импорта библиотеки для наблюдения за
 // прогрессом. Хранится в памяти процесса; история импортов переживает
 // перезапуск в import_generations.

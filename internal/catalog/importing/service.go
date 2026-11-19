@@ -18,6 +18,8 @@ type PublicationRepository interface {
 	SetImportSkipped(ctx context.Context, generationID uuid.UUID, skipped int) error
 	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
+	UpdateAvailabilityByArchives(ctx context.Context, libraryID uuid.UUID, presentArchives []string) (catalog.AvailabilityRefreshResult, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
 	CleanupImportGenerations(ctx context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error)
@@ -228,6 +230,46 @@ func (service *Service) ListPublications(ctx context.Context, query catalog.Publ
 		query.LibraryID = library.ID
 	}
 	return service.publications.ListPublications(ctx, query)
+}
+
+// GetPublication возвращает карточку одной публикации активного поколения.
+func (service *Service) GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error) {
+	if id == uuid.Nil {
+		return catalog.Publication{}, catalog.ValidationError("publication id is required")
+	}
+	publications, err := service.publications.ListPublicationsByIDs(ctx, []uuid.UUID{id})
+	if err != nil {
+		return catalog.Publication{}, err
+	}
+	if len(publications) == 0 {
+		return catalog.Publication{}, fmt.Errorf("%w: %s", catalog.ErrPublicationNotFound, id)
+	}
+	return publications[0], nil
+}
+
+// RefreshAvailability сверяет индекс архивов библиотеки с каталогом и
+// обновляет availability media-файлов: архив появился на диске → available,
+// исчез → missing. Полезно после дозакачки архивов без полного импорта.
+// Обрабатывает только архивные записи (container_kind != ”); файлы
+// folder-источников не трогает.
+func (service *Service) RefreshAvailability(ctx context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error) {
+	if libraryID == uuid.Nil {
+		return catalog.AvailabilityRefreshResult{}, catalog.ValidationError("libraryId is required")
+	}
+	library, err := service.libraries.Get(ctx, libraryID)
+	if err != nil {
+		return catalog.AvailabilityRefreshResult{}, err
+	}
+
+	archiveIndex, err := indexLibraryArchives(library.RootPath)
+	if err != nil {
+		return catalog.AvailabilityRefreshResult{}, fmt.Errorf("index library archives: %w", err)
+	}
+	present := make([]string, 0, len(archiveIndex))
+	for _, ref := range archiveIndex {
+		present = append(present, ref.relativePath)
+	}
+	return service.publications.UpdateAvailabilityByArchives(ctx, library.ID, present)
 }
 
 func (service *Service) ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error) {

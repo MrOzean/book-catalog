@@ -173,7 +173,7 @@ func TestEngineSearchDeduplicatedPicksRepresentative(t *testing.T) {
 		if err := catalog.NormalizePublicationQuery(&query); err != nil {
 			t.Fatalf("NormalizePublicationQuery() error = %v", err)
 		}
-		ids, err := engine.Search(ctx, query)
+		ids, _, err := engine.Search(ctx, query)
 		if err != nil {
 			t.Fatalf("Search() error = %v", err)
 		}
@@ -500,7 +500,7 @@ func TestEngineSearchDeduplicatedRejectsLegacySchema(t *testing.T) {
 		t.Fatalf("NormalizePublicationQuery() error = %v", err)
 	}
 	query.HideDuplicates = true
-	if _, _, err := engine.SearchDeduplicated(context.Background(), query); !errors.Is(err, ErrIndexSchemaMismatch) {
+	if _, _, _, err := engine.SearchDeduplicated(context.Background(), query); !errors.Is(err, ErrIndexSchemaMismatch) {
 		t.Fatalf("SearchDeduplicated() error = %v, want ErrIndexSchemaMismatch", err)
 	}
 
@@ -510,7 +510,7 @@ func TestEngineSearchDeduplicatedRejectsLegacySchema(t *testing.T) {
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		t.Fatalf("NormalizePublicationQuery() error = %v", err)
 	}
-	ids, err := engine.Search(context.Background(), query)
+	ids, _, err := engine.Search(context.Background(), query)
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -581,7 +581,7 @@ func TestEngineRecreateWipesDocuments(t *testing.T) {
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		t.Fatalf("NormalizePublicationQuery() error = %v", err)
 	}
-	ids, err := engine.Search(ctx, query)
+	ids, _, err := engine.Search(ctx, query)
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -642,7 +642,8 @@ func searchDeduplicatedIDs(
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		return nil, false, err
 	}
-	return engine.SearchDeduplicated(context.Background(), query)
+	ids, hasMore, _, err := engine.SearchDeduplicated(context.Background(), query)
+	return ids, hasMore, err
 }
 
 // compareUUID сравнивает UUID побайтово — тот же порядок, что у сортировки

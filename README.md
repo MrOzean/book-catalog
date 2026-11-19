@@ -358,6 +358,43 @@ GET /api/v1/publications/resource?fileId=…&name=cover
 
 Самодостаточные EPUB возвращают пустой список. Ресурсы кэшируются на диске (`cache/resources`), манифест packed EPUB — отдельно. Контент-тайп определяется по magic bytes, т.к. записи в архивах без расширений.
 
+### Публикация и файлы
+
+Карточка одной публикации:
+
+```http
+GET /api/v1/publications?id=<uuid>
+```
+
+Частичное обновление библиотеки (переименование, правка путей, coversPath, enabled; тип библиотеки неизменяем):
+
+```http
+PATCH /api/v1/libraries
+{"id": "…", "name": "Flibusta", "coversPath": "covers"}
+```
+
+Пересчёт доступности архивов после дозакачки файлов (без полного импорта; фоновая задача):
+
+```http
+POST /api/v1/libraries/refresh-availability
+{"libraryId": "…"}
+```
+
+Диагностика происхождения файла — расположение, состояние архива на диске и сведения самого документа (для FB2: document-info/OCR, язык оригинала, оглавление, статистика текста; для EPUB: OPF-метаданные, обложка, состав манифеста):
+
+```http
+GET /api/v1/publications/origin?fileId=<publication.file.id>
+```
+
+### Backup и восстановление
+
+```shell
+book-catalog backup -out F:\backups\book-catalog-2026-11-19
+book-catalog restore -from F:\backups\book-catalog-2026-11-19
+```
+
+`backup` выполняет онлайн-копию `catalog.sqlite` и `users.sqlite` через `VACUUM INTO` (консистентный снапшот без WAL-остатков, с компактификацией) и пишет `backup.json`-манифест. Существующие файлы в целевом каталоге не перезаписываются. `restore` требует остановленного сервера: текущие базы сохраняются как `*.bak-<timestamp>`, на их место копируются файлы копии. Поисковые индексы Bleve и кэши не копируются — они перестраиваются. Для баз размером в десятки гигабайт учитывайте, что `VACUUM INTO` перезаписывает весь объём; это компромисс периодического ручного копирования (file-level копия живого WAL-файла ненадёжна).
+
 ### История импортов
 
 ```http
@@ -604,7 +641,10 @@ Bleve возвращает ID подходящих публикаций, кар�
 ```http
 GET /api/v1/search/publications?query=Хорус
 GET /api/v1/search/publications?query=Horus&libraryId=...&format=epub&language=en&page=1&pageSize=50
+GET /api/v1/search/publications?query=Хорус&cursor=<nextCursor>
 ```
+
+Пагинация двух видов: номерные страницы (`page`/`pageSize`, OFFSET) и курсорная (`cursor` из `nextCursor`, Bleve SearchAfter без глубокого OFFSET — рекомендуется для бесконечного скролла и глубоких выдач). Курсор несовместим с изменёнными параметрами запроса и возвращает `400`.
 
 `query` выполняется через Bleve по названию, авторам, серии, жанрам и ключевым словам. Дополнительные необязательные фильтры:
 
@@ -711,4 +751,4 @@ npm run build
 1. Страницы каталога в Angular (источники, карточки, поиск) поверх нового API.
 2. Login-страница и OIDC-кнопка в UI; передача токена в generated-клиент.
 3. Подключить production-сборку Angular через `go:embed` и multi-stage Dockerfile.
-4. SearchAfter/cursor-пагинация поискового endpoint для глубоких выдач.
+4. Прогресс чтения в users.sqlite — начало вертикального среза 2 без читалки.

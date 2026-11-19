@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestEngineIndexesAndSearchesByMetadataLanguage(t *testing.T) {
 			if err := catalog.NormalizePublicationQuery(&query); err != nil {
 				t.Fatalf("NormalizePublicationQuery() error = %v", err)
 			}
-			ids, err := engine.Search(ctx, query)
+			ids, _, err := engine.Search(ctx, query)
 			if err != nil {
 				t.Fatalf("Search() error = %v", err)
 			}
@@ -178,7 +179,7 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 			if err := catalog.NormalizePublicationQuery(&query); err != nil {
 				t.Fatalf("NormalizePublicationQuery() error = %v", err)
 			}
-			ids, err := engine.Search(ctx, query)
+			ids, _, err := engine.Search(ctx, query)
 			if err != nil {
 				t.Fatalf("Search() error = %v", err)
 			}
@@ -301,7 +302,7 @@ func TestEngineSupportsRequestedLanguages(t *testing.T) {
 			if err := catalog.NormalizePublicationQuery(&query); err != nil {
 				t.Fatalf("NormalizePublicationQuery() error = %v", err)
 			}
-			ids, err := engine.Search(ctx, query)
+			ids, _, err := engine.Search(ctx, query)
 			if err != nil {
 				t.Fatalf("Search() error = %v", err)
 			}
@@ -341,6 +342,160 @@ func assertUUIDSet(t *testing.T, got []uuid.UUID, want []uuid.UUID) {
 			t.Fatalf("UUID set = %v, want %v", got, want)
 		}
 		remaining[id]--
+	}
+}
+
+func TestEngineCursorPaginationMatchesOffsetPages(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "cursor.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	publications := make([]catalog.Publication, 0, 30)
+	for index := 0; index < 30; index++ {
+		publications = append(publications, testPublication(
+			libraryID, fmt.Sprintf("Книга %02d", index), "Автор Тестов", "ru", "fb2",
+			now.Add(time.Duration(index)*time.Second),
+		))
+	}
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, publication := range publications {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	base := catalog.PublicationQuery{
+		LibraryID: libraryID,
+		Search:    "Книга",
+		Sort:      catalog.PublicationSortTitle,
+		Order:     catalog.SortOrderAscending,
+		PageSize:  7,
+	}
+
+	// OFFSET-страницы — эталонный порядок.
+	var offsetIDs []uuid.UUID
+	for page := 1; page <= 5; page++ {
+		query := base
+		query.Page = page
+		if err := catalog.NormalizePublicationQuery(&query); err != nil {
+			t.Fatalf("NormalizePublicationQuery() error = %v", err)
+		}
+		ids, _, err := engine.Search(ctx, query)
+		if err != nil {
+			t.Fatalf("Search(offset page %d) error = %v", page, err)
+		}
+		offsetIDs = append(offsetIDs, ids...)
+	}
+
+	// Cursor-обход: каждая следующая страница продолжается через nextCursor.
+	var cursorIDs []uuid.UUID
+	cursor := ""
+	for step := 0; step < 5; step++ {
+		query := base
+		query.Cursor = cursor
+		if err := catalog.NormalizePublicationQuery(&query); err != nil {
+			t.Fatalf("NormalizePublicationQuery() error = %v", err)
+		}
+		ids, next, err := engine.Search(ctx, query)
+		if err != nil {
+			t.Fatalf("Search(cursor step %d) error = %v", step, err)
+		}
+		cursorIDs = append(cursorIDs, ids...)
+		if !queryMatchesRemaining(cursorIDs, offsetIDs) {
+			t.Fatalf("cursor step %d diverged: got %d ids", step, len(cursorIDs))
+		}
+		if len(ids) < base.PageSize {
+			break
+		}
+		cursor = next
+		if cursor == "" {
+			break
+		}
+	}
+
+	if len(cursorIDs) != len(offsetIDs) {
+		t.Fatalf("cursor walk collected %d ids, offset pages %d", len(cursorIDs), len(offsetIDs))
+	}
+	for index := range offsetIDs {
+		if cursorIDs[index] != offsetIDs[index] {
+			t.Fatalf("position %d: cursor = %s, offset = %s", index, cursorIDs[index], offsetIDs[index])
+		}
+	}
+}
+
+// queryMatchesRemaining — курсорная выдача является префиксом эталонной:
+// обе читают один индекс с одной сортировкой.
+func queryMatchesRemaining(got, want []uuid.UUID) bool {
+	if len(got) > len(want) {
+		return false
+	}
+	for index := range got {
+		if got[index] != want[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestEngineRejectsMismatchedCursor(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "cursor-mismatch.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	publication := testPublication(libraryID, "Одинокая книга", "Автор", "ru", "fb2", time.Now().UTC())
+	second := testPublication(libraryID, "Вторая книга", "Автор", "ru", "fb2", time.Now().UTC().Add(time.Second))
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, item := range []catalog.Publication{publication, second} {
+		if err := engine.IndexPublication(item); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	query := catalog.PublicationQuery{
+		LibraryID: libraryID, Search: "книга", Sort: catalog.PublicationSortID,
+		Order: catalog.SortOrderAscending, PageSize: 1, Page: 1,
+	}
+	if err := catalog.NormalizePublicationQuery(&query); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	_, nextCursor, err := engine.Search(ctx, query)
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+
+	// Тот же курсор под другим поисковым текстом — отказ.
+	mismatched := query
+	mismatched.Search = "другой"
+	mismatched.Cursor = nextCursor
+	if err := catalog.NormalizePublicationQuery(&mismatched); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	if _, _, err := engine.Search(ctx, mismatched); err == nil {
+		t.Error("Search() with mismatched cursor error = nil, want rejection")
 	}
 }
 

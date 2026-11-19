@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html/charset"
+
+	"bookcatalog/internal/catalog/metadata"
 )
 
 // ExtractFB2 извлекает встроенную обложку из FB2: <coverpage><image l:href="#id">
@@ -196,7 +198,7 @@ func ExtractEPUB(archive *zip.Reader, maxBytes int64) ([]byte, string, error) {
 		return nil, "", ErrNotFound
 	}
 
-	resolved := resolveOPFPath(opfPath, coverHref)
+	resolved := metadata.ResolveEPUBPath(opfPath, coverHref)
 	if resolved == "" {
 		return nil, "", fmt.Errorf("unsafe cover path %q", coverHref)
 	}
@@ -220,20 +222,6 @@ func ExtractEPUB(archive *zip.Reader, maxBytes int64) ([]byte, string, error) {
 		contentType = "image/jpeg"
 	}
 	return data, contentType, nil
-}
-
-// resolveOPFPath приводит href манифеста к пути записи в EPUB-архиве
-// относительно директории OPF-файла; отклоняет выход за пределы архива.
-func resolveOPFPath(opfPath, href string) string {
-	href = strings.TrimPrefix(strings.TrimSpace(href), "/")
-	if href == "" {
-		return ""
-	}
-	resolved := path.Clean(path.Join(path.Dir(opfPath), href))
-	if resolved == "." || resolved == ".." || strings.HasPrefix(resolved, "../") {
-		return ""
-	}
-	return resolved
 }
 
 func openEPUBFile(archive *zip.Reader, name string) (io.ReadCloser, error) {

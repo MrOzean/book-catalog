@@ -3,7 +3,9 @@ package search
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -612,27 +614,50 @@ var searchTextFields = []string{
 func (engine *Engine) Search(
 	ctx context.Context,
 	publicationQuery catalog.PublicationQuery,
-) ([]uuid.UUID, error) {
+) ([]uuid.UUID, string, error) {
 	root := buildSearchQuery(publicationQuery)
-	request := bleve.NewSearchRequestOptions(root, publicationQuery.PageSize+1, publicationQuery.Offset, false)
+	cursor, err := decodeSearchCursor(publicationQuery)
+	if err != nil {
+		return nil, "", err
+	}
+
+	// Курсорная пагинация идёт через SearchAfter с нулевым OFFSET;
+	// номерные страницы (back-compat) — через OFFSET без SearchAfter.
+	offset := publicationQuery.Offset
+	if cursor != nil {
+		offset = 0
+	}
+	request := bleve.NewSearchRequestOptions(root, publicationQuery.PageSize+1, offset, false)
 	request.SortBy(sortOrder(publicationQuery))
+	if cursor != nil {
+		request.SearchAfter = cursor.After
+	}
 
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
 
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
-		return nil, fmt.Errorf("search Bleve index: %w", err)
+		return nil, "", fmt.Errorf("search Bleve index: %w", err)
 	}
-	ids := make([]uuid.UUID, 0, len(result.Hits))
+
+	hasMore := len(result.Hits) > publicationQuery.PageSize
+	nextCursor := ""
+	if hasMore {
+		nextCursor = encodeSearchCursor(publicationQuery, result.Hits[publicationQuery.PageSize-1].Sort)
+	}
+	ids := make([]uuid.UUID, 0, min(len(result.Hits), publicationQuery.PageSize))
 	for _, hit := range result.Hits {
+		if len(ids) >= publicationQuery.PageSize {
+			break
+		}
 		id, err := uuid.Parse(hit.ID)
 		if err != nil {
-			return nil, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+			return nil, "", fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
 		}
 		ids = append(ids, id)
 	}
-	return ids, nil
+	return ids, nextCursor, nil
 }
 
 // duplicateGroup — группа копий с одинаковым duplicateKey. Порядок группы в
@@ -644,8 +669,9 @@ type duplicateGroup struct {
 }
 
 // SearchDeduplicated выполняет поиск с группировкой дубликатов до пагинации.
-// Возвращает ID представителей уникальных групп для запрошенной страницы и
-// признак наличия следующей страницы.
+// Возвращает ID представителей уникальных групп для запрошенной страницы,
+// признак наличия следующей страницы и курсор продолжения (keyset-позицию
+// последнего просмотренного хита).
 //
 // Алгоритм: исходный Bleve-запрос (все текстовые условия и фильтры применяются
 // до группировки) выполняется порциями с текущей сортировкой и SearchAfter.
@@ -657,15 +683,27 @@ type duplicateGroup struct {
 // копии группы, чтобы найти доступную или достоверно установить её отсутствие.
 // В худшем случае (нет доступных копий) просматриваются все совпадения;
 // весь результат в память не загружается — только уникальные группы.
+//
+// Продолжение по курсору начинается с позиции после последнего хита
+// предыдущей страницы. Теоретический крайний случай: копии одной группы,
+// разнесённые дальше размера порции сканирования за границу страницы,
+// приведут к повторной группе на следующей странице. На практике копии
+// сортировочно смежны (одинаковый нормализованный заголовок), поэтому
+// порция в 1000 хитов перекрывает группу с огромным запасом.
 func (engine *Engine) SearchDeduplicated(
 	ctx context.Context,
 	publicationQuery catalog.PublicationQuery,
-) ([]uuid.UUID, bool, error) {
+) ([]uuid.UUID, bool, string, error) {
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
 
 	if !engine.schemaHasDuplicateKey {
-		return nil, false, ErrIndexSchemaMismatch
+		return nil, false, "", ErrIndexSchemaMismatch
+	}
+
+	cursor, err := decodeSearchCursor(publicationQuery)
+	if err != nil {
+		return nil, false, "", err
 	}
 
 	root := buildSearchQuery(publicationQuery)
@@ -673,12 +711,19 @@ func (engine *Engine) SearchDeduplicated(
 	pageSize := publicationQuery.PageSize
 	// need — количество уникальных групп, достаточное для страницы и
 	// достоверного hasMore (ещё одна группа за пределами страницы).
-	need := publicationQuery.Offset + pageSize + 1
+	offset := publicationQuery.Offset
+	if cursor != nil {
+		offset = 0
+	}
+	need := offset + pageSize + 1
 
 	groups := make([]duplicateGroup, 0, need)
 	groupIndex := make(map[string]int, need)
 
 	var searchAfter []string
+	if cursor != nil {
+		searchAfter = cursor.After
+	}
 	exhausted := false
 	for !exhausted {
 		request := bleve.NewSearchRequestOptions(root, dedupScanSize, 0, false)
@@ -688,7 +733,7 @@ func (engine *Engine) SearchDeduplicated(
 
 		result, err := engine.index.SearchInContext(ctx, request)
 		if err != nil {
-			return nil, false, fmt.Errorf("search Bleve index: %w", err)
+			return nil, false, "", fmt.Errorf("search Bleve index: %w", err)
 		}
 		if len(result.Hits) < dedupScanSize {
 			exhausted = true
@@ -705,7 +750,7 @@ func (engine *Engine) SearchDeduplicated(
 				if group.availableID == uuid.Nil && availability == availabilityValue {
 					id, err := uuid.Parse(hit.ID)
 					if err != nil {
-						return nil, false, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+						return nil, false, "", fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
 					}
 					group.availableID = id
 				}
@@ -714,7 +759,7 @@ func (engine *Engine) SearchDeduplicated(
 
 			id, err := uuid.Parse(hit.ID)
 			if err != nil {
-				return nil, false, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+				return nil, false, "", fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
 			}
 			group := duplicateGroup{firstID: id}
 			if availability == availabilityValue {
@@ -724,13 +769,13 @@ func (engine *Engine) SearchDeduplicated(
 			groups = append(groups, group)
 		}
 
-		if len(groups) >= need && pageResolved(groups, publicationQuery.Offset+pageSize, exhausted) {
+		if len(groups) >= need && pageResolved(groups, offset+pageSize, exhausted) {
 			break
 		}
 	}
 
-	hasMore := len(groups) > publicationQuery.Offset+pageSize
-	start := min(publicationQuery.Offset, len(groups))
+	hasMore := len(groups) > offset+pageSize
+	start := min(offset, len(groups))
 	end := min(start+pageSize, len(groups))
 	ids := make([]uuid.UUID, 0, end-start)
 	for _, group := range groups[start:end] {
@@ -740,7 +785,11 @@ func (engine *Engine) SearchDeduplicated(
 			ids = append(ids, group.firstID)
 		}
 	}
-	return ids, hasMore, nil
+	nextCursor := ""
+	if hasMore {
+		nextCursor = encodeSearchCursor(publicationQuery, searchAfter)
+	}
+	return ids, hasMore, nextCursor, nil
 }
 
 // pageResolved проверяет, что все группы до position (граница запрошенной
@@ -948,4 +997,91 @@ func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 		field = "-" + field
 	}
 	return []string{field, "id"}
+}
+
+// searchCursor — keyset-позиция поисковой выдачи. After хранит значения
+// сортировки последнего отданного хита ([sortValue, id]) и передаётся
+// Bleve как SearchAfter: следующая страница читается без глубокого OFFSET.
+type searchCursor struct {
+	Version        int                     `json:"v"`
+	Sort           catalog.PublicationSort `json:"sort"`
+	Order          catalog.SortOrder       `json:"order"`
+	Search         string                  `json:"search,omitempty"`
+	Format         string                  `json:"format,omitempty"`
+	Availability   string                  `json:"availability,omitempty"`
+	Language       string                  `json:"language,omitempty"`
+	Author         string                  `json:"author,omitempty"`
+	Series         string                  `json:"series,omitempty"`
+	Genre          string                  `json:"genre,omitempty"`
+	Keyword        string                  `json:"keyword,omitempty"`
+	ISBN           string                  `json:"isbn,omitempty"`
+	Year           int                     `json:"year,omitempty"`
+	Rating         int                     `json:"rating,omitempty"`
+	RatingMin      int                     `json:"ratingMin,omitempty"`
+	HideDuplicates bool                    `json:"hideDup,omitempty"`
+	After          []string                `json:"after"`
+}
+
+func decodeSearchCursor(query catalog.PublicationQuery) (*searchCursor, error) {
+	if query.Cursor == "" {
+		return nil, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(query.Cursor)
+	if err != nil {
+		return nil, catalog.ValidationError("cursor is invalid")
+	}
+	var cursor searchCursor
+	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.Version != 1 || len(cursor.After) == 0 {
+		return nil, catalog.ValidationError("cursor is invalid")
+	}
+	if err := cursor.matches(query); err != nil {
+		return nil, err
+	}
+	return &cursor, nil
+}
+
+// matches отклоняет курсор, полученный под другим набором условий: продолжать
+// выдачу можно только с теми же фильтрами и сортировкой.
+func (cursor *searchCursor) matches(query catalog.PublicationQuery) error {
+	if cursor.Sort != query.Sort || cursor.Order != query.Order ||
+		cursor.Search != query.Search || cursor.Format != query.Format ||
+		cursor.Availability != query.Availability || cursor.Language != query.Language ||
+		cursor.Author != query.Author || cursor.Series != query.Series ||
+		cursor.Genre != query.Genre || cursor.Keyword != query.Keyword ||
+		cursor.ISBN != query.ISBN || cursor.Year != query.Year ||
+		cursor.Rating != query.Rating || cursor.RatingMin != query.RatingMin ||
+		cursor.HideDuplicates != query.HideDuplicates {
+		return catalog.ValidationError("cursor does not match the current query")
+	}
+	return nil
+}
+
+func encodeSearchCursor(query catalog.PublicationQuery, after []string) string {
+	if len(after) == 0 {
+		return ""
+	}
+	cursor := searchCursor{
+		Version:        1,
+		Sort:           query.Sort,
+		Order:          query.Order,
+		Search:         query.Search,
+		Format:         query.Format,
+		Availability:   query.Availability,
+		Language:       query.Language,
+		Author:         query.Author,
+		Series:         query.Series,
+		Genre:          query.Genre,
+		Keyword:        query.Keyword,
+		ISBN:           query.ISBN,
+		Year:           query.Year,
+		Rating:         query.Rating,
+		RatingMin:      query.RatingMin,
+		HideDuplicates: query.HideDuplicates,
+		After:          after,
+	}
+	encoded, err := json.Marshal(cursor)
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(encoded)
 }

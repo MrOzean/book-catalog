@@ -46,6 +46,8 @@ type HealthChecker interface {
 
 type Importer interface {
 	ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error)
+	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
+	RefreshAvailability(ctx context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
@@ -64,6 +66,11 @@ type PublicationSearcher interface {
 // ContentService открывает физические файлы публикаций по файловому локатору.
 type ContentService interface {
 	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
+}
+
+// OriginService возвращает диагностический снимок происхождения media-файла.
+type OriginService interface {
+	Origin(ctx context.Context, fileID uuid.UUID) (content.OriginInfo, error)
 }
 
 // CoverService отдаёт обложку публикации (встроенную в книгу или внешнюю).
@@ -88,6 +95,7 @@ type Dependencies struct {
 	Importer        Importer
 	Search          PublicationSearcher
 	Content         ContentService
+	Origin          OriginService
 	Covers          CoverService
 	BookImages      BookImageService
 	Maintenance     MaintenanceReporter
@@ -158,11 +166,13 @@ func (s *Server) routes() {
 	if s.deps.Catalog != nil {
 		s.mux.HandleFunc("GET /api/v1/libraries", s.requireAuth(s.handleListLibraries))
 		s.mux.HandleFunc("POST /api/v1/libraries", s.requireAdmin(s.handleCreateLibrary))
+		s.mux.HandleFunc("PATCH /api/v1/libraries", s.requireAdmin(s.handleUpdateLibrary))
 		s.mux.HandleFunc("POST /api/v1/libraries/cleanup", s.requireAdmin(s.handleCleanupLibrary))
 		s.mux.HandleFunc("POST /api/v1/libraries/delete", s.requireAdmin(s.handleDeleteLibrary))
 	}
 	if s.deps.Importer != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/import", s.requireAdmin(s.handleImportLibrary))
+		s.mux.HandleFunc("POST /api/v1/libraries/refresh-availability", s.requireAdmin(s.handleRefreshAvailability))
 		s.mux.HandleFunc("GET /api/v1/libraries/import/status", s.requireAuth(s.handleImportStatuses))
 		s.mux.HandleFunc("GET /api/v1/libraries/stats", s.requireAuth(s.handleLibraryStats))
 		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.requireAuth(s.handleListPublications))
@@ -170,6 +180,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.requireAdmin(s.handleCleanupImportGenerations))
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
+		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
 	}
 	if s.deps.Search != nil {
 		s.mux.HandleFunc("GET /api/v1/search/publications", s.requireAuth(s.handleSearchPublications))
@@ -178,6 +189,9 @@ func (s *Server) routes() {
 	}
 	if s.deps.Content != nil {
 		s.mux.HandleFunc("GET /api/v1/publications/file", s.requireAuth(s.handleDownloadPublicationFile))
+	}
+	if s.deps.Origin != nil {
+		s.mux.HandleFunc("GET /api/v1/publications/origin", s.requireAuth(s.handleFileOrigin))
 	}
 	if s.deps.Covers != nil {
 		s.mux.HandleFunc("GET /api/v1/publications/cover", s.requireAuth(s.handleDownloadCover))
@@ -717,6 +731,36 @@ func (s *Server) handleDownloadCover(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", cover.ContentType)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, "cover", time.Time{}, bytes.NewReader(cover.Data))
+}
+
+// handleFileOrigin возвращает диагностический снимок происхождения
+// media-файла: локатор, библиотека, публикация и состояние архива на диске.
+//
+//	@Summary		Происхождение файла
+//	@Description	Возвращает файловый локатор, контекст библиотеки и публикации media-файла, а также фактическое состояние архива на диске (exists/size/mtime).
+//	@Tags			publications
+//	@Produce		json
+//	@Param			fileId	query		string	true	"UUID media-файла"
+//	@Success		200		{object}	content.OriginInfo
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/publications/origin [get]
+func (s *Server) handleFileOrigin(w http.ResponseWriter, r *http.Request) {
+	fileID, err := parseRequiredUUIDQuery(w, r, "fileId")
+	if err != nil {
+		return
+	}
+	info, err := s.deps.Origin.Origin(r.Context(), fileID)
+	if err != nil {
+		if errors.Is(err, catalog.ErrMediaFileNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
+			return
+		}
+		s.logger.Error("load file origin failed", "fileId", fileID, "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load file origin"})
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 // handleMaintenanceStatus возвращает состояние фонового обслуживания SQLite.

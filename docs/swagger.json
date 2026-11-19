@@ -449,6 +449,50 @@
                         }
                     }
                 }
+            },
+            "patch": {
+                "description": "Частично обновляет параметры библиотеки (name, rootPath, catalogPath, coversPath, enabled, parserProfile). Неизменяемые поля можно не передавать.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Обновить библиотеку",
+                "parameters": [
+                    {
+                        "description": "UUID и обновляемые поля",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.UpdateLibraryInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Library"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
             }
         },
         "/api/v1/libraries/cleanup": {
@@ -1050,6 +1094,58 @@
                 }
             }
         },
+        "/api/v1/libraries/refresh-availability": {
+            "post": {
+                "description": "Ставит фоновую задачу library.refresh_availability: сверяет индекс архивов библиотеки с диском и переводит media-файлы missing↔available. Полезно после дозакачки архивов без полного импорта.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Обновить доступность архивов",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/catalog.LibraryCleanupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/stats": {
             "get": {
                 "description": "Возвращает агрегаты по библиотеке: число публикаций, доступные/отсутствующие файлы, авторов, серий, issues, распределение по форматам, языкам и топ-100 жанров, последний импорт. Запросы тяжёлые, выполняются по требованию без кэша.",
@@ -1132,6 +1228,47 @@
                         "description": "OK",
                         "schema": {
                             "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/publications": {
+            "get": {
+                "description": "Возвращает карточку публикации по UUID: метаданные, авторы, серия и файловый локатор.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Публикация по ID",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID публикации",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Publication"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     }
                 }
@@ -1242,6 +1379,47 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/publications/origin": {
+            "get": {
+                "description": "Возвращает файловый локатор, контекст библиотеки и публикации media-файла, а также фактическое состояние архива на диске (exists/size/mtime).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Происхождение файла",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID media-файла",
+                        "name": "fileId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/content.OriginInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -1842,6 +2020,137 @@
         }
     },
     "definitions": {
+        "bookcatalog_internal_catalog_metadata.EPUBDetails": {
+            "type": "object",
+            "properties": {
+                "cover": {
+                    "type": "string"
+                },
+                "creators": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "date": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "integer"
+                },
+                "identifiers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                },
+                "manifestSize": {
+                    "type": "integer"
+                },
+                "publisher": {
+                    "type": "string"
+                },
+                "spineItems": {
+                    "type": "integer"
+                },
+                "subjects": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                },
+                "totalSize": {
+                    "type": "integer"
+                }
+            }
+        },
+        "bookcatalog_internal_catalog_metadata.FB2Details": {
+            "type": "object",
+            "properties": {
+                "annotation": {
+                    "type": "string"
+                },
+                "docAuthors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "docDate": {
+                    "type": "string"
+                },
+                "docID": {
+                    "type": "string"
+                },
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                },
+                "program": {
+                    "type": "string"
+                },
+                "sections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/bookcatalog_internal_catalog_metadata.FB2Section"
+                    }
+                },
+                "sourceLanguage": {
+                    "type": "string"
+                },
+                "stats": {
+                    "$ref": "#/definitions/bookcatalog_internal_catalog_metadata.FB2Stats"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "bookcatalog_internal_catalog_metadata.FB2Section": {
+            "type": "object",
+            "properties": {
+                "children": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/bookcatalog_internal_catalog_metadata.FB2Section"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "bookcatalog_internal_catalog_metadata.FB2Stats": {
+            "type": "object",
+            "properties": {
+                "images": {
+                    "type": "integer"
+                },
+                "letters": {
+                    "type": "integer"
+                },
+                "pages": {
+                    "type": "number"
+                },
+                "words": {
+                    "type": "integer"
+                }
+            }
+        },
         "bookcatalog_internal_catalog_search.ReindexRequest": {
             "type": "object",
             "properties": {
@@ -2407,6 +2716,106 @@
                 }
             }
         },
+        "catalog.UpdateLibraryInput": {
+            "type": "object",
+            "properties": {
+                "catalogPath": {
+                    "type": "string"
+                },
+                "coversPath": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parserProfile": {
+                    "$ref": "#/definitions/catalog.ParserProfile"
+                },
+                "rootPath": {
+                    "type": "string"
+                }
+            }
+        },
+        "content.ArchiveOrigin": {
+            "type": "object",
+            "properties": {
+                "exists": {
+                    "type": "boolean"
+                },
+                "modTime": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "content.LibraryOrigin": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/catalog.LibraryKind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "rootPath": {
+                    "type": "string"
+                },
+                "sourceType": {
+                    "$ref": "#/definitions/catalog.SourceType"
+                }
+            }
+        },
+        "content.OriginInfo": {
+            "type": "object",
+            "properties": {
+                "archive": {
+                    "$ref": "#/definitions/content.ArchiveOrigin"
+                },
+                "epub": {
+                    "$ref": "#/definitions/bookcatalog_internal_catalog_metadata.EPUBDetails"
+                },
+                "fb2": {
+                    "$ref": "#/definitions/bookcatalog_internal_catalog_metadata.FB2Details"
+                },
+                "file": {
+                    "$ref": "#/definitions/catalog.MediaFile"
+                },
+                "library": {
+                    "$ref": "#/definitions/content.LibraryOrigin"
+                },
+                "publication": {
+                    "$ref": "#/definitions/content.PublicationOrigin"
+                }
+            }
+        },
+        "content.PublicationOrigin": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "libid": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.CreateUserRequest": {
             "type": "object",
             "properties": {
@@ -2557,12 +2966,14 @@
                 "library.import",
                 "library.delete",
                 "library.cleanup",
+                "library.refresh_availability",
                 "search.reindex"
             ],
             "x-enum-varnames": [
                 "KindLibraryImport",
                 "KindLibraryDelete",
                 "KindLibraryCleanup",
+                "KindLibraryRefreshAvailability",
                 "KindSearchReindex"
             ]
         },

@@ -1,5 +1,91 @@
 basePath: /
 definitions:
+  bookcatalog_internal_catalog_metadata.EPUBDetails:
+    properties:
+      cover:
+        type: string
+      creators:
+        items:
+          type: string
+        type: array
+      date:
+        type: string
+      description:
+        type: string
+      files:
+        type: integer
+      identifiers:
+        items:
+          type: string
+        type: array
+      language:
+        type: string
+      manifestSize:
+        type: integer
+      publisher:
+        type: string
+      spineItems:
+        type: integer
+      subjects:
+        items:
+          type: string
+        type: array
+      title:
+        type: string
+      totalSize:
+        type: integer
+    type: object
+  bookcatalog_internal_catalog_metadata.FB2Details:
+    properties:
+      annotation:
+        type: string
+      docAuthors:
+        items:
+          type: string
+        type: array
+      docDate:
+        type: string
+      docID:
+        type: string
+      genres:
+        items:
+          type: string
+        type: array
+      language:
+        type: string
+      program:
+        type: string
+      sections:
+        items:
+          $ref: '#/definitions/bookcatalog_internal_catalog_metadata.FB2Section'
+        type: array
+      sourceLanguage:
+        type: string
+      stats:
+        $ref: '#/definitions/bookcatalog_internal_catalog_metadata.FB2Stats'
+      version:
+        type: string
+    type: object
+  bookcatalog_internal_catalog_metadata.FB2Section:
+    properties:
+      children:
+        items:
+          $ref: '#/definitions/bookcatalog_internal_catalog_metadata.FB2Section'
+        type: array
+      title:
+        type: string
+    type: object
+  bookcatalog_internal_catalog_metadata.FB2Stats:
+    properties:
+      images:
+        type: integer
+      letters:
+        type: integer
+      pages:
+        type: number
+      words:
+        type: integer
+    type: object
   bookcatalog_internal_catalog_search.ReindexRequest:
     properties:
       libraryId:
@@ -374,6 +460,71 @@ definitions:
       name:
         type: string
     type: object
+  catalog.UpdateLibraryInput:
+    properties:
+      catalogPath:
+        type: string
+      coversPath:
+        type: string
+      enabled:
+        type: boolean
+      id:
+        type: string
+      name:
+        type: string
+      parserProfile:
+        $ref: '#/definitions/catalog.ParserProfile'
+      rootPath:
+        type: string
+    type: object
+  content.ArchiveOrigin:
+    properties:
+      exists:
+        type: boolean
+      modTime:
+        type: string
+      path:
+        type: string
+      size:
+        type: integer
+    type: object
+  content.LibraryOrigin:
+    properties:
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/catalog.LibraryKind'
+      name:
+        type: string
+      rootPath:
+        type: string
+      sourceType:
+        $ref: '#/definitions/catalog.SourceType'
+    type: object
+  content.OriginInfo:
+    properties:
+      archive:
+        $ref: '#/definitions/content.ArchiveOrigin'
+      epub:
+        $ref: '#/definitions/bookcatalog_internal_catalog_metadata.EPUBDetails'
+      fb2:
+        $ref: '#/definitions/bookcatalog_internal_catalog_metadata.FB2Details'
+      file:
+        $ref: '#/definitions/catalog.MediaFile'
+      library:
+        $ref: '#/definitions/content.LibraryOrigin'
+      publication:
+        $ref: '#/definitions/content.PublicationOrigin'
+    type: object
+  content.PublicationOrigin:
+    properties:
+      id:
+        type: string
+      libid:
+        type: string
+      title:
+        type: string
+    type: object
   httpserver.CreateUserRequest:
     properties:
       displayName:
@@ -478,12 +629,14 @@ definitions:
     - library.import
     - library.delete
     - library.cleanup
+    - library.refresh_availability
     - search.reindex
     type: string
     x-enum-varnames:
     - KindLibraryImport
     - KindLibraryDelete
     - KindLibraryCleanup
+    - KindLibraryRefreshAvailability
     - KindSearchReindex
   jobs.Status:
     enum:
@@ -823,6 +976,36 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Список библиотек
+      tags:
+      - libraries
+    patch:
+      consumes:
+      - application/json
+      description: Частично обновляет параметры библиотеки (name, rootPath, catalogPath,
+        coversPath, enabled, parserProfile). Неизменяемые поля можно не передавать.
+      parameters:
+      - description: UUID и обновляемые поля
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.UpdateLibraryInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.Library'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Обновить библиотеку
       tags:
       - libraries
     post:
@@ -1270,6 +1453,42 @@ paths:
       summary: Список публикаций
       tags:
       - publications
+  /api/v1/libraries/refresh-availability:
+    post:
+      consumes:
+      - application/json
+      description: 'Ставит фоновую задачу library.refresh_availability: сверяет индекс
+        архивов библиотеки с диском и переводит media-файлы missing↔available. Полезно
+        после дозакачки архивов без полного импорта.'
+      parameters:
+      - description: UUID библиотеки
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/catalog.LibraryCleanupRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Обновить доступность архивов
+      tags:
+      - libraries
   /api/v1/libraries/stats:
     get:
       description: 'Возвращает агрегаты по библиотеке: число публикаций, доступные/отсутствующие
@@ -1332,6 +1551,34 @@ paths:
       summary: OpenAPI JSON
       tags:
       - system
+  /api/v1/publications:
+    get:
+      description: 'Возвращает карточку публикации по UUID: метаданные, авторы, серия
+        и файловый локатор.'
+      parameters:
+      - description: UUID публикации
+        in: query
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.Publication'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Публикация по ID
+      tags:
+      - publications
   /api/v1/publications/cover:
     get:
       description: Возвращает обложку по UUID media-файла. Сначала проверяется внешний
@@ -1407,6 +1654,34 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Скачать файл публикации
+      tags:
+      - publications
+  /api/v1/publications/origin:
+    get:
+      description: Возвращает файловый локатор, контекст библиотеки и публикации media-файла,
+        а также фактическое состояние архива на диске (exists/size/mtime).
+      parameters:
+      - description: UUID media-файла
+        in: query
+        name: fileId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/content.OriginInfo'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Происхождение файла
       tags:
       - publications
   /api/v1/publications/resource:

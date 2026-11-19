@@ -4,6 +4,7 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/metadata"
 )
 
 // ErrFileUnavailable — файл известен каталогу, но физически недоступен
@@ -26,6 +28,7 @@ var ErrFileUnavailable = errors.New("media file is unavailable")
 
 type MediaFileRepository interface {
 	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, uuid.UUID, error)
+	GetFileOrigin(ctx context.Context, fileID uuid.UUID) (catalog.FileOrigin, error)
 }
 
 type LibraryRepository interface {
@@ -59,6 +62,153 @@ type File struct {
 type Cover struct {
 	Data        []byte
 	ContentType string
+}
+
+// ArchiveOrigin — состояние архива файла на диске (для диагностики origin).
+type ArchiveOrigin struct {
+	Path    string    `json:"path"`
+	Exists  bool      `json:"exists"`
+	Size    int64     `json:"size,omitempty"`
+	ModTime time.Time `json:"modTime,omitempty"`
+}
+
+// OriginInfo — полный ответ endpoint'а origin: файловый локатор, контекст
+// библиотеки и публикации, состояние архива на диске и сведения самого
+// документа (для FB2: document-info, язык оригинала, оглавление, статистика).
+type OriginInfo struct {
+	File        catalog.MediaFile     `json:"file"`
+	Library     LibraryOrigin         `json:"library"`
+	Publication PublicationOrigin     `json:"publication"`
+	Archive     *ArchiveOrigin        `json:"archive,omitempty"`
+	FB2         *metadata.FB2Details  `json:"fb2,omitempty"`
+	EPUB        *metadata.EPUBDetails `json:"epub,omitempty"`
+}
+
+type LibraryOrigin struct {
+	ID         uuid.UUID           `json:"id"`
+	Name       string              `json:"name"`
+	Kind       catalog.LibraryKind `json:"kind"`
+	SourceType catalog.SourceType  `json:"sourceType"`
+	RootPath   string              `json:"rootPath"`
+}
+
+type PublicationOrigin struct {
+	ID    uuid.UUID `json:"id"`
+	Title string    `json:"title"`
+	LibID string    `json:"libid,omitempty"`
+}
+
+// Origin собирает диагностический снимок происхождения media-файла:
+// локатор, библиотека, публикация и фактическое состояние архива на диске.
+func (service *Service) Origin(ctx context.Context, fileID uuid.UUID) (OriginInfo, error) {
+	origin, err := service.files.GetFileOrigin(ctx, fileID)
+	if err != nil {
+		return OriginInfo{}, err
+	}
+	info := OriginInfo{
+		File: origin.File,
+		Library: LibraryOrigin{
+			ID:         origin.LibraryID,
+			Name:       origin.LibraryName,
+			Kind:       origin.LibraryKind,
+			SourceType: origin.LibrarySourceType,
+			RootPath:   origin.LibraryRootPath,
+		},
+		Publication: PublicationOrigin{
+			ID:    origin.PublicationID,
+			Title: origin.PublicationTitle,
+			LibID: origin.PublicationLibID,
+		},
+	}
+	if origin.File.ArchivePath != "" {
+		archive := &ArchiveOrigin{Path: origin.File.ArchivePath}
+		fullPath, err := safeJoin(origin.LibraryRootPath, origin.File.ArchivePath)
+		if err == nil {
+			if stat, statErr := os.Stat(fullPath); statErr == nil && !stat.IsDir() {
+				archive.Exists = true
+				archive.Size = stat.Size()
+				archive.ModTime = stat.ModTime().UTC()
+			}
+		}
+		info.Archive = archive
+	}
+	service.loadDocumentDetails(ctx, &info, fileID, origin.File)
+	return info, nil
+}
+
+// maxOriginFileBytes ограничивает размер книги, читаемой для сведений
+// документа (origin).
+const maxOriginFileBytes = 64 << 20
+
+// loadDocumentDetails извлекает сведения документа FB2 (document-info,
+// оглавление, статистика) или EPUB (OPF-метаданные, манифест). Ошибки не
+// прерывают origin-запрос: детали — необязательное дополнение ответа.
+func (service *Service) loadDocumentDetails(
+	ctx context.Context,
+	info *OriginInfo,
+	fileID uuid.UUID,
+	mediaFile catalog.MediaFile,
+) {
+	if mediaFile.Availability == "missing" {
+		return
+	}
+	if mediaFile.Format != "fb2" && mediaFile.Format != "epub" {
+		return
+	}
+	var (
+		opened File
+		err    error
+	)
+	if mediaFile.ContainerKind == "" {
+		opened, err = openPlainFile(info.Library.RootPath, mediaFile)
+	} else {
+		opened, err = openArchivedFile(info.Library.RootPath, mediaFile)
+	}
+	if err != nil {
+		return
+	}
+	defer opened.Reader.Close()
+
+	if mediaFile.Format == "fb2" {
+		data, err := io.ReadAll(io.LimitReader(opened.Reader, maxOriginFileBytes))
+		if err != nil {
+			return
+		}
+		details, err := metadata.ParseFB2Details(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		info.FB2 = &details
+		return
+	}
+
+	// EPUB требует случайного доступа: обычные файлы читаются напрямую,
+	// потоковые записи архивов сбрасываются во временный файл.
+	var readerAt io.ReaderAt = opened.ReaderAt
+	size := opened.Size
+	if readerAt == nil {
+		temp, err := os.CreateTemp("", "bookcatalog-origin-*.epub")
+		if err != nil {
+			return
+		}
+		defer func() { _ = os.Remove(temp.Name()) }()
+		written, err := io.Copy(temp, io.LimitReader(opened.Reader, maxOriginFileBytes))
+		if err != nil {
+			_ = temp.Close()
+			return
+		}
+		if _, err := temp.Seek(0, io.SeekStart); err != nil {
+			_ = temp.Close()
+			return
+		}
+		defer func() { _ = temp.Close() }()
+		readerAt, size = temp, written
+	}
+	details, err := metadata.ParseEPUBDetails(readerAt, size)
+	if err != nil {
+		return
+	}
+	info.EPUB = &details
 }
 
 func (service *Service) OpenFile(

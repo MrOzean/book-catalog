@@ -351,3 +351,13 @@ func (repository *fakeLibraryRepository) Create(_ context.Context, library catal
 	repository.created = append(repository.created, library)
 	return repository.createErr
 }
+
+func (repository *fakeLibraryRepository) Update(_ context.Context, library catalog.Library) error {
+	for index := range repository.libraries {
+		if repository.libraries[index].ID == library.ID {
+			repository.libraries[index] = library
+			return nil
+		}
+	}
+	return catalog.ErrLibraryNotFound
+}
