@@ -89,6 +89,9 @@ definitions:
         type: string
       revision:
         type: integer
+      skippedCount:
+        description: SkippedCount — пропущенные записи источника (DEL=1, фильтр форматов).
+        type: integer
       startedAt:
         type: string
       status:
@@ -136,6 +139,39 @@ definitions:
         type: integer
       issueCount:
         type: integer
+      skippedCount:
+        description: |-
+          SkippedCount — количество пропущенных записей источника (удалённые,
+          отфильтрованные по формату и т.п.). Заполняется INPX-импортом.
+        type: integer
+    type: object
+  catalog.ImportStatus:
+    properties:
+      error:
+        type: string
+      finishedAt:
+        type: string
+      generationId:
+        type: string
+      importedCount:
+        type: integer
+      issueCount:
+        type: integer
+      libraryId:
+        type: string
+      skippedCount:
+        type: integer
+      startedAt:
+        type: string
+      status:
+        $ref: '#/definitions/catalog.GenerationStatus'
+    type: object
+  catalog.ImportStatusPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/catalog.ImportStatus'
+        type: array
     type: object
   catalog.Library:
     properties:
@@ -175,9 +211,44 @@ definitions:
     x-enum-varnames:
     - LibraryKindBooks
     - LibraryKindComics
+  catalog.LibraryStats:
+    properties:
+      authors:
+        type: integer
+      availableFiles:
+        type: integer
+      formats:
+        items:
+          $ref: '#/definitions/catalog.StatCount'
+        type: array
+      genres:
+        items:
+          $ref: '#/definitions/catalog.StatCount'
+        type: array
+      issues:
+        type: integer
+      languages:
+        items:
+          $ref: '#/definitions/catalog.StatCount'
+        type: array
+      lastImport:
+        $ref: '#/definitions/catalog.ImportGeneration'
+      libraryId:
+        type: string
+      missingFiles:
+        type: integer
+      publications:
+        type: integer
+      series:
+        type: integer
+    type: object
   catalog.MediaFile:
     properties:
+      archivePath:
+        type: string
       availability:
+        type: string
+      containerKind:
         type: string
       createdAt:
         type: string
@@ -185,6 +256,10 @@ definitions:
         type: string
       id:
         type: string
+      innerPath:
+        type: string
+      insno:
+        type: integer
       mtime:
         type: string
       publicationId:
@@ -313,6 +388,13 @@ definitions:
     x-enum-varnames:
     - SourceTypeINPX
     - SourceTypeFolder
+  catalog.StatCount:
+    properties:
+      count:
+        type: integer
+      name:
+        type: string
+    type: object
   httpserver.ErrorResponse:
     properties:
       error:
@@ -329,6 +411,25 @@ definitions:
         items:
           $ref: '#/definitions/catalog.Library'
         type: array
+    type: object
+  maintenance.Status:
+    properties:
+      enabled:
+        type: boolean
+      interval:
+        type: string
+      lastDurationMs:
+        type: integer
+      lastError:
+        type: string
+      lastRunAt:
+        type: string
+      nextRunAt:
+        type: string
+      runCount:
+        type: integer
+      startedAt:
+        type: string
     type: object
 host: localhost:8080
 info:
@@ -595,6 +696,30 @@ paths:
       summary: Импортировать библиотеку
       tags:
       - imports
+  /api/v1/libraries/import/status:
+    get:
+      description: Возвращает последнее состояние импорта для каждой библиотеки. Пока
+        импорт идёт, счётчики растут; после завершения зафиксированы итоговые значения.
+        Опциональный фильтр по UUID библиотеки.
+      parameters:
+      - description: UUID библиотеки; без параметра возвращаются все библиотеки
+        in: query
+        name: libraryId
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ImportStatusPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус импорта
+      tags:
+      - imports
   /api/v1/libraries/issues:
     get:
       description: Возвращает scan issues для одной библиотеки, import generation
@@ -708,6 +833,13 @@ paths:
         in: query
         name: format
         type: string
+      - description: Фильтр доступности файла
+        enum:
+        - available
+        - missing
+        in: query
+        name: availability
+        type: string
       - description: Фильтр языка, например ru или en
         in: query
         name: language
@@ -786,6 +918,54 @@ paths:
       summary: Список публикаций
       tags:
       - publications
+  /api/v1/libraries/stats:
+    get:
+      description: 'Возвращает агрегаты по библиотеке: число публикаций, доступные/отсутствующие
+        файлы, авторов, серий, issues, распределение по форматам, языкам и топ-100
+        жанров, последний импорт. Запросы тяжёлые, выполняются по требованию без кэша.'
+      parameters:
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.LibraryStats'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статистика библиотеки
+      tags:
+      - libraries
+  /api/v1/maintenance/status:
+    get:
+      description: 'Возвращает состояние фонового maintenance-сервиса: включён ли,
+        когда последний прогон чекпоинта WAL и optimize, сколько раз выполнялся, следующий
+        запуск, последняя ошибка.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/maintenance.Status'
+      summary: Статус обслуживания
+      tags:
+      - system
   /api/v1/openapi.json:
     get:
       description: Возвращает OpenAPI 2.0 JSON, сгенерированный из аннотаций backend.
@@ -800,6 +980,46 @@ paths:
       summary: OpenAPI JSON
       tags:
       - system
+  /api/v1/publications/file:
+    get:
+      description: Открывает файл по файловому локатору каталога. Для folder-источника
+        поддерживается HTTP Range; для архивных записей — потоковая отдача всего файла.
+      parameters:
+      - description: UUID media-файла из publication.file.id
+        in: query
+        name: fileId
+        required: true
+        type: string
+      - description: Ожидаемый формат; должен совпадать с форматом файла
+        in: query
+        name: format
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: Содержимое файла
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Скачать файл публикации
+      tags:
+      - publications
   /api/v1/search/filters:
     get:
       description: Возвращает подсказки по авторам, сериям, жанрам, ключевым словам,
@@ -882,6 +1102,13 @@ paths:
         - epub
         in: query
         name: format
+        type: string
+      - description: Фильтр доступности файла
+        enum:
+        - available
+        - missing
+        in: query
+        name: availability
         type: string
       - description: Фильтр языка
         enum:

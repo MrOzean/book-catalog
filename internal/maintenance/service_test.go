@@ -1,0 +1,132 @@
+package maintenance
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"bookcatalog/internal/storage"
+	"bookcatalog/internal/storage/sqlite"
+)
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func openTestDB(t *testing.T) *sqlite.DB {
+	t.Helper()
+	database, err := sqlite.Open(filepath.Join(t.TempDir(), "catalog.sqlite"), 2)
+	if err != nil {
+		t.Fatalf("sqlite.Open() error = %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := storage.MigrateCatalog(context.Background(), database); err != nil {
+		t.Fatalf("MigrateCatalog() error = %v", err)
+	}
+	return database
+}
+
+func TestServiceRunsMaintenanceOnStart(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), time.Hour, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	status := service.Status()
+	if !status.Enabled {
+		t.Error("enabled = false, want true")
+	}
+	if status.RunCount != 1 {
+		t.Errorf("runCount = %d, want 1 after immediate first run", status.RunCount)
+	}
+	if status.LastError != "" {
+		t.Errorf("lastError = %q, want empty", status.LastError)
+	}
+	if status.LastRunAt == "" {
+		t.Error("lastRunAt is empty")
+	}
+	if status.NextRunAt == "" {
+		t.Error("nextRunAt is empty")
+	}
+	if status.StartedAt == "" {
+		t.Error("startedAt is empty")
+	}
+	if status.Interval != time.Hour.String() {
+		t.Errorf("interval = %q, want %q", status.Interval, time.Hour.String())
+	}
+}
+
+func TestServiceDisabled(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), 0, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	status := service.Status()
+	if status.Enabled {
+		t.Error("enabled = true, want false for zero interval")
+	}
+	if status.RunCount != 0 {
+		t.Errorf("runCount = %d, want 0 when disabled", status.RunCount)
+	}
+}
+
+func TestServiceRunsOnEachTick(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), 20*time.Millisecond, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if service.Status().RunCount >= 3 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("runCount = %d, want at least 3 ticks", service.Status().RunCount)
+}
+
+func TestServiceStopWaitsForRun(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), time.Hour, time.Minute, testLogger())
+	service.Start(context.Background())
+	service.Stop()
+
+	// После Stop горутина завершена; повторный Stop безопасен.
+	service.Stop()
+	if got := service.Status().RunCount; got != 1 {
+		t.Errorf("runCount = %d, want 1", got)
+	}
+}
+
+func TestStatusIncludesErrorOnFailure(t *testing.T) {
+	t.Parallel()
+
+	database := openTestDB(t)
+	// Закрываем пул, чтобы чекпоинт упал с ошибкой.
+	database.Close()
+
+	service := NewService(database, time.Hour, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	status := service.Status()
+	if status.LastError == "" {
+		t.Error("lastError is empty, want failure recorded")
+	}
+	if !strings.Contains(status.LastError, "checkpoint") {
+		t.Errorf("lastError = %q, want checkpoint-related", status.LastError)
+	}
+	if status.RunCount != 1 {
+		t.Errorf("runCount = %d, want 1 (failed run still counts)", status.RunCount)
+	}
+}

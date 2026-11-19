@@ -545,6 +545,17 @@ type fakeImporter struct {
 	publicationQuery         catalog.PublicationQuery
 	generationQuery          catalog.ImportGenerationQuery
 	scanIssueQuery           catalog.ScanIssueQuery
+	importStatuses           []catalog.ImportStatus
+	libraryStats             catalog.LibraryStats
+	statsErr                 error
+}
+
+func (importer *fakeImporter) ImportStatuses(_ context.Context) []catalog.ImportStatus {
+	return importer.importStatuses
+}
+
+func (importer *fakeImporter) LibraryStats(_ context.Context, _ uuid.UUID) (catalog.LibraryStats, error) {
+	return importer.libraryStats, importer.statsErr
 }
 
 func (importer *fakeImporter) ImportLibrary(_ context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {

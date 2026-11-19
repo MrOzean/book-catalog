@@ -19,7 +19,9 @@ import (
 	"bookcatalog/internal/catalog/search"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
+	"bookcatalog/internal/content"
 	"bookcatalog/internal/httpserver"
+	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/storage"
 )
 
@@ -92,12 +94,27 @@ func run() error {
 	}()
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
 	catalogService := catalog.NewService(libraryStore, publicationStore)
+	contentService := content.NewService(publicationStore, libraryStore)
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
+		importing.OSINPXScanner{},
 		searchService,
 	)
+
+	maintenanceInterval := cfg.MaintenanceInterval
+	if !cfg.MaintenanceEnabled {
+		maintenanceInterval = 0
+	}
+	maintenanceService := maintenance.NewService(
+		databases.Catalog,
+		maintenanceInterval,
+		cfg.MaintenanceRunTimeout,
+		logger,
+	)
+	maintenanceService.Start(context.Background())
+	defer maintenanceService.Stop()
 
 	server := &http.Server{
 		Addr: cfg.Address(),
@@ -105,6 +122,8 @@ func run() error {
 			Catalog:         catalogService,
 			Importer:        importer,
 			Search:          searchService,
+			Content:         contentService,
+			Maintenance:     maintenanceService,
 			Readiness:       databases,
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,

@@ -16,6 +16,8 @@ import (
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
+	"bookcatalog/internal/content"
+	"bookcatalog/internal/maintenance"
 )
 
 const maxRequestBodySize = 1 << 20 // 1 MiB
@@ -41,6 +43,8 @@ type Importer interface {
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
+	ImportStatuses(ctx context.Context) []catalog.ImportStatus
+	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	CleanupImportGenerations(ctx context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error)
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
@@ -51,10 +55,22 @@ type PublicationSearcher interface {
 	Reindex(ctx context.Context, request search.ReindexRequest) (search.ReindexResult, error)
 }
 
+// ContentService открывает физические файлы публикаций по файловому локатору.
+type ContentService interface {
+	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
+}
+
+// MaintenanceReporter возвращает состояние фонового обслуживания SQLite.
+type MaintenanceReporter interface {
+	Status() maintenance.Status
+}
+
 type Dependencies struct {
 	Catalog         *catalog.Service
 	Importer        Importer
 	Search          PublicationSearcher
+	Content         ContentService
+	Maintenance     MaintenanceReporter
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
 	OpenAPIDocument func() string
@@ -99,6 +115,8 @@ func (s *Server) routes() {
 	}
 	if s.deps.Importer != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/import", s.handleImportLibrary)
+		s.mux.HandleFunc("GET /api/v1/libraries/import/status", s.handleImportStatuses)
+		s.mux.HandleFunc("GET /api/v1/libraries/stats", s.handleLibraryStats)
 		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.handleListPublications)
 		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.handleListGenerations)
 		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.handleCleanupImportGenerations)
@@ -109,6 +127,12 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/search/publications", s.handleSearchPublications)
 		s.mux.HandleFunc("GET /api/v1/search/filters", s.handleListSearchFilters)
 		s.mux.HandleFunc("POST /api/v1/search/reindex", s.handleReindexSearch)
+	}
+	if s.deps.Content != nil {
+		s.mux.HandleFunc("GET /api/v1/publications/file", s.handleDownloadPublicationFile)
+	}
+	if s.deps.Maintenance != nil {
+		s.mux.HandleFunc("GET /api/v1/maintenance/status", s.handleMaintenanceStatus)
 	}
 }
 
@@ -328,6 +352,66 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// handleImportStatuses возвращает живое состояние импортов по библиотекам.
+//
+//	@Summary		Статус импорта
+//	@Description	Возвращает последнее состояние импорта для каждой библиотеки. Пока импорт идёт, счётчики растут; после завершения зафиксированы итоговые значения. Опциональный фильтр по UUID библиотеки.
+//	@Tags			imports
+//	@Produce		json
+//	@Param			libraryId	query		string	false	"UUID библиотеки; без параметра возвращаются все библиотеки"
+//	@Success		200			{object}	catalog.ImportStatusPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Router			/api/v1/libraries/import/status [get]
+func (s *Server) handleImportStatuses(w http.ResponseWriter, r *http.Request) {
+	statuses := s.deps.Importer.ImportStatuses(r.Context())
+	if rawLibraryID := r.URL.Query().Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+			return
+		}
+		filtered := make([]catalog.ImportStatus, 0, 1)
+		for _, status := range statuses {
+			if status.LibraryID == libraryID {
+				filtered = append(filtered, status)
+			}
+		}
+		statuses = filtered
+	}
+	writeJSON(w, http.StatusOK, catalog.ImportStatusPage{Items: statuses})
+}
+
+// handleLibraryStats возвращает агрегированную статистику библиотеки.
+//
+//	@Summary		Статистика библиотеки
+//	@Description	Возвращает агрегаты по библиотеке: число публикаций, доступные/отсутствующие файлы, авторов, серий, issues, распределение по форматам, языкам и топ-100 жанров, последний импорт. Запросы тяжёлые, выполняются по требованию без кэша.
+//	@Tags			libraries
+//	@Produce		json
+//	@Param			libraryId	query		string	true	"UUID библиотеки"
+//	@Success		200			{object}	catalog.LibraryStats
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		404			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/libraries/stats [get]
+func (s *Server) handleLibraryStats(w http.ResponseWriter, r *http.Request) {
+	rawLibraryID := r.URL.Query().Get("libraryId")
+	if rawLibraryID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
+		return
+	}
+	libraryID, err := uuid.Parse(rawLibraryID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
+		return
+	}
+	stats, err := s.deps.Importer.LibraryStats(r.Context(), libraryID)
+	if err != nil {
+		s.writeCatalogError(w, err, "library stats")
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
 // handleListPublications возвращает страницу публикаций каталога.
 //
 //	@Summary		Список публикаций
@@ -340,6 +424,7 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 //	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
 //	@Param			query		query		string	false	"Поиск по названию и исходному пути"	maxlength(500)
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
 //	@Param			language	query		string	false	"Фильтр языка, например ru или en"
 //	@Param			author		query		string	false	"Фильтр автора"
 //	@Param			series		query		string	false	"Фильтр серии"
@@ -380,6 +465,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
 //	@Param			query		query		string	false	"Поисковый запрос"	maxlength(500)
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
 //	@Param			language	query		string	false	"Фильтр языка"	Enums(ru,en)
 //	@Param			author		query		string	false	"Фильтр автора"
 //	@Param			series		query		string	false	"Фильтр серии"
@@ -406,6 +492,84 @@ func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, pageResult)
+}
+
+// handleDownloadPublicationFile отдаёт физический файл публикации
+// (файл folder-источника или запись внутри архива INPX-источника).
+// Обычные файлы отдаются через http.ServeContent с поддержкой Range;
+// записи архивов читаются потоково без Range (случайный доступ к solid-7z
+// требует подготовки кэша, см. архитектуру файлового слоя).
+//
+//	@Summary		Скачать файл публикации
+//	@Description	Открывает файл по файловому локатору каталога. Для folder-источника поддерживается HTTP Range; для архивных записей — потоковая отдача всего файла.
+//	@Tags			publications
+//	@Produce		octet-stream
+//	@Param			fileId	query	string	true	"UUID media-файла из publication.file.id"
+//	@Param			format	query	string	false	"Ожидаемый формат; должен совпадать с форматом файла"
+//	@Success		200	{file}	binary	"Содержимое файла"
+//	@Failure		400	{object}	ErrorResponse
+//	@Failure		404	{object}	ErrorResponse
+//	@Failure		410	{object}	ErrorResponse
+//	@Failure		500	{object}	ErrorResponse
+//	@Router			/api/v1/publications/file [get]
+func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Request) {
+	rawFileID := r.URL.Query().Get("fileId")
+	if rawFileID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId is required"})
+		return
+	}
+	fileID, err := uuid.Parse(rawFileID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId must be a valid UUID"})
+		return
+	}
+
+	file, err := s.deps.Content.OpenFile(r.Context(), fileID, r.URL.Query().Get("format"))
+	if err != nil {
+		switch {
+		case errors.Is(err, catalog.ErrMediaFileNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
+		case errors.Is(err, content.ErrFileUnavailable):
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+		default:
+			s.writeCatalogError(w, err, "open publication file")
+		}
+		return
+	}
+	defer file.Reader.Close()
+
+	contentType := "application/octet-stream"
+	switch file.Format {
+	case "fb2":
+		contentType = "application/xml"
+	case "epub":
+		contentType = "application/epub+zip"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.Name))
+
+	if file.Seeker != nil {
+		http.ServeContent(w, r, file.Name, file.ModTime, file.Seeker)
+		return
+	}
+	if file.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
+	}
+	if _, err := io.Copy(w, file.Reader); err != nil {
+		s.logger.Error("stream publication file", "fileId", fileID, "error", err)
+	}
+}
+
+// handleMaintenanceStatus возвращает состояние фонового обслуживания SQLite.
+//
+//	@Summary		Статус обслуживания
+//	@Description	Возвращает состояние фонового maintenance-сервиса: включён ли, когда последний прогон чекпоинта WAL и optimize, сколько раз выполнялся, следующий запуск, последняя ошибка.
+//	@Tags			system
+//	@Produce		json
+//	@Success		200	{object}	maintenance.Status
+//	@Router			/api/v1/maintenance/status [get]
+func (s *Server) handleMaintenanceStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.deps.Maintenance.Status())
 }
 
 // handleListSearchFilters возвращает значения фильтров для assisted search.
@@ -538,23 +702,24 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 	}
 
 	query := catalog.PublicationQuery{
-		LibraryID: libraryID,
-		Search:    queryValues.Get("query"),
-		Format:    queryValues.Get("format"),
-		Language:  queryValues.Get("language"),
-		Author:    queryValues.Get("author"),
-		Series:    queryValues.Get("series"),
-		Genre:     queryValues.Get("genre"),
-		Keyword:   queryValues.Get("keyword"),
-		ISBN:      queryValues.Get("isbn"),
-		Year:      year,
-		Rating:    rating,
-		RatingMin: ratingMin,
-		Sort:      catalog.PublicationSort(queryValues.Get("sort")),
-		Order:     catalog.SortOrder(queryValues.Get("order")),
-		Page:      page,
-		PageSize:  pageSize,
-		Cursor:    cursor,
+		LibraryID:    libraryID,
+		Search:       queryValues.Get("query"),
+		Format:       queryValues.Get("format"),
+		Language:     queryValues.Get("language"),
+		Author:       queryValues.Get("author"),
+		Series:       queryValues.Get("series"),
+		Genre:        queryValues.Get("genre"),
+		Keyword:      queryValues.Get("keyword"),
+		ISBN:         queryValues.Get("isbn"),
+		Availability: queryValues.Get("availability"),
+		Year:         year,
+		Rating:       rating,
+		RatingMin:    ratingMin,
+		Sort:         catalog.PublicationSort(queryValues.Get("sort")),
+		Order:        catalog.SortOrder(queryValues.Get("order")),
+		Page:         page,
+		PageSize:     pageSize,
+		Cursor:       cursor,
 	}
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		var validationErr catalog.ValidationError

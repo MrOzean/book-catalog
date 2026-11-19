@@ -119,7 +119,7 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 		CreatedAt:    now,
 		UpdatedAt:    now,
 		Authors:      []catalog.Contributor{{Name: "Дэн Абнетт", Role: "author"}},
-		File:         &catalog.MediaFile{ID: uuid.Must(uuid.NewV7()), Format: "fb2"},
+		File:         &catalog.MediaFile{ID: uuid.Must(uuid.NewV7()), Format: "fb2", Availability: "available"},
 	}
 	english := russian
 	english.ID = uuid.Must(uuid.NewV7())
@@ -131,7 +131,7 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 	english.SeriesName = "Horus Heresy"
 	english.Keywords = []string{"imperium"}
 	english.Authors = []catalog.Contributor{{Name: "Dan Abnett", Role: "author"}}
-	english.File = &catalog.MediaFile{ID: uuid.Must(uuid.NewV7()), Format: "epub"}
+	english.File = &catalog.MediaFile{ID: uuid.Must(uuid.NewV7()), Format: "epub", Availability: "missing"}
 
 	ctx := context.Background()
 	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
@@ -160,6 +160,8 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 		{name: "year", query: catalog.PublicationQuery{LibraryID: libraryID, Year: 2006, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
 		{name: "rating", query: catalog.PublicationQuery{LibraryID: libraryID, Rating: 8, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
 		{name: "ratingMin", query: catalog.PublicationQuery{LibraryID: libraryID, RatingMin: 4, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "availability available", query: catalog.PublicationQuery{LibraryID: libraryID, Availability: "available", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "availability missing", query: catalog.PublicationQuery{LibraryID: libraryID, Availability: "missing", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
 	}
 
 	for _, test := range queries {

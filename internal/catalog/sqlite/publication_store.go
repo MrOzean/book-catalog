@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,299 @@ type PublicationStore struct {
 
 func NewPublicationStore(db *sqlite.DB) *PublicationStore {
 	return &PublicationStore{db: db, now: time.Now}
+}
+
+// SetImportSkipped фиксирует число пропущенных записей в строке поколения.
+// Вызывается после Commit/FailImport, когда staging-транзакция уже закрыта.
+func (store *PublicationStore) SetImportSkipped(
+	ctx context.Context,
+	generationID uuid.UUID,
+	skipped int,
+) error {
+	_, err := store.db.Writer().ExecContext(ctx, `
+		UPDATE import_generations SET skipped_count = ? WHERE id = ?
+	`, skipped, encodeUUID(generationID))
+	if err != nil {
+		return fmt.Errorf("set import skipped count: %w", err)
+	}
+	return nil
+}
+
+// LibraryStats собирает агрегированную статистику библиотеки тяжёлыми
+// запросами по требованию. Запросы независимы и выполняются параллельно
+// по пулу readers; суммарное время ≈ самому медленному запросу, а не сумме.
+// Жанры ограничены топ-100, языки — полным списком.
+func (store *PublicationStore) LibraryStats(
+	ctx context.Context,
+	libraryID uuid.UUID,
+) (catalog.LibraryStats, error) {
+	stats := catalog.LibraryStats{LibraryID: libraryID}
+	encodedID := encodeUUID(libraryID)
+
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	run := func(index int, fn func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[index] = fn()
+		}()
+	}
+
+	run(0, func() error {
+		return store.db.Reader().QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM publications WHERE library_id = ? AND deleted = 0
+		`, encodedID).Scan(&stats.Publications)
+	})
+
+	run(1, func() error {
+		rows, err := store.db.Reader().QueryContext(ctx, `
+			SELECT f.availability, COUNT(*)
+			FROM media_files f
+			JOIN publications p ON p.id = f.publication_id
+			WHERE p.library_id = ? AND p.deleted = 0
+			GROUP BY f.availability
+		`, encodedID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var availability string
+			var count int64
+			if err := rows.Scan(&availability, &count); err != nil {
+				return err
+			}
+			switch availability {
+			case "available":
+				stats.AvailableFiles = count
+			case "missing":
+				stats.MissingFiles = count
+			}
+		}
+		return rows.Err()
+	})
+
+	run(2, func() error {
+		rows, err := store.db.Reader().QueryContext(ctx, `
+			SELECT f.format, COUNT(*)
+			FROM media_files f
+			JOIN publications p ON p.id = f.publication_id
+			WHERE p.library_id = ? AND p.deleted = 0
+			GROUP BY f.format
+			ORDER BY COUNT(*) DESC
+		`, encodedID)
+		if err != nil {
+			return err
+		}
+		var scanErr error
+		stats.Formats, scanErr = scanStatCounts(rows)
+		return scanErr
+	})
+
+	run(3, func() error {
+		rows, err := store.db.Reader().QueryContext(ctx, `
+			SELECT language, COUNT(*)
+			FROM publications
+			WHERE library_id = ? AND deleted = 0 AND language != ''
+			GROUP BY language
+			ORDER BY COUNT(*) DESC
+		`, encodedID)
+		if err != nil {
+			return err
+		}
+		var scanErr error
+		stats.Languages, scanErr = scanStatCounts(rows)
+		return scanErr
+	})
+
+	run(4, func() error {
+		rows, err := store.db.Reader().QueryContext(ctx, `
+			SELECT g.value, COUNT(*)
+			FROM publications p, json_each(p.genres) g
+			WHERE p.library_id = ? AND p.deleted = 0
+			GROUP BY g.value
+			ORDER BY COUNT(*) DESC
+			LIMIT 100
+		`, encodedID)
+		if err != nil {
+			return err
+		}
+		var scanErr error
+		stats.Genres, scanErr = scanStatCounts(rows)
+		return scanErr
+	})
+
+	run(5, func() error {
+		return store.db.Reader().QueryRowContext(ctx, `
+			SELECT COUNT(DISTINCT pc.contributor_id)
+			FROM publication_contributors pc
+			JOIN publications p ON p.id = pc.publication_id
+			WHERE p.library_id = ? AND p.deleted = 0 AND pc.role = 'author'
+		`, encodedID).Scan(&stats.Authors)
+	})
+
+	run(6, func() error {
+		return store.db.Reader().QueryRowContext(ctx, `
+			SELECT COUNT(DISTINCT series_name)
+			FROM publications
+			WHERE library_id = ? AND deleted = 0 AND series_name != ''
+		`, encodedID).Scan(&stats.Series)
+	})
+
+	run(7, func() error {
+		return store.db.Reader().QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM scan_issues WHERE library_id = ?
+		`, encodedID).Scan(&stats.Issues)
+	})
+
+	wg.Wait()
+	for index, err := range errs {
+		if err != nil {
+			return catalog.LibraryStats{}, fmt.Errorf("stats query %d: %w", index, err)
+		}
+	}
+
+	var last struct {
+		id        []byte
+		revision  int64
+		status    string
+		skipped   sql.NullInt64
+		startedAt string
+		finished  sql.NullString
+		genErr    sql.NullString
+	}
+	scanErr := store.db.Reader().QueryRowContext(ctx, `
+		SELECT id, revision, status, skipped_count, started_at, finished_at, error
+		FROM import_generations
+		WHERE library_id = ?
+		ORDER BY revision DESC
+		LIMIT 1
+	`, encodedID).Scan(&last.id, &last.revision, &last.status, &last.skipped,
+		&last.startedAt, &last.finished, &last.genErr)
+	if scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+		return catalog.LibraryStats{}, fmt.Errorf("load last import: %w", scanErr)
+	}
+	if scanErr == nil {
+		generationID, err := decodeUUID(last.id)
+		if err != nil {
+			return catalog.LibraryStats{}, fmt.Errorf("decode last import ID: %w", err)
+		}
+		started, err := parseTime(last.startedAt)
+		if err != nil {
+			return catalog.LibraryStats{}, fmt.Errorf("parse last import started_at: %w", err)
+		}
+		generation := catalog.ImportGeneration{
+			ID:        generationID,
+			LibraryID: libraryID,
+			Revision:  last.revision,
+			Status:    catalog.GenerationStatus(last.status),
+			StartedAt: started,
+		}
+		if last.skipped.Valid {
+			generation.SkippedCount = int(last.skipped.Int64)
+		}
+		if last.finished.Valid {
+			finished, err := parseTime(last.finished.String)
+			if err != nil {
+				return catalog.LibraryStats{}, fmt.Errorf("parse last import finished_at: %w", err)
+			}
+			generation.FinishedAt = &finished
+		}
+		if last.genErr.Valid {
+			generation.Error = last.genErr.String
+		}
+		stats.LastImport = &generation
+	}
+
+	return stats, nil
+}
+
+func scanStatCounts(rows *sql.Rows) ([]catalog.StatCount, error) {
+	defer rows.Close()
+	counts := make([]catalog.StatCount, 0, 16)
+	for rows.Next() {
+		var count catalog.StatCount
+		if err := rows.Scan(&count.Name, &count.Count); err != nil {
+			return nil, fmt.Errorf("scan stat count: %w", err)
+		}
+		counts = append(counts, count)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate stat counts: %w", err)
+	}
+	if counts == nil {
+		counts = []catalog.StatCount{}
+	}
+	return counts, nil
+}
+
+// Используется файловым слоем для построения локатора перед отдачей.
+func (store *PublicationStore) GetMediaFile(
+	ctx context.Context,
+	fileID uuid.UUID,
+) (catalog.MediaFile, uuid.UUID, error) {
+	var (
+		file      catalog.MediaFile
+		fileIDRaw []byte
+		pubIDRaw  []byte
+		libIDRaw  []byte
+		mtime     sql.NullInt64
+		createdAt string
+		updatedAt string
+	)
+	err := store.db.Reader().QueryRowContext(ctx, `
+		SELECT
+			f.id, f.publication_id, p.library_id, f.source_item_key,
+			f.relative_path, f.archive_path, f.inner_path, f.insno,
+			f.container_kind, f.format, f.size, f.mtime, f.availability,
+			f.created_at, f.updated_at
+		FROM media_files f
+		JOIN publications p ON p.id = f.publication_id
+		WHERE f.id = ?
+	`, encodeUUID(fileID)).Scan(
+		&fileIDRaw,
+		&pubIDRaw,
+		&libIDRaw,
+		&file.SourceItemKey,
+		&file.RelativePath,
+		&file.ArchivePath,
+		&file.InnerPath,
+		&file.Insno,
+		&file.ContainerKind,
+		&file.Format,
+		&file.Size,
+		&mtime,
+		&file.Availability,
+		&createdAt,
+		&updatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
+	}
+	if err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("query media file: %w", err)
+	}
+	if file.ID, err = decodeUUID(fileIDRaw); err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("decode media file ID: %w", err)
+	}
+	if file.PublicationID, err = decodeUUID(pubIDRaw); err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("decode media file publication ID: %w", err)
+	}
+	libraryID, err := decodeUUID(libIDRaw)
+	if err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("decode media file library ID: %w", err)
+	}
+	if mtime.Valid {
+		file.Mtime = time.Unix(mtime.Int64, 0).UTC()
+	}
+	if file.CreatedAt, err = parseTime(createdAt); err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("parse media file created_at: %w", err)
+	}
+	if file.UpdatedAt, err = parseTime(updatedAt); err != nil {
+		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("parse media file updated_at: %w", err)
+	}
+	return file, libraryID, nil
 }
 
 func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error) {
@@ -121,10 +415,14 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			relative_path, archive_path, inner_path, insno,
 			container_kind, format, size, mtime, hash,
 			availability, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, '', '', 0, '', ?, ?, ?, '', ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
 		ON CONFLICT (publication_id, relative_path) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			source_item_key = excluded.source_item_key,
+			archive_path = excluded.archive_path,
+			inner_path = excluded.inner_path,
+			insno = excluded.insno,
+			container_kind = excluded.container_kind,
 			format = excluded.format,
 			size = excluded.size,
 			mtime = excluded.mtime,
@@ -310,6 +608,10 @@ func (session *publicationImportSession) AddPublication(
 			encodeUUID(session.generation.ID),
 			file.SourceItemKey,
 			file.RelativePath,
+			file.ArchivePath,
+			file.InnerPath,
+			file.Insno,
+			file.ContainerKind,
 			file.Format,
 			file.Size,
 			file.Mtime.Unix(),
@@ -516,15 +818,16 @@ func (store *PublicationStore) FailImport(
 	finishedAt := store.now().UTC()
 	_, err := store.db.Writer().ExecContext(ctx, `
 		INSERT INTO import_generations (
-			id, library_id, revision, status, fingerprint,
+			id, library_id, revision, status, fingerprint, skipped_count,
 			started_at, finished_at, error
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		encodeUUID(generation.ID),
 		encodeUUID(generation.LibraryID),
 		generation.Revision,
 		string(catalog.GenerationStatusFailed),
 		generation.Fingerprint,
+		generation.SkippedCount,
 		formatTime(generation.StartedAt),
 		formatTime(finishedAt),
 		reason,
@@ -568,6 +871,10 @@ func (store *PublicationStore) ListPublications(
 	if query.Format != "" {
 		where.WriteString(" AND f.format = ?")
 		args = append(args, query.Format)
+	}
+	if query.Availability != "" {
+		where.WriteString(" AND f.availability = ?")
+		args = append(args, query.Availability)
 	}
 	if query.Language != "" {
 		where.WriteString(" AND p.language = ?")
@@ -653,7 +960,8 @@ func (store *PublicationStore) ListPublications(
 			p.source_item_key, p.title, p.sort_title,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
 			p.genres, p.keywords, p.created_at, p.updated_at,
-			f.id, f.source_item_key, f.relative_path, f.format,
+			f.id, f.source_item_key, f.relative_path, f.archive_path,
+			f.inner_path, f.insno, f.container_kind, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
 		FROM publications p
 		LEFT JOIN media_files f
@@ -907,7 +1215,8 @@ func (store *PublicationStore) ListPublicationsByIDs(
 			p.source_item_key, p.title, p.sort_title,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
 			p.genres, p.keywords, p.created_at, p.updated_at,
-			f.id, f.source_item_key, f.relative_path, f.format,
+			f.id, f.source_item_key, f.relative_path, f.archive_path,
+			f.inner_path, f.insno, f.container_kind, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
 		FROM publications p
 		LEFT JOIN media_files f
@@ -950,7 +1259,7 @@ func (store *PublicationStore) ListGenerations(
 
 	args = append(args, query.PageSize+1, query.Offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
-		SELECT id, library_id, revision, status, fingerprint, started_at, finished_at, error
+		SELECT id, library_id, revision, status, fingerprint, skipped_count, started_at, finished_at, error
 		FROM import_generations
 		`+where.String()+`
 		ORDER BY started_at DESC, id DESC
@@ -990,6 +1299,7 @@ func scanImportGeneration(scanner interface{ Scan(dest ...any) error }) (catalog
 		generation      catalog.ImportGeneration
 		id              []byte
 		libraryID       []byte
+		skipped         sql.NullInt64
 		startedAt       string
 		finishedAt      sql.NullString
 		generationError sql.NullString
@@ -1000,12 +1310,16 @@ func scanImportGeneration(scanner interface{ Scan(dest ...any) error }) (catalog
 		&generation.Revision,
 		&generation.Status,
 		&generation.Fingerprint,
+		&skipped,
 		&startedAt,
 		&finishedAt,
 		&generationError,
 	)
 	if err != nil {
 		return catalog.ImportGeneration{}, fmt.Errorf("scan import generation: %w", err)
+	}
+	if skipped.Valid {
+		generation.SkippedCount = int(skipped.Int64)
 	}
 	generation.ID, err = decodeUUID(id)
 	if err != nil {
@@ -1312,6 +1626,10 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		fileID           []byte
 		fileSourceKey    sql.NullString
 		fileRelativePath sql.NullString
+		fileArchivePath  sql.NullString
+		fileInnerPath    sql.NullString
+		fileInsno        sql.NullInt64
+		fileContainer    sql.NullString
 		fileFormat       sql.NullString
 		fileSize         sql.NullInt64
 		fileMtime        sql.NullInt64
@@ -1340,6 +1658,10 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		&fileID,
 		&fileSourceKey,
 		&fileRelativePath,
+		&fileArchivePath,
+		&fileInnerPath,
+		&fileInsno,
+		&fileContainer,
 		&fileFormat,
 		&fileSize,
 		&fileMtime,
@@ -1394,9 +1716,15 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		file := &catalog.MediaFile{
 			SourceItemKey: fileSourceKey.String,
 			RelativePath:  fileRelativePath.String,
+			ArchivePath:   fileArchivePath.String,
+			InnerPath:     fileInnerPath.String,
+			ContainerKind: fileContainer.String,
 			Format:        fileFormat.String,
 			Size:          fileSize.Int64,
 			Availability:  fileAvailability.String,
+		}
+		if fileInsno.Valid {
+			file.Insno = fileInsno.Int64
 		}
 		file.ID, err = decodeUUID(fileID)
 		if err != nil {

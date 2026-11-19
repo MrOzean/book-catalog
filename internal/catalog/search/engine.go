@@ -35,15 +35,16 @@ type Engine struct {
 }
 
 type searchDocument struct {
-	ID        string    `json:"id"`
-	LibraryID string    `json:"libraryId"`
-	Language  string    `json:"language"`
-	Format    string    `json:"format"`
-	SortTitle string    `json:"sortTitle"`
-	Year      int       `json:"year,omitempty"`
-	Rating    int       `json:"rating,omitempty"`
-	ISBN      string    `json:"isbn,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID           string    `json:"id"`
+	LibraryID    string    `json:"libraryId"`
+	Language     string    `json:"language"`
+	Format       string    `json:"format"`
+	Availability string    `json:"availability,omitempty"`
+	SortTitle    string    `json:"sortTitle"`
+	Year         int       `json:"year,omitempty"`
+	Rating       int       `json:"rating,omitempty"`
+	ISBN         string    `json:"isbn,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
 
 	AuthorsRaw      []string `json:"authors_raw,omitempty"`
 	SeriesRaw       string   `json:"series_raw,omitempty"`
@@ -110,6 +111,7 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	documentMapping.AddFieldMappingsAt("libraryId", keywordField(true))
 	documentMapping.AddFieldMappingsAt("language", keywordField(true))
 	documentMapping.AddFieldMappingsAt("format", keywordField(true))
+	documentMapping.AddFieldMappingsAt("availability", keywordField(false))
 	documentMapping.AddFieldMappingsAt("sortTitle", keywordField(true))
 	documentMapping.AddFieldMappingsAt("year", bleve.NewNumericFieldMapping())
 	documentMapping.AddFieldMappingsAt("rating", bleve.NewNumericFieldMapping())
@@ -291,6 +293,7 @@ func documentFromPublication(publication catalog.Publication) searchDocument {
 	}
 	if publication.File != nil {
 		document.Format = publication.File.Format
+		document.Availability = publication.File.Availability
 	}
 
 	authors := make([]string, 0, len(publication.Authors))
@@ -554,6 +557,9 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 		formatQuery := bleve.NewTermQuery(publicationQuery.Format)
 		formatQuery.SetField("format")
 		must = append(must, formatQuery)
+	}
+	if publicationQuery.Availability != "" {
+		must = append(must, termFilter("availability", publicationQuery.Availability))
 	}
 	if publicationQuery.Language != "" {
 		must = append(must, termFilter("language", strings.ToLower(publicationQuery.Language)))

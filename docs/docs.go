@@ -392,6 +392,40 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/libraries/import/status": {
+            "get": {
+                "description": "Возвращает последнее состояние импорта для каждой библиотеки. Пока импорт идёт, счётчики растут; после завершения зафиксированы итоговые значения. Опциональный фильтр по UUID библиотеки.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "imports"
+                ],
+                "summary": "Статус импорта",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки; без параметра возвращаются все библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ImportStatusPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/issues": {
             "get": {
                 "description": "Возвращает scan issues для одной библиотеки, import generation или всего каталога.",
@@ -560,6 +594,16 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "available",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "Фильтр доступности файла",
+                        "name": "availability",
+                        "in": "query"
+                    },
+                    {
                         "type": "string",
                         "description": "Фильтр языка, например ru или en",
                         "name": "language",
@@ -668,6 +712,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/libraries/stats": {
+            "get": {
+                "description": "Возвращает агрегаты по библиотеке: число публикаций, доступные/отсутствующие файлы, авторов, серий, issues, распределение по форматам, языкам и топ-100 жанров, последний импорт. Запросы тяжёлые, выполняются по требованию без кэша.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Статистика библиотеки",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID библиотеки",
+                        "name": "libraryId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.LibraryStats"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/maintenance/status": {
+            "get": {
+                "description": "Возвращает состояние фонового maintenance-сервиса: включён ли, когда последний прогон чекпоинта WAL и optimize, сколько раз выполнялся, следующий запуск, последняя ошибка.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Статус обслуживания",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/maintenance.Status"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/openapi.json": {
             "get": {
                 "description": "Возвращает OpenAPI 2.0 JSON, сгенерированный из аннотаций backend. Используется для генерации клиентов и внешних интеграций.",
@@ -683,6 +794,65 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/publications/file": {
+            "get": {
+                "description": "Открывает файл по файловому локатору каталога. Для folder-источника поддерживается HTTP Range; для архивных записей — потоковая отдача всего файла.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Скачать файл публикации",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID media-файла из publication.file.id",
+                        "name": "fileId",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Ожидаемый формат; должен совпадать с форматом файла",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Содержимое файла",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     }
                 }
@@ -806,6 +976,16 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Фильтр формата",
                         "name": "format",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "available",
+                            "missing"
+                        ],
+                        "type": "string",
+                        "description": "Фильтр доступности файла",
+                        "name": "availability",
                         "in": "query"
                     },
                     {
@@ -1142,6 +1322,10 @@ const docTemplate = `{
                 "revision": {
                     "type": "integer"
                 },
+                "skippedCount": {
+                    "description": "SkippedCount — пропущенные записи источника (DEL=1, фильтр форматов).",
+                    "type": "integer"
+                },
                 "startedAt": {
                     "type": "string"
                 },
@@ -1214,6 +1398,53 @@ const docTemplate = `{
                 },
                 "issueCount": {
                     "type": "integer"
+                },
+                "skippedCount": {
+                    "description": "SkippedCount — количество пропущенных записей источника (удалённые,\nотфильтрованные по формату и т.п.). Заполняется INPX-импортом.",
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.ImportStatus": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "finishedAt": {
+                    "type": "string"
+                },
+                "generationId": {
+                    "type": "string"
+                },
+                "importedCount": {
+                    "type": "integer"
+                },
+                "issueCount": {
+                    "type": "integer"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "skippedCount": {
+                    "type": "integer"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/catalog.GenerationStatus"
+                }
+            }
+        },
+        "catalog.ImportStatusPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ImportStatus"
+                    }
                 }
             }
         },
@@ -1274,10 +1505,63 @@ const docTemplate = `{
                 "LibraryKindComics"
             ]
         },
+        "catalog.LibraryStats": {
+            "type": "object",
+            "properties": {
+                "authors": {
+                    "type": "integer"
+                },
+                "availableFiles": {
+                    "type": "integer"
+                },
+                "formats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.StatCount"
+                    }
+                },
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.StatCount"
+                    }
+                },
+                "issues": {
+                    "type": "integer"
+                },
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.StatCount"
+                    }
+                },
+                "lastImport": {
+                    "$ref": "#/definitions/catalog.ImportGeneration"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "missingFiles": {
+                    "type": "integer"
+                },
+                "publications": {
+                    "type": "integer"
+                },
+                "series": {
+                    "type": "integer"
+                }
+            }
+        },
         "catalog.MediaFile": {
             "type": "object",
             "properties": {
+                "archivePath": {
+                    "type": "string"
+                },
                 "availability": {
+                    "type": "string"
+                },
+                "containerKind": {
                     "type": "string"
                 },
                 "createdAt": {
@@ -1288,6 +1572,12 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "innerPath": {
+                    "type": "string"
+                },
+                "insno": {
+                    "type": "integer"
                 },
                 "mtime": {
                     "type": "string"
@@ -1481,6 +1771,17 @@ const docTemplate = `{
                 "SourceTypeFolder"
             ]
         },
+        "catalog.StatCount": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.ErrorResponse": {
             "type": "object",
             "properties": {
@@ -1505,6 +1806,35 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/catalog.Library"
                     }
+                }
+            }
+        },
+        "maintenance.Status": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "interval": {
+                    "type": "string"
+                },
+                "lastDurationMs": {
+                    "type": "integer"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "lastRunAt": {
+                    "type": "string"
+                },
+                "nextRunAt": {
+                    "type": "string"
+                },
+                "runCount": {
+                    "type": "integer"
+                },
+                "startedAt": {
+                    "type": "string"
                 }
             }
         }

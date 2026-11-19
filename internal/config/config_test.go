@@ -32,19 +32,30 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownTimeout != 10*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want %v", cfg.ShutdownTimeout, 10*time.Second)
 	}
+	if !cfg.MaintenanceEnabled {
+		t.Error("MaintenanceEnabled = false, want true by default")
+	}
+	if cfg.MaintenanceInterval != time.Hour {
+		t.Errorf("MaintenanceInterval = %v, want %v", cfg.MaintenanceInterval, time.Hour)
+	}
+	if cfg.MaintenanceRunTimeout != 5*time.Minute {
+		t.Errorf("MaintenanceRunTimeout = %v, want %v", cfg.MaintenanceRunTimeout, 5*time.Minute)
+	}
 }
 
 func TestLoadCustomValues(t *testing.T) {
 	t.Parallel()
 
 	values := map[string]string{
-		"BOOKCATALOG_HTTP_HOST":        "0.0.0.0",
-		"BOOKCATALOG_HTTP_PORT":        "9090",
-		"BOOKCATALOG_LOG_LEVEL":        "debug",
-		"BOOKCATALOG_DATA_DIR":         `D:\book-catalog\data`,
-		"BOOKCATALOG_CACHE_DIR":        `D:\book-catalog\cache`,
-		"BOOKCATALOG_DB_READERS":       "12",
-		"BOOKCATALOG_SHUTDOWN_TIMEOUT": "3s",
+		"BOOKCATALOG_HTTP_HOST":            "0.0.0.0",
+		"BOOKCATALOG_HTTP_PORT":            "9090",
+		"BOOKCATALOG_LOG_LEVEL":            "debug",
+		"BOOKCATALOG_DATA_DIR":             `D:\book-catalog\data`,
+		"BOOKCATALOG_CACHE_DIR":            `D:\book-catalog\cache`,
+		"BOOKCATALOG_DB_READERS":           "12",
+		"BOOKCATALOG_SHUTDOWN_TIMEOUT":     "3s",
+		"BOOKCATALOG_MAINTENANCE_ENABLED":  "false",
+		"BOOKCATALOG_MAINTENANCE_INTERVAL": "30m",
 	}
 	cfg, err := load(func(key string) string { return values[key] })
 	if err != nil {
@@ -68,6 +79,12 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.ShutdownTimeout != 3*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want %v", cfg.ShutdownTimeout, 3*time.Second)
+	}
+	if cfg.MaintenanceEnabled {
+		t.Error("MaintenanceEnabled = true, want false")
+	}
+	if cfg.MaintenanceInterval != 30*time.Minute {
+		t.Errorf("MaintenanceInterval = %v, want %v", cfg.MaintenanceInterval, 30*time.Minute)
 	}
 }
 
@@ -96,5 +113,33 @@ func TestLoadRejectsInvalidMaxDBReaders(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid readers error")
+	}
+}
+
+func TestLoadRejectsInvalidMaintenanceInterval(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_MAINTENANCE_INTERVAL" {
+			return "not-a-duration"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid maintenance interval error")
+	}
+}
+
+func TestLoadRejectsInvalidMaintenanceEnabled(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_MAINTENANCE_ENABLED" {
+			return "maybe"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid maintenance enabled error")
 	}
 }

@@ -67,8 +67,7 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,
-		importing.OSFolderScanner{},
-		searchService,
+		importing.OSFolderScanner{}, importing.OSINPXScanner{}, searchService,
 	)
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)

@@ -11,6 +11,8 @@ import (
 
 var ErrLibraryNotFound = errors.New("library not found")
 
+var ErrMediaFileNotFound = errors.New("media file not found")
+
 type LibraryKind string
 
 const (

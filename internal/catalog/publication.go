@@ -45,9 +45,33 @@ type ImportGeneration struct {
 	Revision    int64            `json:"revision"`
 	Status      GenerationStatus `json:"status"`
 	Fingerprint string           `json:"fingerprint,omitempty"`
-	StartedAt   time.Time        `json:"startedAt"`
-	FinishedAt  *time.Time       `json:"finishedAt,omitempty"`
-	Error       string           `json:"error,omitempty"`
+	// SkippedCount — пропущенные записи источника (DEL=1, фильтр форматов).
+	SkippedCount int        `json:"skippedCount,omitempty"`
+	StartedAt    time.Time  `json:"startedAt"`
+	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	Error        string     `json:"error,omitempty"`
+}
+
+// StatCount — агрегат «значение → количество» для статистики библиотеки.
+type StatCount struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+}
+
+// LibraryStats — агрегированная статистика библиотеки. Собирается тяжёлыми
+// запросами по требованию, не кэшируется.
+type LibraryStats struct {
+	LibraryID      uuid.UUID         `json:"libraryId"`
+	Publications   int64             `json:"publications"`
+	AvailableFiles int64             `json:"availableFiles"`
+	MissingFiles   int64             `json:"missingFiles"`
+	Authors        int64             `json:"authors"`
+	Series         int64             `json:"series"`
+	Issues         int64             `json:"issues"`
+	Formats        []StatCount       `json:"formats"`
+	Languages      []StatCount       `json:"languages"`
+	Genres         []StatCount       `json:"genres"`
+	LastImport     *ImportGeneration `json:"lastImport,omitempty"`
 }
 
 type MediaFile struct {
@@ -55,6 +79,10 @@ type MediaFile struct {
 	PublicationID uuid.UUID `json:"publicationId"`
 	SourceItemKey string    `json:"sourceItemKey"`
 	RelativePath  string    `json:"relativePath"`
+	ArchivePath   string    `json:"archivePath,omitempty"`
+	InnerPath     string    `json:"innerPath,omitempty"`
+	Insno         int64     `json:"insno,omitempty"`
+	ContainerKind string    `json:"containerKind,omitempty"`
 	Format        string    `json:"format"`
 	Size          int64     `json:"size"`
 	Mtime         time.Time `json:"mtime"`
@@ -101,15 +129,18 @@ type PublicationQuery struct {
 	Genre     string
 	Keyword   string
 	ISBN      string
-	Year      int
-	Rating    int
-	RatingMin int
-	Sort      PublicationSort
-	Order     SortOrder
-	Page      int
-	PageSize  int
-	Cursor    string
-	Offset    int
+	// Availability фильтрует по доступности файла: "available" или "missing"
+	// (записи INPX-источников, ссылающиеся на отсутствующий архив).
+	Availability string
+	Year         int
+	Rating       int
+	RatingMin    int
+	Sort         PublicationSort
+	Order        SortOrder
+	Page         int
+	PageSize     int
+	Cursor       string
+	Offset       int
 }
 
 func NormalizePublicationQuery(query *PublicationQuery) error {
@@ -124,6 +155,12 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	query.Genre = strings.ToLower(strings.TrimSpace(query.Genre))
 	query.Keyword = strings.ToLower(strings.TrimSpace(query.Keyword))
 	query.ISBN = normalizePublicationISBN(query.ISBN)
+	query.Availability = strings.ToLower(strings.TrimSpace(query.Availability))
+	switch query.Availability {
+	case "", "available", "missing":
+	default:
+		return ValidationError("availability must be \"available\" or \"missing\"")
+	}
 	if query.Year < 0 {
 		return ValidationError("year must be greater than or equal to 0")
 	}
@@ -250,9 +287,12 @@ type PublicationPage struct {
 type ScanIssueCode string
 
 const (
-	ScanIssueCodeFileInfo      ScanIssueCode = "file_info_error"
-	ScanIssueCodeFileRead      ScanIssueCode = "file_read_error"
-	ScanIssueCodeMetadataParse ScanIssueCode = "metadata_parse_error"
+	ScanIssueCodeFileInfo       ScanIssueCode = "file_info_error"
+	ScanIssueCodeFileRead       ScanIssueCode = "file_read_error"
+	ScanIssueCodeMetadataParse  ScanIssueCode = "metadata_parse_error"
+	ScanIssueCodeINPXParse      ScanIssueCode = "inpx_parse_error"
+	ScanIssueCodeArchiveMissing ScanIssueCode = "archive_missing"
+	ScanIssueCodeDuplicate      ScanIssueCode = "duplicate_record"
 )
 
 type ScanIssue struct {
@@ -332,6 +372,28 @@ type ImportResult struct {
 	Generation    ImportGeneration `json:"generation"`
 	ImportedCount int              `json:"importedCount"`
 	IssueCount    int              `json:"issueCount"`
+	// SkippedCount — количество пропущенных записей источника (удалённые,
+	// отфильтрованные по формату и т.п.). Заполняется INPX-импортом.
+	SkippedCount int `json:"skippedCount,omitempty"`
+}
+
+// ImportStatus — живое состояние импорта библиотеки для наблюдения за
+// прогрессом. Хранится в памяти процесса; история импортов переживает
+// перезапуск в import_generations.
+type ImportStatus struct {
+	LibraryID     uuid.UUID        `json:"libraryId"`
+	GenerationID  uuid.UUID        `json:"generationId"`
+	Status        GenerationStatus `json:"status"`
+	StartedAt     time.Time        `json:"startedAt"`
+	FinishedAt    *time.Time       `json:"finishedAt,omitempty"`
+	ImportedCount int              `json:"importedCount"`
+	SkippedCount  int              `json:"skippedCount"`
+	IssueCount    int              `json:"issueCount"`
+	Error         string           `json:"error,omitempty"`
+}
+
+type ImportStatusPage struct {
+	Items []ImportStatus `json:"items"`
 }
 
 type ImportLibraryOptions struct {

@@ -56,7 +56,7 @@ func TestFolderImportPublishesAndPreservesPublicationIdentity(t *testing.T) {
 	writeFile(t, filepath.Join(library.RootPath, "nested", "Second Book.epub"), "two")
 	writeFile(t, filepath.Join(library.RootPath, "ignored.txt"), "ignore")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	firstResult, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err != nil {
 		t.Fatalf("first ImportLibrary() error = %v", err)
@@ -189,7 +189,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
   </description>
 </FictionBook>`)
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}
@@ -301,7 +301,7 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title><author><first-name>Old</first-name><last-name>Author</last-name></author></title-info></description></FictionBook>`)
 	writeFile(t, filepath.Join(library.RootPath, "broken.fb2"), "not xml")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	result, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
@@ -434,7 +434,7 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 		writeFile(t, filepath.Join(library.RootPath, name), name)
 	}
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}
@@ -561,7 +561,7 @@ func TestFolderImportMarksMissingRootAsFailed(t *testing.T) {
 		t.Fatalf("Create(library) error = %v", err)
 	}
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	_, err = importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err == nil {
 		t.Fatal("ImportLibrary() error = nil, want scan error")

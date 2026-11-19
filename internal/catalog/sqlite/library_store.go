@@ -14,11 +14,12 @@ import (
 )
 
 type LibraryStore struct {
-	db *sqlite.DB
+	db  *sqlite.DB
+	now func() time.Time
 }
 
 func NewLibraryStore(db *sqlite.DB) *LibraryStore {
-	return &LibraryStore{db: db}
+	return &LibraryStore{db: db, now: time.Now}
 }
 
 func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) error {

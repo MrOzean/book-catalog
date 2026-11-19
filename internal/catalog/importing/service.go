@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,6 +15,8 @@ import (
 type PublicationRepository interface {
 	BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error)
 	FailImport(ctx context.Context, generation catalog.ImportGeneration, reason string) error
+	SetImportSkipped(ctx context.Context, generationID uuid.UUID, skipped int) error
+	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
@@ -30,6 +34,19 @@ type FolderScanner interface {
 	) error
 }
 
+// INPXScanner разбирает .inpx-каталог библиотеки. Физические книжные архивы
+// при этом не открываются; ссылки на них сохраняются в файловом локаторе.
+type INPXScanner interface {
+	Scan(
+		ctx context.Context,
+		catalogPath string,
+		rootPath string,
+		options catalog.ImportOptions,
+		emitPublication func(publication catalog.Publication) error,
+		emitIssue func(issue catalog.ScanIssue) error,
+	) (INPXScanSummary, error)
+}
+
 type SearchSync interface {
 	SyncLibrary(ctx context.Context, libraryID uuid.UUID) error
 }
@@ -38,19 +55,26 @@ type Service struct {
 	libraries    catalog.LibraryRepository
 	publications PublicationRepository
 	scanner      FolderScanner
+	inpxScanner  INPXScanner
 	searchSync   SearchSync
+	tracker      *importTracker
+	logger       *slog.Logger
 }
 
 func NewService(
 	libraries catalog.LibraryRepository,
 	publications PublicationRepository,
 	scanner FolderScanner,
+	inpxScanner INPXScanner,
 	searchSync ...SearchSync,
 ) *Service {
 	service := &Service{
 		libraries:    libraries,
 		publications: publications,
 		scanner:      scanner,
+		inpxScanner:  inpxScanner,
+		tracker:      newImportTracker(),
+		logger:       slog.Default(),
 	}
 	if len(searchSync) != 0 {
 		service.searchSync = searchSync[0]
@@ -74,9 +98,9 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	if !library.Enabled {
 		return catalog.ImportResult{}, catalog.ValidationError("library is disabled")
 	}
-	if library.Kind != catalog.LibraryKindBooks || library.SourceType != catalog.SourceTypeFolder {
+	if library.Kind != catalog.LibraryKindBooks {
 		return catalog.ImportResult{}, catalog.ValidationError(
-			"folder import is supported only for enabled book libraries with folder source",
+			"import is supported only for book libraries",
 		)
 	}
 
@@ -85,34 +109,48 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 		return catalog.ImportResult{}, fmt.Errorf("begin import: %w", err)
 	}
 	generation := session.Generation()
+	service.tracker.begin(library.ID, generation)
 
-	scanErr := service.scanner.Scan(
-		ctx,
-		library.RootPath,
-		options,
-		func(publication catalog.Publication) error {
-			publication.LibraryID = library.ID
-			if err := session.AddPublication(ctx, publication); err != nil {
-				return fmt.Errorf("import %q: %w", publication.SourceItemKey, err)
-			}
-			return nil
-		},
-		func(issue catalog.ScanIssue) error {
-			issue.LibraryID = library.ID
-			if issue.GenerationID == nil {
-				issue.GenerationID = &generation.ID
-			}
-			if err := session.AddIssue(ctx, issue); err != nil {
-				return fmt.Errorf("record issue for %q: %w", issue.Path, err)
-			}
-			return nil
-		},
-	)
+	emitPublication := func(publication catalog.Publication) error {
+		publication.LibraryID = library.ID
+		if err := session.AddPublication(ctx, publication); err != nil {
+			return fmt.Errorf("import %q: %w", publication.SourceItemKey, err)
+		}
+		service.tracker.addPublication(library.ID)
+		return nil
+	}
+	emitIssue := func(issue catalog.ScanIssue) error {
+		issue.LibraryID = library.ID
+		if issue.GenerationID == nil {
+			issue.GenerationID = &generation.ID
+		}
+		if err := session.AddIssue(ctx, issue); err != nil {
+			return fmt.Errorf("record issue for %q: %w", issue.Path, err)
+		}
+		service.tracker.addIssue(library.ID)
+		return nil
+	}
+
+	skipped := 0
+	var scanErr error
+	switch library.SourceType {
+	case catalog.SourceTypeFolder:
+		scanErr = service.scanner.Scan(ctx, library.RootPath, options, emitPublication, emitIssue)
+	case catalog.SourceTypeINPX:
+		var summary INPXScanSummary
+		summary, scanErr = service.inpxScanner.Scan(ctx, library.CatalogPath, library.RootPath, options, emitPublication, emitIssue)
+		skipped = summary.Skipped
+	default:
+		scanErr = catalog.ValidationError("unsupported library source type " + string(library.SourceType))
+	}
 	if scanErr != nil {
 		rollbackErr := session.Rollback()
+		generation.SkippedCount = skipped
 		failErr := service.publications.FailImport(ctx, generation, scanErr.Error())
+		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
+			session.ImportedCount(), skipped, session.IssueCount(), scanErr.Error())
 		return catalog.ImportResult{}, errors.Join(
-			fmt.Errorf("scan folder: %w", scanErr),
+			fmt.Errorf("scan %s source: %w", library.SourceType, scanErr),
 			rollbackErr,
 			failErr,
 			service.syncLibraryIndex(ctx, library.ID),
@@ -121,7 +159,10 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 
 	if err := session.Commit(ctx); err != nil {
 		rollbackErr := session.Rollback()
+		generation.SkippedCount = skipped
 		failErr := service.publications.FailImport(ctx, generation, err.Error())
+		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
+			session.ImportedCount(), skipped, session.IssueCount(), err.Error())
 		return catalog.ImportResult{}, errors.Join(
 			fmt.Errorf("commit import: %w", err),
 			rollbackErr,
@@ -130,11 +171,19 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 		)
 	}
 
+	// Транзакция сессии закрыта, writer-соединение свободно.
+	if err := service.publications.SetImportSkipped(ctx, generation.ID, skipped); err != nil {
+		service.logger.Error("set import skipped count", "libraryId", library.ID, "error", err)
+	}
+
 	result := catalog.ImportResult{
 		Generation:    session.Generation(),
 		ImportedCount: session.ImportedCount(),
 		IssueCount:    session.IssueCount(),
+		SkippedCount:  skipped,
 	}
+	service.tracker.finish(library.ID, catalog.GenerationStatusPublished, time.Now().UTC(),
+		result.ImportedCount, result.SkippedCount, result.IssueCount, "")
 	if err := service.syncLibraryIndex(ctx, library.ID); err != nil {
 		return result, fmt.Errorf("sync search index: %w", err)
 	}
@@ -146,6 +195,24 @@ func (service *Service) syncLibraryIndex(ctx context.Context, libraryID uuid.UUI
 		return nil
 	}
 	return service.searchSync.SyncLibrary(ctx, libraryID)
+}
+
+// ImportStatuses возвращает живое состояние последних импортов по библиотекам
+// (сначала недавно начатые). Пока импорт идёт, счётчики растут; после
+// завершения зафиксированы итоговые значения.
+func (service *Service) ImportStatuses(_ context.Context) []catalog.ImportStatus {
+	return service.tracker.list()
+}
+
+// LibraryStats возвращает агрегированную статистику библиотеки.
+func (service *Service) LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error) {
+	if libraryID == uuid.Nil {
+		return catalog.LibraryStats{}, catalog.ValidationError("libraryId is required")
+	}
+	if _, err := service.libraries.Get(ctx, libraryID); err != nil {
+		return catalog.LibraryStats{}, err
+	}
+	return service.publications.LibraryStats(ctx, libraryID)
 }
 
 func (service *Service) ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
