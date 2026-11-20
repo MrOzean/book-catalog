@@ -53,7 +53,10 @@ func (s *Server) handleBookResources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": refs})
 }
 
+// serveBookResource отдаёт байты одного внешнего ресурса книги через
+// http.ServeContent (поддерживает Range и If-Modified-Since).
 func (s *Server) serveBookResource(w http.ResponseWriter, r *http.Request, fileID uuid.UUID, name string) {
+	s.logger.Debug("serve book resource", "file_id", fileID, "resource", name)
 	resource, err := s.deps.BookImages.Resource(r.Context(), fileID, name)
 	if err != nil {
 		s.writeBookResourceError(w, err, "load resource")
@@ -64,6 +67,9 @@ func (s *Server) serveBookResource(w http.ResponseWriter, r *http.Request, fileI
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(resource.Data))
 }
 
+// writeBookResourceError мапит ошибки внешних ресурсов на HTTP-статусы:
+// media-файл не найден → 404, файл недоступен на диске → 410, ресурс не
+// найден в архиве → 404, ошибки валидации → 400, остальное → 500.
 func (s *Server) writeBookResourceError(w http.ResponseWriter, err error, operation string) {
 	switch {
 	case errors.Is(err, catalog.ErrMediaFileNotFound):

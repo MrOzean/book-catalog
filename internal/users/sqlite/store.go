@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -16,15 +17,22 @@ import (
 	"bookcatalog/internal/users"
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "users.sqlite") }
+
+// Store — SQLite-реализация users.Store: запросы идут через reader-пул,
+// изменения — через writer-пул.
 type Store struct {
 	db  *sqlite.DB
 	now func() time.Time
 }
 
+// NewStore создаёт хранилище поверх открытой users-базы.
 func NewStore(db *sqlite.DB) *Store {
 	return &Store{db: db, now: time.Now}
 }
 
+// Count возвращает число пользователей в базе.
 func (store *Store) Count(ctx context.Context) (int64, error) {
 	var count int64
 	if err := store.db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
@@ -50,6 +58,7 @@ func (store *Store) Create(ctx context.Context, user users.User, passwordHash st
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
+			logger().Warn("user login already taken", "login", user.Login)
 			return users.ErrLoginTaken
 		}
 		return fmt.Errorf("insert user: %w", err)
@@ -57,6 +66,7 @@ func (store *Store) Create(ctx context.Context, user users.User, passwordHash st
 	return nil
 }
 
+// List возвращает всех пользователей по логину без учёта регистра.
 func (store *Store) List(ctx context.Context) ([]users.User, error) {
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
@@ -82,6 +92,7 @@ func (store *Store) List(ctx context.Context) ([]users.User, error) {
 	return result, nil
 }
 
+// GetByID находит пользователя по UUID; ErrUserNotFound при отсутствии.
 func (store *Store) GetByID(ctx context.Context, id uuid.UUID) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
 		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
@@ -96,6 +107,8 @@ func (store *Store) GetByID(ctx context.Context, id uuid.UUID) (users.User, erro
 	return user, nil
 }
 
+// FindByLogin находит пользователя по точному логину; ErrUserNotFound при
+// отсутствии.
 func (store *Store) FindByLogin(ctx context.Context, login string) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
 		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
@@ -110,6 +123,8 @@ func (store *Store) FindByLogin(ctx context.Context, login string) (users.User, 
 	return user, nil
 }
 
+// FindByOIDCIdentity находит пользователя по паре issuer/subject внешней
+// идентичности; ErrUserNotFound при отсутствии.
 func (store *Store) FindByOIDCIdentity(ctx context.Context, issuer, subject string) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
 		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
@@ -124,6 +139,8 @@ func (store *Store) FindByOIDCIdentity(ctx context.Context, issuer, subject stri
 	return user, nil
 }
 
+// PasswordHashByID возвращает PHC-хэш пароля пользователя. Пустая строка
+// означает пользователя без локального пароля (OIDC-only).
 func (store *Store) PasswordHashByID(ctx context.Context, id uuid.UUID) (string, error) {
 	var hash string
 	err := store.db.Reader().QueryRowContext(ctx, `
@@ -138,6 +155,7 @@ func (store *Store) PasswordHashByID(ctx context.Context, id uuid.UUID) (string,
 	return hash, nil
 }
 
+// SetPasswordHash обновляет хэш пароля и updated_at пользователя.
 func (store *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error {
 	result, err := store.db.Writer().ExecContext(ctx, `
 		UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?
@@ -148,6 +166,7 @@ func (store *Store) SetPasswordHash(ctx context.Context, id uuid.UUID, passwordH
 	return ensureUserAffected(result, id)
 }
 
+// SetRole обновляет роль пользователя.
 func (store *Store) SetRole(ctx context.Context, id uuid.UUID, role users.Role) error {
 	result, err := store.db.Writer().ExecContext(ctx, `
 		UPDATE users SET role = ?, updated_at = ? WHERE id = ?
@@ -178,6 +197,7 @@ func (store *Store) CreateOIDCUser(ctx context.Context, user users.User) (uuid.U
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
+			logger().Warn("OIDC user login collision", "login", user.Login)
 			return uuid.Nil, users.ErrLoginTaken
 		}
 		return uuid.Nil, fmt.Errorf("insert OIDC user: %w", err)
@@ -205,6 +225,7 @@ func (store *Store) UpdateOIDCProfile(ctx context.Context, id uuid.UUID, login, 
 	return ensureUserAffected(result, id)
 }
 
+// CreateSession вставляет сессию: id — SHA-256 токена, last_seen_at = now.
 func (store *Store) CreateSession(
 	ctx context.Context,
 	tokenHash [32]byte,
@@ -222,6 +243,9 @@ func (store *Store) CreateSession(
 	return nil
 }
 
+// FindSessionUser находит пользователя непросроченной сессии по хэшу токена
+// и возвращает last_seen_at для sliding expiration. Просроченная или
+// отсутствующая сессия мапится на users.ErrInvalidCredentials.
 func (store *Store) FindSessionUser(
 	ctx context.Context,
 	tokenHash [32]byte,
@@ -285,6 +309,7 @@ func (store *Store) TouchSession(ctx context.Context, tokenHash [32]byte, now ti
 	return nil
 }
 
+// DeleteSession удаляет одну сессию по хэшу токена (logout).
 func (store *Store) DeleteSession(ctx context.Context, tokenHash [32]byte) error {
 	_, err := store.db.Writer().ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, tokenHash[:])
 	if err != nil {
@@ -293,6 +318,7 @@ func (store *Store) DeleteSession(ctx context.Context, tokenHash [32]byte) error
 	return nil
 }
 
+// DeleteUserSessions удаляет все сессии пользователя (смена пароля).
 func (store *Store) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
 	_, err := store.db.Writer().ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, sqlite.EncodeUUID(userID))
 	if err != nil {
@@ -301,10 +327,13 @@ func (store *Store) DeleteUserSessions(ctx context.Context, userID uuid.UUID) er
 	return nil
 }
 
+// userScanner — общий интерфейс *sql.Row и *sql.Rows для scanUser.
 type userScanner interface {
 	Scan(dest ...any) error
 }
 
+// scanUser читает общий набор колонок пользователя из строки результата:
+// декодирует UUID из BLOB и время из текстового RFC3339Nano.
 func scanUser(scanner userScanner) (users.User, error) {
 	var (
 		user      users.User
@@ -337,6 +366,8 @@ func scanUser(scanner userScanner) (users.User, error) {
 	return user, nil
 }
 
+// ensureUserAffected превращает UPDATE без затронутых строк в
+// users.ErrUserNotFound.
 func ensureUserAffected(result sql.Result, id uuid.UUID) error {
 	affected, err := result.RowsAffected()
 	if err != nil {

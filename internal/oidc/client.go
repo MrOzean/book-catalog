@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,17 +29,25 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
 
+// flowTTL — время жизни незавершённого login flow (state в памяти);
+// httpTimeout — таймаут HTTP-запросов к провайдеру (discovery, token endpoint).
 const (
 	flowTTL     = 10 * time.Minute
 	httpTimeout = 15 * time.Second
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "oidc") }
+
+// Ошибки OIDC-клиента: провайдер не сконфигурирован, state не найден
+// или просрочен, ID-токен отсутствует/невалиден.
 var (
 	ErrNotConfigured = errors.New("OIDC is not configured")
 	ErrUnknownState  = errors.New("unknown or expired login state")
 	ErrIDToken       = errors.New("invalid ID token")
 )
 
+// Config — параметры OIDC-клиента. ClientSecret и токены в логи не попадают.
 type Config struct {
 	Issuer       string
 	ClientID     string
@@ -64,12 +73,17 @@ type Identity struct {
 	Admin       bool
 }
 
+// loginFlow — состояние одной попытки входа, привязанной к state:
+// PKCE verifier (S256-челлендж отправлен в authorization request) и
+// ожидаемый nonce для сверки с ID-токеном.
 type loginFlow struct {
 	CodeVerifier string
 	Nonce        string
 	ExpiresAt    time.Time
 }
 
+// nonceContextKey — ключ контекста callback-запроса, по которому верификатор
+// ID-токена получает ожидаемый nonce текущего flow.
 type nonceContextKey struct{}
 
 // Client выполняет вход через OIDC-провайдера. Горутино-безопасен.
@@ -86,6 +100,8 @@ type Client struct {
 	flows map[string]loginFlow
 }
 
+// NewClient создаёт OIDC-клиент; nil HTTPClient заменяется клиентом
+// с httpTimeout.
 func NewClient(config Config) *Client {
 	if config.HTTPClient == nil {
 		config.HTTPClient = &http.Client{Timeout: httpTimeout}
@@ -98,6 +114,10 @@ func (client *Client) Enabled() bool {
 	return client != nil && strings.TrimSpace(client.config.Issuer) != ""
 }
 
+// relyingParty лениво инициализирует провайдера (discovery документа,
+// JWKS) при первом запросе: недоступность провайдера в момент старта
+// сервера не должна ронять приложение. Результат и ошибка кэшируются
+// в sync.Once.
 func (client *Client) relyingParty(ctx context.Context) (rp.RelyingParty, error) {
 	client.initOnce.Do(func() {
 		scopes := client.config.Scopes
@@ -136,9 +156,13 @@ func (client *Client) LoginURL(ctx context.Context) (string, error) {
 	}
 	provider, err := client.relyingParty(ctx)
 	if err != nil {
+		logger().Error("initialize OIDC provider failed", "error", err)
 		return "", fmt.Errorf("initialize OIDC provider: %w", err)
 	}
 
+	// State связывает callback с flow (защита от CSRF), nonce — с ID-токеном,
+	// PKCE verifier подтверждает, что код обменивает тот же клиент, который
+	// начал вход. Значения случайные и живут в памяти только flowTTL.
 	state, err := randomValue(16)
 	if err != nil {
 		return "", err
@@ -182,10 +206,13 @@ func (client *Client) HandleCallback(ctx context.Context, state, code string) (I
 	}
 	flow, err := client.takeFlow(state)
 	if err != nil {
+		// Обычно это устаревший или подделанный callback — без секретов.
+		logger().Warn("OIDC login state unknown or expired")
 		return Identity{}, err
 	}
 	provider, err := client.relyingParty(ctx)
 	if err != nil {
+		logger().Error("initialize OIDC provider failed", "error", err)
 		return Identity{}, fmt.Errorf("initialize OIDC provider: %w", err)
 	}
 
@@ -193,15 +220,19 @@ func (client *Client) HandleCallback(ctx context.Context, state, code string) (I
 	ctx = context.WithValue(ctx, nonceContextKey{}, flow.Nonce)
 	tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](ctx, code, provider, rp.WithCodeVerifier(flow.CodeVerifier))
 	if err != nil {
+		logger().Error("OIDC code exchange failed", "error", err)
 		return Identity{}, fmt.Errorf("exchange authorization code: %w", err)
 	}
 	claims := tokens.IDTokenClaims
 	if claims == nil {
+		logger().Warn("OIDC ID token has no claims")
 		return Identity{}, ErrIDToken
 	}
 	return client.identityFromClaims(claims, tokens.IDToken)
 }
 
+// takeFlow забирает flow по state (одноразово: повторный callback со тем же
+// state не сработает) и отвергает просроченные flow.
 func (client *Client) takeFlow(state string) (loginFlow, error) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
@@ -214,6 +245,7 @@ func (client *Client) takeFlow(state string) (loginFlow, error) {
 	return flow, nil
 }
 
+// pruneFlowsLocked удаляет просроченные flow. Вызывается под client.mu.
 func (client *Client) pruneFlowsLocked(now time.Time) {
 	for state, flow := range client.flows {
 		if now.After(flow.ExpiresAt) {
@@ -246,6 +278,11 @@ func (client *Client) identityFromClaims(claims *oidc.IDTokenClaims, rawIDToken 
 	if client.config.AdminClaim != "" && client.config.AdminValue != "" {
 		identity.Admin = claimEquals(rawIDToken, client.config.AdminClaim, client.config.AdminValue)
 	}
+	if identity.Login == "" {
+		// Провайдер не вернул ни одного подходящего claim: вход не сможет
+		// смапиться на локальный логин.
+		logger().Warn("OIDC identity has no login claim", "issuer", identity.Issuer, "subject", identity.Subject)
+	}
 	return identity, nil
 }
 
@@ -267,11 +304,14 @@ func rawClaims(rawIDToken string) map[string]any {
 	return claims
 }
 
+// stringClaim извлекает строковый claim из сырого payload токена.
 func stringClaim(rawIDToken, name string) string {
 	value, _ := rawClaims(rawIDToken)[name].(string)
 	return value
 }
 
+// claimEquals сверяет claim со значением; claim может быть строкой или
+// массивом строк (например, groups).
 func claimEquals(rawIDToken, name, expected string) bool {
 	claims := rawClaims(rawIDToken)
 	switch value := claims[name].(type) {
@@ -287,6 +327,8 @@ func claimEquals(rawIDToken, name, expected string) bool {
 	return false
 }
 
+// randomValue генерирует криптостойкое случайное значение в base64url
+// (state, nonce, PKCE verifier).
 func randomValue(byteLength int) (string, error) {
 	value := make([]byte, byteLength)
 	if _, err := rand.Read(value); err != nil {

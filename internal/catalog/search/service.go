@@ -22,15 +22,21 @@ const (
 	filterWarmupTimeout = 10 * time.Minute
 )
 
+// PublicationRepository — источник карточек публикаций (SQLite) для индексации
+// и гидрации результатов поиска.
 type PublicationRepository interface {
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
 }
 
+// LibraryRepository — источник списка библиотек для полного реиндекса.
 type LibraryRepository interface {
 	List(ctx context.Context) ([]catalog.Library, error)
 }
 
+// Service — сервисный слой поиска: маршрутизация запросов между SQLite
+// (browse-запросы) и Bleve (полнотекстовый поиск, дедупликация), кэш
+// значений фильтров и реиндексация.
 type Service struct {
 	engine       *Engine
 	publications PublicationRepository
@@ -41,6 +47,8 @@ type Service struct {
 	cacheRevision uint64
 }
 
+// filterCacheKey — ключ кэша значений фильтров: поле фильтра вместе с
+// библиотекой, поисковой подстрокой и лимитом.
 type filterCacheKey struct {
 	libraryID uuid.UUID
 	field     catalog.FilterValueField
@@ -48,19 +56,24 @@ type filterCacheKey struct {
 	limit     int
 }
 
+// filterCacheEntry — значение кэша фильтров со сроком жизни.
 type filterCacheEntry struct {
 	items     catalog.FilterValuePage
 	expiresAt time.Time
 }
 
+// ReindexRequest — параметры реиндексации: конкретная библиотека
+// (инкрементально) или нулевой UUID для полного пересоздания индекса.
 type ReindexRequest struct {
 	LibraryID uuid.UUID `json:"libraryId,omitempty"`
 }
 
+// ReindexResult — итог реиндексации: число пересинхронизированных библиотек.
 type ReindexResult struct {
 	ReindexedLibraries int `json:"reindexedLibraries"`
 }
 
+// NewService создаёт сервис поиска с пустым кэшем значений фильтров.
 func NewService(
 	engine *Engine,
 	publications PublicationRepository,
@@ -74,11 +87,19 @@ func NewService(
 	}
 }
 
+// Close закрывает поисковый индекс.
 func (service *Service) Close() error {
 	return service.engine.Close()
 }
 
+// SyncLibrary полностью пересинхронизирует библиотеку с поисковым индексом:
+// старые документы библиотеки удаляются, затем все публикации читаются
+// страницами из SQLite и индексируются в Bleve. После завершения кэш
+// значений фильтров прогревается в фоне.
 func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) error {
+	start := time.Now()
+	logger().InfoContext(ctx, "library sync started", "library_id", libraryID)
+
 	// Данные индекса сейчас будут перестраиваться — сбрасываем кэш фильтров,
 	// чтобы не отдавать значения из удалённых документов.
 	service.invalidateFilterCache()
@@ -93,26 +114,37 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 		Order:     catalog.SortOrderAscending,
 		PageSize:  catalog.MaxPublicationLimit,
 	}
+	indexed := 0
 	for {
 		page, err := service.publications.ListPublications(ctx, query)
 		if err != nil {
 			_ = service.engine.EndLibrarySync()
+			logger().ErrorContext(ctx, "library sync failed",
+				"library_id", libraryID, "indexed", indexed, "error", err)
 			return err
 		}
 		for _, publication := range page.Items {
 			if err := service.engine.IndexPublication(publication); err != nil {
 				_ = service.engine.EndLibrarySync()
+				logger().ErrorContext(ctx, "library sync failed",
+					"library_id", libraryID, "indexed", indexed, "error", err)
 				return err
 			}
 		}
+		indexed += len(page.Items)
 		if !page.HasMore {
 			break
 		}
 		query.Cursor = page.NextCursor
 	}
 	if err := service.engine.EndLibrarySync(); err != nil {
+		logger().ErrorContext(ctx, "library sync failed",
+			"library_id", libraryID, "indexed", indexed, "error", err)
 		return err
 	}
+
+	logger().InfoContext(ctx, "library sync completed",
+		"library_id", libraryID, "count", indexed, "duration", time.Since(start))
 
 	// Фасеты Bleve по всем документам библиотеки занимают секунды, поэтому
 	// прогреваем кэш значений фильтров в фоне, не блокируя ответ импорта.
@@ -120,6 +152,9 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 	return nil
 }
 
+// Search выполняет поиск публикаций. Browse-запросы (без текста и фильтров)
+// обслуживаются напрямую из SQLite, полнотекстовый поиск — через Bleve;
+// с HideDuplicates поиск идёт через Bleve с группировкой дубликатов.
 func (service *Service) Search(
 	ctx context.Context,
 	query catalog.PublicationQuery,
@@ -135,6 +170,8 @@ func (service *Service) Search(
 	// browse-запросы обслуживаем напрямую из каталога. С hideDuplicates=true
 	// путь через SQLite недоступен: дедупликация обязана пройти через Bleve.
 	if isBrowseQuery(query) && !query.HideDuplicates {
+		logger().DebugContext(ctx, "browse query served from catalog storage",
+			"library_id", query.LibraryID, "page_size", query.PageSize)
 		return service.publications.ListPublications(ctx, query)
 	}
 
@@ -199,9 +236,17 @@ func (service *Service) hydratePublications(
 			ordered = append(ordered, publication)
 		}
 	}
+	if len(ordered) < len(ids) {
+		// Карточки, удалённые из SQLite после индексации: пропускаем их,
+		// чтобы не падать из-за расхождения индекса и каталога.
+		logger().WarnContext(ctx, "skipped publications missing from catalog storage",
+			"requested", len(ids), "found", len(ordered))
+	}
 	return ordered, nil
 }
 
+// ListFilterValues возвращает значения фильтра с учётом кэша: попадание —
+// мгновенный ответ, промах — фасетный запрос к Bleve с записью в кэш.
 func (service *Service) ListFilterValues(
 	ctx context.Context,
 	query catalog.FilterValueQuery,
@@ -217,8 +262,12 @@ func (service *Service) ListFilterValues(
 		limit:     query.Limit,
 	}
 	if page, ok := service.lookupFilterCache(key); ok {
+		logger().DebugContext(ctx, "filter values cache hit",
+			"field", string(query.Field), "library_id", query.LibraryID)
 		return page, nil
 	}
+	logger().DebugContext(ctx, "filter values cache miss",
+		"field", string(query.Field), "library_id", query.LibraryID)
 
 	page, err := service.engine.FilterValues(ctx, query)
 	if err != nil {
@@ -248,6 +297,7 @@ func isBrowseQuery(query catalog.PublicationQuery) bool {
 		query.RatingMin == 0
 }
 
+// lookupFilterCache читает значение из кэша; просроченную запись удаляет.
 func (service *Service) lookupFilterCache(key filterCacheKey) (catalog.FilterValuePage, bool) {
 	service.filterMu.Lock()
 	defer service.filterMu.Unlock()
@@ -259,6 +309,7 @@ func (service *Service) lookupFilterCache(key filterCacheKey) (catalog.FilterVal
 	return entry.items, true
 }
 
+// storeFilterCache записывает значение в кэш с запасным сроком жизни TTL.
 func (service *Service) storeFilterCache(key filterCacheKey, page catalog.FilterValuePage) {
 	service.filterMu.Lock()
 	defer service.filterMu.Unlock()
@@ -268,11 +319,14 @@ func (service *Service) storeFilterCache(key filterCacheKey, page catalog.Filter
 	}
 }
 
+// invalidateFilterCache полностью сбрасывает кэш значений фильтров и
+// инкрементирует revision, отменяющий результаты незавершённого прогрева.
 func (service *Service) invalidateFilterCache() {
 	service.filterMu.Lock()
 	defer service.filterMu.Unlock()
 	service.cacheRevision++
 	service.filterCache = make(map[filterCacheKey]filterCacheEntry)
+	logger().Info("filter values cache invalidated", "revision", service.cacheRevision)
 }
 
 // warmFilterCache фоново вычисляет значения всех фильтров для
@@ -280,6 +334,7 @@ func (service *Service) invalidateFilterCache() {
 // UI не ждал секундный фасетный запрос. Результаты не сохраняются, если с
 // момента старта прогрева прошла новая синхронизация (revision изменилась).
 func (service *Service) warmFilterCache(libraryID uuid.UUID) {
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), filterWarmupTimeout)
 	defer cancel()
 
@@ -300,6 +355,10 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 			query := catalog.FilterValueQuery{Field: field, LibraryID: scope, Limit: catalog.DefaultFilterValueLimit}
 			page, err := service.engine.FilterValues(ctx, query)
 			if err != nil {
+				// Прогрев — оптимизация: его ошибки не ломают синхронизацию,
+				// первый реальный запрос просто выполнит фасет сам.
+				logger().WarnContext(ctx, "filter cache warmup aborted",
+					"library_id", scope, "field", string(field), "error", err)
 				return
 			}
 			service.filterMu.Lock()
@@ -316,8 +375,12 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 			service.filterMu.Unlock()
 		}
 	}
+	logger().Debug("filter cache warmup completed",
+		"library_id", libraryID, "duration", time.Since(start))
 }
 
+// Reindex выполняет реиндексацию: одной библиотеки инкрементально или,
+// при нулевом LibraryID, полного пересоздания индекса со всеми библиотеками.
 func (service *Service) Reindex(ctx context.Context, request ReindexRequest) (ReindexResult, error) {
 	if request.LibraryID != uuid.Nil {
 		if err := service.SyncLibrary(ctx, request.LibraryID); err != nil {
@@ -329,18 +392,26 @@ func (service *Service) Reindex(ctx context.Context, request ReindexRequest) (Re
 	// Полный reindex пересоздаёт индекс с нуля: старая схема (например, без
 	// duplicateKey) не обновляется инкрементально. Инкрементальная
 	// синхронизация сохраняется только для reindex одной библиотеки.
+	start := time.Now()
+	logger().InfoContext(ctx, "full reindex started")
 	if err := service.engine.Recreate(); err != nil {
+		logger().ErrorContext(ctx, "full reindex failed", "error", err)
 		return ReindexResult{}, fmt.Errorf("recreate search index: %w", err)
 	}
 
 	libraries, err := service.libraries.List(ctx)
 	if err != nil {
+		logger().ErrorContext(ctx, "full reindex failed", "error", err)
 		return ReindexResult{}, fmt.Errorf("list libraries for reindex: %w", err)
 	}
 	for _, library := range libraries {
 		if err := service.SyncLibrary(ctx, library.ID); err != nil {
+			logger().ErrorContext(ctx, "full reindex failed",
+				"library_id", library.ID, "error", err)
 			return ReindexResult{}, fmt.Errorf("reindex library %s: %w", library.ID, err)
 		}
 	}
+	logger().InfoContext(ctx, "full reindex completed",
+		"count", len(libraries), "duration", time.Since(start))
 	return ReindexResult{ReindexedLibraries: len(libraries)}, nil
 }

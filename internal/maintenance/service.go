@@ -28,6 +28,9 @@ type Status struct {
 	NextRunAt    string `json:"nextRunAt,omitempty"`
 }
 
+// Service — периодическое обслуживание SQLite: чекпоинт WAL и optimize.
+// Первый прогон выполняется синхронно в Start (чекпоинт WAL, оставшийся
+// после некорректного завершения), далее работает ticker-цикл.
 type Service struct {
 	db         *sqlite.DB
 	interval   time.Duration
@@ -47,6 +50,9 @@ type Service struct {
 	nextRunAt time.Time
 }
 
+// NewService создаёт сервис обслуживания. interval <= 0 отключает цикл
+// (сервис лишь отчитывается через Status); nil-логгер заменяется на
+// slog.Default().
 func NewService(db *sqlite.DB, interval time.Duration, runTimeout time.Duration, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
@@ -85,6 +91,7 @@ func (service *Service) Stop() {
 	service.wg.Wait()
 }
 
+// loop — фоновый цикл обслуживания по таймеру с интервалом service.interval.
 func (service *Service) loop(ctx context.Context) {
 	defer service.wg.Done()
 	ticker := time.NewTicker(service.interval)
@@ -99,6 +106,8 @@ func (service *Service) loop(ctx context.Context) {
 	}
 }
 
+// runOnce выполняет один цикл обслуживания и обновляет статистику. Каждый
+// прогон логируется: Info при успехе (duration), Error при ошибке.
 func (service *Service) runOnce(ctx context.Context) {
 	started := time.Now()
 	err := service.maintain(ctx)
@@ -146,6 +155,8 @@ func (service *Service) maintain(ctx context.Context) error {
 	if busy != 0 {
 		service.logger.Warn("wal checkpoint incomplete: readers hold old snapshots",
 			"logFrames", logFrames, "checkpointed", checkpointed)
+	} else {
+		service.logger.Info("wal checkpoint complete", "log_frames", logFrames, "checkpointed", checkpointed)
 	}
 
 	// optimize обновляет sqlite_stat1 только для таблиц, изменившихся
@@ -154,12 +165,17 @@ func (service *Service) maintain(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("optimize: %w", err)
 	}
+	// Каждая строка результата — таблица, для которой обновлена
+	// статистика sqlite_stat1; на неизменном каталоге строк нет.
+	optimized := 0
 	for optimizeRows.Next() {
+		optimized++
 	}
 	optimizeRows.Close()
 	if err := optimizeRows.Err(); err != nil {
 		return fmt.Errorf("optimize iterate: %w", err)
 	}
+	service.logger.Info("sqlite optimize complete", "optimized", optimized)
 	return nil
 }
 

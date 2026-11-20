@@ -12,6 +12,8 @@ import (
 	"bookcatalog/internal/catalog"
 )
 
+// PublicationRepository — доступ слоя импорта к хранилищу публикаций:
+// сессии импорта, статистика, выборки и очистка истории поколений.
 type PublicationRepository interface {
 	BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error)
 	FailImport(ctx context.Context, generation catalog.ImportGeneration, reason string) error
@@ -26,6 +28,8 @@ type PublicationRepository interface {
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
+// FolderScanner обходит folder-источник библиотеки и публикует найденные
+// книги и проблемы сканирования через колбэки emit-функций.
 type FolderScanner interface {
 	Scan(
 		ctx context.Context,
@@ -49,10 +53,14 @@ type INPXScanner interface {
 	) (INPXScanSummary, error)
 }
 
+// SearchSync синхронизирует поисковый индекс библиотеки после импорта.
 type SearchSync interface {
 	SyncLibrary(ctx context.Context, libraryID uuid.UUID) error
 }
 
+// Service — прикладной сервис импорта библиотек: запускает сканирование
+// источника, ведёт сессию поколения, публикует результат и обновляет
+// поисковый индекс. Живое состояние импортов держит в памяти (tracker).
 type Service struct {
 	libraries    catalog.LibraryRepository
 	publications PublicationRepository
@@ -63,6 +71,8 @@ type Service struct {
 	logger       *slog.Logger
 }
 
+// NewService собирает Service; searchSync опционален (varargs ради
+// обратной совместимости конструктора).
 func NewService(
 	libraries catalog.LibraryRepository,
 	publications PublicationRepository,
@@ -84,6 +94,9 @@ func NewService(
 	return service
 }
 
+// ImportLibrary импортирует библиотеку целиком: открывает сессию поколения,
+// сканирует источник (folder или INPX), фиксирует результат коммитом либо
+// откатывает его и помечает поколение failed.
 func (service *Service) ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error) {
 	if request.LibraryID == uuid.Nil {
 		return catalog.ImportResult{}, catalog.ValidationError("libraryId is required")
@@ -112,6 +125,19 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	}
 	generation := session.Generation()
 	service.tracker.begin(library.ID, generation)
+	importStartedAt := time.Now()
+
+	service.logger.Info("import started",
+		"library_id", library.ID,
+		"source_type", library.SourceType,
+		"generation_id", generation.ID,
+	)
+	service.logger.Debug("import source",
+		"library_id", library.ID,
+		"path", library.RootPath,
+		"catalog_path", library.CatalogPath,
+		"formats", options.Formats,
+	)
 
 	emitPublication := func(publication catalog.Publication) error {
 		publication.LibraryID = library.ID
@@ -151,6 +177,20 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 		failErr := service.publications.FailImport(ctx, generation, scanErr.Error())
 		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
 			session.ImportedCount(), skipped, session.IssueCount(), scanErr.Error())
+		service.logger.Error("import failed: scan source",
+			"library_id", library.ID,
+			"generation_id", generation.ID,
+			"source_type", library.SourceType,
+			"error", scanErr,
+			"imported", session.ImportedCount(),
+			"skipped", skipped,
+			"issues", session.IssueCount(),
+			"duration", time.Since(importStartedAt),
+		)
+		service.logger.Info("import rolled back",
+			"library_id", library.ID,
+			"generation_id", generation.ID,
+		)
 		return catalog.ImportResult{}, errors.Join(
 			fmt.Errorf("scan %s source: %w", library.SourceType, scanErr),
 			rollbackErr,
@@ -165,6 +205,19 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 		failErr := service.publications.FailImport(ctx, generation, err.Error())
 		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
 			session.ImportedCount(), skipped, session.IssueCount(), err.Error())
+		service.logger.Error("import failed: commit",
+			"library_id", library.ID,
+			"generation_id", generation.ID,
+			"error", err,
+			"imported", session.ImportedCount(),
+			"skipped", skipped,
+			"issues", session.IssueCount(),
+			"duration", time.Since(importStartedAt),
+		)
+		service.logger.Info("import rolled back",
+			"library_id", library.ID,
+			"generation_id", generation.ID,
+		)
 		return catalog.ImportResult{}, errors.Join(
 			fmt.Errorf("commit import: %w", err),
 			rollbackErr,
@@ -175,7 +228,11 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 
 	// Транзакция сессии закрыта, writer-соединение свободно.
 	if err := service.publications.SetImportSkipped(ctx, generation.ID, skipped); err != nil {
-		service.logger.Error("set import skipped count", "libraryId", library.ID, "error", err)
+		service.logger.Error("set import skipped count",
+			"library_id", library.ID,
+			"generation_id", generation.ID,
+			"error", err,
+		)
 	}
 
 	result := catalog.ImportResult{
@@ -186,12 +243,26 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	}
 	service.tracker.finish(library.ID, catalog.GenerationStatusPublished, time.Now().UTC(),
 		result.ImportedCount, result.SkippedCount, result.IssueCount, "")
+	service.logger.Info("import finished",
+		"library_id", library.ID,
+		"generation_id", result.Generation.ID,
+		"imported", result.ImportedCount,
+		"skipped", result.SkippedCount,
+		"issues", result.IssueCount,
+		"duration", time.Since(importStartedAt),
+	)
+	service.logger.Info("import generation published",
+		"library_id", library.ID,
+		"generation_id", result.Generation.ID,
+	)
 	if err := service.syncLibraryIndex(ctx, library.ID); err != nil {
 		return result, fmt.Errorf("sync search index: %w", err)
 	}
 	return result, nil
 }
 
+// syncLibraryIndex обновляет поисковый индекс библиотеки; без searchSync
+// — no-op.
 func (service *Service) syncLibraryIndex(ctx context.Context, libraryID uuid.UUID) error {
 	if service.searchSync == nil {
 		return nil
@@ -217,6 +288,8 @@ func (service *Service) LibraryStats(ctx context.Context, libraryID uuid.UUID) (
 	return service.publications.LibraryStats(ctx, libraryID)
 }
 
+// ListPublications возвращает страницу публикаций активного поколения
+// с нормализацией параметров выборки.
 func (service *Service) ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		return catalog.PublicationPage{}, err
@@ -265,13 +338,28 @@ func (service *Service) RefreshAvailability(ctx context.Context, libraryID uuid.
 	if err != nil {
 		return catalog.AvailabilityRefreshResult{}, fmt.Errorf("index library archives: %w", err)
 	}
+	service.logger.Debug("availability refresh indexed archives",
+		"library_id", library.ID,
+		"path", library.RootPath,
+		"count", len(archiveIndex),
+	)
 	present := make([]string, 0, len(archiveIndex))
 	for _, ref := range archiveIndex {
 		present = append(present, ref.relativePath)
 	}
-	return service.publications.UpdateAvailabilityByArchives(ctx, library.ID, present)
+	result, err := service.publications.UpdateAvailabilityByArchives(ctx, library.ID, present)
+	if err != nil {
+		return catalog.AvailabilityRefreshResult{}, err
+	}
+	service.logger.Info("availability refreshed",
+		"library_id", library.ID,
+		"set_available", result.SetAvailable,
+		"set_missing", result.SetMissing,
+	)
+	return result, nil
 }
 
+// ListGenerations возвращает страницу поколений импорта библиотеки.
 func (service *Service) ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error) {
 	if err := catalog.NormalizeImportGenerationQuery(&query); err != nil {
 		return catalog.ImportGenerationPage{}, err
@@ -287,6 +375,7 @@ func (service *Service) ListGenerations(ctx context.Context, query catalog.Impor
 	return service.publications.ListGenerations(ctx, query)
 }
 
+// ListScanIssues возвращает страницу проблем сканирования по библиотеке.
 func (service *Service) ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error) {
 	if err := catalog.NormalizeScanIssueQuery(&query); err != nil {
 		return catalog.ScanIssuePage{}, err
@@ -294,6 +383,8 @@ func (service *Service) ListScanIssues(ctx context.Context, query catalog.ScanIs
 	return service.publications.ListScanIssues(ctx, query)
 }
 
+// CleanupImportGenerations удаляет старые завершённые поколения импорта
+// по правилам запроса и возвращает число удалённых записей.
 func (service *Service) CleanupImportGenerations(
 	ctx context.Context,
 	request catalog.ImportGenerationCleanupRequest,
@@ -307,6 +398,8 @@ func (service *Service) CleanupImportGenerations(
 	return service.publications.CleanupImportGenerations(ctx, request)
 }
 
+// CleanupScanIssues удаляет проблемы сканирования по правилам запроса
+// и возвращает число удалённых записей.
 func (service *Service) CleanupScanIssues(
 	ctx context.Context,
 	request catalog.ScanIssueCleanupRequest,

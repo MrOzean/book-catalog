@@ -15,6 +15,8 @@ func EncodeUUID(id uuid.UUID) []byte {
 	return value
 }
 
+// DecodeUUID выполняет обратное EncodeUUID преобразование и отвергает
+// значения не из 16 байт (порченные или записанные в ином формате).
 func DecodeUUID(value []byte) (uuid.UUID, error) {
 	if len(value) != 16 {
 		return uuid.UUID{}, fmt.Errorf("UUID must contain 16 bytes, got %d", len(value))
@@ -30,6 +32,7 @@ func FormatTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
+// ParseTime разбирает строку из колонки, записанную FormatTime.
 func ParseTime(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
 }

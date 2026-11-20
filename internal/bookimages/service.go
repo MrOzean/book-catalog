@@ -28,14 +28,18 @@ const maxResourceBytes = 32 << 20
 
 const imageIndexName = "FLibraryImageIndex.json"
 
+// SourceStore — доступ к источнику внешних ресурсов (CoverSource каталога).
 type SourceStore interface {
 	GetCoverSource(ctx context.Context, fileID uuid.UUID) (catalog.CoverSource, error)
 }
 
+// FileOpener — открытие потока книги (content.Service).
 type FileOpener interface {
 	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
 }
 
+// Service — выдача внешних ресурсов книг с дисковым кэшем и
+// singleflight-дедупликацией параллельных запросов.
 type Service struct {
 	sources  SourceStore
 	files    FileOpener
@@ -44,6 +48,8 @@ type Service struct {
 	group    singleflight.Group
 }
 
+// NewService создаёт сервис внешних ресурсов; logger логгирует промахи
+// кэша, отсутствующие ресурсы и проблемы записи кэша.
 func NewService(sources SourceStore, files FileOpener, cacheDir string, logger *slog.Logger) *Service {
 	return &Service{sources: sources, files: files, cacheDir: cacheDir, logger: logger}
 }
@@ -59,6 +65,9 @@ func (service *Service) Resource(ctx context.Context, fileID uuid.UUID, id strin
 	if cached, ok := service.readCache(cacheKey); ok {
 		return cached, nil
 	}
+	// Промах кэша: логгируем на Debug; повторная проверка внутри
+	// singleflight закрывает гонку «кэш появился, пока ждали очереди».
+	service.logger.Debug("resource cache miss, loading", "file_id", fileID, "id", id)
 	value, err, _ := service.group.Do(cacheKey, func() (any, error) {
 		if cached, ok := service.readCache(cacheKey); ok {
 			return cached, nil
@@ -108,6 +117,8 @@ func (service *Service) Index(ctx context.Context, fileID uuid.UUID) ([]ImageRef
 	}
 }
 
+// loadResource — тело промаха кэша: определяет номер ресурса (по манифесту
+// packed EPUB или по id ссылки FB2) и читает запись из sidecar-ZIP.
 func (service *Service) loadResource(
 	ctx context.Context,
 	fileID uuid.UUID,
@@ -166,13 +177,15 @@ func (service *Service) loadResource(
 	}
 	cover := content.Cover{Data: data, ContentType: detectContentType(data, id)}
 	if err := service.writeCache(cacheKey, cover); err != nil {
-		service.logger.Warn("write resource cache failed", "fileId", fileID, "id", id, "error", err)
+		// Кэш не обязателен: ресурс отдаём, проблему логируем.
+		service.logger.Warn("write resource cache failed, serving without cache", "file_id", fileID, "id", id, "error", err)
 	}
 	return cover, nil
 }
 
 // readSidecar читает запись из images/ (num >= 0) или covers/ (num == -1)
-// sidecar-ZIP библиотеки.
+// sidecar-ZIP библиотеки. Отсутствующий ZIP или запись — нормальный
+// исход для книг без внешних ресурсов: ErrNotFound плюс диагностика.
 func (service *Service) readSidecar(source catalog.CoverSource, num int) ([]byte, error) {
 	fileKey := strings.TrimSuffix(source.InnerPath, "."+source.Format)
 	if fileKey == "" || fileKey == source.InnerPath {
@@ -197,6 +210,7 @@ func (service *Service) readSidecar(source catalog.CoverSource, num int) ([]byte
 	sidecarZip := filepath.Join(sidecarPath, archiveBase+".zip")
 	info, err := os.Stat(sidecarZip)
 	if err != nil || info.IsDir() {
+		service.logger.Warn("sidecar archive missing", "path", sidecarZip)
 		return nil, ErrNotFound
 	}
 
@@ -220,6 +234,7 @@ func (service *Service) readSidecar(source catalog.CoverSource, num int) ([]byte
 		}
 	}
 	if !found {
+		service.logger.Warn("sidecar entry missing", "path", sidecarZip, "entry", cleaned)
 		return nil, ErrNotFound
 	}
 	reader, err := archive.OpenEntry(cleaned)
@@ -249,12 +264,18 @@ func (service *Service) packedIndex(book openedBook, source catalog.CoverSource,
 		if err := json.Unmarshal(data, &refs); err == nil {
 			return refs, nil
 		}
+		// Повреждённый кэш манифеста: перечитаем из архива.
+		service.logger.Debug("image index cache corrupt, reloading", "file_id", fileID, "path", cacheName, "error", err)
+	} else {
+		service.logger.Debug("image index cache miss", "file_id", fileID, "path", cacheName, "error", err)
 	}
 	reader, err := book.container.OpenEntry(imageIndexName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, imageIndexName)
 	}
 	defer reader.Close()
+	// Манифест — JSON-список ссылок, реально он единицы килобайт; 1 МиБ —
+	// защита от повреждённого контейнера.
 	data, err := io.ReadAll(io.LimitReader(reader, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", imageIndexName, err)
@@ -266,10 +287,17 @@ func (service *Service) packedIndex(book openedBook, source catalog.CoverSource,
 	if refs == nil {
 		refs = []ImageRef{}
 	}
-	if err := os.MkdirAll(service.cacheDir, 0o755); err == nil {
+	// Кэш манифеста — best-effort: ошибки записи глотаем с логом, выдача
+	// не должна падать из-за проблем с диском кэша. Публикация атомарная
+	// (.part → rename), чтобы не оставить обрезанный файл.
+	if err := os.MkdirAll(service.cacheDir, 0o755); err != nil {
+		service.logger.Warn("write image index cache failed", "file_id", fileID, "path", cacheName, "error", err)
+	} else {
 		temporary := filepath.Join(service.cacheDir, cacheName+".part")
-		if err := os.WriteFile(temporary, data, 0o644); err == nil {
-			_ = os.Rename(temporary, filepath.Join(service.cacheDir, cacheName))
+		if err := os.WriteFile(temporary, data, 0o644); err != nil {
+			service.logger.Warn("write image index cache failed", "file_id", fileID, "path", cacheName, "error", err)
+		} else if err := os.Rename(temporary, filepath.Join(service.cacheDir, cacheName)); err != nil {
+			service.logger.Warn("publish image index cache failed", "file_id", fileID, "path", cacheName, "error", err)
 		}
 	}
 	return refs, nil
@@ -277,14 +305,19 @@ func (service *Service) packedIndex(book openedBook, source catalog.CoverSource,
 
 // --- Открытие книги и определение вида ---
 
+// bookKind — вид книги после openBook: FB2-поток, самодостаточный ZIP-EPUB
+// или packed EPUB (вложенный 7z/ZIP с манифестом внешних ресурсов).
 type bookKind int
 
+// Виды книг. Порядок важен только для iota; сами значения наружу не уходят.
 const (
 	bookKindFB2 bookKind = iota
 	bookKindZipEPUB
 	bookKindPackedEPUB
 )
 
+// openedBook — открытая книга: FB2 читается как поток, packed EPUB держит
+// открытым вложенный архив и временный spool-файл.
 type openedBook struct {
 	kind      bookKind
 	reader    io.Reader        // FB2
@@ -292,6 +325,7 @@ type openedBook struct {
 	remove    func()           // cleanup временного spool-файла
 }
 
+// Close закрывает вложенный контейнер и удаляет временный spool-файл.
 func (book *openedBook) Close() {
 	if book.container != nil {
 		_ = book.container.Close()
@@ -321,6 +355,8 @@ func openBook(opened content.File, format string) (openedBook, error) {
 		return openedBook{}, err
 	}
 
+	// Магия 7z (6 байт) — packed EPUB без вариантов; PK\x03\x04 (ZIP)
+	// неоднозначна, различаем по манифесту ниже.
 	isPacked := bytes.Equal(header, []byte{0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c})
 	if !isPacked && !bytes.Equal(header[:4], []byte("PK\x03\x04")) {
 		return openedBook{}, ErrNotFound
@@ -341,7 +377,9 @@ func openBook(opened content.File, format string) (openedBook, error) {
 	if err != nil {
 		cleanup()
 		if !isPacked {
-			// Битый EPUB: отсутствие внешних ресурсов не должно ломать книгу.
+			// Fallback: битый EPUB трактуем как самодостаточный —
+			// отсутствие внешних ресурсов не должно ломать книгу.
+			logger().Warn("broken EPUB treated as self-contained, external resources disabled", "error", err)
 			return openedBook{kind: bookKindZipEPUB}, nil
 		}
 		return openedBook{}, fmt.Errorf("open packed EPUB: %w", err)
@@ -351,9 +389,14 @@ func openBook(opened content.File, format string) (openedBook, error) {
 		cleanup()
 		return openedBook{kind: bookKindZipEPUB}, nil
 	}
+	logger().Debug("packed EPUB detected", "format", string(archive.Format()))
 	return openedBook{kind: bookKindPackedEPUB, container: archive, remove: cleanup}, nil
 }
 
+// spoolToTemp сбрасывает поток записи архива во временный файл: библиотека
+// archives.Open требует путь/случайный доступ, а потоковую запись нельзя
+// перемотать. header — уже прочитанные magic bytes, записываются первыми.
+// Лимит 512 МиБ — защита от повреждённых записей с бесконечным потоком.
 func spoolToTemp(reader io.Reader, header []byte) (string, func(), error) {
 	file, err := os.CreateTemp("", "bookcatalog-packed-*.bin")
 	if err != nil {
@@ -379,10 +422,12 @@ func spoolToTemp(reader io.Reader, header []byte) (string, func(), error) {
 
 // --- FB2 ---
 
+// fb2ImageRef — regexp внешней ссылки FB2: <image ... href="#id">.
 var fb2ImageRef = regexp.MustCompile(`<image[^>]*href\s*=\s*"#([^"]+)"`)
 
 // scanFB2Refs извлекает внешние ссылки FB2 вида <image l:href="#id">
-// из потока. Размер буфера ограничен: FB2 без binary-секций компактен.
+// из потока. Размер буфера ограничен: FB2 без binary-секций компактен;
+// 64 МиБ — защита от повреждённых/чужих файлов с бесконечным потоком.
 func scanFB2Refs(reader io.Reader) ([]ImageRef, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, 64<<20))
 	if err != nil {
@@ -422,6 +467,7 @@ func fb2IDToNum(id string) (int, error) {
 	return num, nil
 }
 
+// archiveHasEntry проверяет наличие записи в архиве по очищенному пути.
 func archiveHasEntry(archive archives.Archive, name string) bool {
 	cleaned := path.Clean(name)
 	for _, entry := range archive.Entries() {
@@ -434,6 +480,9 @@ func archiveHasEntry(archive archives.Archive, name string) bool {
 
 // --- Кэш ---
 
+// readCache ищет готовый ресурс по ключу fileID/safeId. Промах (файла нет
+// или он нечитаем) — норма: loadResource извлечёт ресурс заново и опубликует
+// его через writeCache, чтобы повторное чтение не трогало архивы.
 func (service *Service) readCache(cacheKey string) (content.Cover, bool) {
 	target := filepath.Join(service.cacheDir, cacheKey)
 	data, err := os.ReadFile(target)
@@ -449,6 +498,8 @@ func (service *Service) readCache(cacheKey string) (content.Cover, bool) {
 	return content.Cover{Data: data, ContentType: contentType}, true
 }
 
+// writeCache атомарно публикует ресурс (.part → rename): читатели никогда
+// не видят частично записанный файл.
 func (service *Service) writeCache(cacheKey string, cover content.Cover) error {
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(service.cacheDir, cacheKey)), 0o755); err != nil {
 		return err
@@ -476,6 +527,9 @@ func safeCacheName(id string) string {
 	return builder.String()
 }
 
+// detectContentType определяет MIME-тип ресурса: сначала по magic bytes
+// (записи sidecar-ZIP расширений не имеют), затем по расширению id ссылки,
+// в крайнем случае — image/jpeg (умолчание каталогов).
 func detectContentType(data []byte, id string) string {
 	if contentType := http.DetectContentType(data); strings.HasPrefix(contentType, "image/") {
 		return contentType
@@ -486,6 +540,7 @@ func detectContentType(data []byte, id string) string {
 	return "image/jpeg"
 }
 
+// contentTypesByExtension сопоставляет расширение ресурса и MIME-тип.
 var contentTypesByExtension = map[string]string{
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
@@ -494,10 +549,14 @@ var contentTypesByExtension = map[string]string{
 	".webp": "image/webp",
 }
 
+// contentTypeByExtension возвращает MIME-тип по расширению (в нижнем
+// регистре) или пустую строку, если расширение неизвестно.
 func contentTypeByExtension(extension string) string {
 	return contentTypesByExtension[strings.ToLower(extension)]
 }
 
+// safeJoin соединяет корень библиотеки с относительным путём к sidecar-
+// директории и отклоняет пути, выходящие за пределы корня (traversal-защита).
 func safeJoin(rootPath, relativePath string) (string, error) {
 	if relativePath == "" {
 		return "", catalog.ValidationError("empty sidecar path")

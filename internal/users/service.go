@@ -44,6 +44,8 @@ type Service struct {
 	hasUsers   atomic.Bool
 }
 
+// NewService создаёт сервис пользователей. Некорректный (<= 0) sessionTTL
+// заменяется на DefaultSessionTTL.
 func NewService(store Store, logger *slog.Logger, sessionTTL time.Duration) *Service {
 	if sessionTTL <= 0 {
 		sessionTTL = DefaultSessionTTL
@@ -62,10 +64,14 @@ func (service *Service) LoadHasUsers(ctx context.Context) error {
 	return nil
 }
 
+// HasUsers сообщает, создан ли хотя бы один пользователь (флаг в памяти,
+// обновляется при создании и загрузке).
 func (service *Service) HasUsers() bool {
 	return service.hasUsers.Load()
 }
 
+// BootstrapAdmin создаёт администратора из env при первом старте, пока в
+// базе нет ни одного пользователя. Пустые login/password отключают bootstrap.
 func (service *Service) BootstrapAdmin(ctx context.Context, login, password string) error {
 	login = strings.TrimSpace(login)
 	if login == "" || password == "" {
@@ -159,12 +165,16 @@ func (service *Service) Create(ctx context.Context, input CreateUserInput) (User
 		if errors.Is(err, ErrLoginTaken) {
 			return User{}, err
 		}
+		service.logger.Error("create user failed", "login", login, "error", err)
 		return User{}, fmt.Errorf("create user: %w", err)
 	}
 	service.hasUsers.Store(true)
+	service.logger.Info("user created", "user_id", user.ID, "login", login, "role", user.Role)
 	return user, nil
 }
 
+// List возвращает всех пользователей, отсортированных по логину
+// (без учёта регистра). Пустая база даёт пустой срез, не nil.
 func (service *Service) List(ctx context.Context) ([]User, error) {
 	usersList, err := service.store.List(ctx)
 	if err != nil {
@@ -176,6 +186,8 @@ func (service *Service) List(ctx context.Context) ([]User, error) {
 	return usersList, nil
 }
 
+// SetPassword устанавливает новый пароль и завершает все сессии
+// пользователя (см. DeleteUserSessions ниже).
 func (service *Service) SetPassword(ctx context.Context, userID uuid.UUID, password string) error {
 	if len(password) < 8 {
 		return ErrWeakPassword
@@ -188,6 +200,7 @@ func (service *Service) SetPassword(ctx context.Context, userID uuid.UUID, passw
 		return err
 	}
 	if err := service.store.SetPasswordHash(ctx, userID, hash); err != nil {
+		service.logger.Error("set password hash failed", "user_id", userID, "error", err)
 		return fmt.Errorf("set password: %w", err)
 	}
 	// Смена пароля завершает все существующие сессии пользователя: украденный
@@ -198,6 +211,7 @@ func (service *Service) SetPassword(ctx context.Context, userID uuid.UUID, passw
 	return nil
 }
 
+// SetRole меняет роль существующего пользователя.
 func (service *Service) SetRole(ctx context.Context, userID uuid.UUID, role Role) error {
 	if !role.valid() {
 		return ValidationError("role must be \"admin\" or \"reader\"")
@@ -206,8 +220,10 @@ func (service *Service) SetRole(ctx context.Context, userID uuid.UUID, role Role
 		return err
 	}
 	if err := service.store.SetRole(ctx, userID, role); err != nil {
+		service.logger.Error("set role failed", "user_id", userID, "error", err)
 		return fmt.Errorf("set role: %w", err)
 	}
+	service.logger.Info("user role changed", "user_id", userID, "role", role)
 	return nil
 }
 
@@ -222,10 +238,12 @@ func (service *Service) Login(ctx context.Context, login, password string) (Sess
 			equalizeMissingLoginTime(password)
 			return Session{}, User{}, ErrInvalidCredentials
 		}
+		service.logger.Error("find user by login failed", "login", login, "error", err)
 		return Session{}, User{}, fmt.Errorf("find user: %w", err)
 	}
 	passwordHash, err := service.store.PasswordHashByID(ctx, user.ID)
 	if err != nil {
+		service.logger.Error("load password hash failed", "user_id", user.ID, "error", err)
 		return Session{}, User{}, fmt.Errorf("load password hash: %w", err)
 	}
 	if passwordHash == "" {
@@ -250,22 +268,32 @@ func (service *Service) ValidateToken(ctx context.Context, token string) (User, 
 	}
 	user, lastSeenAt, err := service.store.FindSessionUser(ctx, tokenHash, service.now().UTC())
 	if err != nil {
+		// Горячий путь: невалидные/просроченные токены — норма, детали
+		// ошибки глушим, чтобы не засорять лог на каждый запрос.
+		logger().Warn("session token validation failed")
 		return User{}, err
 	}
 	// Sliding expiration: продлеваем сессию не чаще раза в минуту, чтобы
 	// не писать в users.sqlite на каждый запрос.
 	if service.now().Sub(lastSeenAt) >= sessionTouchInterval {
-		_ = service.store.TouchSession(ctx, tokenHash, service.now().UTC(), service.sessionTTL)
+		if err := service.store.TouchSession(ctx, tokenHash, service.now().UTC(), service.sessionTTL); err != nil {
+			service.logger.Warn("touch session failed", "user_id", user.ID, "error", err)
+		}
 	}
 	return user, nil
 }
 
+// Logout завершает сессию по токену (удаляет её хэш из базы).
 func (service *Service) Logout(ctx context.Context, token string) error {
 	tokenHash, err := decodeToken(token)
 	if err != nil {
 		return err
 	}
-	return service.store.DeleteSession(ctx, tokenHash)
+	if err := service.store.DeleteSession(ctx, tokenHash); err != nil {
+		service.logger.Warn("delete session failed", "error", err)
+		return err
+	}
+	return nil
 }
 
 // CreateOIDCSession выдаёт сессию после успешного OIDC-входа.
@@ -273,6 +301,9 @@ func (service *Service) CreateOIDCSession(ctx context.Context, userID uuid.UUID)
 	return service.createSession(ctx, userID)
 }
 
+// createSession генерирует токен сессии (32 случайных байта, base64url),
+// сохраняет в базе его SHA-256 с expiration now+sessionTTL и возвращает
+// клиентский токен (в базе токен в открытом виде не хранится).
 func (service *Service) createSession(ctx context.Context, userID uuid.UUID) (Session, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -282,6 +313,7 @@ func (service *Service) createSession(ctx context.Context, userID uuid.UUID) (Se
 	hash := sha256.Sum256(raw)
 	expiresAt := service.now().UTC().Add(service.sessionTTL)
 	if err := service.store.CreateSession(ctx, hash, userID, service.now().UTC(), expiresAt); err != nil {
+		service.logger.Error("create session failed", "user_id", userID, "error", err)
 		return Session{}, fmt.Errorf("create session: %w", err)
 	}
 	return Session{Token: token, UserID: userID, ExpiresAt: expiresAt}, nil
@@ -309,6 +341,7 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		displayName := strings.TrimSpace(identity.DisplayName)
 		if login != "" || (displayName != "" && displayName != existing.DisplayName) {
 			if updateErr := service.store.UpdateOIDCProfile(ctx, existing.ID, login, displayName); updateErr != nil {
+				service.logger.Error("update OIDC profile failed", "user_id", existing.ID, "error", updateErr)
 				return User{}, fmt.Errorf("update OIDC profile: %w", updateErr)
 			}
 			if login != "" {
@@ -321,6 +354,7 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		return existing, nil
 	}
 	if !errors.Is(err, ErrUserNotFound) {
+		service.logger.Error("find OIDC user failed", "issuer", identity.Issuer, "error", err)
 		return User{}, fmt.Errorf("find OIDC user: %w", err)
 	}
 
@@ -340,6 +374,7 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		UpdatedAt:   service.now().UTC(),
 	}
 	if _, err := service.store.CreateOIDCUser(ctx, user); err != nil {
+		service.logger.Error("create OIDC user failed", "login", user.Login, "issuer", identity.Issuer, "error", err)
 		return User{}, fmt.Errorf("create OIDC user: %w", err)
 	}
 	service.hasUsers.Store(true)
@@ -347,6 +382,9 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 	return user, nil
 }
 
+// uniqueOIDCLogin подбирает свободный локальный логин для OIDC-пользователя:
+// при занятости добавляет короткий хэш субъекта (и счётчик при повторных
+// коллизиях).
 func (service *Service) uniqueOIDCLogin(ctx context.Context, login, subject string) string {
 	if login == "" {
 		login = "user"
@@ -365,6 +403,8 @@ func (service *Service) uniqueOIDCLogin(ctx context.Context, login, subject stri
 	}
 }
 
+// sanitizeLogin обрезает пробелы и ограничивает логин 64 символами
+// (схема БД) для значений, пришедших из внешних OIDC-claims.
 func sanitizeLogin(value string) string {
 	value = strings.TrimSpace(value)
 	if len(value) > 64 {
@@ -391,6 +431,8 @@ var dummyHash = func() string {
 	)
 }()
 
+// decodeToken декодирует токен сессии из base64url и возвращает его SHA-256 —
+// именно хэш, а не сам токен, является ключом сессии в базе.
 func decodeToken(token string) ([32]byte, error) {
 	var zero [32]byte
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))

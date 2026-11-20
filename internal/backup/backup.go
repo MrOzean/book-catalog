@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,11 @@ import (
 	"bookcatalog/internal/storage/sqlite"
 )
 
+// manifestName — имя JSON-манифеста копии внутри директории бэкапа.
 const manifestName = "backup.json"
+
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "backup") }
 
 // Manifest — описание копии: версия формата, время создания и состав файлов.
 type Manifest struct {
@@ -41,6 +46,7 @@ func Backup(ctx context.Context, databases *storage.Databases, outDir string) (M
 		return Manifest{}, fmt.Errorf("create backup directory: %w", err)
 	}
 
+	started := time.Now()
 	databaseFiles := []string{"catalog.sqlite", "users.sqlite"}
 
 	targets := make([]string, 0, len(databaseFiles))
@@ -72,9 +78,29 @@ func Backup(ctx context.Context, databases *storage.Databases, outDir string) (M
 	if err := os.WriteFile(filepath.Join(outDir, manifestName), encoded, 0o644); err != nil {
 		return manifest, fmt.Errorf("write manifest: %w", err)
 	}
+	logger().Info(
+		"backup completed",
+		"path", outDir,
+		"count", len(targets),
+		"bytes", backupSize(targets),
+		"duration", time.Since(started).String(),
+	)
 	return manifest, nil
 }
 
+// backupSize суммирует размеры созданных файлов копии; нечитаемые файлы
+// (чего быть не должно — только что записаны) дают 0.
+func backupSize(paths []string) int64 {
+	var total int64
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+// vacuumInto копирует базу через VACUUM INTO — онлайн-снапшот без WAL-остатков.
 func vacuumInto(ctx context.Context, database *sqlite.DB, target string) error {
 	// VACUUM INTO не принимает параметры: путь экранируется удвоением
 	// одинарных кавычек.
@@ -101,6 +127,7 @@ func Restore(_ context.Context, dataDir, backupDir string) ([]string, error) {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 
+	started := time.Now()
 	stamp := time.Now().UTC().Format("20060102-150405")
 	var renamed []string
 	for _, name := range []string{"catalog.sqlite", "users.sqlite", "catalog.sqlite-wal", "catalog.sqlite-shm", "users.sqlite-wal", "users.sqlite-shm"} {
@@ -115,6 +142,7 @@ func Restore(_ context.Context, dataDir, backupDir string) ([]string, error) {
 		renamed = append(renamed, backup)
 	}
 
+	var restoredBytes int64
 	for _, name := range []string{"catalog.sqlite", "users.sqlite"} {
 		source, err := os.ReadFile(filepath.Join(backupDir, name))
 		if err != nil {
@@ -123,6 +151,16 @@ func Restore(_ context.Context, dataDir, backupDir string) ([]string, error) {
 		if err := os.WriteFile(filepath.Join(dataDir, name), source, 0o644); err != nil {
 			return renamed, fmt.Errorf("restore %s: %w", name, err)
 		}
+		restoredBytes += int64(len(source))
 	}
+	logger().Info(
+		"restore completed",
+		"path", dataDir,
+		"backup_path", backupDir,
+		"count", 2,
+		"bytes", restoredBytes,
+		"renamed", len(renamed),
+		"duration", time.Since(started).String(),
+	)
 	return renamed, nil
 }

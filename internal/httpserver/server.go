@@ -26,24 +26,31 @@ import (
 	"bookcatalog/internal/users"
 )
 
+// maxRequestBodySize ограничивает тело JSON-запроса (1 MiB), чтобы
+// декодирование body не потребляло неограниченную память.
 const maxRequestBodySize = 1 << 20 // 1 MiB
 
+// HealthResponse — ответ liveness/readiness-проб: статус процесса.
 type HealthResponse struct {
 	Status string `json:"status"`
 }
 
+// ErrorResponse — стандартное тело ошибки API.
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
 
+// LibrariesResponse — список источников библиотек.
 type LibrariesResponse struct {
 	Items []catalog.Library `json:"items"`
 }
 
+// HealthChecker проверяет доступность зависимости (SQLite) для readiness.
 type HealthChecker interface {
 	PingContext(ctx context.Context) error
 }
 
+// Importer абстрагирует каталог для фоновых операций импорта и выборок.
 type Importer interface {
 	ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error)
 	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
@@ -57,6 +64,7 @@ type Importer interface {
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
+// PublicationSearcher выполняет полнотекстовый поиск и выдачу фильтров.
 type PublicationSearcher interface {
 	Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error)
@@ -90,6 +98,9 @@ type MaintenanceReporter interface {
 	Status() maintenance.Status
 }
 
+// Dependencies — обязательные и опциональные зависимости HTTP-сервера.
+// nil-зависимость означает, что соответствующая группа маршрутов
+// не регистрируется (см. Server.routes).
 type Dependencies struct {
 	Catalog         *catalog.Service
 	Importer        Importer
@@ -113,6 +124,7 @@ type Dependencies struct {
 	UIBaseURL string
 }
 
+// Server — HTTP-сервер каталога: маршруты, middleware и хендлеры.
 type Server struct {
 	logger       *slog.Logger
 	deps         Dependencies
@@ -120,6 +132,7 @@ type Server struct {
 	loginLimiter *loginRate
 }
 
+// New создаёт Server, регистрирует маршруты и возвращает готовый экземпляр.
 func New(logger *slog.Logger, deps Dependencies) *Server {
 	server := &Server{
 		logger:       logger,
@@ -131,10 +144,14 @@ func New(logger *slog.Logger, deps Dependencies) *Server {
 	return server
 }
 
+// Handler возвращает корневой http.Handler со всеми middleware
+// (recoverPanics → logRequests → mux).
 func (s *Server) Handler() http.Handler {
 	return s.recoverPanics(s.logRequests(s.mux))
 }
 
+// routes регистрирует маршруты API; группа включается только при наличии
+// соответствующей зависимости в Dependencies.
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleLiveness)
 	if s.deps.SwaggerUI != nil {
@@ -313,6 +330,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.logger.Info("library created", "library_id", library.ID, "name", library.Name)
 	writeJSON(w, http.StatusCreated, library)
 }
 
@@ -370,6 +388,7 @@ func (s *Server) handleCleanupLibrary(w http.ResponseWriter, r *http.Request) {
 		s.writeJobSubmitError(w, err, "cleanup library")
 		return
 	}
+	s.logger.Info("library cleanup job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -422,6 +441,7 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		s.writeJobSubmitError(w, err, "delete library")
 		return
 	}
+	s.logger.Info("library delete job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -465,6 +485,7 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 		s.writeJobSubmitError(w, err, "import library")
 		return
 	}
+	s.logger.Info("library import job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -664,6 +685,13 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	}
 	defer file.Reader.Close()
 
+	// Детали выдачи логируем на Debug: file_id, формат и Range-заголовок.
+	s.logger.Debug("serve publication file",
+		"file_id", fileID,
+		"format", file.Format,
+		"range", r.Header.Get("Range"),
+	)
+
 	contentType := "application/octet-stream"
 	switch file.Format {
 	case "fb2":
@@ -674,15 +702,19 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.Name))
 
+	// Seekable-файлы (обычные файлы folder-источника) отдаются через
+	// http.ServeContent: он сам разбирает Range и выставляет Content-Length.
 	if file.Seeker != nil {
 		http.ServeContent(w, r, file.Name, file.ModTime, file.Seeker)
 		return
 	}
+	// Потоковые записи архивов идут через io.Copy; без явного Content-Length
+	// ответ получил бы chunked-кодировку, поэтому размер задаём вручную.
 	if file.Size > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(file.Size, 10))
 	}
 	if _, err := io.Copy(w, file.Reader); err != nil {
-		s.logger.Error("stream publication file", "fileId", fileID, "error", err)
+		s.logger.Error("stream publication file", "file_id", fileID, "error", err)
 	}
 }
 
@@ -756,7 +788,7 @@ func (s *Server) handleFileOrigin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
 			return
 		}
-		s.logger.Error("load file origin failed", "fileId", fileID, "error", err)
+		s.logger.Error("load file origin failed", "file_id", fileID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load file origin"})
 		return
 	}
@@ -864,9 +896,12 @@ func (s *Server) handleReindexSearch(w http.ResponseWriter, r *http.Request) {
 		s.writeJobSubmitError(w, err, "reindex search")
 		return
 	}
+	s.logger.Info("search reindex job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
+// parsePublicationQuery разбирает общие query-параметры выдачи публикаций
+// (пагинация, фильтры, сортировка). При ошибке пишет 400 и возвращает ok=false.
 func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.PublicationQuery, bool) {
 	queryValues := r.URL.Query()
 
@@ -1030,6 +1065,7 @@ func (s *Server) handleCleanupImportGenerations(w http.ResponseWriter, r *http.R
 		s.writeCatalogError(w, err, "cleanup import generations")
 		return
 	}
+	s.logger.Info("import generations cleaned up", "library_id", request.LibraryID, "removed", removed)
 	writeJSON(w, http.StatusOK, map[string]int64{"removed": removed})
 }
 
@@ -1065,6 +1101,7 @@ func (s *Server) handleCleanupScanIssues(w http.ResponseWriter, r *http.Request)
 		s.writeCatalogError(w, err, "cleanup scan issues")
 		return
 	}
+	s.logger.Info("scan issues cleaned up", "library_id", request.LibraryID, "removed", removed)
 	writeJSON(w, http.StatusOK, map[string]int64{"removed": removed})
 }
 
@@ -1134,6 +1171,8 @@ func (s *Server) handleListScanIssues(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, issuePage)
 }
 
+// parsePositiveQueryInt парсит query-параметр как целое >= 1; пустое
+// значение заменяется fallback.
 func parsePositiveQueryInt(value string, fallback int) (int, error) {
 	if value == "" {
 		return fallback, nil
@@ -1145,6 +1184,8 @@ func parsePositiveQueryInt(value string, fallback int) (int, error) {
 	return parsed, nil
 }
 
+// parseNonNegativeQueryInt парсит query-параметр как целое >= 0; пустое
+// значение трактуется как 0.
 func parseNonNegativeQueryInt(value string) (int, error) {
 	if value == "" {
 		return 0, nil
@@ -1224,9 +1265,12 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "job not found"})
 		return
 	}
+	s.logger.Info("job canceled", "job_id", request.JobID)
 	writeJSON(w, http.StatusOK, job)
 }
 
+// parseJobID читает обязательный UUID задачи из query-параметра jobId.
+// При ошибке пишет 400 и возвращает ok=false.
 func parseJobID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	rawJobID := r.URL.Query().Get("jobId")
 	if rawJobID == "" {
@@ -1241,6 +1285,8 @@ func parseJobID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return jobID, true
 }
 
+// parseJobFilter разбирает фильтры списка задач (kind, libraryId, status,
+// limit). При ошибке пишет 400 и возвращает ok=false.
 func parseJobFilter(w http.ResponseWriter, r *http.Request) (jobs.Filter, bool) {
 	queryValues := r.URL.Query()
 	filter := jobs.Filter{
@@ -1282,6 +1328,9 @@ func (s *Server) writeJobSubmitError(w http.ResponseWriter, err error, operation
 	})
 }
 
+// writeCatalogError мапит ошибки каталога на HTTP-статусы:
+// ValidationError → 400, рассинхрон схемы поискового индекса → 409,
+// отсутствие библиотеки → 404, остальное → 500 с Error-логом.
 func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation string) {
 	var validationErr catalog.ValidationError
 	if errors.As(err, &validationErr) {
@@ -1303,6 +1352,8 @@ func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation s
 	})
 }
 
+// decodeJSON декодирует тело запроса в destination: ограничение 1 MiB,
+// запрет неизвестных полей и требование ровно одного JSON-объекта.
 func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodySize)
 	decoder := json.NewDecoder(r.Body)
@@ -1317,18 +1368,50 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
 	return nil
 }
 
+// logRequests логирует каждый HTTP-запрос методом/path/статусом/длительностью.
+// Покрывает в том числе обычные GET-выборки, поэтому хендлеры их не логируют.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
-		next.ServeHTTP(w, r)
+		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(recorder, r)
+		// 5xx — единственный случай, когда запрос логируется выше Debug:
+		// обычно это уже обработанная хендлером ошибка, но важно видеть и
+		// запросы, до хендлера не дошедшие.
+		if recorder.status >= http.StatusInternalServerError {
+			s.logger.Warn("HTTP request failed",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", recorder.status,
+				"duration", time.Since(startedAt),
+			)
+			return
+		}
 		s.logger.Debug("HTTP request",
 			"method", r.Method,
 			"path", r.URL.Path,
+			"status", recorder.status,
 			"duration", time.Since(startedAt),
 		)
 	})
 }
 
+// statusRecorder перехватывает WriteHeader, чтобы middleware видели
+// итоговый статус ответа. Write и WriteHeader без явного статуса
+// (вызов Write до WriteHeader) оставляют дефолт 200 OK.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+// WriteHeader фиксирует статус ответа и пробрасывает его дальше.
+func (recorder *statusRecorder) WriteHeader(status int) {
+	recorder.status = status
+	recorder.ResponseWriter.WriteHeader(status)
+}
+
+// recoverPanics перехватывает паники хендлеров: логирует стек и возвращает
+// клиенту 500 вместо обрыва соединения.
 func (s *Server) recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -1348,6 +1431,8 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 	})
 }
 
+// writeJSON пишет JSON-ответ с заданным статусом. Ошибку Encode
+// игнорируем: на этом этапе заголовки уже отправлены.
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

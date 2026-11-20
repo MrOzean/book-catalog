@@ -28,6 +28,9 @@ type EPUBDetails struct {
 	TotalSize    int64    `json:"totalSize"`
 }
 
+// maxDescriptionLength — предел аннотации/описания в символах: описания
+// OPF бывают огромными (целые главы), для origin-информации достаточно
+// первых 4000 символов.
 const maxDescriptionLength = 4000
 
 // ParseEPUBDetails разбирает EPUB-контейнер (zip) и собирает сведения
@@ -109,15 +112,23 @@ func ParseEPUBDetails(readerAt io.ReaderAt, size int64) (EPUBDetails, error) {
 			coverMetaID = strings.TrimSpace(meta.Content)
 		}
 	}
+	coverResolved := false
 	for _, item := range packageDocument.Manifest {
 		for _, property := range strings.Fields(item.Properties) {
 			if property == "cover-image" && details.Cover == "" {
 				details.Cover = ResolveEPUBPath(opfPath, item.Href)
+				coverResolved = true
 			}
 		}
 		if item.ID == coverMetaID && details.Cover == "" {
 			details.Cover = ResolveEPUBPath(opfPath, item.Href)
+			coverResolved = true
 		}
+	}
+	if coverMetaID != "" && !coverResolved {
+		// EPUB2-ссылка name="cover" указывает на id, которого нет
+		// в манифесте — обложка теряется, документ остаётся читаемым.
+		logger().Warn("EPUB cover reference not found in manifest", "cover_id", coverMetaID)
 	}
 	return details, nil
 }
@@ -153,6 +164,8 @@ func ResolveEPUBPath(opfPath, href string) string {
 	return resolved
 }
 
+// dirName возвращает директорию пути внутри контейнера EPUB (по "/");
+// для файла в корне — пустую строку.
 func dirName(path string) string {
 	if index := strings.LastIndex(path, "/"); index >= 0 {
 		return path[:index]
@@ -160,6 +173,9 @@ func dirName(path string) string {
 	return ""
 }
 
+// cleanEPUBPath нормализует путь внутри контейнера EPUB: убирает пустые
+// и "." компоненты, разворачивает "..". Выход за пределы контейнера
+// сигнализируется возвратом ".." — вызывающий код отклоняет такой путь.
 func cleanEPUBPath(path string) string {
 	parts := strings.Split(path, "/")
 	stack := make([]string, 0, len(parts))

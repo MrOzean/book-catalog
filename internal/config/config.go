@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// Дефолты конфигурации, применяемые, когда соответствующие переменные
+// окружения не заданы или пусты.
 const (
 	defaultHTTPPort              = 8080
 	defaultReadHeaderTimeout     = 5 * time.Second
@@ -21,6 +23,11 @@ const (
 	defaultSessionTTL            = 180 * 24 * time.Hour
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "config") }
+
+// Config — полная env-конфигурация сервера. Значения читаются один раз
+// в Load; дальше конфиг передаётся по конструкторам зависимостей.
 type Config struct {
 	HTTPHost          string
 	HTTPPort          int
@@ -52,6 +59,8 @@ type Config struct {
 	OIDC OIDCConfig
 }
 
+// OIDCConfig — параметры входа через внешнего OIDC-провайдера. Секреты
+// (ClientSecret) логировать нельзя — только факт их наличия.
 type OIDCConfig struct {
 	Issuer        string
 	ClientID      string
@@ -64,10 +73,13 @@ type OIDCConfig struct {
 	AdminValue    string
 }
 
+// Load читает конфигурацию из переменных окружения процесса.
 func Load() (Config, error) {
 	return load(os.Getenv)
 }
 
+// load собирает Config из getenv. Выделен отдельно, чтобы тесты могли
+// подставлять фиктивное окружение.
 func load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		HTTPHost:              valueOrDefault(getenv("BOOKCATALOG_HTTP_HOST"), "127.0.0.1"),
@@ -121,6 +133,10 @@ func load(getenv func(string) string) (Config, error) {
 		}
 		cfg.MaintenanceEnabled = enabled
 	}
+	if !cfg.MaintenanceEnabled {
+		// Допустимо, но WAL будет расти между перезапусками — стоит предупредить.
+		logger().Warn("background SQLite maintenance disabled by config")
+	}
 
 	if value := getenv("BOOKCATALOG_MAINTENANCE_INTERVAL"); value != "" {
 		interval, err := time.ParseDuration(value)
@@ -135,6 +151,10 @@ func load(getenv func(string) string) (Config, error) {
 	case "auto", "open", "required":
 	default:
 		return Config{}, fmt.Errorf("BOOKCATALOG_AUTH_MODE must be \"auto\", \"open\" or \"required\"")
+	}
+	if cfg.AuthMode != "auto" {
+		// Нестандартный, но допустимый режим: меняет доступность API без пользователей.
+		logger().Warn("non-default auth mode configured", "auth_mode", cfg.AuthMode)
 	}
 	cfg.AdminUsername = getenv("BOOKCATALOG_ADMIN_USERNAME")
 	cfg.AdminPassword = getenv("BOOKCATALOG_ADMIN_PASSWORD")
@@ -151,9 +171,31 @@ func load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
+	// Итоговая конфигурация для отладки. Секреты (пароли админа, OIDC
+	// client secret) сюда не включаются — они не логируются никогда.
+	logger().Debug("config loaded",
+		"http_host", cfg.HTTPHost,
+		"http_port", cfg.HTTPPort,
+		"log_level", cfg.LogLevel.String(),
+		"data_dir", cfg.DataDir,
+		"cache_dir", cfg.CacheDir,
+		"max_db_readers", cfg.MaxDBReaders,
+		"read_header_timeout", cfg.ReadHeaderTimeout,
+		"idle_timeout", cfg.IdleTimeout,
+		"shutdown_timeout", cfg.ShutdownTimeout,
+		"maintenance_enabled", cfg.MaintenanceEnabled,
+		"maintenance_interval", cfg.MaintenanceInterval,
+		"maintenance_run_timeout", cfg.MaintenanceRunTimeout,
+		"auth_mode", cfg.AuthMode,
+		"session_ttl", cfg.SessionTTL,
+		"oidc_enabled", cfg.OIDC.Issuer != "",
+	)
+
 	return cfg, nil
 }
 
+// load заполняет OIDCConfig из getenv и валидирует обязательные поля,
+// когда провайдер включён (задан Issuer).
 func (config *OIDCConfig) load(getenv func(string) string) error {
 	config.Issuer = strings.TrimSpace(getenv("BOOKCATALOG_OIDC_ISSUER"))
 	config.ClientID = getenv("BOOKCATALOG_OIDC_CLIENT_ID")
@@ -180,10 +222,12 @@ func (config *OIDCConfig) load(getenv func(string) string) error {
 	return nil
 }
 
+// Address — адрес прослушивания HTTP-сервера "host:port".
 func (c Config) Address() string {
 	return net.JoinHostPort(c.HTTPHost, strconv.Itoa(c.HTTPPort))
 }
 
+// valueOrDefault возвращает fallback для пустого значения env.
 func valueOrDefault(value, fallback string) string {
 	if value == "" {
 		return fallback

@@ -55,6 +55,9 @@ import (
 // @tag.description Полнотекстовый поиск и перестроение поискового индекса.
 // @tag.name jobs
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
+
+// main — точка входа: при наличии аргумента выполняет служебную команду
+// (reset-admin, backup, restore), иначе запускает HTTP-сервер.
 func main() {
 	if len(os.Args) > 1 {
 		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
@@ -97,6 +100,7 @@ func runCommand(command string, arguments []string) error {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
+	logger.Info("service command started", "command", command)
 	switch command {
 	case "reset-admin":
 		flags := flag.NewFlagSet("reset-admin", flag.ExitOnError)
@@ -120,6 +124,7 @@ func runCommand(command string, arguments []string) error {
 			return err
 		}
 		fmt.Printf("admin ready: login=%s role=%s\n", user.Login, user.Role)
+		logger.Info("reset-admin complete", "login", user.Login)
 		return nil
 	case "backup":
 		flags := flag.NewFlagSet("backup", flag.ExitOnError)
@@ -141,6 +146,7 @@ func runCommand(command string, arguments []string) error {
 		}
 		fmt.Printf("backup complete: dir=%s files=%v created=%s\n",
 			*outDir, manifest.Files, manifest.CreatedAt.Format(time.RFC3339))
+		logger.Info("backup complete", "dir", *outDir, "files", len(manifest.Files))
 		return nil
 	case "restore":
 		flags := flag.NewFlagSet("restore", flag.ExitOnError)
@@ -156,12 +162,16 @@ func runCommand(command string, arguments []string) error {
 			return err
 		}
 		fmt.Printf("restore complete: dataDir=%s preserved=%d\n", cfg.DataDir, len(renamed))
+		logger.Info("restore complete", "data_dir", cfg.DataDir, "preserved", len(renamed))
 		return nil
 	default:
 		return fmt.Errorf("unknown command %q (available: reset-admin, backup, restore)", command)
 	}
 }
 
+// run — обычный запуск сервера: конфигурация, базы, поисковый индекс,
+// пользователи, OIDC, обслуживание SQLite, фоновые задачи, HTTP-сервер
+// и graceful shutdown по сигналу.
 func run() error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -172,6 +182,7 @@ func run() error {
 		Level: cfg.LogLevel,
 	}))
 	slog.SetDefault(logger)
+	logger.Info("config loaded", "log_level", cfg.LogLevel.String(), "data_dir", cfg.DataDir, "cache_dir", cfg.CacheDir)
 
 	if err := os.MkdirAll(cfg.CacheDir, 0o755); err != nil {
 		return fmt.Errorf("create cache directory: %w", err)
@@ -203,6 +214,7 @@ func run() error {
 			logger.Error("close search engine", "error", err)
 		}
 	}()
+	logger.Info("search index opened", "path", filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	contentService := content.NewService(publicationStore, libraryStore)
@@ -249,6 +261,8 @@ func run() error {
 			AdminValue:    cfg.OIDC.AdminValue,
 		})
 		logger.Info("OIDC login enabled", "issuer", cfg.OIDC.Issuer)
+	} else {
+		logger.Info("OIDC login disabled")
 	}
 
 	maintenanceInterval := cfg.MaintenanceInterval
@@ -263,6 +277,9 @@ func run() error {
 	)
 	maintenanceService.Start(context.Background())
 	defer maintenanceService.Stop()
+	if maintenanceInterval > 0 {
+		logger.Info("maintenance started", "interval", maintenanceInterval)
+	}
 
 	// Фоновые задачи (импорт, удаление, очистка библиотек, реиндекс):
 	// HTTP-эндпоинты только ставят задачи, работа идёт здесь.
@@ -297,6 +314,10 @@ func run() error {
 		IdleTimeout:       cfg.IdleTimeout,
 	}
 
+	// Graceful shutdown: ловим SIGINT/SIGTERM, перестаём принимать новые
+	// соединения (server.Shutdown), ждём завершения активных запросов в
+	// пределах ShutdownTimeout, затем по deferred-вызовам останавливаются
+	// задачи, обслуживание и закрываются базы с поисковым индексом.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -71,7 +71,12 @@ func ExtractFB2(reader io.Reader, maxBytes int64) ([]byte, string, error) {
 			}
 		case xml.CharData:
 			if collecting {
+				// base64-строка в XML разбита на текстовые узлы и
+				// содержит пробельное форматирование — убираем его.
 				encoded.WriteString(strings.Join(strings.Fields(string(element)), ""))
+				// Проверка на вылет раньше декодирования: в base64 один
+				// байт данных занимает ~4/3 символа, поэтому граница в 2
+				// раза выше лимита итоговых байт.
 				if int64(encoded.Len()) > maxBytes*2 {
 					return nil, "", fmt.Errorf("cover exceeds %d bytes", maxBytes)
 				}
@@ -95,6 +100,7 @@ func imageReference(element xml.StartElement) string {
 	return ""
 }
 
+// attributeValue возвращает значение XML-атрибута по локальному имени.
 func attributeValue(attributes []xml.Attr, name string) string {
 	for _, attr := range attributes {
 		if attr.Name.Local == name {
@@ -104,6 +110,8 @@ func attributeValue(attributes []xml.Attr, name string) string {
 	return ""
 }
 
+// decodeBase64Image декодирует base64-данные обложки. Некоторые FB2
+// кодируют без паддинга, поэтому при неудаче пробуем RawStdEncoding.
 func decodeBase64Image(encoded string) ([]byte, error) {
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
@@ -207,6 +215,8 @@ func ExtractEPUB(archive *zip.Reader, maxBytes int64) ([]byte, string, error) {
 		return nil, "", err
 	}
 	defer coverFile.Close()
+	// maxBytes+1: читаем на байт больше лимита, чтобы отличить «ровно
+	// лимит» от превышения.
 	data, err := io.ReadAll(io.LimitReader(coverFile, maxBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("read EPUB cover: %w", err)
@@ -224,6 +234,7 @@ func ExtractEPUB(archive *zip.Reader, maxBytes int64) ([]byte, string, error) {
 	return data, contentType, nil
 }
 
+// openEPUBFile открывает запись zip-архива EPUB по точному имени.
 func openEPUBFile(archive *zip.Reader, name string) (io.ReadCloser, error) {
 	for _, file := range archive.File {
 		if file.Name == name {
@@ -237,6 +248,7 @@ func openEPUBFile(archive *zip.Reader, name string) (io.ReadCloser, error) {
 	return nil, fmt.Errorf("%q not found in EPUB", name)
 }
 
+// contentTypesByExtension сопоставляет расширение файла обложки и MIME-тип.
 var contentTypesByExtension = map[string]string{
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
@@ -245,6 +257,8 @@ var contentTypesByExtension = map[string]string{
 	".webp": "image/webp",
 }
 
+// contentTypeByExtension возвращает MIME-тип по расширению (в нижнем
+// регистре) или пустую строку, если расширение неизвестно.
 func contentTypeByExtension(extension string) string {
 	return contentTypesByExtension[strings.ToLower(extension)]
 }

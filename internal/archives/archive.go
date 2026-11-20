@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -21,12 +22,21 @@ import (
 	"github.com/ulikunitz/xz"
 )
 
+// ZipMethodPPMd — метод сжатия PPMd (код 98) в ZIP. Стандартный пакет
+// archive/zip его не поддерживает: такие записи отдаются внешнему 7z.
 const ZipMethodPPMd uint16 = 98
 
+// ErrUnsupportedCompression — формат/метод сжатия известен, но в Go
+// недоступен и внешний архиватор выключен или не найден.
 var ErrUnsupportedCompression = errors.New("unsupported compression method")
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "archives") }
+
+// Format — формат архива/потока сжатия, определённый по magic bytes.
 type Format string
 
+// Поддерживаемые форматы архивов и потоков сжатия.
 const (
 	FormatZIP      Format = "zip"
 	FormatSevenZIP Format = "7z"
@@ -37,6 +47,8 @@ const (
 	FormatUnknown  Format = "unknown"
 )
 
+// Entry — одна запись архива: очищенный путь, размер, признак каталога
+// и время модификации.
 type Entry struct {
 	Name    string
 	Size    int64
@@ -44,6 +56,8 @@ type Entry struct {
 	ModTime time.Time
 }
 
+// Archive — абстракция над ZIP/7z/RAR и потоками сжатия (gzip/bzip2/xz).
+// Записи читаются по имени; формат определяется DetectFormat при открытии.
 type Archive interface {
 	Format() Format
 	Entries() []Entry
@@ -51,6 +65,7 @@ type Archive interface {
 	Close() error
 }
 
+// DetectFormat определяет формат файла по magic bytes первых 8 байт.
 func DetectFormat(filePath string) (Format, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -85,26 +100,37 @@ func DetectFormat(filePath string) (Format, error) {
 	}
 }
 
+// Open открывает архив по пути: формат определяется по magic bytes,
+// затем выбирается реализация. Открытие логгируется на Debug (path,
+// format) — это горячий путь выдачи, Info запрещён.
 func Open(filePath string) (Archive, error) {
 	format, err := DetectFormat(filePath)
 	if err != nil {
 		return nil, err
 	}
 
+	var archive Archive
 	switch format {
 	case FormatZIP:
-		return openZIP(filePath)
+		archive, err = openZIP(filePath)
 	case FormatSevenZIP:
-		return openSevenZIP(filePath)
+		archive, err = openSevenZIP(filePath)
 	case FormatRAR:
-		return openRAR(filePath)
+		archive, err = openRAR(filePath)
 	case FormatGzip, FormatBzip2, FormatXZ:
-		return openStream(filePath, format)
+		archive, err = openStream(filePath, format)
 	default:
 		return nil, fmt.Errorf("unsupported archive format: %s", filePath)
 	}
+	if err != nil {
+		return nil, err
+	}
+	logger().Debug("archive opened", "path", filePath, "format", string(format))
+	return archive, nil
 }
 
+// ValidateEntryName отклоняет пустые, абсолютные пути, обратные слэши и
+// пути, выходящие за пределы архива (traversal-защита).
 func ValidateEntryName(name string) error {
 	if name == "" || path.IsAbs(name) || strings.Contains(name, "\\") {
 		return fmt.Errorf("invalid archive entry name %q", name)
@@ -116,12 +142,15 @@ func ValidateEntryName(name string) error {
 	return nil
 }
 
+// zipArchive — ZIP-архив через archive/zip: записи индексируются по
+// очищенному пути для быстрого OpenEntry.
 type zipArchive struct {
 	filePath string
 	reader   *zip.ReadCloser
 	files    map[string]*zip.File
 }
 
+// openZIP открывает ZIP-архив и индексирует записи по очищенному пути.
 func openZIP(filePath string) (*zipArchive, error) {
 	reader, err := zip.OpenReader(filePath)
 	if err != nil {
@@ -138,10 +167,12 @@ func openZIP(filePath string) (*zipArchive, error) {
 	return archive, nil
 }
 
+// Format возвращает формат архива (zip).
 func (archive *zipArchive) Format() Format {
 	return FormatZIP
 }
 
+// Entries возвращает список записей архива.
 func (archive *zipArchive) Entries() []Entry {
 	entries := make([]Entry, 0, len(archive.reader.File))
 	for _, file := range archive.reader.File {
@@ -155,6 +186,9 @@ func (archive *zipArchive) Entries() []Entry {
 	return entries
 }
 
+// OpenEntry открывает поток записи ZIP. Записи с методом сжатия PPMd
+// (ZipMethodPPMd), которые стандартный пакет archive/zip не умеет
+// распаковывать, отдаются внешнему 7z (см. openExternal7z).
 func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
@@ -169,10 +203,17 @@ func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// Close закрывает ZIP-архив и его файл.
 func (archive *zipArchive) Close() error {
 	return archive.reader.Close()
 }
 
+// openExternal7z извлекает одну запись через внешний бинарник 7z
+// ("7z x -so": распаковка в stdout без запросов и индикатора прогресса).
+// Используется для ZIP с PPMd: Go-реализации PPMd в проекте нет, а менять
+// сами архивы библиотек нельзя. Можно полностью отключить через env
+// BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS=1 — тогда запись вернёт
+// ErrUnsupportedCompression.
 func openExternal7z(archivePath string, entryName string) (io.ReadCloser, error) {
 	if os.Getenv("BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS") == "1" {
 		return nil, fmt.Errorf("%w: ZIP PPMd (method %d)", ErrUnsupportedCompression, ZipMethodPPMd)
@@ -182,6 +223,10 @@ func openExternal7z(archivePath string, entryName string) (io.ReadCloser, error)
 	if err != nil {
 		return nil, fmt.Errorf("%w: ZIP PPMd and external 7z is unavailable: %v", ErrUnsupportedCompression, err)
 	}
+
+	// Fallback на внешний процесс: логгируем, чтобы при проблемах с
+	// производительностью было видно, какие архивы требуют 7z.
+	logger().Warn("zip entry uses PPMd, delegating to external 7z", "path", archivePath, "entry", entryName)
 
 	command := exec.Command(
 		commandName,
@@ -209,6 +254,8 @@ func openExternal7z(archivePath string, entryName string) (io.ReadCloser, error)
 	}, nil
 }
 
+// lookupExternal7z ищет бинарник 7z в PATH по списку известных имён
+// (7z — Windows/Linux, 7zz — macOS Homebrew, 7za — standalone-сборка).
 func lookupExternal7z() (string, error) {
 	for _, candidate := range []string{"7z", "7zz", "7za"} {
 		path, err := exec.LookPath(candidate)
@@ -219,16 +266,21 @@ func lookupExternal7z() (string, error) {
 	return "", errors.New("7z, 7zz or 7za not found in PATH")
 }
 
+// external7zReadCloser — stdout запущенного 7z; Close дожидается завершения
+// процесса и подмешивает stderr в ошибку, чтобы диагностика 7z не терялась.
 type external7zReadCloser struct {
 	command *exec.Cmd
 	stdout  io.ReadCloser
 	stderr  *bytes.Buffer
 }
 
+// Read читает распакованные данные из stdout процесса 7z.
 func (readCloser *external7zReadCloser) Read(buffer []byte) (int, error) {
 	return readCloser.stdout.Read(buffer)
 }
 
+// Close закрывает stdout и дожидается завершения 7z; ненулевой код выхода
+// превращается в ошибку с текстом stderr.
 func (readCloser *external7zReadCloser) Close() error {
 	stdoutErr := readCloser.stdout.Close()
 	waitErr := readCloser.command.Wait()
@@ -241,11 +293,16 @@ func (readCloser *external7zReadCloser) Close() error {
 	return nil
 }
 
+// sevenZipArchive — 7z-архив через github.com/bodgit/sevenzip (нативный Go,
+// без CGO). Поддерживает в том числе solid-архивы: библиотека сама
+// управляет цепочкой зависимых сжатых потоков, поэтому интерфейс не
+// отличается от ZIP/RAR.
 type sevenZipArchive struct {
 	reader *sevenzip.ReadCloser
 	files  map[string]*sevenzip.File
 }
 
+// openSevenZIP открывает 7z-архив и индексирует записи по очищенному пути.
 func openSevenZIP(filePath string) (*sevenZipArchive, error) {
 	reader, err := sevenzip.OpenReader(filePath)
 	if err != nil {
@@ -258,10 +315,12 @@ func openSevenZIP(filePath string) (*sevenZipArchive, error) {
 	return archive, nil
 }
 
+// Format возвращает формат архива (7z).
 func (archive *sevenZipArchive) Format() Format {
 	return FormatSevenZIP
 }
 
+// Entries возвращает список записей архива.
 func (archive *sevenZipArchive) Entries() []Entry {
 	entries := make([]Entry, 0, len(archive.reader.File))
 	for _, file := range archive.reader.File {
@@ -275,6 +334,7 @@ func (archive *sevenZipArchive) Entries() []Entry {
 	return entries
 }
 
+// OpenEntry открывает поток записи 7z.
 func (archive *sevenZipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
@@ -286,15 +346,20 @@ func (archive *sevenZipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// Close закрывает 7z-архив и его файл.
 func (archive *sevenZipArchive) Close() error {
 	return archive.reader.Close()
 }
 
+// rarArchive — RAR-архив через github.com/nwaples/rardecode (только чтение).
+// Формат потоковый: записи накапливаются при открытии, а каждый OpenEntry
+// заново проходит файл до нужной записи — RAR не даёт произвольного доступа.
 type rarArchive struct {
 	filePath string
 	entries  []Entry
 }
 
+// openRAR перечисляет записи RAR-архива одним проходом по заголовкам.
 func openRAR(filePath string) (*rarArchive, error) {
 	reader, err := rardecode.OpenReader(filePath)
 	if err != nil {
@@ -321,14 +386,18 @@ func openRAR(filePath string) (*rarArchive, error) {
 	return archive, nil
 }
 
+// Format возвращает формат архива (rar).
 func (archive *rarArchive) Format() Format {
 	return FormatRAR
 }
 
+// Entries возвращает копию списка записей, собранного при открытии.
 func (archive *rarArchive) Entries() []Entry {
 	return append([]Entry(nil), archive.entries...)
 }
 
+// OpenEntry заново открывает файл и последовательно ищет нужную запись:
+// rardecode не позволяет обратиться к записи напрямую.
 func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
@@ -354,16 +423,20 @@ func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	}
 }
 
+// Close не делает ничего: состояние между вызовами OpenEntry не держится.
 func (archive *rarArchive) Close() error {
 	return nil
 }
 
+// streamArchive — потоковое сжатие (gzip/bzip2/xz) как «архив» из одной
+// записи с именем файла без расширения. Size неизвестен без распаковки (-1).
 type streamArchive struct {
 	filePath string
 	format   Format
 	entry    Entry
 }
 
+// openStream создаёт однозаписный архив для потокового формата.
 func openStream(filePath string, format Format) (*streamArchive, error) {
 	extension := path.Ext(filepath.ToSlash(filePath))
 	name := strings.TrimSuffix(filepath.Base(filePath), extension)
@@ -377,14 +450,18 @@ func openStream(filePath string, format Format) (*streamArchive, error) {
 	}, nil
 }
 
+// Format возвращает формат потока (gzip/bzip2/xz).
 func (archive *streamArchive) Format() Format {
 	return archive.format
 }
 
+// Entries возвращает единственную запись потока.
 func (archive *streamArchive) Entries() []Entry {
 	return []Entry{archive.entry}
 }
 
+// OpenEntry открывает поток распаковки; читать можно только запись
+// с именем, совпадающим с именем файла.
 func (archive *streamArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	if path.Clean(name) != archive.entry.Name {
 		return nil, fs.ErrNotExist
@@ -412,19 +489,24 @@ func (archive *streamArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return &streamReadCloser{file: file, reader: reader}, nil
 }
 
+// Close не делает ничего: ресурсы освобождаются закрытием потока записи.
 func (archive *streamArchive) Close() error {
 	return nil
 }
 
+// streamReadCloser связывает файл с потоком распаковки: закрытие записи
+// закрывает и исходный файл.
 type streamReadCloser struct {
 	file   *os.File
 	reader io.Reader
 }
 
+// Read читает распакованные данные.
 func (readCloser *streamReadCloser) Read(buffer []byte) (int, error) {
 	return readCloser.reader.Read(buffer)
 }
 
+// Close закрывает исходный файл потока.
 func (readCloser *streamReadCloser) Close() error {
 	return readCloser.file.Close()
 }

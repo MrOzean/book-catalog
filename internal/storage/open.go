@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	"bookcatalog/internal/storage/sqlite"
 )
+
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "storage") }
 
 // Databases держит раздельные catalog/users SQLite. Физически это разные файлы,
 // поэтому перестроение каталога не затрагивает пользовательские данные.
@@ -17,6 +21,8 @@ type Databases struct {
 	Users   *sqlite.DB
 }
 
+// Open создаёт каталог данных при отсутствии и открывает обе базы
+// (catalog.sqlite и users.sqlite) с общим лимитом reader-подключений.
 func Open(dataDir string, maxDBReaders int) (*Databases, error) {
 	if dataDir == "" {
 		return nil, errors.New("data directory is required")
@@ -36,9 +42,11 @@ func Open(dataDir string, maxDBReaders int) (*Databases, error) {
 		return nil, fmt.Errorf("open users database: %w", err)
 	}
 
+	logger().Info("databases opened", "path", dataDir, "max_db_readers", maxDBReaders)
 	return &Databases{Catalog: catalog, Users: users}, nil
 }
 
+// Migrate применяет миграции сначала к catalog, затем к users.
 func (d *Databases) Migrate(ctx context.Context) error {
 	if err := MigrateCatalog(ctx, d.Catalog); err != nil {
 		return err
@@ -46,6 +54,7 @@ func (d *Databases) Migrate(ctx context.Context) error {
 	return MigrateUsers(ctx, d.Users)
 }
 
+// PingContext проверяет доступность обеих баз через writer-пулы.
 func (d *Databases) PingContext(ctx context.Context) error {
 	if err := d.Catalog.PingContext(ctx); err != nil {
 		return fmt.Errorf("catalog database: %w", err)
@@ -56,6 +65,7 @@ func (d *Databases) PingContext(ctx context.Context) error {
 	return nil
 }
 
+// Close закрывает обе базы, агрегируя ошибки закрытия.
 func (d *Databases) Close() error {
 	return errors.Join(d.Catalog.Close(), d.Users.Close())
 }

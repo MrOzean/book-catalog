@@ -17,11 +17,17 @@ import (
 	"bookcatalog/internal/storage/sqlite"
 )
 
+// PublicationStore — SQLite-хранилище публикаций, media-файлов, поколений
+// импорта и записей о проблемах сканирования. Логирование минимально:
+// Error по ошибкам, Warn по проблемным данным, Debug на границах длительных
+// операций — горячие выборки не спамят.
 type PublicationStore struct {
 	db  *sqlite.DB
 	now func() time.Time
 }
 
+// NewPublicationStore создаёт хранилище публикаций поверх подключения
+// к SQLite.
 func NewPublicationStore(db *sqlite.DB) *PublicationStore {
 	return &PublicationStore{db: db, now: time.Now}
 }
@@ -37,6 +43,7 @@ func (store *PublicationStore) SetImportSkipped(
 		UPDATE import_generations SET skipped_count = ? WHERE id = ?
 	`, skipped, encodeUUID(generationID))
 	if err != nil {
+		logger().Error("set import skipped count failed", "generation_id", generationID, "error", err)
 		return fmt.Errorf("set import skipped count: %w", err)
 	}
 	return nil
@@ -50,8 +57,10 @@ func (store *PublicationStore) LibraryStats(
 	ctx context.Context,
 	libraryID uuid.UUID,
 ) (catalog.LibraryStats, error) {
+	startedAt := time.Now()
 	stats := catalog.LibraryStats{LibraryID: libraryID}
 	encodedID := encodeUUID(libraryID)
+	logger().Debug("collecting library stats", "library_id", libraryID)
 
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
@@ -131,6 +140,8 @@ func (store *PublicationStore) LibraryStats(
 	})
 
 	run(4, func() error {
+		// Жанры ограничены топ-100, чтобы не раздувать ответ при большом
+		// числе уникальных значений.
 		rows, err := store.db.Reader().QueryContext(ctx, `
 			SELECT g.value, COUNT(*)
 			FROM publications p, json_each(p.genres) g
@@ -173,6 +184,7 @@ func (store *PublicationStore) LibraryStats(
 	wg.Wait()
 	for index, err := range errs {
 		if err != nil {
+			logger().Error("library stats query failed", "library_id", libraryID, "query_index", index, "error", err)
 			return catalog.LibraryStats{}, fmt.Errorf("stats query %d: %w", index, err)
 		}
 	}
@@ -195,6 +207,7 @@ func (store *PublicationStore) LibraryStats(
 	`, encodedID).Scan(&last.id, &last.revision, &last.status, &last.skipped,
 		&last.startedAt, &last.finished, &last.genErr)
 	if scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+		logger().Error("load last import generation failed", "library_id", libraryID, "error", scanErr)
 		return catalog.LibraryStats{}, fmt.Errorf("load last import: %w", scanErr)
 	}
 	if scanErr == nil {
@@ -229,9 +242,15 @@ func (store *PublicationStore) LibraryStats(
 		stats.LastImport = &generation
 	}
 
+	logger().Debug("library stats collected",
+		"library_id", libraryID,
+		"duration", time.Since(startedAt),
+		"publications", stats.Publications,
+	)
 	return stats, nil
 }
 
+// scanStatCounts считывает строки «значение → количество» в StatCount.
 func scanStatCounts(rows *sql.Rows) ([]catalog.StatCount, error) {
 	defer rows.Close()
 	counts := make([]catalog.StatCount, 0, 16)
@@ -295,6 +314,7 @@ func (store *PublicationStore) GetMediaFile(
 		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
 	}
 	if err != nil {
+		logger().Error("query media file failed", "error", err)
 		return catalog.MediaFile{}, uuid.Nil, fmt.Errorf("query media file: %w", err)
 	}
 	if file.ID, err = decodeUUID(fileIDRaw); err != nil {
@@ -374,6 +394,7 @@ func (store *PublicationStore) GetFileOrigin(
 		return catalog.FileOrigin{}, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
 	}
 	if err != nil {
+		logger().Error("query file origin failed", "error", err)
 		return catalog.FileOrigin{}, fmt.Errorf("query file origin: %w", err)
 	}
 	if origin.File.ID, err = decodeUUID(fileIDRaw); err != nil {
@@ -435,6 +456,7 @@ func (store *PublicationStore) GetCoverSource(
 		return catalog.CoverSource{}, fmt.Errorf("%w: %s", catalog.ErrMediaFileNotFound, fileID)
 	}
 	if err != nil {
+		logger().Error("query cover source failed", "error", err)
 		return catalog.CoverSource{}, fmt.Errorf("query cover source: %w", err)
 	}
 	if mtime.Valid {
@@ -443,6 +465,10 @@ func (store *PublicationStore) GetCoverSource(
 	return source, nil
 }
 
+// BeginImport открывает staging-сессию импорта: создаёт поколение с новой
+// ревизией в транзакции, помечает предыдущие публикации удалёнными
+// (deleted = 1) и готовит подготовленные выражения для массовой записи.
+// Активация поколения происходит только в Commit.
 func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error) {
 	now := store.now().UTC()
 
@@ -453,6 +479,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		WHERE library_id = ?
 	`, encodeUUID(libraryID)).Scan(&revision)
 	if err != nil {
+		logger().Error("calculate import revision failed", "library_id", libraryID, "error", err)
 		return nil, fmt.Errorf("calculate import revision: %w", err)
 	}
 
@@ -470,10 +497,13 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 
 	tx, err := store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
+		logger().Error("begin import transaction failed", "library_id", libraryID, "error", err)
 		return nil, fmt.Errorf("begin import transaction: %w", err)
 	}
 	rollback := func(err error) error {
 		_ = tx.Rollback()
+		logger().Error("begin import failed, transaction rolled back",
+			"library_id", libraryID, "generation_id", generationID, "error", err)
 		return err
 	}
 
@@ -494,6 +524,9 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		return nil, rollback(fmt.Errorf("insert import generation: %w", err))
 	}
 
+	// Все существующие публикации помечаются удалёнными: записи, до которых
+	// импорт не доберётся (upsert ниже снимает флаг deleted = 0), останутся
+	// помеченными и будут физически удалены очисткой поколений.
 	_, err = tx.ExecContext(ctx, `
 		UPDATE publications
 		SET deleted = 1
@@ -503,6 +536,9 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		return nil, rollback(fmt.Errorf("mark previous publications deleted: %w", err))
 	}
 
+	// Upsert по естественному ключу (library_id, source_item_key): повторный
+	// импорт обновляет существующую запись, а не плодит дубликаты.
+	// RETURNING id, created_at отдаёт стабильный ID записи и время создания.
 	insertPublication, err := tx.PrepareContext(ctx, `
 		INSERT INTO publications (
 			id, library_id, generation_id, source_item_key,
@@ -591,6 +627,11 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		return nil, rollback(fmt.Errorf("prepare scan issue insert: %w", err))
 	}
 
+	logger().Debug("import session started",
+		"library_id", libraryID,
+		"generation_id", generation.ID,
+		"revision", revision,
+	)
 	return &publicationImportSession{
 		tx:                    tx,
 		generation:            generation,
@@ -604,6 +645,9 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 	}, nil
 }
 
+// publicationImportSession — реализация catalog.PublicationImportSession
+// поверх открытой SQL-транзакции. Подготовленные выражения переиспользуются
+// для всей массовой вставки поколения.
 type publicationImportSession struct {
 	tx                    *sql.Tx
 	generation            catalog.ImportGeneration
@@ -618,10 +662,14 @@ type publicationImportSession struct {
 	now                   func() time.Time
 }
 
+// Generation возвращает поколение, в которое пишет сессия.
 func (session *publicationImportSession) Generation() catalog.ImportGeneration {
 	return session.generation
 }
 
+// AddPublication upsert'ит публикацию и её media-файл в staging-поколение.
+// Публикации без явного ID получают UUIDv7; пустой SortTitle выводится
+// из названия. Возвращает ошибку при несоответствии библиотеки сессии.
 func (session *publicationImportSession) AddPublication(
 	ctx context.Context,
 	publication catalog.Publication,
@@ -646,6 +694,7 @@ func (session *publicationImportSession) AddPublication(
 	}
 	now := session.now()
 
+	// Год 0 означает «не задан»: в колонку пишется NULL, а не 0.
 	var yearValue any
 	if publication.Year != 0 {
 		yearValue = publication.Year
@@ -672,6 +721,8 @@ func (session *publicationImportSession) AddPublication(
 		publication.Rating,
 		publication.ISBN,
 		publication.SeriesName,
+		// Фильтр по серии сравнивается с нижним регистром — нормализуем
+		// сортируемое имя серии сразу при записи.
 		strings.ToLower(publication.SeriesName),
 		publication.SeriesNumber,
 		genresJSON,
@@ -718,6 +769,8 @@ func (session *publicationImportSession) AddPublication(
 			return fmt.Errorf("media file format is required for %q", publication.SourceItemKey)
 		}
 		if file.Availability == "" {
+			// Импорт всегда видит файлы на диске: доступность по умолчанию
+			// available, missing выставляется позже пересчётом по архивам.
 			file.Availability = "available"
 		}
 		file.PublicationID = publication.ID
@@ -762,6 +815,9 @@ func (session *publicationImportSession) AddPublication(
 	return nil
 }
 
+// replaceAuthors пересоздаёт состав авторов публикации: старые связи
+// с ролью 'author' удаляются, затем каждый автор upsert'ится по каноническому
+// имени и привязывается к публикации. Пустые имена пропускаются.
 func (session *publicationImportSession) replaceAuthors(
 	ctx context.Context,
 	publication catalog.Publication,
@@ -819,6 +875,9 @@ func (session *publicationImportSession) replaceAuthors(
 	return nil
 }
 
+// encodeStringLists сериализует жанры и ключевые слова в JSON-строки для
+// TEXT-колонок схемы; nil заменяется пустым массивом, чтобы json.Marshal
+// не выдавал null.
 func encodeStringLists(genres []string, keywords []string) (string, string, error) {
 	if genres == nil {
 		genres = []string{}
@@ -837,9 +896,15 @@ func encodeStringLists(genres []string, keywords []string) (string, string, erro
 	return string(genresJSON), string(keywordsJSON), nil
 }
 
+// Commit завершает импорт: удаляет media-файлы предыдущих поколений,
+// активирует текущее поколение в библиотеке, помечает его published
+// и фиксирует транзакцию.
 func (session *publicationImportSession) Commit(ctx context.Context) error {
+	startedAt := time.Now()
 	now := session.now()
 
+	// Файлы, не перезаписанные текущим поколением (generation_id отличается
+	// или NULL), физически удаляются — их публикации помечены deleted = 1.
 	_, err := session.tx.ExecContext(ctx, `
 		DELETE FROM media_files
 		WHERE publication_id IN (
@@ -851,6 +916,8 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 		encodeUUID(session.generation.ID),
 	)
 	if err != nil {
+		logger().Error("remove files from previous generations failed",
+			"generation_id", session.generation.ID, "error", err)
 		return fmt.Errorf("remove files from previous generations: %w", err)
 	}
 
@@ -864,6 +931,8 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 		encodeUUID(session.libraryID),
 	)
 	if err != nil {
+		logger().Error("activate import generation failed",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
 		return fmt.Errorf("activate import generation: %w", err)
 	}
 
@@ -877,22 +946,46 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 		encodeUUID(session.generation.ID),
 	)
 	if err != nil {
+		logger().Error("publish import generation failed",
+			"generation_id", session.generation.ID, "error", err)
 		return fmt.Errorf("publish import generation: %w", err)
 	}
 
 	if err := session.tx.Commit(); err != nil {
+		logger().Error("commit import transaction failed",
+			"generation_id", session.generation.ID, "error", err)
 		return fmt.Errorf("commit import transaction: %w", err)
 	}
 
 	session.generation.Status = catalog.GenerationStatusPublished
 	session.generation.FinishedAt = &now
+	logger().Debug("import committed",
+		"library_id", session.libraryID,
+		"generation_id", session.generation.ID,
+		"imported_count", session.importedCount,
+		"issue_count", session.issueCount,
+		"duration", time.Since(startedAt),
+	)
 	return nil
 }
 
+// Rollback откатывает транзакцию staging-сессии без каких-либо изменений.
 func (session *publicationImportSession) Rollback() error {
-	return session.tx.Rollback()
+	if err := session.tx.Rollback(); err != nil {
+		logger().Error("rollback import transaction failed",
+			"generation_id", session.generation.ID, "error", err)
+		return err
+	}
+	logger().Debug("import rolled back",
+		"library_id", session.libraryID,
+		"generation_id", session.generation.ID,
+		"imported_count", session.importedCount,
+	)
+	return nil
 }
 
+// AddIssue записывает проблему сканирования staging-поколения. Если в
+// задаче не задан GenerationID, используется поколение сессии.
 func (session *publicationImportSession) AddIssue(ctx context.Context, issue catalog.ScanIssue) error {
 	if issue.LibraryID != session.libraryID {
 		return fmt.Errorf("issue belongs to library %s, import session belongs to %s", issue.LibraryID, session.libraryID)
@@ -928,14 +1021,19 @@ func (session *publicationImportSession) AddIssue(ctx context.Context, issue cat
 	return nil
 }
 
+// ImportedCount возвращает число публикаций, добавленных в сессию.
 func (session *publicationImportSession) ImportedCount() int {
 	return session.importedCount
 }
 
+// IssueCount возвращает число записей о проблемах, добавленных в сессию.
 func (session *publicationImportSession) IssueCount() int {
 	return session.issueCount
 }
 
+// FailImport фиксирует провал импорта: создаёт запись поколения со
+// статусом failed и причиной. Вызывается вне staging-транзакции (она уже
+// откачена), поэтому выполняется отдельным INSERT.
 func (store *PublicationStore) FailImport(
 	ctx context.Context,
 	generation catalog.ImportGeneration,
@@ -959,15 +1057,41 @@ func (store *PublicationStore) FailImport(
 		reason,
 	)
 	if err != nil {
+		logger().Error("mark import generation failed",
+			"generation_id", generation.ID, "library_id", generation.LibraryID, "error", err)
 		return fmt.Errorf("mark import generation failed: %w", err)
 	}
+	logger().Error("import generation failed",
+		"generation_id", generation.ID,
+		"library_id", generation.LibraryID,
+		"revision", generation.Revision,
+		"error", reason,
+	)
 	return nil
 }
 
+// ListPublications возвращает страницу публикаций по фильтрам запроса.
+// Горячий путь UI: логируется только на уровне Debug. Выборка запрашивает
+// PageSize+1 строк, чтобы определить HasMore одним запросом.
 func (store *PublicationStore) ListPublications(
 	ctx context.Context,
 	query catalog.PublicationQuery,
 ) (catalog.PublicationPage, error) {
+	logger().Debug("list publications",
+		"library_id", query.LibraryID,
+		"search", query.Search,
+		"format", query.Format,
+		"language", query.Language,
+		"author", query.Author,
+		"series", query.Series,
+		"genre", query.Genre,
+		"availability", query.Availability,
+		"sort", query.Sort,
+		"order", query.Order,
+		"page", query.Page,
+		"page_size", query.PageSize,
+		"cursor_set", query.Cursor != "",
+	)
 	where := strings.Builder{}
 	where.WriteString("WHERE p.deleted = 0")
 	args := make([]any, 0, 8)
@@ -1074,6 +1198,8 @@ func (store *PublicationStore) ListPublications(
 	}
 
 	limitClause := "LIMIT ?"
+	// +1 к PageSize: «лишняя» строка сигнализирует о наличии следующей
+	// страницы без отдельного COUNT-запроса.
 	args = append(args, query.PageSize+1)
 	if query.Cursor == "" {
 		limitClause += " OFFSET ?"
@@ -1090,6 +1216,8 @@ func (store *PublicationStore) ListPublications(
 			f.inner_path, f.insno, f.container_kind, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
 		FROM publications p
+		-- Файл берётся только из активного поколения публикации, иначе
+		-- старые файлы предыдущих поколений «просвечивали» бы в списке.
 		LEFT JOIN media_files f
 			ON f.publication_id = p.id AND f.generation_id = p.generation_id
 		`+where.String()+`
@@ -1097,6 +1225,7 @@ func (store *PublicationStore) ListPublications(
 		`+limitClause+`
 	`, args...)
 	if err != nil {
+		logger().Error("query publications failed", "library_id", query.LibraryID, "error", err)
 		return catalog.PublicationPage{}, fmt.Errorf("query publications: %w", err)
 	}
 	defer rows.Close()
@@ -1110,6 +1239,7 @@ func (store *PublicationStore) ListPublications(
 		publications = append(publications, publication)
 	}
 	if err := rows.Err(); err != nil {
+		logger().Error("iterate publications failed", "library_id", query.LibraryID, "error", err)
 		return catalog.PublicationPage{}, fmt.Errorf("iterate publications: %w", err)
 	}
 	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
@@ -1129,6 +1259,11 @@ func (store *PublicationStore) ListPublications(
 	if query.Cursor != "" {
 		page = 0
 	}
+	logger().Debug("publications page loaded",
+		"library_id", query.LibraryID,
+		"count", len(publications),
+		"has_more", hasMore,
+	)
 	return catalog.PublicationPage{
 		Items:      publications,
 		Page:       page,
@@ -1138,16 +1273,23 @@ func (store *PublicationStore) ListPublications(
 	}, nil
 }
 
+// CleanupLibrary удаляет устаревшие данные библиотеки одной транзакцией:
+// файлы и публикации неактивных поколений, неактивные поколения импорта,
+// все записи о проблемах сканирования и контрибуторов-сирот.
 func (store *PublicationStore) CleanupLibrary(
 	ctx context.Context,
 	libraryID uuid.UUID,
 ) (catalog.CleanupResult, error) {
+	startedAt := time.Now()
+	logger().Debug("library cleanup started", "library_id", libraryID)
 	tx, err := store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
+		logger().Error("begin library cleanup transaction failed", "library_id", libraryID, "error", err)
 		return catalog.CleanupResult{}, fmt.Errorf("begin library cleanup transaction: %w", err)
 	}
 	rollback := func(err error) error {
 		_ = tx.Rollback()
+		logger().Error("library cleanup failed, transaction rolled back", "library_id", libraryID, "error", err)
 		return err
 	}
 
@@ -1164,6 +1306,8 @@ func (store *PublicationStore) CleanupLibrary(
 		return catalog.CleanupResult{}, rollback(fmt.Errorf("load active generation: %w", err))
 	}
 
+	// Фильтр «не активное поколение»: CAST(? AS BLOB) IS NULL ловит случай
+	// NULL active_generation_id — тогда удаляются записи любых поколений.
 	result := catalog.CleanupResult{}
 	result.RemovedMediaFiles, err = deleteRows(ctx, tx, `
 		DELETE FROM media_files
@@ -1217,18 +1361,33 @@ func (store *PublicationStore) CleanupLibrary(
 	}
 
 	if err := tx.Commit(); err != nil {
+		logger().Error("commit library cleanup transaction failed", "library_id", libraryID, "error", err)
 		return catalog.CleanupResult{}, fmt.Errorf("commit library cleanup transaction: %w", err)
 	}
+	logger().Info("library cleanup finished",
+		"library_id", libraryID,
+		"duration", time.Since(startedAt),
+		"removed_publications", result.RemovedPublications,
+		"removed_media_files", result.RemovedMediaFiles,
+		"removed_generations", result.RemovedGenerations,
+		"removed_scan_issues", result.RemovedScanIssues,
+		"removed_contributors", result.RemovedContributors,
+	)
 	return result, nil
 }
 
+// DeleteLibrary удаляет библиотеку и контрибуторов-сирот одной транзакцией.
+// Записи связанных таблиц удаляются каскадом на уровне схемы.
 func (store *PublicationStore) DeleteLibrary(ctx context.Context, libraryID uuid.UUID) error {
+	startedAt := time.Now()
 	tx, err := store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
+		logger().Error("begin library delete transaction failed", "library_id", libraryID, "error", err)
 		return fmt.Errorf("begin library delete transaction: %w", err)
 	}
 	rollback := func(err error) error {
 		_ = tx.Rollback()
+		logger().Error("delete library failed, transaction rolled back", "library_id", libraryID, "error", err)
 		return err
 	}
 
@@ -1256,11 +1415,18 @@ func (store *PublicationStore) DeleteLibrary(ctx context.Context, libraryID uuid
 	}
 
 	if err := tx.Commit(); err != nil {
+		logger().Error("commit library delete transaction failed", "library_id", libraryID, "error", err)
 		return fmt.Errorf("commit library delete transaction: %w", err)
 	}
+	logger().Info("library deleted",
+		"library_id", libraryID,
+		"duration", time.Since(startedAt),
+	)
 	return nil
 }
 
+// CleanupImportGenerations удаляет неактивные поколения импорта библиотеки,
+// на которые не ссылаются публикации, media-файлы и записи о проблемах.
 func (store *PublicationStore) CleanupImportGenerations(
 	ctx context.Context,
 	request catalog.ImportGenerationCleanupRequest,
@@ -1268,6 +1434,8 @@ func (store *PublicationStore) CleanupImportGenerations(
 	removed, err := deleteRows(ctx, store.db.Writer(), `
 		DELETE FROM import_generations
 		WHERE library_id = ?
+		-- x'' — пустой BLOB: при отсутствии active_generation_id сравнение
+		-- id != x'' истинно для любого поколения, ничего не исключая.
 		AND id != COALESCE((SELECT active_generation_id FROM libraries WHERE id = ?), x'')
 		AND NOT EXISTS (
 			SELECT 1 FROM publications WHERE publications.generation_id = import_generations.id
@@ -1280,11 +1448,15 @@ func (store *PublicationStore) CleanupImportGenerations(
 		)
 	`, encodeUUID(request.LibraryID), encodeUUID(request.LibraryID))
 	if err != nil {
+		logger().Error("clean import generations failed", "library_id", request.LibraryID, "error", err)
 		return 0, fmt.Errorf("clean import generations: %w", err)
 	}
+	logger().Info("import generations cleaned up", "library_id", request.LibraryID, "count", removed)
 	return removed, nil
 }
 
+// CleanupScanIssues удаляет записи о проблемах сканирования по фильтрам
+// libraryId и/или generationId.
 func (store *PublicationStore) CleanupScanIssues(
 	ctx context.Context,
 	request catalog.ScanIssueCleanupRequest,
@@ -1306,11 +1478,20 @@ func (store *PublicationStore) CleanupScanIssues(
 		`+where.String()+`
 	`, args...)
 	if err != nil {
+		logger().Error("clean scan issues failed",
+			"library_id", request.LibraryID, "generation_id", request.GenerationID, "error", err)
 		return 0, fmt.Errorf("clean scan issues: %w", err)
 	}
+	logger().Info("scan issues cleaned up",
+		"library_id", request.LibraryID,
+		"generation_id", request.GenerationID,
+		"count", removed,
+	)
 	return removed, nil
 }
 
+// deleteRows выполняет DELETE (или UPDATE — используется и там ради
+// RowsAffected) и возвращает число затронутых строк.
 func deleteRows(ctx context.Context, executor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, query string, args ...any) (int64, error) {
@@ -1321,6 +1502,8 @@ func deleteRows(ctx context.Context, executor interface {
 	return result.RowsAffected()
 }
 
+// ListPublicationsByIDs возвращает публикации (с файлами и авторами) по
+// списку UUID; пустой список даёт пустой результат без запроса.
 func (store *PublicationStore) ListPublicationsByIDs(
 	ctx context.Context,
 	ids []uuid.UUID,
@@ -1350,6 +1533,7 @@ func (store *PublicationStore) ListPublicationsByIDs(
 		WHERE p.id IN (`+placeholders+`)
 	`, args...)
 	if err != nil {
+		logger().Error("query publications by IDs failed", "count", len(ids), "error", err)
 		return nil, fmt.Errorf("query publications by IDs: %w", err)
 	}
 	defer rows.Close()
@@ -1371,6 +1555,8 @@ func (store *PublicationStore) ListPublicationsByIDs(
 	return publications, nil
 }
 
+// ListGenerations возвращает страницу поколений импорта библиотеки,
+// отсортированных от новых к старым.
 func (store *PublicationStore) ListGenerations(
 	ctx context.Context,
 	query catalog.ImportGenerationQuery,
@@ -1392,6 +1578,7 @@ func (store *PublicationStore) ListGenerations(
 		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {
+		logger().Error("query import generations failed", "library_id", query.LibraryID, "error", err)
 		return catalog.ImportGenerationPage{}, fmt.Errorf("query import generations: %w", err)
 	}
 	defer rows.Close()
@@ -1420,6 +1607,9 @@ func (store *PublicationStore) ListGenerations(
 	}, nil
 }
 
+// scanImportGeneration сканирует строку таблицы import_generations.
+// UUID приходят 16-байтовыми BLOB, время — строками RFC3339Nano, пропуски,
+// finished_at и error — nullable.
 func scanImportGeneration(scanner interface{ Scan(dest ...any) error }) (catalog.ImportGeneration, error) {
 	var (
 		generation      catalog.ImportGeneration
@@ -1482,6 +1672,7 @@ func (store *PublicationStore) UpdateAvailabilityByArchives(
 	libraryID uuid.UUID,
 	presentArchives []string,
 ) (catalog.AvailabilityRefreshResult, error) {
+	startedAt := time.Now()
 	result := catalog.AvailabilityRefreshResult{LibraryID: libraryID}
 	encodedID := encodeUUID(libraryID)
 	now := formatTime(store.now().UTC())
@@ -1501,6 +1692,7 @@ func (store *PublicationStore) UpdateAvailabilityByArchives(
 			AND publication_id IN (SELECT id FROM publications WHERE library_id = ?)
 		`, args...)
 		if err != nil {
+			logger().Error("mark present archives available failed", "library_id", libraryID, "error", err)
 			return result, fmt.Errorf("mark present archives available: %w", err)
 		}
 		result.SetAvailable = affected
@@ -1522,12 +1714,21 @@ func (store *PublicationStore) UpdateAvailabilityByArchives(
 	}
 	affected, err := deleteRows(ctx, store.db.Writer(), markMissing, args...)
 	if err != nil {
+		logger().Error("mark absent archives missing failed", "library_id", libraryID, "error", err)
 		return result, fmt.Errorf("mark absent archives missing: %w", err)
 	}
 	result.SetMissing = affected
+	logger().Info("availability refreshed",
+		"library_id", libraryID,
+		"duration", time.Since(startedAt),
+		"set_available", result.SetAvailable,
+		"set_missing", result.SetMissing,
+	)
 	return result, nil
 }
 
+// ListScanIssues возвращает страницу записей о проблемах сканирования
+// по фильтрам libraryId и/или generationId, от новых к старым.
 func (store *PublicationStore) ListScanIssues(
 	ctx context.Context,
 	query catalog.ScanIssueQuery,
@@ -1553,6 +1754,8 @@ func (store *PublicationStore) ListScanIssues(
 		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {
+		logger().Error("query scan issues failed",
+			"library_id", query.LibraryID, "generation_id", query.GenerationID, "error", err)
 		return catalog.ScanIssuePage{}, fmt.Errorf("query scan issues: %w", err)
 	}
 	defer rows.Close()
@@ -1581,6 +1784,8 @@ func (store *PublicationStore) ListScanIssues(
 	}, nil
 }
 
+// scanScanIssue сканирует строку таблицы scan_issues. UUID приходят
+// 16-байтовыми BLOB, generation_id может быть NULL.
 func scanScanIssue(scanner interface{ Scan(dest ...any) error }) (catalog.ScanIssue, error) {
 	var (
 		issue        catalog.ScanIssue
@@ -1623,6 +1828,9 @@ func scanScanIssue(scanner interface{ Scan(dest ...any) error }) (catalog.ScanIs
 	return issue, nil
 }
 
+// loadPublicationAuthors дозагружает авторов уже выбранных публикаций одним
+// запросом с IN (...) и распределяет их по индексу в срезе. Без публикаций
+// запрос не выполняется.
 func (store *PublicationStore) loadPublicationAuthors(
 	ctx context.Context,
 	publications []catalog.Publication,
@@ -1689,6 +1897,8 @@ func (store *PublicationStore) loadPublicationAuthors(
 	return nil
 }
 
+// publicationCursor — сериализованная позиция постраничной выборки для
+// бесконечного скролла: сортировка, фильтры и ключ последней записи.
 type publicationCursor struct {
 	Version   int                     `json:"v"`
 	Sort      catalog.PublicationSort `json:"sort"`
@@ -1700,6 +1910,9 @@ type publicationCursor struct {
 	CreatedAt string                  `json:"createdAt,omitempty"`
 }
 
+// encodePublicationCursor сериализует позицию последней записи страницы
+// в base64url(JSON). Ошибка сериализации даёт пустую строку — клиент
+// просто не получит nextCursor.
 func encodePublicationCursor(query catalog.PublicationQuery, last catalog.Publication) string {
 	cursor := publicationCursor{
 		Version:   1,
@@ -1718,6 +1931,8 @@ func encodePublicationCursor(query catalog.PublicationQuery, last catalog.Public
 	return base64.RawURLEncoding.EncodeToString(encoded)
 }
 
+// decodePublicationCursor разбирает cursor, проверяя формат, версию
+// протокола (поддерживается только 1) и валидность UUID записи.
 func decodePublicationCursor(value string) (*publicationCursor, error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil {
@@ -1736,6 +1951,8 @@ func decodePublicationCursor(value string) (*publicationCursor, error) {
 	return &cursor, nil
 }
 
+// matches проверяет, что cursor соответствует текущему запросу: сортировка
+// и ключевые фильтры должны совпадать, иначе позиция бессмысленна.
 func (cursor *publicationCursor) matches(query catalog.PublicationQuery) error {
 	if cursor.Sort != query.Sort || cursor.Order != query.Order ||
 		cursor.Search != query.Search || cursor.Format != query.Format {
@@ -1744,6 +1961,9 @@ func (cursor *publicationCursor) matches(query catalog.PublicationQuery) error {
 	return nil
 }
 
+// whereClause возвращает SQL-условие позиции после курсора. Для сортировки
+// по title/createdAt нужен составной предикат «значение, затем id» как
+// стабильный тай-брейкер; для сортировки по id — сравнение только ключа.
 func (cursor *publicationCursor) whereClause() string {
 	comparison := ">"
 	if cursor.Order == catalog.SortOrderDescending {
@@ -1760,6 +1980,8 @@ func (cursor *publicationCursor) whereClause() string {
 	}
 }
 
+// args возвращает аргументы whereClause: составному предикату нужны
+// значение курсора дважды плюс id, предикату по id — только id.
 func (cursor *publicationCursor) args() []any {
 	id, err := uuid.Parse(cursor.ID)
 	if err != nil {
@@ -1775,6 +1997,8 @@ func (cursor *publicationCursor) args() []any {
 	}
 }
 
+// value возвращает строковое значение курсора для сортируемой колонки:
+// created_at хранится строкой RFC3339Nano, сравнимой лексикографически.
 func (cursor *publicationCursor) value() string {
 	if cursor.Sort == catalog.PublicationSortCreatedAt {
 		return cursor.CreatedAt
@@ -1782,6 +2006,8 @@ func (cursor *publicationCursor) value() string {
 	return cursor.Title
 }
 
+// escapeLikePattern экранирует служебные символы LIKE (\, %, _), чтобы
+// пользовательский поисковый запрос трактовался буквально.
 func escapeLikePattern(value string) string {
 	value = strings.ReplaceAll(value, `\`, `\\`)
 	value = strings.ReplaceAll(value, `%`, `\%`)
@@ -1789,6 +2015,10 @@ func escapeLikePattern(value string) string {
 	return value
 }
 
+// scanPublication сканирует строку выборки публикаций с LEFT JOIN
+// media_files: файловые колонки nullable, непустой f.id означает наличие
+// файла активного поколения. UUID приходят 16-байтовыми BLOB, списки
+// жанров/ключевых слов — JSON-строками, время — строками RFC3339Nano.
 func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publication, error) {
 	var (
 		publication   catalog.Publication
@@ -1934,6 +2164,8 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 	return publication, nil
 }
 
+// decodeStringListJSON разбирает JSON-массив строк из TEXT-колонки;
+// пустые и повреждённые значения трактуются как пустой список.
 func decodeStringListJSON(value string) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
 		return []string{}, nil

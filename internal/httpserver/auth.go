@@ -19,6 +19,8 @@ import (
 // Authorization используется API-клиентами (OPDS, KOSync, будущий sync).
 const sessionCookie = "bookcatalog_session"
 
+// userContextKey — ключ контекста, под которым requireAuth кладёт
+// аутентифицированного пользователя.
 type userContextKey struct{}
 
 // openModeUser — синтетический пользователь режима открытого доступа: роль
@@ -30,6 +32,8 @@ var openModeUser = users.User{
 	Role:  users.RoleAdmin,
 }
 
+// userFromContext возвращает пользователя, положенного requireAuth,
+// и признак его наличия.
 func userFromContext(ctx context.Context) (users.User, bool) {
 	user, ok := ctx.Value(userContextKey{}).(users.User)
 	return user, ok
@@ -92,6 +96,8 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// sessionToken извлекает токен сессии: Bearer-токен из Authorization
+// (API-клиенты) либо значение сессионной куки (браузер).
 func sessionToken(r *http.Request) string {
 	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
@@ -103,6 +109,7 @@ func sessionToken(r *http.Request) string {
 	return ""
 }
 
+// setSessionCookie устанавливает HttpOnly-куки сессии с временем жизни.
 func setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -114,6 +121,7 @@ func setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) 
 	})
 }
 
+// clearSessionCookie инвалидирует куки в браузере (пустое значение, MaxAge<0).
 func clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
@@ -125,11 +133,13 @@ func clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
+// LoginRequest — логин и пароль для входа по паролю.
 type LoginRequest struct {
 	Login    string `json:"login"`
 	Password string `json:"password"`
 }
 
+// LoginResponse — Bearer-токен сессии и профиль пользователя.
 type LoginResponse struct {
 	Token     string     `json:"token"`
 	ExpiresAt time.Time  `json:"expiresAt"`
@@ -162,19 +172,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	key := loginRateKey(r, request.Login)
 	if !s.loginLimiter.allow(key, time.Now()) {
+		// Rate limit сработал — Warn: это 4xx-ситуация, требующая внимания
+		// (возможный перебор паролей). Логин логируем, пароль — нет.
+		s.logger.Warn("login rate limit exceeded", "login", request.Login, "remote_addr", r.RemoteAddr)
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many login attempts, try again later"})
 		return
 	}
 	session, user, err := s.deps.Users.Login(r.Context(), request.Login, request.Password)
 	if err != nil {
 		if errors.Is(err, users.ErrInvalidCredentials) {
+			s.logger.Warn("login failed: invalid credentials", "login", request.Login)
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid login or password"})
 			return
 		}
-		s.logger.Error("login failed", "error", err)
+		s.logger.Error("login failed", "login", request.Login, "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to login"})
 		return
 	}
+	// Пароль и токен сессии в лог не пишем — только логин и id пользователя.
+	s.logger.Info("user logged in", "login", user.Login, "user_id", user.ID)
 	setSessionCookie(w, session.Token, session.ExpiresAt)
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token:     session.Token,
@@ -197,6 +213,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if token != "" && s.deps.Users != nil && !s.authOpen() {
 		if err := s.deps.Users.Logout(r.Context(), token); err != nil {
 			s.logger.Warn("logout failed", "error", err)
+		} else if user, ok := userFromContext(r.Context()); ok {
+			s.logger.Info("user logged out", "login", user.Login, "user_id", user.ID)
 		}
 	}
 	clearSessionCookie(w)
@@ -221,6 +239,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
+// CreateUserRequest — параметры создания локального пользователя (admin).
 type CreateUserRequest struct {
 	Login       string     `json:"login"`
 	Password    string     `json:"password"`
@@ -228,11 +247,13 @@ type CreateUserRequest struct {
 	DisplayName string     `json:"displayName,omitempty"`
 }
 
+// SetUserPasswordRequest — UUID пользователя и новый пароль (admin).
 type SetUserPasswordRequest struct {
 	UserID   uuid.UUID `json:"userId"`
 	Password string    `json:"password"`
 }
 
+// SetUserRoleRequest — UUID пользователя и новая роль (admin).
 type SetUserRoleRequest struct {
 	UserID uuid.UUID  `json:"userId"`
 	Role   users.Role `json:"role"`
@@ -289,11 +310,12 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, new(users.ValidationError)):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		default:
-			s.logger.Error("create user failed", "error", err)
+			s.logger.Error("create user failed", "login", request.Login, "error", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create user"})
 		}
 		return
 	}
+	s.logger.Info("user created", "login", user.Login, "user_id", user.ID, "role", string(user.Role))
 	writeJSON(w, http.StatusCreated, user)
 }
 
@@ -320,6 +342,7 @@ func (s *Server) handleSetUserPassword(w http.ResponseWriter, r *http.Request) {
 		s.writeUserError(w, err, "set password")
 		return
 	}
+	s.logger.Info("user password changed", "user_id", request.UserID)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -346,9 +369,13 @@ func (s *Server) handleSetUserRole(w http.ResponseWriter, r *http.Request) {
 		s.writeUserError(w, err, "set role")
 		return
 	}
+	s.logger.Info("user role changed", "user_id", request.UserID, "role", string(request.Role))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// writeUserError мапит ошибки users-сервиса на HTTP-статусы:
+// ошибки валидации и слабый пароль → 400, отсутствие пользователя → 404,
+// остальное → 500 с Error-логом.
 func (s *Server) writeUserError(w http.ResponseWriter, err error, operation string) {
 	switch {
 	case errors.As(err, new(users.ValidationError)), errors.Is(err, users.ErrWeakPassword):
@@ -412,6 +439,10 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// HandleCallback обменивает code на ID-токен и верифицирует state и nonce:
+	// state сверяется с одноразовым значением, сохранённым при построении
+	// LoginURL (защита от CSRF), nonce — с claim'ом ID-токена (защита от
+	// replay). Невалидный state мапится на 400, сбой провайдера — на 502.
 	identity, err := s.deps.OIDC.HandleCallback(r.Context(), query.Get("state"), query.Get("code"))
 	if err != nil {
 		s.logger.Warn("OIDC callback failed", "error", err)
@@ -441,6 +472,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, session.Token, session.ExpiresAt)
+	s.logger.Info("user logged in via OIDC", "login", user.Login, "user_id", user.ID)
 	http.Redirect(w, r, s.deps.UIBaseURL, http.StatusFound)
 }
 
@@ -450,20 +482,27 @@ type loginRate struct {
 	attempts map[string]loginAttempts
 }
 
+// loginAttempts — счётчик попыток входа внутри текущего окна rate limit.
 type loginAttempts struct {
 	count   int
 	resetAt time.Time
 }
 
+// Лимит входа: не более loginRateMaxAttempts попыток за loginRateWindow
+// с одного ключа (адрес + логин), далее 429 до конца окна.
 const (
 	loginRateMaxAttempts = 5
 	loginRateWindow      = time.Minute
 )
 
+// newLoginRate создаёт пустой in-memory rate limiter входа.
 func newLoginRate() *loginRate {
 	return &loginRate{attempts: make(map[string]loginAttempts)}
 }
 
+// allow разрешает попытку входа, если для ключа не исчерпан лимит.
+// Окно начинается заново после resetAt; старые записи не удаляются —
+// map маленькая и перезаписывается по мере поступления попыток.
 func (limiter *loginRate) allow(key string, now time.Time) bool {
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
@@ -477,6 +516,9 @@ func (limiter *loginRate) allow(key string, now time.Time) bool {
 	return window.count <= loginRateMaxAttempts
 }
 
+// loginRateKey формирует ключ лимитера: IP-адрес клиента плюс логин
+// (в нижнем регистре). Так перебор одного логина с разных адресов и
+// разных логинов с одного адреса лимитируются независимо.
 func loginRateKey(r *http.Request, login string) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

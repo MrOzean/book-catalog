@@ -22,6 +22,8 @@ const (
 	argonSaltLen = 16
 )
 
+// hashPassword хэширует пароль Argon2id со случайной солью и возвращает
+// PHC-строку ($argon2id$v=…$m=…,t=…,p=…$salt$key) для хранения в базе.
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {

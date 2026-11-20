@@ -3,6 +3,7 @@ package covers
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,14 +26,17 @@ import (
 // метаданных и деформации архивов).
 const maxCoverBytes = 32 << 20
 
+// SourceStore — доступ к источнику обложки (CoverSource каталога).
 type SourceStore interface {
 	GetCoverSource(ctx context.Context, fileID uuid.UUID) (catalog.CoverSource, error)
 }
 
+// FileOpener — открытие потока книги (content.Service).
 type FileOpener interface {
 	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
 }
 
+// Service — выдача обложек с дисковым кэшем и singleflight-дедупликацией.
 type Service struct {
 	sources  SourceStore
 	files    FileOpener
@@ -41,6 +45,8 @@ type Service struct {
 	group    singleflight.Group
 }
 
+// NewService создаёт сервис обложек; logger логгирует промахи кэша,
+// fallback'и и проблемы записи кэша (используется как есть, nil не ожидается).
 func NewService(
 	sources SourceStore,
 	files FileOpener,
@@ -57,6 +63,10 @@ func (service *Service) Cover(ctx context.Context, fileID uuid.UUID) (content.Co
 	if cached, ok := service.readCache(fileID); ok {
 		return cached, nil
 	}
+	// Промах кэша: логгируем на Debug с причиной извлечения. Повторная
+	// проверка внутри singleflight закрывает гонку «кэш появился, пока
+	// ждали своей очереди».
+	service.logger.Debug("cover cache miss, extracting", "file_id", fileID)
 	value, err, _ := service.group.Do(fileID.String(), func() (any, error) {
 		if cached, ok := service.readCache(fileID); ok {
 			return cached, nil
@@ -69,6 +79,9 @@ func (service *Service) Cover(ctx context.Context, fileID uuid.UUID) (content.Co
 	return value.(content.Cover), nil
 }
 
+// extractAndCache — тело промаха кэша: внешняя обложка (covers/<архив>.zip)
+// по приоритету дешевле встроенной, поэтому пробуется первой; результат
+// публикуется в кэш. Ошибки кэша не прерывают выдачу обложки.
 func (service *Service) extractAndCache(ctx context.Context, fileID uuid.UUID) (content.Cover, error) {
 	source, err := service.sources.GetCoverSource(ctx, fileID)
 	if err != nil {
@@ -83,15 +96,27 @@ func (service *Service) extractAndCache(ctx context.Context, fileID uuid.UUID) (
 		return content.Cover{}, err
 	}
 	if cover.Data == nil {
+		// Fallback: внешней обложки нет — пробуем встроенную в книгу.
+		service.logger.Warn(
+			"external cover missing, trying embedded",
+			"file_id", fileID,
+			"path", source.ArchivePath,
+			"entry", source.InnerPath,
+		)
 		cover, cacheMtime, err = service.embeddedCover(ctx, fileID, source)
 		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				// Обложки нет ни внешней, ни встроенной: 404 уйдёт
+				// вызывающему, здесь оставляем диагностический след.
+				service.logger.Warn("cover not found", "file_id", fileID, "format", source.Format)
+			}
 			return content.Cover{}, err
 		}
 	}
 
 	if err := service.writeCache(fileID, cacheMtime, cover); err != nil {
 		// Кэш не обязателен: отдаём обложку, логируем проблему.
-		service.logger.Warn("write cover cache failed", "fileId", fileID, "error", err)
+		service.logger.Warn("write cover cache failed, serving without cache", "file_id", fileID, "error", err)
 	}
 	return cover, nil
 }
@@ -133,17 +158,18 @@ func (service *Service) externalCover(source catalog.CoverSource) (content.Cover
 
 	archive, err := archives.Open(coverZipPath)
 	if err != nil {
-		service.logger.Warn("open cover archive failed", "path", coverZipPath, "error", err)
+		service.logger.Warn("open cover archive failed, trying embedded cover", "path", coverZipPath, "error", err)
 		return content.Cover{}, time.Time{}, nil
 	}
 	defer archive.Close()
 
 	if !archiveHasEntry(archive, entryName) {
+		service.logger.Debug("external cover entry missing", "path", coverZipPath, "entry", entryName)
 		return content.Cover{}, time.Time{}, nil
 	}
 	entry, err := archive.OpenEntry(entryName)
 	if err != nil {
-		service.logger.Warn("open cover entry failed", "path", coverZipPath, "entry", entryName, "error", err)
+		service.logger.Warn("open cover entry failed, trying embedded cover", "path", coverZipPath, "entry", entryName, "error", err)
 		return content.Cover{}, time.Time{}, nil
 	}
 	defer entry.Close()
@@ -157,6 +183,7 @@ func (service *Service) externalCover(source catalog.CoverSource) (content.Cover
 	return content.Cover{Data: data, ContentType: detectImageContentType(data)}, info.ModTime().UTC(), nil
 }
 
+// archiveHasEntry проверяет наличие записи в архиве по очищенному пути.
 func archiveHasEntry(archive archives.Archive, name string) bool {
 	cleaned := path.Clean(name)
 	for _, entry := range archive.Entries() {
@@ -197,6 +224,9 @@ func (service *Service) embeddedCover(
 	var data []byte
 	var contentType string
 	if source.Format == "fb2" {
+		// Лимит потока в 8 раз выше лимита обложки: FB2 оборачивает
+		// картинку в base64 (~4/3 размера) плюс XML-разметка вокруг;
+		// сама ExtractFB2 обрежет результат по maxCoverBytes.
 		data, contentType, err = ExtractFB2(io.LimitReader(opened.Reader, maxCoverBytes*8), maxCoverBytes)
 		if err != nil {
 			return content.Cover{}, time.Time{}, err
@@ -249,11 +279,13 @@ func (service *Service) epubReaderAt(opened content.File) (io.ReaderAt, int64, e
 	return &cleanupReaderAt{File: temp, cleanup: cleanup}, written, nil
 }
 
+// cleanupReaderAt — временный spool-файл, удаляемый при закрытии.
 type cleanupReaderAt struct {
 	*os.File
 	cleanup func()
 }
 
+// Close закрывает файл и удаляет его с диска (cleanup spool-файла).
 func (reader *cleanupReaderAt) Close() error {
 	err := reader.File.Close()
 	reader.cleanup()
@@ -261,6 +293,9 @@ func (reader *cleanupReaderAt) Close() error {
 }
 
 // readCache ищет готовую обложку: <cacheDir>/<fileId>.<mtime>.<ext>.
+// «Свежая» версия выбирается лексикографическим сравнением имён: Unix-время
+// в имени фиксированной ширины, поэтому большему mtime соответствует большее
+// имя. Нечитаемый файл кэша — промах с причиной (Debug).
 func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 	matches, err := filepath.Glob(filepath.Join(service.cacheDir, fileID.String()+".*"))
 	if err != nil || len(matches) == 0 {
@@ -274,6 +309,7 @@ func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 	}
 	data, err := os.ReadFile(latest)
 	if err != nil {
+		service.logger.Debug("cover cache unreadable, extracting", "file_id", fileID, "path", latest, "error", err)
 		return content.Cover{}, false
 	}
 	contentType := contentTypeByExtension(filepath.Ext(latest))
@@ -284,7 +320,9 @@ func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 }
 
 // writeCache атомарно публикует обложку (.part → rename) и удаляет
-// устаревшие версии того же файла.
+// устаревшие версии того же файла. Атомарность нужна, чтобы читатели
+// никогда не видели частично записанный файл: полный файл появляется
+// в кэше одним rename.
 func (service *Service) writeCache(fileID uuid.UUID, mtime time.Time, cover content.Cover) error {
 	if err := os.MkdirAll(service.cacheDir, 0o755); err != nil {
 		return err
@@ -314,6 +352,8 @@ func (service *Service) writeCache(fileID uuid.UUID, mtime time.Time, cover cont
 	return nil
 }
 
+// safeJoin соединяет корень библиотеки с относительным путём к covers/
+// и отклоняет пути, выходящие за пределы корня (traversal-защита).
 func safeJoin(rootPath, relativePath string) (string, error) {
 	if relativePath == "" {
 		return "", catalog.ValidationError("empty covers path")
@@ -326,6 +366,9 @@ func safeJoin(rootPath, relativePath string) (string, error) {
 	return filepath.Join(rootPath, cleaned), nil
 }
 
+// extensionByContentType возвращает расширение кэш-файла по MIME-типу
+// обложки; неизвестные типы сохраняются как .jpg (умолчание совпадает с
+// fallback'ом detectImageContentType).
 func extensionByContentType(contentType string) string {
 	switch strings.ToLower(contentType) {
 	case "image/png":

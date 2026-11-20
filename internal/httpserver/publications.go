@@ -30,6 +30,8 @@ func (s *Server) handleGetPublication(w http.ResponseWriter, r *http.Request) {
 	}
 	publication, err := s.deps.Importer.GetPublication(r.Context(), publicationID)
 	if err != nil {
+		// Маппинг ошибок: публикация не найдена → 404, ошибки валидации
+		// UUID → 400, остальное → 500 с Error-логом.
 		if errors.Is(err, catalog.ErrPublicationNotFound) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "publication not found"})
 			return
@@ -39,7 +41,7 @@ func (s *Server) handleGetPublication(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
 			return
 		}
-		s.logger.Error("get publication failed", "id", publicationID, "error", err)
+		s.logger.Error("get publication failed", "publication_id", publicationID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load publication"})
 		return
 	}
@@ -90,6 +92,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		s.writeCatalogError(w, err, "update library")
 		return
 	}
+	s.logger.Info("library updated", "library_id", library.ID, "name", library.Name)
 	writeJSON(w, http.StatusOK, library)
 }
 
@@ -129,5 +132,6 @@ func (s *Server) handleRefreshAvailability(w http.ResponseWriter, r *http.Reques
 		s.writeJobSubmitError(w, err, "refresh availability")
 		return
 	}
+	s.logger.Info("availability refresh job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }

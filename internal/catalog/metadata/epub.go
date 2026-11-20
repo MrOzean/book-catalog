@@ -10,20 +10,32 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
+// containerPath — фиксированное расположение container.xml внутри EPUB
+// (zip-архива): по спецификации OCF контейнер всегда лежит по этому пути.
 const containerPath = "META-INF/container.xml"
 
+// epubContainer — root-элемент META-INF/container.xml (OCF): список
+// rootfile, указывающих на OPF-пакет(ы) публикации.
 type epubContainer struct {
 	Rootfiles []epubRootfile `xml:"rootfiles>rootfile"`
 }
 
+// epubRootfile — элемент rootfile: атрибут full-path задаёт путь к OPF
+// внутри архива.
 type epubRootfile struct {
 	FullPath string `xml:"full-path,attr"`
 }
 
+// opfPackage — корень OPF-документа (package); парсеру нужен только
+// блок metadata (Dublin Core + meta).
 type opfPackage struct {
 	Metadata opfMetadata `xml:"metadata"`
 }
 
+// opfMetadata — блок metadata OPF. Элементы Dublin Core (title, creator,
+// subject, language, date, identifier, description) живут в XML- namespace
+// dc:, но encoding/xml сопоставляет их по локальному имени — в тегах
+// префикс не нужен.
 type opfMetadata struct {
 	Titles       []string        `xml:"title"`
 	Creators     []string        `xml:"creator"`
@@ -36,17 +48,26 @@ type opfMetadata struct {
 	Meta         []opfMeta       `xml:"meta"`
 }
 
+// opfIdentifier — идентификатор Dublin Core: атрибут scheme (ISBN, UUID и т.п.)
+// и значение.
 type opfIdentifier struct {
 	Scheme string `xml:"scheme,attr"`
 	Value  string `xml:",chardata"`
 }
 
+// opfMeta — элемент meta OPF: либо устаревшие атрибуты name/content
+// (calibre:series и др.), либо EPUB3 property/content.
 type opfMeta struct {
 	Name     string `xml:"name,attr"`
 	Property string `xml:"property,attr"`
 	Content  string `xml:"content,attr"`
 }
 
+// ParseEPUB разбирает EPUB-контейнер (zip) и извлекает метаданные импорта:
+// заголовок, авторов, язык, жанры, год, ISBN, серию и ключевые слова из OPF.
+// Ошибки открытия архива и разбора XML возвращаются вызывающему и здесь не
+// логгируются (caller превращает их в scan issue). Нестандартные кодировки
+// OPF обрабатываются через CharsetReader.
 func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 	archive, err := zip.NewReader(reader, size)
 	if err != nil {
@@ -90,6 +111,11 @@ func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 		Genres:   append([]string(nil), metadata.Subjects...),
 		Authors:  append([]string(nil), metadata.Creators...),
 	}
+	if result.Title == "" {
+		// Документ без обязательного dc:title валиден формально редко,
+		// но встречается; caller подставит fallback из имени файла.
+		logger().Warn("EPUB has no title")
+	}
 	for _, date := range metadata.Dates {
 		if year := parseYear(date); year != 0 {
 			result.Year = year
@@ -100,8 +126,13 @@ func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 		scheme := strings.ToLower(strings.TrimSpace(identifier.Scheme))
 		value := normalizeISBN(identifier.Value)
 		if value == "" {
+			// Идентификатор без значащих символов (мусорный ISBN) —
+			// пропускаем, но фиксируем, т.к. это признак порчи метаданных.
+			logger().Warn("EPUB identifier normalized to empty value", "scheme", scheme)
 			continue
 		}
+		// 10 — минимальная длина ISBN-10; идентификаторы короче
+		// (UUID, короткие коды) в ISBN не принимаем.
 		if scheme == "isbn" || result.ISBN == "" && len(value) >= 10 {
 			result.ISBN = value
 		}
@@ -133,6 +164,9 @@ func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 	return result, nil
 }
 
+// openZIPFile находит запись zip-архива по точному пути и открывает её.
+// EPUB-требование к регистру путей строгое, поэтому сравнение без
+// нормализации.
 func openZIPFile(archive *zip.Reader, path string) (io.ReadCloser, error) {
 	for _, file := range archive.File {
 		if file.Name == path {

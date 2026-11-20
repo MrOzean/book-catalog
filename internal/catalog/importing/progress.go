@@ -1,6 +1,7 @@
 package importing
 
 import (
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -9,6 +10,9 @@ import (
 
 	"bookcatalog/internal/catalog"
 )
+
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "importer") }
 
 // importTracker отслеживает живое состояние импортов для статус-эндпоинта.
 // Для каждой библиотеки помнится последний запуск: счётчики обновляются
@@ -20,10 +24,12 @@ type importTracker struct {
 	byLibrary map[uuid.UUID]catalog.ImportStatus
 }
 
+// newImportTracker создаёт пустой трекер состояния импортов.
 func newImportTracker() *importTracker {
 	return &importTracker{byLibrary: make(map[uuid.UUID]catalog.ImportStatus)}
 }
 
+// begin регистрирует новый запуск импорта библиотеки в статусе staging.
 func (tracker *importTracker) begin(libraryID uuid.UUID, generation catalog.ImportGeneration) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -35,6 +41,9 @@ func (tracker *importTracker) begin(libraryID uuid.UUID, generation catalog.Impo
 	}
 }
 
+// addPublication инкрементирует счётчик импортированных записей живого
+// импорта. Вызывается на каждую запись, поэтому логгирование здесь
+// запрещено — итоги пишутся агрегатом при finish.
 func (tracker *importTracker) addPublication(libraryID uuid.UUID) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -43,6 +52,7 @@ func (tracker *importTracker) addPublication(libraryID uuid.UUID) {
 	tracker.byLibrary[libraryID] = status
 }
 
+// addSkipped добавляет count к счётчику пропущенных записей живого импорта.
 func (tracker *importTracker) addSkipped(libraryID uuid.UUID, count int) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -51,6 +61,7 @@ func (tracker *importTracker) addSkipped(libraryID uuid.UUID, count int) {
 	tracker.byLibrary[libraryID] = status
 }
 
+// addIssue инкрементирует счётчик проблем сканирования живого импорта.
 func (tracker *importTracker) addIssue(libraryID uuid.UUID) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -59,6 +70,8 @@ func (tracker *importTracker) addIssue(libraryID uuid.UUID) {
 	tracker.byLibrary[libraryID] = status
 }
 
+// finish фиксирует итоговое состояние импорта: статус поколения, финальные
+// счётчики и текст ошибки (пустой для успешного импорта).
 func (tracker *importTracker) finish(
 	libraryID uuid.UUID,
 	status catalog.GenerationStatus,
@@ -80,6 +93,8 @@ func (tracker *importTracker) finish(
 	tracker.byLibrary[libraryID] = state
 }
 
+// list возвращает срез состояний импортов, отсортированный по времени
+// старта (сначала недавно начатые).
 func (tracker *importTracker) list() []catalog.ImportStatus {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()

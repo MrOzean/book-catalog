@@ -8,13 +8,20 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/metadata"
 )
 
+// OSFolderScanner сканирует folder-источник напрямую по файловой системе.
+// Метаданные книг читаются из самих файлов (FB2/EPUB); файлы без метаданных
+// не пропускаются — запись импортируется с заголовком из имени файла.
 type OSFolderScanner struct{}
 
+// Scan обходит rootPath через os.DirFS и публикует каждый файл поддерживаемого
+// формата как публикацию; чтение/разбор каждого файла — проблема сканирования,
+// а не ошибка всего обхода, поэтому сбой одного файла не прерывает скан.
 func (OSFolderScanner) Scan(
 	ctx context.Context,
 	rootPath string,
@@ -26,17 +33,27 @@ func (OSFolderScanner) Scan(
 		return catalog.ValidationError("folder root path is required")
 	}
 
+	scanStartedAt := time.Now()
+	var scanned, issues int
+
 	libraryFS := os.DirFS(rootPath)
 	supportedExtensions := make(map[string]struct{}, len(options.Formats))
 	for _, format := range options.Formats {
 		supportedExtensions["."+strings.ToLower(format)] = struct{}{}
 	}
 
-	return fs.WalkDir(libraryFS, ".", func(filePath string, entry fs.DirEntry, walkErr error) error {
+	logger().Debug("folder scan started",
+		"path", rootPath,
+		"formats", options.Formats,
+		"include_subdirectories", options.IncludeSubdirectories,
+	)
+
+	err := fs.WalkDir(libraryFS, ".", func(filePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if filePath == "." {
 				return walkErr
 			}
+			issues++
 			return emitIssue(catalog.ScanIssue{
 				Path:    filePath,
 				Code:    string(catalog.ScanIssueCodeFileRead),
@@ -63,6 +80,7 @@ func (OSFolderScanner) Scan(
 		relativePath := path.Clean(filePath)
 		info, err := entry.Info()
 		if err != nil {
+			issues++
 			if issueErr := emitIssue(catalog.ScanIssue{
 				Path:    relativePath,
 				Code:    string(catalog.ScanIssueCodeFileInfo),
@@ -75,6 +93,7 @@ func (OSFolderScanner) Scan(
 
 		bookMetadata, err := readFileMetadata(libraryFS, relativePath, format, info.Size())
 		if err != nil {
+			issues++
 			if issueErr := emitIssue(catalog.ScanIssue{
 				Path:    relativePath,
 				Code:    string(catalog.ScanIssueCodeMetadataParse),
@@ -90,7 +109,7 @@ func (OSFolderScanner) Scan(
 			title = titleFromFileName(relativePath)
 		}
 		now := info.ModTime().UTC()
-		return emitPublication(catalog.Publication{
+		if err := emitPublication(catalog.Publication{
 			SourceItemKey: relativePath,
 			Title:         title,
 			SortTitle:     strings.ToLower(title),
@@ -111,10 +130,37 @@ func (OSFolderScanner) Scan(
 				Mtime:         now,
 				Availability:  "available",
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		scanned++
+		return nil
 	})
+
+	// Агрегат по всему обходу: per-item логгирование сотен тысяч файлов
+	// запрещено, итоги пишем одной строкой.
+	if err != nil {
+		logger().Error("folder scan failed",
+			"path", rootPath,
+			"error", err,
+			"scanned", scanned,
+			"issues", issues,
+			"duration", time.Since(scanStartedAt),
+		)
+		return err
+	}
+	logger().Info("folder scan finished",
+		"path", rootPath,
+		"scanned", scanned,
+		"issues", issues,
+		"duration", time.Since(scanStartedAt),
+	)
+	return nil
 }
 
+// readFileMetadata открывает файл из fs.FS и разбирает метаданные по формату.
+// EPUB — zip-контейнер, поэтому нужен io.ReaderAt; для fs.FS без ReaderAt
+// файл читается в память целиком (резервный путь).
 func readFileMetadata(filesystem fs.FS, path string, format string, size int64) (metadata.Metadata, error) {
 	file, err := filesystem.Open(path)
 	if err != nil {
@@ -141,6 +187,8 @@ func readFileMetadata(filesystem fs.FS, path string, format string, size int64) 
 	}
 }
 
+// contributorsFromNames превращает список имён авторов в контрибьюторов
+// каталога (роль author); пустые имена отбрасываются.
 func contributorsFromNames(names []string) []catalog.Contributor {
 	contributors := make([]catalog.Contributor, 0, len(names))
 	for _, name := range names {
@@ -157,6 +205,9 @@ func contributorsFromNames(names []string) []catalog.Contributor {
 	return contributors
 }
 
+// titleFromFileName выводит заголовок из имени файла: отбрасывает расширение
+// и заменяет подчёркивания пробелами (типичный вид имён в раздачах).
+// Пустое имя без расширения возвращает baseName, чтобы заголовок не был пустым.
 func titleFromFileName(relativePath string) string {
 	baseName := path.Base(relativePath)
 	extension := path.Ext(baseName)

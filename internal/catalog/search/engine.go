@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,7 +33,12 @@ import (
 )
 
 const (
-	indexBatchSize   = 1000
+	// indexBatchSize — размер батча сброса накопленных документов в Bleve:
+	// индексация идёт порциями, чтобы не держать в памяти батч на всю
+	// библиотеку.
+	indexBatchSize = 1000
+	// deleteSearchSize — размер порции Bleve-запроса при сборе ID документов
+	// библиотеки перед их удалением из индекса.
 	deleteSearchSize = 10000
 )
 
@@ -56,6 +62,22 @@ var ErrIndexSchemaMismatch = errors.New(
 	"search index has an older schema without duplicate keys; run POST /api/v1/search/reindex without libraryId to rebuild it",
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "search") }
+
+// truncateQuery обрезает поисковую строку для логирования, чтобы длинные
+// запросы не раздували журнал. Вызывать только под Enabled(LevelDebug),
+// чтобы не платить за конвертацию в rune в горячем пути.
+func truncateQuery(value string) string {
+	runes := []rune(value)
+	if len(runes) > 100 {
+		return string(runes[:100]) + "…"
+	}
+	return value
+}
+
+// Engine — потокобезопасная обёртка над Bleve-индексом каталога: индексация
+// библиотек, поиск с пагинацией и фасетные запросы значений фильтров.
 type Engine struct {
 	path string
 
@@ -70,6 +92,11 @@ type Engine struct {
 	batch  *bleve.Batch
 }
 
+// searchDocument — документ поискового индекса. Поля разделены на три группы:
+// служебные (id, libraryId, duplicateKey…), «сырые» lowercase-поля для точных
+// фильтров-подстрок (*_raw), поля отображения для фасетов (*_display,
+// хранят канонические значения с регистром) и языковые текстовые поля
+// (*_ru/*_en/…), по одному на поддерживаемый анализатор.
 type searchDocument struct {
 	ID           string `json:"id"`
 	LibraryID    string `json:"libraryId"`
@@ -122,6 +149,9 @@ type searchDocument struct {
 	KeywordsCJK []string `json:"keywords_cjk,omitempty"`
 }
 
+// Open открывает существующий Bleve-индекс по пути path или создаёт новый,
+// если индекса ещё нет. Фактический mapping берётся из сохранённого в индексе
+// (уже существующий индекс не получит поля новой схемы — см. Recreate).
 func Open(path string) (*Engine, error) {
 	if path == "" {
 		return nil, fmt.Errorf("search index path is required")
@@ -132,17 +162,25 @@ func Open(path string) (*Engine, error) {
 
 	indexMapping := buildIndexMapping()
 	index, err := bleve.Open(path)
+	created := false
 	if err != nil {
 		index, err = bleve.New(path, indexMapping)
+		created = err == nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open Bleve index %q: %w", path, err)
 	}
-	return &Engine{
+	engine := &Engine{
 		path:                  path,
 		index:                 index,
 		schemaHasDuplicateKey: indexMappingHasField(index, duplicateKeyField),
-	}, nil
+	}
+	logger().Info("search index opened",
+		"path", path,
+		"created", created,
+		"schema_has_duplicate_key", engine.schemaHasDuplicateKey,
+	)
+	return engine, nil
 }
 
 // indexMappingHasField проверяет наличие поля в сохранённой в индексе схеме.
@@ -157,6 +195,10 @@ func indexMappingHasField(index bleve.Index, name string) bool {
 	return ok
 }
 
+// buildIndexMapping описывает схему поискового индекса. Dynamic отключён:
+// индексируются только явно перечисленные поля — лишние поля документа
+// (например, жанры без языкового анализатора в нерусской публикации)
+// просто игнорируются.
 func buildIndexMapping() *mapping.IndexMappingImpl {
 	indexMapping := bleve.NewIndexMapping()
 	indexMapping.DefaultMapping.Dynamic = false
@@ -218,6 +260,10 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	return indexMapping
 }
 
+// keywordField создаёт keyword-поле: значение индексируется одним термом без
+// анализа (для точных совпадений фильтров и сортировки). Store выключен —
+// значение не хранится в документе; docValues включает столбец DocValues,
+// нужный для сортировки и фасетов.
 func keywordField(docValues bool) *mapping.FieldMapping {
 	field := bleve.NewKeywordFieldMapping()
 	field.Store = false
@@ -235,6 +281,9 @@ func storedKeywordField() *mapping.FieldMapping {
 	return field
 }
 
+// textField создаёт текстовое поле с заданным анализатором (пустая строка —
+// стандартный Unicode-анализатор). Термы, векторы и DocValues не хранятся:
+// поле участвует только в полнотекстовом поиске.
 func textField(analyzer string) *mapping.FieldMapping {
 	field := bleve.NewTextFieldMapping()
 	if analyzer != "" {
@@ -247,6 +296,8 @@ func textField(analyzer string) *mapping.FieldMapping {
 	return field
 }
 
+// datetimeField создаёт поле даты. DocValues включены, только когда поле
+// участвует в сортировке (createdAt), — иначе столбец не нужен.
 func datetimeField(sortable bool) *mapping.FieldMapping {
 	field := bleve.NewDateTimeFieldMapping()
 	field.Store = false
@@ -256,16 +307,23 @@ func datetimeField(sortable bool) *mapping.FieldMapping {
 	return field
 }
 
+// Close закрывает Bleve-индекс.
 func (engine *Engine) Close() error {
 	engine.indexMu.Lock()
 	defer engine.indexMu.Unlock()
-	return engine.index.Close()
+	if err := engine.index.Close(); err != nil {
+		logger().Error("failed to close search index", "path", engine.path, "error", err)
+		return err
+	}
+	logger().Info("search index closed", "path", engine.path)
+	return nil
 }
 
 // Recreate закрывает и удаляет текущий Bleve-индекс и создаёт его заново с
 // актуальной схемой. Захватывает write-lock: поисковые запросы, стартовавшие
 // до Recreate, завершатся на старом экземпляре до его закрытия.
 func (engine *Engine) Recreate() error {
+	start := time.Now()
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 	engine.indexMu.Lock()
@@ -287,9 +345,13 @@ func (engine *Engine) Recreate() error {
 	}
 	engine.index = index
 	engine.schemaHasDuplicateKey = true
+	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
 }
 
+// BeginLibrarySync начинает пересинхронизацию библиотеки: удаляет из индекса
+// все документы библиотеки и открывает накопительный батч, в который
+// IndexPublication добавляет документы до EndLibrarySync.
 func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
@@ -304,6 +366,8 @@ func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID)
 	return nil
 }
 
+// IndexPublication добавляет публикацию в текущий батч синхронизации. Батч
+// сбрасывается в Bleve каждые indexBatchSize документов.
 func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
@@ -326,6 +390,8 @@ func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 	return nil
 }
 
+// EndLibrarySync сбрасывает остаток батча в индекс и закрывает синхронизацию
+// библиотеки. Без начатой синхронизации — no-op.
 func (engine *Engine) EndLibrarySync() error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
@@ -346,6 +412,9 @@ func (engine *Engine) EndLibrarySync() error {
 	return nil
 }
 
+// deleteLibraryDocuments удаляет из индекса все документы библиотеки.
+// ID собираются порциями по deleteSearchSize (OFFSET-пагинация по term-запросу
+// libraryId), затем удаляются одним батчем.
 func (engine *Engine) deleteLibraryDocuments(ctx context.Context, libraryID uuid.UUID) error {
 	termQuery := bleve.NewTermQuery(libraryID.String())
 	termQuery.SetField("libraryId")
@@ -377,9 +446,18 @@ func (engine *Engine) deleteLibraryDocuments(ctx context.Context, libraryID uuid
 	if err := engine.index.Batch(batch); err != nil {
 		return fmt.Errorf("remove documents of library %s: %w", libraryID, err)
 	}
+	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
+		log.DebugContext(ctx, "library documents deleted from search index",
+			"library_id", libraryID, "count", len(ids))
+	}
 	return nil
 }
 
+// documentFromPublication преобразует публикацию каталога в поисковый
+// документ: нормализует язык и ISBN, вычисляет duplicateKey, раскладывает
+// текстовые поля по языковым анализаторам. Один входному языку соответствует
+// ровно одна группа языковых полей — поэтому поиск может искать по всем
+// языковым полям сразу (OR), не зная языка документа заранее.
 func documentFromPublication(publication catalog.Publication) searchDocument {
 	document := searchDocument{
 		ID:              publication.ID.String(),
@@ -494,6 +572,8 @@ func writeDuplicateKeyComponent(builder *strings.Builder, value string) {
 	builder.WriteString(value)
 }
 
+// authorNames возвращает непустые имена авторов в исходном регистре
+// (для *_display-полей и подсказок фильтров).
 func authorNames(authors []catalog.Contributor) []string {
 	names := make([]string, 0, len(authors))
 	for _, author := range authors {
@@ -504,6 +584,8 @@ func authorNames(authors []catalog.Contributor) []string {
 	return names
 }
 
+// nonEmptyStrings отбрасывает значения, состоящие только из пробелов
+// (для *_display-полей фасетов: пустые значения не должны попадать в подсказки).
 func nonEmptyStrings(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
@@ -514,6 +596,8 @@ func nonEmptyStrings(values []string) []string {
 	return result
 }
 
+// lowerStrings приводит значения к нижнему регистру и обрезает пробелы
+// (для *_raw-полей точных фильтров-подстрок).
 func lowerStrings(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
@@ -525,6 +609,10 @@ func lowerStrings(values []string) []string {
 	return result
 }
 
+// normalizeSearchISBN приводит ISBN к каноническому виду: верхний регистр
+// (для 'X' в ISBN-10) и только цифры с 'X'. Дефисы, пробелы и прочий
+// мусор из записей каталога выбрасываются, чтобы isbn=... совпадал
+// независимо от оформления.
 func normalizeSearchISBN(value string) string {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	var builder strings.Builder
@@ -539,6 +627,10 @@ func normalizeSearchISBN(value string) string {
 	return builder.String()
 }
 
+// normalizeLanguageCode сводит трёхбуквенные коды (ISO 639-2/639-2T/B) и
+// полные названия языков к двухбуквенным ISO 639-1. Неизвестные значения
+// возвращаются в нижнем регистре как есть — они попадут под стандартный
+// анализатор.
 func normalizeLanguageCode(language string) string {
 	switch strings.ToLower(strings.TrimSpace(language)) {
 	case "rus", "russian":
@@ -566,6 +658,9 @@ func normalizeLanguageCode(language string) string {
 	}
 }
 
+// analyzerKeyForLanguage выбирает языковой анализатор Bleve по нормализованному
+// коду языка. Языки с иероглифной письменностью (zh/ko/ja) обслуживает
+// общий cjk-анализатор.
 func analyzerKeyForLanguage(language string) string {
 	switch language {
 	case "ru":
@@ -583,6 +678,10 @@ func analyzerKeyForLanguage(language string) string {
 	}
 }
 
+// searchTextFields — все текстовые поля, по которым выполняется
+// полнотекстовый поиск. Текст публикации живёт только в языковой группе полей
+// её языка, поэтому запрос ищет по всем полям сразу (disjunction): термы
+// несовпадающих языков просто не найдутся.
 var searchTextFields = []string{
 	"title",
 	"authors",
@@ -611,6 +710,9 @@ var searchTextFields = []string{
 	"keywords_cjk",
 }
 
+// Search выполняет полнотекстовый поиск по индексу без дедупликации.
+// Возвращает ID страницы результатов и keyset-курсор следующей страницы
+// (пустой, если страница последняя).
 func (engine *Engine) Search(
 	ctx context.Context,
 	publicationQuery catalog.PublicationQuery,
@@ -636,9 +738,19 @@ func (engine *Engine) Search(
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
 
+	start := time.Now()
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
+		logger().ErrorContext(ctx, "Bleve search failed", "error", err)
 		return nil, "", fmt.Errorf("search Bleve index: %w", err)
+	}
+	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
+		log.DebugContext(ctx, "search executed",
+			"query", truncateQuery(publicationQuery.Search),
+			"page_size", publicationQuery.PageSize,
+			"hits", len(result.Hits),
+			"duration", time.Since(start),
+		)
 	}
 
 	hasMore := len(result.Hits) > publicationQuery.PageSize
@@ -698,6 +810,7 @@ func (engine *Engine) SearchDeduplicated(
 	defer engine.indexMu.RUnlock()
 
 	if !engine.schemaHasDuplicateKey {
+		logger().WarnContext(ctx, "search index has an older schema without duplicate keys; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, false, "", ErrIndexSchemaMismatch
 	}
 
@@ -725,6 +838,8 @@ func (engine *Engine) SearchDeduplicated(
 		searchAfter = cursor.After
 	}
 	exhausted := false
+	searchStart := time.Now()
+	scanned := 0
 	for !exhausted {
 		request := bleve.NewSearchRequestOptions(root, dedupScanSize, 0, false)
 		request.SortBy(sorting)
@@ -733,6 +848,7 @@ func (engine *Engine) SearchDeduplicated(
 
 		result, err := engine.index.SearchInContext(ctx, request)
 		if err != nil {
+			logger().ErrorContext(ctx, "Bleve deduplicated search failed", "error", err)
 			return nil, false, "", fmt.Errorf("search Bleve index: %w", err)
 		}
 		if len(result.Hits) < dedupScanSize {
@@ -742,6 +858,7 @@ func (engine *Engine) SearchDeduplicated(
 			break
 		}
 		searchAfter = result.Hits[len(result.Hits)-1].Sort
+		scanned += len(result.Hits)
 
 		for _, hit := range result.Hits {
 			availability, _ := hit.Fields[availabilityField].(string)
@@ -789,6 +906,15 @@ func (engine *Engine) SearchDeduplicated(
 	if hasMore {
 		nextCursor = encodeSearchCursor(publicationQuery, searchAfter)
 	}
+	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
+		log.DebugContext(ctx, "deduplicated search executed",
+			"query", truncateQuery(publicationQuery.Search),
+			"page_size", pageSize,
+			"groups", len(groups),
+			"scanned", scanned,
+			"duration", time.Since(searchStart),
+		)
+	}
 	return ids, hasMore, nextCursor, nil
 }
 
@@ -808,11 +934,15 @@ func pageResolved(groups []duplicateGroup, position int, exhausted bool) bool {
 	return true
 }
 
+// storedFieldString безопасно читает строковое поле из hit.Fields:
+// несохранённое или нетипизированное значение даёт пустую строку.
 func storedFieldString(hit *search.DocumentMatch, field string) string {
 	value, _ := hit.Fields[field].(string)
 	return value
 }
 
+// filterValueFields сопоставляет логическое поле фильтра полю индекса,
+// по которому строится фасет значений подсказок.
 var filterValueFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueLanguages: "language",
 	catalog.FilterValueAuthors:   "authors_display",
@@ -822,6 +952,8 @@ var filterValueFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueFormats:   "format",
 }
 
+// filterMatchFields сопоставляет логическое поле фильтра «сырому»
+// lowercase-полю индекса, по которому ищется подстрока ввода пользователя.
 var filterMatchFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueLanguages: "language",
 	catalog.FilterValueAuthors:   "authors_raw",
@@ -831,6 +963,8 @@ var filterMatchFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueFormats:   "format",
 }
 
+// FilterValues возвращает страницу значений фильтра (подсказки для UI) —
+// фасет Bleve по полю отображения с учётом библиотеки и поисковой подстроки.
 func (engine *Engine) FilterValues(
 	ctx context.Context,
 	filterQuery catalog.FilterValueQuery,
@@ -863,7 +997,16 @@ func (engine *Engine) FilterValues(
 
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
+		logger().ErrorContext(ctx, "Bleve filter values query failed",
+			"field", string(filterQuery.Field), "error", err)
 		return catalog.FilterValuePage{}, fmt.Errorf("search filter values %q: %w", filterQuery.Field, err)
+	}
+	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
+		log.DebugContext(ctx, "filter values queried",
+			"field", string(filterQuery.Field),
+			"library_id", filterQuery.LibraryID,
+			"limit", filterQuery.Limit,
+		)
 	}
 	facet := result.Facets[string(filterQuery.Field)]
 	if facet == nil || facet.Terms == nil {
@@ -880,12 +1023,17 @@ func (engine *Engine) FilterValues(
 	return catalog.FilterValuePage{Items: values}, nil
 }
 
+// sanitizeWildcardValue вырезает символы wildcard-запроса из пользовательского
+// ввода, чтобы ввод не мог расширить запрос за пределы подстроки поиска.
 func sanitizeWildcardValue(value string) string {
 	value = strings.ReplaceAll(value, "*", "")
 	value = strings.ReplaceAll(value, "?", "")
 	return value
 }
 
+// buildSearchQuery собирает Bleve-запрос из условий публикации: термы и диапазоны
+// точных фильтров (libraryId, format, availability, language, isbn, year,
+// rating) плюс disjunction полнотекстового поиска по всем языковым полям.
 func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	must := make([]query.Query, 0, 3)
 	if publicationQuery.LibraryID != uuid.Nil {
@@ -945,6 +1093,7 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	return query.NewBooleanQuery(must, nil, nil)
 }
 
+// termFilter создаёт точный term-запрос по полю (keyword-поля индекса).
 func termFilter(field string, value string) query.Query {
 	term := bleve.NewTermQuery(value)
 	term.SetField(field)
@@ -962,6 +1111,9 @@ func containsFilter(field string, value string) query.Query {
 	return wildcard
 }
 
+// numericFilter создаёт диапазонный запрос. max == 0 означает «только нижняя
+// граница» (для RatingMin): верхняя граница не передаётся, и максимум
+// считается эксклюзивным, чтобы диапазон оставался открытым.
 func numericFilter(field string, min int, max int) query.Query {
 	minimum := float64(min)
 	var maximum *float64
@@ -978,6 +1130,8 @@ func numericFilter(field string, min int, max int) query.Query {
 	return filter
 }
 
+// maximumInclusive возвращает признак инклюзивности максимума; для открытого
+// сверху диапазона (maximum == nil) признак не передаётся Bleve.
 func maximumInclusive(maximum *float64, inclusive bool) *bool {
 	if maximum == nil {
 		return nil
@@ -985,6 +1139,9 @@ func maximumInclusive(maximum *float64, inclusive bool) *bool {
 	return &inclusive
 }
 
+// sortOrder возвращает поля сортировки Bleve: основное поле по запрошенному
+// признаку (с минусом для desc) и «id» как тай-брейк, чтобы порядок был
+// детерминированным при равных значениях сортировки.
 func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 	field := "id"
 	switch publicationQuery.Sort {
@@ -1022,6 +1179,8 @@ type searchCursor struct {
 	After          []string                `json:"after"`
 }
 
+// decodeSearchCursor декодирует base64url(JSON) курсор пагинации и проверяет
+// его версию, непустоту позиции и соответствие текущему набору условий.
 func decodeSearchCursor(query catalog.PublicationQuery) (*searchCursor, error) {
 	if query.Cursor == "" {
 		return nil, nil
@@ -1056,6 +1215,10 @@ func (cursor *searchCursor) matches(query catalog.PublicationQuery) error {
 	return nil
 }
 
+// encodeSearchCursor кодирует позицию продолжения (значения сортировки
+// последнего отданного хита) вместе с набором условий запроса. При сбое
+// маршалинга возвращает пустую строку — клиент просто не получит следующую
+// страницу по курсору.
 func encodeSearchCursor(query catalog.PublicationQuery, after []string) string {
 	if len(after) == 0 {
 		return ""

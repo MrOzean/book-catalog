@@ -42,6 +42,7 @@ const (
 // Status — жизненный цикл задачи.
 type Status string
 
+// Состояния жизненного цикла задачи.
 const (
 	StatusQueued    Status = "queued"
 	StatusRunning   Status = "running"
@@ -167,6 +168,8 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 			continue
 		}
 		if options.Key != "" && existing.dedupKey == options.Key {
+			manager.logger.Debug("job submission rejected: dedup key already running",
+				"job_id", existing.job.ID, "kind", options.Kind, "key", options.Key)
 			return existing.snapshot(), ErrJobAlreadyRunning
 		}
 		if active == nil {
@@ -179,6 +182,8 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	// Эксклюзивная задача ждёт завершения всех активных; неэксклюзивная
 	// ждёт завершения активной эксклюзивной.
 	if (options.Exclusive && active != nil) || activeExclusive {
+		manager.logger.Debug("job submission rejected: conflicting active job",
+			"job_id", active.job.ID, "kind", options.Kind)
 		return active.snapshot(), ErrJobAlreadyRunning
 	}
 
@@ -212,9 +217,12 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	go manager.run(record, options.Run)
 
 	manager.pruneLocked()
+	manager.logger.Info("job submitted", "job_id", id, "kind", options.Kind)
 	return record.snapshot(), nil
 }
 
+// snapshot возвращает текущее состояние задачи. Вызывается под mutex
+// менеджера.
 func (record *record) snapshot() Job {
 	return record.job
 }
@@ -228,6 +236,7 @@ func (manager *Manager) run(record *record, run func(ctx context.Context) (any, 
 	startedAt := time.Now().UTC()
 	record.job.StartedAt = &startedAt
 	manager.mu.Unlock()
+	manager.logger.Info("job started", "job_id", record.job.ID, "kind", record.job.Kind)
 
 	result, err := run(record.ctx)
 
@@ -243,11 +252,14 @@ func (manager *Manager) run(record *record, run func(ctx context.Context) (any, 
 		record.job.Status = StatusFailed
 		record.job.Error = err.Error()
 		manager.logger.Warn("background job failed",
-			"jobId", record.job.ID, "kind", record.job.Kind, "error", err)
+			"job_id", record.job.ID, "kind", record.job.Kind, "error", err)
 	default:
 		record.job.Status = StatusSucceeded
 		record.job.Result = result
 	}
+	manager.logger.Info("job finished",
+		"job_id", record.job.ID, "kind", record.job.Kind,
+		"status", record.job.Status, "duration", finishedAt.Sub(startedAt))
 }
 
 // Get возвращает снимок задачи.
@@ -302,6 +314,7 @@ func (manager *Manager) Cancel(id uuid.UUID) (Job, error) {
 	if record.job.Status == StatusQueued || record.job.Status == StatusRunning {
 		if record.cancel != nil {
 			record.cancel()
+			manager.logger.Info("job cancel requested", "job_id", id, "kind", record.job.Kind)
 		}
 	}
 	job := record.snapshot()

@@ -20,10 +20,15 @@ package bookimages
 
 import (
 	"errors"
+	"log/slog"
 )
 
 // ErrNotFound — у книги нет внешнего ресурса с таким id.
 var ErrNotFound = errors.New("external resource not found")
+
+// logger возвращает логгер пакета с меткой компонента. Используется в
+// свободных функциях без доступа к Service.logger.
+func logger() *slog.Logger { return slog.Default().With("component", "bookimages") }
 
 // ImageRef — внешний ресурс книги: id, на который ссылается книга,
 // и номер записи во внешнем архиве (-1 — обложка в covers/, иначе

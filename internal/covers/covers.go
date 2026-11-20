@@ -13,7 +13,12 @@ package covers
 
 import (
 	"errors"
+	"log/slog"
 )
 
 // ErrNotFound — у книги нет обложки (ни внешней, ни встроенной).
 var ErrNotFound = errors.New("cover not found")
+
+// logger возвращает логгер пакета с меткой компонента. Используется в
+// файлах без доступа к Service.logger (covers.go, extract.go).
+func logger() *slog.Logger { return slog.Default().With("component", "covers") }

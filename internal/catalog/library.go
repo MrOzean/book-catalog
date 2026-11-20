@@ -9,19 +9,26 @@ import (
 	"github.com/google/uuid"
 )
 
+// ErrLibraryNotFound — библиотека с указанным UUID не существует.
 var ErrLibraryNotFound = errors.New("library not found")
 
+// ErrMediaFileNotFound — media-файл с указанным UUID не существует.
 var ErrMediaFileNotFound = errors.New("media file not found")
 
+// ErrPublicationNotFound — публикация с указанным UUID не существует.
 var ErrPublicationNotFound = errors.New("publication not found")
 
+// LibraryKind — тип содержимого библиотеки. Определяет схему данных
+// поколений импорта и неизменяем после создания.
 type LibraryKind string
 
+// Допустимые типы библиотек.
 const (
 	LibraryKindBooks  LibraryKind = "books"
 	LibraryKindComics LibraryKind = "comics"
 )
 
+// valid сообщает, относится ли значение к допустимым типам библиотек.
 func (kind LibraryKind) valid() bool {
 	switch kind {
 	case LibraryKindBooks, LibraryKindComics:
@@ -31,13 +38,16 @@ func (kind LibraryKind) valid() bool {
 	}
 }
 
+// SourceType — тип источника данных библиотеки.
 type SourceType string
 
+// Допустимые типы источников.
 const (
 	SourceTypeINPX   SourceType = "inpx"
 	SourceTypeFolder SourceType = "folder"
 )
 
+// valid сообщает, относится ли значение к допустимым типам источников.
 func (sourceType SourceType) valid() bool {
 	switch sourceType {
 	case SourceTypeINPX, SourceTypeFolder:
@@ -47,14 +57,18 @@ func (sourceType SourceType) valid() bool {
 	}
 }
 
+// ParserProfile — профиль разбора метаданных комикс-библиотек
+// folder-источников.
 type ParserProfile string
 
+// Допустимые профили парсера.
 const (
 	ParserProfileManga     ParserProfile = "manga"
 	ParserProfileComic     ParserProfile = "comic"
 	ParserProfileComicVine ParserProfile = "comic_vine"
 )
 
+// valid сообщает, относится ли значение к допустимым профилям парсера.
 func (profile ParserProfile) valid() bool {
 	switch profile {
 	case ParserProfileManga, ParserProfileComic, ParserProfileComicVine:
@@ -64,6 +78,8 @@ func (profile ParserProfile) valid() bool {
 	}
 }
 
+// Library — библиотека: корневая сущность каталога с настройками источника
+// и ссылкой на активное поколение импорта.
 type Library struct {
 	ID                 uuid.UUID     `json:"id"`
 	Name               string        `json:"name"`
@@ -79,6 +95,8 @@ type Library struct {
 	UpdatedAt          time.Time     `json:"updatedAt"`
 }
 
+// CreateLibraryInput — входные данные для создания библиотеки. Поля
+// дополнительно нормализуются (TrimSpace) сервисом перед валидацией.
 type CreateLibraryInput struct {
 	Name          string        `json:"name"`
 	Kind          LibraryKind   `json:"kind"`
@@ -137,12 +155,17 @@ func (library Library) validate() error {
 	}.validate()
 }
 
+// ValidationError — ошибка валидации пользовательского ввода с
+// человекочитаемым описанием проблемы.
 type ValidationError string
 
+// Error возвращает текст ошибки валидации.
 func (err ValidationError) Error() string {
 	return string(err)
 }
 
+// validate проверяет корректность входных данных создания библиотеки,
+// включая согласованность полей в зависимости от kind/sourceType.
 func (input CreateLibraryInput) validate() error {
 	if strings.TrimSpace(input.Name) == "" {
 		return ValidationError("name is required")
@@ -167,6 +190,7 @@ func (input CreateLibraryInput) validate() error {
 		}
 		if strings.TrimSpace(input.CoversPath) != "" &&
 			(input.SourceType != SourceTypeINPX || input.Kind != LibraryKindBooks) {
+			// Проверка input.Kind здесь защитная: в этой ветке kind всегда books.
 			return ValidationError("coversPath is supported only for INPX book libraries")
 		}
 	case LibraryKindComics:

@@ -9,29 +9,36 @@ import (
 	"github.com/google/uuid"
 )
 
+// Лимиты пагинации и поиска публикаций.
 const (
 	DefaultPublicationLimit = 50
 	MaxPublicationLimit     = 200
 	MaxPublicationSearch    = 500
 )
 
+// PublicationSort — поле сортировки списка публикаций.
 type PublicationSort string
 
+// Допустимые поля сортировки публикаций.
 const (
 	PublicationSortID        PublicationSort = "id"
 	PublicationSortTitle     PublicationSort = "title"
 	PublicationSortCreatedAt PublicationSort = "createdAt"
 )
 
+// SortOrder — направление сортировки.
 type SortOrder string
 
+// Допустимые направления сортировки.
 const (
 	SortOrderAscending  SortOrder = "asc"
 	SortOrderDescending SortOrder = "desc"
 )
 
+// GenerationStatus — статус поколения импорта библиотеки.
 type GenerationStatus string
 
+// Статусы жизненного цикла поколения импорта.
 const (
 	GenerationStatusStaging   GenerationStatus = "staging"
 	GenerationStatusPublished GenerationStatus = "published"
@@ -39,6 +46,9 @@ const (
 	GenerationStatusArchived  GenerationStatus = "archived"
 )
 
+// ImportGeneration — поколение импорта: один проход импорта библиотеки
+// с уникальным номером ревизии. История поколений переживает перезапуск
+// процесса.
 type ImportGeneration struct {
 	ID          uuid.UUID        `json:"id"`
 	LibraryID   uuid.UUID        `json:"libraryId"`
@@ -74,6 +84,8 @@ type LibraryStats struct {
 	LastImport     *ImportGeneration `json:"lastImport,omitempty"`
 }
 
+// MediaFile — физический файл публикации: локатор (путь относительно
+// корня библиотеки, архив и внутренний путь) плюс метаданные файла.
 type MediaFile struct {
 	ID            uuid.UUID `json:"id"`
 	PublicationID uuid.UUID `json:"publicationId"`
@@ -107,6 +119,9 @@ type CoverSource struct {
 	Mtime         time.Time
 }
 
+// Contributor — автор или иной участник публикации. CanonicalName —
+// оригинальное написание, SortName — нормализованное для сортировки
+// и фильтрации.
 type Contributor struct {
 	ID       uuid.UUID `json:"id"`
 	Name     string    `json:"name"`
@@ -114,6 +129,8 @@ type Contributor struct {
 	Role     string    `json:"role"`
 }
 
+// Publication — книга или выпуск комикса. SourceItemKey — стабильный ключ
+// записи в источнике, по нему выполняется upsert при импорте.
 type Publication struct {
 	ID            uuid.UUID     `json:"id"`
 	LibraryID     uuid.UUID     `json:"libraryId"`
@@ -140,6 +157,9 @@ type Publication struct {
 	LibID string `json:"-"`
 }
 
+// PublicationQuery — параметры списка/поиска публикаций. Вызывающий код
+// обязан пропустить значение через NormalizePublicationQuery перед
+// передачей в хранилище.
 type PublicationQuery struct {
 	LibraryID uuid.UUID
 	Search    string
@@ -167,6 +187,10 @@ type PublicationQuery struct {
 	Offset         int
 }
 
+// NormalizePublicationQuery нормализует и валидирует параметры запроса
+// публикаций: приводит фильтры к нижнему регистру, заполняет значения
+// по умолчанию и рассчитывает Offset для постраничного режима. Вызывается
+// на каждый запрос UI, поэтому логирование здесь отсутствует.
 func NormalizePublicationQuery(query *PublicationQuery) error {
 	query.Search = strings.TrimSpace(query.Search)
 	if len(query.Search) > MaxPublicationSearch {
@@ -194,6 +218,8 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	if query.RatingMin < 0 || query.RatingMin > 10 {
 		return ValidationError("ratingMin must be between 0 and 10")
 	}
+	// Рейтинг в каталоге — 1..10, поэтому 0 означает «фильтр не задан»
+	// и не участвует ни в валидации диапазона, ни в SQL-условиях.
 	if query.Rating != 0 && query.RatingMin != 0 && query.Rating < query.RatingMin {
 		return ValidationError("rating must be greater than or equal to ratingMin")
 	}
@@ -240,6 +266,8 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	return nil
 }
 
+// normalizePublicationISBN приводит ISBN к каноническому виду: оставляет
+// только цифры и 'X' (контрольная цифра ISBN-10), удаляет дефисы и пробелы.
 func normalizePublicationISBN(value string) string {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	var builder strings.Builder
@@ -254,8 +282,10 @@ func normalizePublicationISBN(value string) string {
 	return builder.String()
 }
 
+// FilterValueField — поле, по которому подсказываются значения фильтров.
 type FilterValueField string
 
+// Допустимые поля подсказок фильтров.
 const (
 	FilterValueLanguages FilterValueField = "languages"
 	FilterValueAuthors   FilterValueField = "authors"
@@ -265,11 +295,13 @@ const (
 	FilterValueFormats   FilterValueField = "formats"
 )
 
+// Лимиты подсказок значений фильтров.
 const (
 	DefaultFilterValueLimit = 20
 	MaxFilterValueLimit     = 100
 )
 
+// FilterValueQuery — параметры подсказки значений фильтра (autocomplete).
 type FilterValueQuery struct {
 	Field     FilterValueField
 	Search    string
@@ -277,6 +309,8 @@ type FilterValueQuery struct {
 	Limit     int
 }
 
+// NormalizeFilterValueQuery нормализует и валидирует запрос подсказки
+// значений фильтра.
 func NormalizeFilterValueQuery(query *FilterValueQuery) error {
 	switch query.Field {
 	case FilterValueLanguages, FilterValueAuthors, FilterValueSeries, FilterValueGenres, FilterValueKeywords, FilterValueFormats:
@@ -296,10 +330,13 @@ func NormalizeFilterValueQuery(query *FilterValueQuery) error {
 	return nil
 }
 
+// FilterValuePage — страница подсказанных значений фильтра.
 type FilterValuePage struct {
 	Items []string `json:"items"`
 }
 
+// PublicationPage — страница публикаций: элементы плюс данные пагинации
+// (номер страницы или nextCursor для бесконечного скролла).
 type PublicationPage struct {
 	Items      []Publication `json:"items"`
 	Page       int           `json:"page,omitempty"`
@@ -308,8 +345,11 @@ type PublicationPage struct {
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
+// ScanIssueCode — код класса проблемы, зафиксированной при сканировании
+// или импорте.
 type ScanIssueCode string
 
+// Допустимые коды проблем сканирования.
 const (
 	ScanIssueCodeFileInfo       ScanIssueCode = "file_info_error"
 	ScanIssueCodeFileRead       ScanIssueCode = "file_read_error"
@@ -319,6 +359,8 @@ const (
 	ScanIssueCodeDuplicate      ScanIssueCode = "duplicate_record"
 )
 
+// ScanIssue — запись о проблеме сканирования/импорта источника: файл или
+// запись, с которыми возникли трудности, с человекочитаемым сообщением.
 type ScanIssue struct {
 	ID           uuid.UUID  `json:"id"`
 	LibraryID    uuid.UUID  `json:"libraryId"`
@@ -329,6 +371,7 @@ type ScanIssue struct {
 	CreatedAt    time.Time  `json:"createdAt"`
 }
 
+// ImportGenerationQuery — параметры списка поколений импорта библиотеки.
 type ImportGenerationQuery struct {
 	LibraryID uuid.UUID
 	Page      int
@@ -336,6 +379,8 @@ type ImportGenerationQuery struct {
 	Offset    int
 }
 
+// NormalizeImportGenerationQuery нормализует и валидирует параметры списка
+// поколений импорта: заполняет значения по умолчанию и рассчитывает Offset.
 func NormalizeImportGenerationQuery(query *ImportGenerationQuery) error {
 	if query.Page == 0 {
 		query.Page = 1
@@ -353,6 +398,7 @@ func NormalizeImportGenerationQuery(query *ImportGenerationQuery) error {
 	return nil
 }
 
+// ImportGenerationPage — страница поколений импорта.
 type ImportGenerationPage struct {
 	Items    []ImportGeneration `json:"items"`
 	Page     int                `json:"page"`
@@ -360,6 +406,7 @@ type ImportGenerationPage struct {
 	HasMore  bool               `json:"hasMore"`
 }
 
+// ScanIssueQuery — параметры списка записей о проблемах сканирования.
 type ScanIssueQuery struct {
 	LibraryID    uuid.UUID
 	GenerationID uuid.UUID
@@ -368,6 +415,8 @@ type ScanIssueQuery struct {
 	Offset       int
 }
 
+// NormalizeScanIssueQuery нормализует и валидирует параметры списка проблем
+// сканирования: заполняет значения по умолчанию и рассчитывает Offset.
 func NormalizeScanIssueQuery(query *ScanIssueQuery) error {
 	if query.Page == 0 {
 		query.Page = 1
@@ -385,6 +434,7 @@ func NormalizeScanIssueQuery(query *ScanIssueQuery) error {
 	return nil
 }
 
+// ScanIssuePage — страница записей о проблемах сканирования.
 type ScanIssuePage struct {
 	Items    []ScanIssue `json:"items"`
 	Page     int         `json:"page"`
@@ -392,6 +442,8 @@ type ScanIssuePage struct {
 	HasMore  bool        `json:"hasMore"`
 }
 
+// ImportResult — итог одного импорта библиотеки: созданное поколение и
+// счётчики импортированных записей, проблем и пропусков.
 type ImportResult struct {
 	Generation    ImportGeneration `json:"generation"`
 	ImportedCount int              `json:"importedCount"`
@@ -439,25 +491,33 @@ type ImportStatus struct {
 	Error         string           `json:"error,omitempty"`
 }
 
+// ImportStatusPage — список живых состояний импортов (в памяти процесса).
 type ImportStatusPage struct {
 	Items []ImportStatus `json:"items"`
 }
 
+// ImportLibraryOptions — пользовательские опции импорта. Не-nil поля
+// переопределяют значения по умолчанию.
 type ImportLibraryOptions struct {
 	Formats               []string `json:"formats,omitempty"`
 	IncludeSubdirectories *bool    `json:"includeSubdirectories,omitempty"`
 }
 
+// ImportLibraryRequest — запрос на импорт библиотеки с её UUID и опциями.
 type ImportLibraryRequest struct {
 	LibraryID uuid.UUID            `json:"libraryId"`
 	Options   ImportLibraryOptions `json:"options"`
 }
 
+// ImportOptions — нормализованные опции импорта, готовые к использованию
+// импортёром (без указателей, с применёнными значениями по умолчанию).
 type ImportOptions struct {
 	Formats               []string
 	IncludeSubdirectories bool
 }
 
+// DefaultImportOptions возвращает опции импорта по умолчанию: форматы
+// «fb2» и «epub», обход подкаталогов включён.
 func DefaultImportOptions() ImportOptions {
 	return ImportOptions{
 		Formats:               []string{"fb2", "epub"},
@@ -465,6 +525,10 @@ func DefaultImportOptions() ImportOptions {
 	}
 }
 
+// NormalizedOptions приводит пользовательский запрос к нормализованным
+// опциям импорта: форматы в нижнем регистре без точки, без дубликатов,
+// только допустимые значения; не указанные поля заполняются значениями
+// по умолчанию.
 func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 	options := DefaultImportOptions()
 
@@ -491,6 +555,9 @@ func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 	return options, nil
 }
 
+// PublicationImportSession — сессия импорта поколения: буферизованная
+// запись публикаций и проблем сканирования с финальным Commit/Rollback.
+// Реализация живёт в store-слое и привязана к транзакции.
 type PublicationImportSession interface {
 	Generation() ImportGeneration
 	AddPublication(ctx context.Context, publication Publication) error

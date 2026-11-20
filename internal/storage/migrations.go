@@ -5,15 +5,21 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
 	"bookcatalog/internal/storage/sqlite"
 )
 
+// migrations содержит SQL-миграции goose для обеих баз. Версионность —
+// префиксы файлов (NNNN_имя.sql); вперёд откаты не предусмотрены.
+//
 //go:embed migrations
 var migrations embed.FS
 
+// MigrateCatalog применяет к catalog.sqlite все неприменённые миграции
+// goose через writer-пул (миграции — пишущие операции).
 func MigrateCatalog(ctx context.Context, db *sqlite.DB) error {
 	catalogMigrations, err := fs.Sub(migrations, "migrations/catalog")
 	if err != nil {
@@ -27,9 +33,12 @@ func MigrateCatalog(ctx context.Context, db *sqlite.DB) error {
 
 	// Provider не владеет *sql.DB: Provider.Close закрывает переданный пул,
 	// поэтому закрытие соединений выполняет storage.Databases.Close().
-	if _, err := provider.Up(ctx); err != nil {
+	started := time.Now()
+	applied, err := provider.Up(ctx)
+	if err != nil {
 		return fmt.Errorf("apply catalog migrations: %w", err)
 	}
+	logger().Info("migrations applied", "db", "catalog", "count", len(applied), "duration", time.Since(started))
 	return nil
 }
 
@@ -46,8 +55,11 @@ func MigrateUsers(ctx context.Context, db *sqlite.DB) error {
 		return fmt.Errorf("create users migration provider: %w", err)
 	}
 
-	if _, err := provider.Up(ctx); err != nil {
+	started := time.Now()
+	applied, err := provider.Up(ctx)
+	if err != nil {
 		return fmt.Errorf("apply users migrations: %w", err)
 	}
+	logger().Info("migrations applied", "db", "users", "count", len(applied), "duration", time.Since(started))
 	return nil
 }

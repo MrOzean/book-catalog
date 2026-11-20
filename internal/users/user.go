@@ -7,18 +7,25 @@ package users
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "users") }
+
+// Role — роль локального пользователя: полный доступ (admin) или чтение (reader).
 type Role string
 
+// Допустимые значения Role.
 const (
 	RoleAdmin  Role = "admin"
 	RoleReader Role = "reader"
 )
 
+// valid сообщает, что роль входит в допустимый набор.
 func (role Role) valid() bool {
 	return role == RoleAdmin || role == RoleReader
 }
@@ -36,6 +43,8 @@ type User struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
+// Ошибки домена пользователей. ErrInvalidCredentials намеренно общая:
+// не различает несуществующий логин и неверный пароль.
 var (
 	ErrUserNotFound       = errors.New("user not found")
 	ErrInvalidCredentials = errors.New("invalid login or password")
@@ -43,12 +52,15 @@ var (
 	ErrWeakPassword       = errors.New("password must be at least 8 characters")
 )
 
+// ValidationError — некорректный ввод пользователя (логин, роль), в отличие
+// от ошибок инфраструктуры.
 type ValidationError string
 
 func (err ValidationError) Error() string {
 	return string(err)
 }
 
+// CreateUserInput — входные данные для создания локального пользователя.
 type CreateUserInput struct {
 	Login       string
 	Password    string

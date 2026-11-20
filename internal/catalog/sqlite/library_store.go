@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,15 +14,22 @@ import (
 	"bookcatalog/internal/storage/sqlite"
 )
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "catalog.sqlite") }
+
+// LibraryStore — SQLite-хранилище библиотек. Чтение идёт через пул readers,
+// запись — через единственный writer.
 type LibraryStore struct {
 	db  *sqlite.DB
 	now func() time.Time
 }
 
+// NewLibraryStore создаёт хранилище библиотек поверх подключения к SQLite.
 func NewLibraryStore(db *sqlite.DB) *LibraryStore {
 	return &LibraryStore{db: db, now: time.Now}
 }
 
+// Create вставляет новую запись библиотеки.
 func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) error {
 	_, err := store.db.Writer().ExecContext(ctx, `
 		INSERT INTO libraries (
@@ -42,11 +50,15 @@ func (store *LibraryStore) Create(ctx context.Context, library catalog.Library) 
 		formatTime(library.UpdatedAt),
 	)
 	if err != nil {
+		logger().Error("insert library failed", "library_id", library.ID, "error", err)
 		return fmt.Errorf("insert library: %w", err)
 	}
+	logger().Debug("library inserted", "library_id", library.ID, "name", library.Name)
 	return nil
 }
 
+// Update обновляет изменяемые поля библиотеки. Возвращает
+// ErrLibraryNotFound, если запись не найдена.
 func (store *LibraryStore) Update(ctx context.Context, library catalog.Library) error {
 	result, err := store.db.Writer().ExecContext(ctx, `
 		UPDATE libraries SET
@@ -64,6 +76,7 @@ func (store *LibraryStore) Update(ctx context.Context, library catalog.Library) 
 		encodeUUID(library.ID),
 	)
 	if err != nil {
+		logger().Error("update library failed", "library_id", library.ID, "error", err)
 		return fmt.Errorf("update library: %w", err)
 	}
 	affected, err := result.RowsAffected()
@@ -71,11 +84,14 @@ func (store *LibraryStore) Update(ctx context.Context, library catalog.Library) 
 		return fmt.Errorf("check update result: %w", err)
 	}
 	if affected == 0 {
+		logger().Warn("library update affected no rows", "library_id", library.ID)
 		return fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, library.ID)
 	}
 	return nil
 }
 
+// Get возвращает библиотеку по UUID. Возвращает ErrLibraryNotFound,
+// если запись не найдена.
 func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Library, error) {
 	row := store.db.Reader().QueryRowContext(ctx, `
 		SELECT
@@ -88,15 +104,21 @@ func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Libra
 
 	library, err := scanLibrary(row)
 	if errors.Is(err, sql.ErrNoRows) {
+		logger().Debug("library not found", "library_id", id)
 		return catalog.Library{}, fmt.Errorf("%w: %s", catalog.ErrLibraryNotFound, id)
 	}
 	if err != nil {
+		logger().Error("get library failed", "library_id", id, "error", err)
 		return catalog.Library{}, fmt.Errorf("get library: %w", err)
 	}
 	return library, nil
 }
 
+// List возвращает все библиотеки, отсортированные по имени без учёта
+// регистра.
 func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) {
+	// Сортировка по имени регистронезависимая: COLLATE NOCASE, далее id
+	// как стабильный тай-брейкер для одинаковых имён.
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT
 			id, name, kind, source_type, root_path, catalog_path,
@@ -106,6 +128,7 @@ func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) 
 		ORDER BY name COLLATE NOCASE, id
 	`)
 	if err != nil {
+		logger().Error("query libraries failed", "error", err)
 		return nil, fmt.Errorf("query libraries: %w", err)
 	}
 	defer rows.Close()
@@ -121,13 +144,18 @@ func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate libraries: %w", err)
 	}
+	logger().Debug("libraries loaded", "count", len(libraries))
 	return libraries, nil
 }
 
+// libraryScanner — общий интерфейс сканирования строки (*sql.Row и
+// *sql.Rows), чтобы scanLibrary работал и для Get, и для List.
 type libraryScanner interface {
 	Scan(dest ...any) error
 }
 
+// scanLibrary сканирует строку таблицы libraries. UUID приходят 16-байтовыми
+// BLOB, время — строками в формате RFC3339Nano.
 func scanLibrary(scanner libraryScanner) (catalog.Library, error) {
 	var (
 		library       catalog.Library
@@ -158,11 +186,13 @@ func scanLibrary(scanner libraryScanner) (catalog.Library, error) {
 
 	library.ID, err = decodeUUID(idValue)
 	if err != nil {
+		logger().Warn("corrupt library ID in database", "error", err)
 		return catalog.Library{}, fmt.Errorf("decode library ID: %w", err)
 	}
 	if len(activeIDValue) != 0 {
 		activeID, err := decodeUUID(activeIDValue)
 		if err != nil {
+			logger().Warn("corrupt active generation ID in database", "error", err)
 			return catalog.Library{}, fmt.Errorf("decode active generation ID: %w", err)
 		}
 		library.ActiveGenerationID = &activeID
@@ -171,21 +201,26 @@ func scanLibrary(scanner libraryScanner) (catalog.Library, error) {
 	library.Enabled = enabled
 	library.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
+		logger().Warn("corrupt library created_at in database", "error", err)
 		return catalog.Library{}, fmt.Errorf("parse library created_at: %w", err)
 	}
 	library.UpdatedAt, err = parseTime(updatedAt)
 	if err != nil {
+		logger().Warn("corrupt library updated_at in database", "error", err)
 		return catalog.Library{}, fmt.Errorf("parse library updated_at: %w", err)
 	}
 	return library, nil
 }
 
+// encodeUUID сериализует UUID в 16-байтовый BLOB для хранения в SQLite.
 func encodeUUID(id uuid.UUID) []byte {
 	value := make([]byte, 16)
 	copy(value, id[:])
 	return value
 }
 
+// decodeUUID восстанавливает UUID из 16-байтового BLOB; иные длины
+// свидетельствуют о повреждении данных.
 func decodeUUID(value []byte) (uuid.UUID, error) {
 	if len(value) != 16 {
 		return uuid.UUID{}, fmt.Errorf("UUID must contain 16 bytes, got %d", len(value))
@@ -195,10 +230,13 @@ func decodeUUID(value []byte) (uuid.UUID, error) {
 	return id, nil
 }
 
+// formatTime сериализует время в строку RFC3339Nano (UTC) для хранения
+// в TEXT-колонках схемы.
 func formatTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
+// parseTime разбирает строку RFC3339Nano из TEXT-колонки схемы.
 func parseTime(value string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, value)
 }

@@ -26,6 +26,8 @@ type INPXScanSummary struct {
 	Skipped int
 }
 
+// inpxArchiveRef — найденный в корне библиотеки книжный архив (.7z/.zip):
+// относительный путь для локатора и характеристики для media-файла.
 type inpxArchiveRef struct {
 	relativePath  string
 	containerKind string
@@ -40,6 +42,9 @@ type inpxArchiveRef struct {
 // с availability="missing".
 type OSINPXScanner struct{}
 
+// Scan открывает .inpx-архив, определяет структуру полей, индексирует
+// книжные архивы корня библиотеки и публикует записи всех .inp. Возвращает
+// сводку с числом намеренно пропущенных записей (DEL=1, фильтр форматов).
 func (OSINPXScanner) Scan(
 	ctx context.Context,
 	catalogPath string,
@@ -62,10 +67,32 @@ func (OSINPXScanner) Scan(
 	}
 	defer catalogArchive.Close()
 
+	scanStartedAt := time.Now()
+	imported := 0
+	// Оборачиваем колбэк счётчиком: итоговые агрегаты пишем одной строкой
+	// после цикла, а не per-record.
+	emitCounted := func(publication catalog.Publication) error {
+		if err := emitPublication(publication); err != nil {
+			return err
+		}
+		imported++
+		return nil
+	}
+
+	logger().Debug("INPX scan started",
+		"catalog_path", catalogPath,
+		"path", rootPath,
+		"formats", options.Formats,
+	)
+
 	archiveIndex, err := indexLibraryArchives(rootPath)
 	if err != nil {
 		return summary, err
 	}
+	logger().Debug("INPX library archives indexed",
+		"path", rootPath,
+		"count", len(archiveIndex),
+	)
 
 	entries := catalogArchive.Entries()
 	sort.Slice(entries, func(i, j int) bool {
@@ -98,6 +125,12 @@ func (OSINPXScanner) Scan(
 		archiveBase := strings.TrimSuffix(entry.Name, ".inp")
 		archiveRef, archiveFound := lookupArchive(archiveIndex, archiveBase)
 		if !archiveFound {
+			// Запись дублируется в scan_issues; Warn оставляем, потому что
+			// потерянный архив — главный симптом битой раздачи.
+			logger().Warn("INPX archive not found under library root",
+				"path", entry.Name,
+				"archive", archiveBase,
+			)
 			issueErr := emitIssue(catalog.ScanIssue{
 				Path:    entry.Name,
 				Code:    string(catalog.ScanIssueCodeArchiveMissing),
@@ -122,7 +155,7 @@ func (OSINPXScanner) Scan(
 			structure:        structure,
 			supportedFormats: supportedFormats,
 			seenKeys:         seenKeys,
-			emitPublication:  emitPublication,
+			emitPublication:  emitCounted,
 			emitIssue:        emitIssue,
 		})
 		summary.Skipped += stats.Skipped
@@ -130,9 +163,20 @@ func (OSINPXScanner) Scan(
 			return summary, err
 		}
 	}
+
+	logger().Info("INPX scan finished",
+		"catalog_path", catalogPath,
+		"imported", imported,
+		"skipped", summary.Skipped,
+		"duration", time.Since(scanStartedAt),
+	)
 	return summary, nil
 }
 
+// indexLibraryArchives обходит корень библиотеки и индексирует все .7z/.zip
+// по нижнему регистру имени файла (INPX ссылается на архивы только по имени,
+// без пути). Одинаковые имена в разных подкаталогах неоднозначны — побеждает
+// первый по порядку обхода.
 func indexLibraryArchives(rootPath string) (map[string]inpxArchiveRef, error) {
 	index := make(map[string]inpxArchiveRef)
 	err := filepath.WalkDir(rootPath, func(filePath string, entry fs.DirEntry, walkErr error) error {
@@ -174,6 +218,8 @@ func indexLibraryArchives(rootPath string) (map[string]inpxArchiveRef, error) {
 	return index, nil
 }
 
+// lookupArchive находит архив по базовому имени .inp: INPX не фиксирует
+// расширение, поэтому проверяем оба поддерживаемых контейнера.
 func lookupArchive(index map[string]inpxArchiveRef, archiveBase string) (inpxArchiveRef, bool) {
 	for _, ext := range []string{".7z", ".zip"} {
 		if ref, found := index[strings.ToLower(archiveBase+ext)]; found {
@@ -183,6 +229,8 @@ func lookupArchive(index map[string]inpxArchiveRef, archiveBase string) (inpxArc
 	return inpxArchiveRef{}, false
 }
 
+// readArchiveEntry читает запись архива целиком в память; .inp-файлы
+// коллекций — единицы мегабайт, поэтому полный буфер допустим.
 func readArchiveEntry(archive archives.Archive, name string) ([]byte, error) {
 	reader, err := archive.OpenEntry(name)
 	if err != nil {
@@ -193,7 +241,7 @@ func readArchiveEntry(archive archives.Archive, name string) ([]byte, error) {
 }
 
 // decodeINPXText приводит содержимое .inp/.info к UTF-8. Проверенные корпуса —
-// UTF-8 с необязательным BOM; при невалидной UTF-8 последовательности текст
+// UTF-8 с необязательным BOM (EF BB BF); при невалидной UTF-8 последовательности текст
 // считается CP1251 (старые коллекции MyHomeLib/lib.rus.ec).
 func decodeINPXText(content []byte) string {
 	content = []byte(strings.TrimPrefix(string(content), "\ufeff"))
@@ -203,8 +251,12 @@ func decodeINPXText(content []byte) string {
 	decoded, err := charmap.Windows1251.NewDecoder().Bytes(content)
 	if err != nil {
 		// CP1251 декодирует любые байты; сюда попасть не должны.
+		logger().Error("INPX CP1251 decode failed", "error", err)
 		return string(content)
 	}
+	// CP1251-файл встречается только у старых коллекций — фиксируем факт
+	// перекодировки, чтобы отличать его от массовой порчи данных.
+	logger().Debug("INPX entry decoded from CP1251")
 	return string(decoded)
 }
 
@@ -214,6 +266,10 @@ type inpxStructure struct {
 	fields []string
 }
 
+// Известные диалекты порядка полей .inp. Flibusta добавляет INSNO
+// (порядковый номер внутри архива), старые коллекции lib.rus.ec — без
+// YEAR/SOURCELIB. Диалект выбирается по числу полей первой записи, когда
+// structure.info в архиве отсутствует.
 var (
 	inpxFieldFlibusta = []string{
 		"AUTHOR", "GENRE", "TITLE", "SERIES", "SERNO", "FILE", "SIZE", "LIBID",
@@ -229,6 +285,9 @@ var (
 	}
 )
 
+// resolveINPXStructure определяет порядок полей .inp: сначала ищет
+// structure.info в архиве, при его отсутствии угадывает диалект по числу
+// полей первой непустой строки первого .inp.
 func resolveINPXStructure(archive archives.Archive, entries []archives.Entry) (inpxStructure, error) {
 	for _, entry := range entries {
 		if entry.IsDir || !strings.HasSuffix(entry.Name, "structure.info") {
@@ -248,6 +307,7 @@ func resolveINPXStructure(archive archives.Archive, entries []archives.Entry) (i
 		if len(fields) == 0 {
 			return inpxStructure{}, errors.New("structure.info does not contain any fields")
 		}
+		logger().Debug("INPX structure resolved from structure.info", "fields", len(fields))
 		return inpxStructure{fields: fields}, nil
 	}
 
@@ -268,10 +328,13 @@ func resolveINPXStructure(archive archives.Archive, entries []archives.Entry) (i
 			}
 			switch len(fields) {
 			case len(inpxFieldFlibusta):
+				logger().Debug("INPX structure detected as flibusta dialect", "path", entry.Name)
 				return inpxStructure{fields: inpxFieldFlibusta}, nil
 			case len(inpxFieldLibRusEc):
+				logger().Debug("INPX structure detected as lib.rus.ec dialect", "path", entry.Name)
 				return inpxStructure{fields: inpxFieldLibRusEc}, nil
 			case len(inpxFieldLibRusEcOld):
+				logger().Debug("INPX structure detected as old lib.rus.ec dialect", "path", entry.Name)
 				return inpxStructure{fields: inpxFieldLibRusEcOld}, nil
 			default:
 				return inpxStructure{}, fmt.Errorf(
@@ -298,6 +361,9 @@ func splitINPLine(line string) []string {
 	return fields
 }
 
+// inpScanContext — общий контекст разбора одного .inp: привязка к архиву,
+// структура полей, фильтр форматов, набор уже встреченных ключей
+// (дедупликация между .inp) и emit-колбэки.
 type inpScanContext struct {
 	entryName        string
 	archiveBase      string
@@ -310,8 +376,15 @@ type inpScanContext struct {
 	emitIssue        func(issue catalog.ScanIssue) error
 }
 
+// maxIssuesPerEntry ограничивает число детальных записей о проблемах
+// разбора одного .inp: при большом числе битых строк детали обрезаются,
+// а сводка пишется одной агрегирующей issue "N more lines were skipped".
 const maxIssuesPerEntry = 50
 
+// scanINPEntries разбирает текст .inp построчно: сопоставляет поля со
+// структурой, отбрасывает удалённые (DEL=1) и отфильтрованные по формату
+// записи, дедуплицирует по ключу и публикует публикации. Битые строки не
+// прерывают разбор — они накапливаются и уходят в issue-записи.
 func scanINPEntries(text string, context inpScanContext) (INPXScanSummary, error) {
 	var summary INPXScanSummary
 	var parseIssues, duplicates int
@@ -390,6 +463,15 @@ func scanINPEntries(text string, context inpScanContext) (INPXScanSummary, error
 			Message: fmt.Sprintf("%d more lines were skipped (parse errors and duplicates)", overflow),
 		})
 	}
+	if parseIssues > 0 || duplicates > 0 {
+		// Агрегат по всему .inp: детали уже ушли в issue-записи,
+		// здесь только сводные счётчики.
+		logger().Warn("INPX entry has skipped lines",
+			"path", context.entryName,
+			"parse_issues", parseIssues,
+			"duplicates", duplicates,
+		)
+	}
 	return summary, nil
 }
 
@@ -428,6 +510,10 @@ func inpPriority(name string) int {
 	return 0
 }
 
+// inpxRecordToPublication превращает распарсенные поля .inp в публикацию и
+// media-файл со ссылкой на архив. Битые числовые поля (YEAR, LIBRATE, SIZE,
+// INSNO) обнуляются, а не роняют запись — метаданные частично
+// восстанавливаются из других полей.
 func inpxRecordToPublication(
 	key string,
 	record map[string]string,
@@ -532,6 +618,7 @@ func inpxAuthors(field string) []catalog.Contributor {
 	return authors
 }
 
+// joinNonEmpty склеивает непустые части строки разделителем.
 func joinNonEmpty(parts []string, separator string) string {
 	joined := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -542,6 +629,8 @@ func joinNonEmpty(parts []string, separator string) string {
 	return strings.Join(joined, separator)
 }
 
+// splitINPXList разбивает многозначное поле .inp (GENRE, KEYWORDS) по ":":
+// значения в одном поле перечислены через двоеточие.
 func splitINPXList(field string) []string {
 	values := make([]string, 0, 4)
 	for _, value := range strings.Split(field, ":") {
@@ -553,6 +642,10 @@ func splitINPXList(field string) []string {
 	return values
 }
 
+// parseINPXDate извлекает дату добавления книги в коллекцию. Поле DATE
+// содержит "2006-01-01" с возможным хвостом (время), поэтому берём первые
+// len("2006-01-02") байт; невалидная дата — нулевое time.Time, вызывающий
+// код подставляет mtime архива.
 func parseINPXDate(value string) time.Time {
 	if len(value) < len("2006-01-02") {
 		return time.Time{}

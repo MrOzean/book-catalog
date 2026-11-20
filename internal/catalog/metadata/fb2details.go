@@ -48,6 +48,9 @@ type FB2Details struct {
 // (25,5 страницы для 6 374 слов → 6374/250 ≈ 25,5).
 const wordsPerPage = 250
 
+// maxAnnotationLength — предел аннотации в символах (аналогично
+// maxDescriptionLength у EPUB): аннотации FB2 бывают очень длинными,
+// для origin-информации достаточно первых 4000 символов.
 const maxAnnotationLength = 4000
 
 // ParseFB2Details разбирает FB2-документ целиком (аналогично ParseFB2,
@@ -116,6 +119,8 @@ func ParseFB2Details(reader io.Reader) (FB2Details, error) {
 	return result, nil
 }
 
+// fb2Section — секция body FB2: заголовок (абзацы title) и вложенные
+// секции; оглавление строится рекурсивно по вложенности.
 type fb2Section struct {
 	Title      []string       `xml:"title>p"`
 	Paragraphs []fb2Paragraph `xml:"p"`
@@ -130,6 +135,10 @@ type fb2Paragraph struct {
 	images int
 }
 
+// UnmarshalXML собирает текст абзаца из chardata-фрагментов и считает
+// inline-элементы image. Картинка в FB2 — пустой элемент <image> со ссылкой
+// l:href вида "#id", указывающей на <binary id="id"> в конце документа;
+// здесь ссылка не разрешается, учитывается только сам факт изображения.
 func (paragraph *fb2Paragraph) UnmarshalXML(decoder *xml.Decoder, _ xml.StartElement) error {
 	var builder strings.Builder
 	depth := 0
@@ -156,8 +165,11 @@ func (paragraph *fb2Paragraph) UnmarshalXML(decoder *xml.Decoder, _ xml.StartEle
 	}
 }
 
+// content возвращает накопленный текст абзаца.
 func (paragraph fb2Paragraph) content() string { return paragraph.text }
 
+// toOutline превращает секцию в элемент оглавления: заголовок из абзацев
+// title и рекурсивно вложенные дочерние секции.
 func (section fb2Section) toOutline() FB2Section {
 	outline := FB2Section{Title: strings.Join(section.Title, " ")}
 	for _, child := range section.Sections {
@@ -166,6 +178,9 @@ func (section fb2Section) toOutline() FB2Section {
 	return outline
 }
 
+// sectionStats рекурсивно суммирует статистику текста по дереву секций:
+// буквы (буквенно-цифровые runes), слова (поля, разделённые пробелами)
+// и inline-изображения абзацев.
 func sectionStats(sections []fb2Section) (letters, words, images int) {
 	for _, section := range sections {
 		for _, paragraph := range section.Paragraphs {
@@ -195,6 +210,8 @@ func countLetters(value string) int {
 	return count
 }
 
+// normalizeAnnotation объединяет абзацы аннотации title-info в одну строку
+// и урезает её до maxAnnotationLength с многоточием.
 func normalizeAnnotation(paragraphs []string) string {
 	joined := strings.TrimSpace(strings.Join(paragraphs, "\n"))
 	if len(joined) > maxAnnotationLength {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -26,20 +27,29 @@ import (
 // (архив отсутствует на диске или помечен missing).
 var ErrFileUnavailable = errors.New("media file is unavailable")
 
+// logger возвращает логгер пакета с меткой компонента.
+func logger() *slog.Logger { return slog.Default().With("component", "content") }
+
+// MediaFileRepository — доступ к media-файлам каталога и их происхождению.
 type MediaFileRepository interface {
 	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, uuid.UUID, error)
 	GetFileOrigin(ctx context.Context, fileID uuid.UUID) (catalog.FileOrigin, error)
 }
 
+// LibraryRepository — доступ к библиотекам (нужен RootPath для построения
+// полного пути к файлу на диске).
 type LibraryRepository interface {
 	Get(ctx context.Context, id uuid.UUID) (catalog.Library, error)
 }
 
+// Service — файловый слой отдачи: по fileID находит media-файл в каталоге
+// и открывает его физический поток (файл или запись архива).
 type Service struct {
 	files     MediaFileRepository
 	libraries LibraryRepository
 }
 
+// NewService создаёт файловый сервис отдачи книг.
 func NewService(files MediaFileRepository, libraries LibraryRepository) *Service {
 	return &Service{files: files, libraries: libraries}
 }
@@ -84,6 +94,7 @@ type OriginInfo struct {
 	EPUB        *metadata.EPUBDetails `json:"epub,omitempty"`
 }
 
+// LibraryOrigin — сведения о библиотеке в ответе endpoint'а origin.
 type LibraryOrigin struct {
 	ID         uuid.UUID           `json:"id"`
 	Name       string              `json:"name"`
@@ -92,6 +103,7 @@ type LibraryOrigin struct {
 	RootPath   string              `json:"rootPath"`
 }
 
+// PublicationOrigin — сведения о публикации в ответе endpoint'а origin.
 type PublicationOrigin struct {
 	ID    uuid.UUID `json:"id"`
 	Title string    `json:"title"`
@@ -165,6 +177,9 @@ func (service *Service) loadDocumentDetails(
 		opened, err = openArchivedFile(info.Library.RootPath, mediaFile)
 	}
 	if err != nil {
+		// Детали — необязательное дополнение ответа: ошибка глотается,
+		// но оставляем диагностический след.
+		logger().Debug("origin document details unavailable", "file_id", fileID, "error", err)
 		return
 	}
 	defer opened.Reader.Close()
@@ -211,6 +226,9 @@ func (service *Service) loadDocumentDetails(
 	info.EPUB = &details
 }
 
+// OpenFile открывает поток книги по fileID. Запрошенный format (если задан)
+// сверяется с форматом media-файла; несовпадение — ошибка валидации.
+// Горячий путь выдачи: логгирование открытия здесь отсутствует намеренно.
 func (service *Service) OpenFile(
 	ctx context.Context,
 	fileID uuid.UUID,
@@ -240,6 +258,9 @@ func (service *Service) OpenFile(
 	return openArchivedFile(library.RootPath, mediaFile)
 }
 
+// openPlainFile открывает обычный файл folder-источника. Полный путь
+// строится через safeJoin (traversal-защита); отсутствие файла
+// переводится в ErrFileUnavailable.
 func openPlainFile(rootPath string, mediaFile catalog.MediaFile) (File, error) {
 	fullPath, err := safeJoin(rootPath, mediaFile.RelativePath)
 	if err != nil {
@@ -268,6 +289,9 @@ func openPlainFile(rootPath string, mediaFile catalog.MediaFile) (File, error) {
 	}, nil
 }
 
+// openArchivedFile открывает запись внутри ZIP/7z/RAR-архива INPX-источника.
+// Архив держится открытым, пока жив поток записи: закрытие потока закрывает
+// и архив (см. archiveEntryReadCloser).
 func openArchivedFile(rootPath string, mediaFile catalog.MediaFile) (File, error) {
 	archivePath, err := safeJoin(rootPath, mediaFile.ArchivePath)
 	if err != nil {
@@ -305,10 +329,12 @@ type archiveEntryReadCloser struct {
 	closeArchive func() error
 }
 
+// Read читает из потока записи архива.
 func (closer *archiveEntryReadCloser) Read(p []byte) (int, error) {
 	return closer.Reader.Read(p)
 }
 
+// Close закрывает поток записи и затем сам архив; обе ошибки объединяются.
 func (closer *archiveEntryReadCloser) Close() error {
 	err := closer.Reader.Close()
 	if archiveErr := closer.closeArchive(); archiveErr != nil {
