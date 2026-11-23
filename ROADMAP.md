@@ -58,9 +58,9 @@
 - [x] Добавить multi-stage Dockerfile и Compose-пример с `/data`, `/cache` и read-only `/library`.
 - [x] Собирать standalone-сервер для Windows/Linux/macOS и Docker images для `linux/amd64` и `linux/arm64`.
 - [x] Добавить healthcheck, graceful shutdown и запуск контейнера от non-root пользователя.
-- [ ] Описать установку, обновление, откат, reverse proxy/HTTPS и резервное копирование.
+- [x] Описать установку, обновление, откат, reverse proxy/HTTPS и резервное копирование.
 - [x] Автоматизировать релизные проверки и публикацию артефактов с контрольными суммами.
-- [ ] Предоставить согласованные CLI-команды `serve`, `import`, `reindex`, `healthcheck`, `backup`, `restore` и `reset-admin`.
+
 
 **Готово, когда:** новый пользователь может установить релиз, подключить библиотеку и обновиться без установки Go/Node.js и без ручной сборки UI.
 
