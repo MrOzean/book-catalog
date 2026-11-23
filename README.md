@@ -99,11 +99,12 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_HTTP_HOST` | `127.0.0.1` | Адрес прослушивания |
 | `BOOKCATALOG_HTTP_PORT` | `8080` | HTTP-порт |
 | `BOOKCATALOG_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB` | `128` | Лимит памяти модели PPMd на одну открытую ZIP-запись (метод 98); записи с чрезмерными параметрами отклоняются до выделения памяти |
+
 | `BOOKCATALOG_DATA_DIR` | `data` | Каталог `catalog.sqlite` и `users.sqlite` |
 | `BOOKCATALOG_CACHE_DIR` | `cache` | Каталог обложек, prepared books и временных файлов |
 | `BOOKCATALOG_DB_READERS` | `8` | Максимум reader-подключений на SQLite-файл |
 | `BOOKCATALOG_SHUTDOWN_TIMEOUT` | `10s` | Лимит graceful shutdown |
-| `BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS` | — | Если `1`, отключает external 7z fallback для ZIP/PPMd |
 | `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
 | `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |
 | `BOOKCATALOG_SESSION_TTL` | `180d` | Срок жизни сессии с продлением при активности; должен переживать длительное offline-чтение |
@@ -126,7 +127,7 @@ curl http://127.0.0.1:8080/api/v1/health
 - RAR/CBR — `rardecode`;
 - gzip/bzip2/xz — одиночные compressed streams.
 
-ZIP/PPMd (method 98, PPMd I1) пока открывается через optional external `7z`, если он есть в `PATH`. Это fallback: при отсутствии внешнего archiver метод явно возвращает `ErrUnsupportedCompression`. В отличие от PPMdH/H7Z внутри 7z, ZIP method 98 — это другой вариант PPMd; pure-Go decoder для него будет добавлен позже. Отключить external fallback можно через `BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS=1`.
+ZIP/PPMd (method 98, PPMd I1) открывается нативным pure-Go декодером `MrOzean/go-zip-ppmd` (port Ppmd8 из 7-Zip, проверен byte-for-byte против C-реализации). Это тот же вариант PPMd, что внутри 7z-контейнера, но с другим контейнерным форматом свойств (2-байтовый блок в потоке). Память модели PPMd ограничена 64 МБ на запись: записи с чрезмерными параметрами отклоняются до выделения памяти. Неподдерживаемые случаи (restore method 2/freeze, шифрованные записи) возвращают `ErrUnsupportedCompression`.
 
 ### Swagger / OpenAPI
 

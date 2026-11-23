@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/MrOzean/go-zip-ppmd"
 )
 
 func TestOpenZIPDeflate(t *testing.T) {
@@ -44,12 +46,59 @@ func TestOpenZIPDeflate(t *testing.T) {
 	}
 }
 
-func TestZIPPPMdReportsUnsupportedWhenExternalArchiverDisabled(t *testing.T) {
-	t.Setenv("BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS", "1")
+func TestOpenZIPPPMd(t *testing.T) {
+	t.Parallel()
 
-	archivePath := filepath.Join(t.TempDir(), "ppmd.zip")
-	registerPPMdTestCompressor(t)
-	createZIPArchive(t, archivePath, ZipMethodPPMd, []byte("book content"))
+	// Фикстуры — реальные ZIP с PPMd (method 98) из тестового набора
+	// go-zip-ppmd (созданы 7-Zip, режимы restore restart и cutoff).
+	for _, name := range []string{"sample_ppmd_restart.zip", "sample_ppmd_cutoff.zip"} {
+		t.Run(name, func(t *testing.T) {
+			archive, err := Open(filepath.Join("testdata", name))
+			if err != nil {
+				t.Fatalf("Open() error = %v", err)
+			}
+			defer archive.Close()
+
+			entries := archive.Entries()
+			if len(entries) == 0 {
+				t.Fatal("archive has no entries")
+			}
+			reader, err := archive.OpenEntry(entries[0].Name)
+			if err != nil {
+				t.Fatalf("OpenEntry() error = %v", err)
+			}
+			content, err := io.ReadAll(reader)
+			closeErr := reader.Close()
+			if err != nil {
+				t.Fatalf("ReadAll() error = %v", err)
+			}
+			if closeErr != nil {
+				t.Fatalf("Close() error = %v", closeErr)
+			}
+
+			// CRC-32 записи проверяется декодером при чтении; сверяем
+			// размер с эталоном из тестового набора go-zip-ppmd.
+			const wantSize = 218896
+			if len(content) != wantSize {
+				t.Errorf("PPMd entry content = %d bytes, want %d", len(content), wantSize)
+			}
+		})
+	}
+}
+
+// TestOpenZIPPPMdRejectsOversizedModelMemory проверяет, что запись с
+// параметрами PPMd, требующими модель больше лимита, отклоняется до
+// выделения памяти (защита от вредоносных архивов).
+func TestOpenZIPPPMdRejectsOversizedModelMemory(t *testing.T) {
+	// Без t.Parallel: переопределяет env процесса.
+
+	// 2-байтовый блок свойств PPMd (как в method 98): order=6,
+	// memorySize=256 МБ — максимум формата, сверх лимита по умолчанию.
+	props := []byte{0xF5, 0x0F}
+	t.Setenv("BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB", "128")
+	registerRawPPMdTestCompressor(t)
+	archivePath := filepath.Join(t.TempDir(), "ppmd-huge.zip")
+	createZIPArchive(t, archivePath, ZipMethodPPMd, append(props, []byte("book content")...))
 
 	archive, err := Open(archivePath)
 	if err != nil {
@@ -58,8 +107,8 @@ func TestZIPPPMdReportsUnsupportedWhenExternalArchiverDisabled(t *testing.T) {
 	defer archive.Close()
 
 	_, err = archive.OpenEntry("book.fb2")
-	if !errors.Is(err, ErrUnsupportedCompression) {
-		t.Fatalf("OpenEntry() error = %v, want ErrUnsupportedCompression", err)
+	if !errors.Is(err, zipppmd.ErrModelMemoryLimit) {
+		t.Fatalf("OpenEntry() error = %v, want ErrModelMemoryLimit", err)
 	}
 }
 
@@ -114,7 +163,7 @@ func TestOpenRealSevenZip(t *testing.T) {
 	}
 }
 
-func TestOpenRealZIPPPMdWithExternal7z(t *testing.T) {
+func TestOpenRealZIPPPMd(t *testing.T) {
 	archivePath := os.Getenv("BOOK_TEST_PPMD_ZIP")
 	if archivePath == "" {
 		t.Skip("BOOK_TEST_PPMD_ZIP is not set")
@@ -165,23 +214,74 @@ func createZIPArchive(t *testing.T, archivePath string, method uint16, content [
 	}
 }
 
-type nopWriteCloser struct {
+// TestOpenRealZIPPPMdCorpus прогоняет каталог с реальными ZIP/PPMd-архивами
+// (env BOOK_TEST_PPMD_DIR): каждая запись каждого архива читается целиком,
+// CRC-32 проверяется декодером. Не прогоняется в CI — только вручную
+// против локальной коллекции.
+func TestOpenRealZIPPPMdCorpus(t *testing.T) {
+	dir := os.Getenv("BOOK_TEST_PPMD_DIR")
+	if dir == "" {
+		t.Skip("BOOK_TEST_PPMD_DIR is not set")
+	}
+
+	zips, err := filepath.Glob(filepath.Join(dir, "*.zip"))
+	if err != nil || len(zips) == 0 {
+		t.Fatalf("no *.zip archives found in %q: %v", dir, err)
+	}
+
+	for _, zipPath := range zips {
+		t.Run(filepath.Base(zipPath), func(t *testing.T) {
+			archive, err := Open(zipPath)
+			if err != nil {
+				t.Fatalf("Open() error = %v", err)
+			}
+			defer archive.Close()
+
+			entries := archive.Entries()
+			var totalBytes int64
+			for _, entry := range entries {
+				reader, err := archive.OpenEntry(entry.Name)
+				if err != nil {
+					t.Fatalf("OpenEntry(%q) error = %v", entry.Name, err)
+				}
+				n, err := io.Copy(io.Discard, reader)
+				closeErr := reader.Close()
+				if err != nil {
+					t.Fatalf("read %q: %v", entry.Name, err)
+				}
+				if closeErr != nil {
+					t.Fatalf("close %q: %v", entry.Name, closeErr)
+				}
+				if n != entry.Size {
+					t.Errorf("entry %q: read %d bytes, want %d", entry.Name, n, entry.Size)
+				}
+				totalBytes += n
+			}
+			t.Logf("%d entries, %d MiB unpacked", len(entries), totalBytes>>20)
+		})
+	}
+}
+
+// rawPPMdTestCompressor пишет данные в ZIP-запись с методом 98 без
+// сжатия. Нужен, чтобы скрафтить архивы с управляемым 2-байтовым блоком
+// свойств PPMd (реальное PPMd-сжатие в тестах не требуется).
+func registerRawPPMdTestCompressor(t *testing.T) {
+	t.Helper()
+	zip.RegisterCompressor(ZipMethodPPMd, func(writer io.Writer) (io.WriteCloser, error) {
+		return rawPPMdWriter{writer: writer}, nil
+	})
+}
+
+type rawPPMdWriter struct {
 	writer io.Writer
 }
 
-func (writeCloser nopWriteCloser) Write(value []byte) (int, error) {
-	return writeCloser.writer.Write(value)
+func (writer rawPPMdWriter) Write(value []byte) (int, error) {
+	return writer.writer.Write(value)
 }
 
-func (writeCloser nopWriteCloser) Close() error {
+func (writer rawPPMdWriter) Close() error {
 	return nil
-}
-
-func registerPPMdTestCompressor(t *testing.T) {
-	t.Helper()
-	zip.RegisterCompressor(ZipMethodPPMd, func(writer io.Writer) (io.WriteCloser, error) {
-		return nopWriteCloser{writer: writer}, nil
-	})
 }
 
 func TestDetectFormatFromMagicBytes(t *testing.T) {

@@ -204,7 +204,7 @@
 - импортёры и сканеры;
 - offline/sync API;
 - миграции и служебные команды;
-- ZIP/7z/RAR readers на pure Go, насколько позволяют выбранные библиотеки.
+- ZIP/7z/RAR readers на pure Go, включая ZIP/PPMd (method 98) через `go-zip-ppmd`.
 
 Векторный поиск не включается в базовую сборку. Это исключает FAISS и связанный native stack. Целевой режим сборки — `CGO_ENABLED=0`, если итоговые archive/image dependencies его подтверждают.
 

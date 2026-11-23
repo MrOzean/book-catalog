@@ -2,7 +2,6 @@ package archives
 
 import (
 	"archive/zip"
-	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
 	"errors"
@@ -11,23 +10,50 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/MrOzean/go-zip-ppmd"
 	"github.com/bodgit/sevenzip"
 	rardecode "github.com/nwaples/rardecode/v2"
 	"github.com/ulikunitz/xz"
 )
 
 // ZipMethodPPMd — метод сжатия PPMd (код 98) в ZIP. Стандартный пакет
-// archive/zip его не поддерживает: такие записи отдаются внешнему 7z.
+// archive/zip его не поддерживает: такие записи распаковываются нативным
+// декодером github.com/MrOzean/go-zip-ppmd (см. openZIPPPMD).
 const ZipMethodPPMd uint16 = 98
 
-// ErrUnsupportedCompression — формат/метод сжатия известен, но в Go
-// недоступен и внешний архиватор выключен или не найден.
+// maxPPMdModelMemory — лимит памяти модели PPMd на одну открытую запись
+// по умолчанию (128 МБ). Реальные архивы FLibrary/Traum запрашивают
+// 128 МБ на запись; размер модели диктуется 2-байтовым блоком свойств
+// архива (до 256 МБ), а записи могут открываться конкурентно (HTTP-слой),
+// поэтому лимит обязателен. Переопределяется env
+// BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB (см. ppmdModelMemoryLimit).
+const maxPPMdModelMemory = 128 << 20
+
+// ppmdModelMemoryLimit возвращает лимит памяти модели PPMd в байтах:
+// BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB, если задан и валиден, иначе
+// maxPPMdModelMemory. Читается на каждый вызов — стоимость одного
+// os.Getenv на открытие записи, зато переопределение через env в тестах
+// и долгоживущих процессах работает без сюрпризов.
+func ppmdModelMemoryLimit() int64 {
+	if value := os.Getenv("BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB"); value != "" {
+		if megabytes, err := strconv.ParseInt(value, 10, 64); err == nil && megabytes > 0 {
+			return megabytes << 20
+		}
+		logger().Warn("invalid BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB, using default",
+			"value", value, "default_mb", maxPPMdModelMemory>>20)
+	}
+	return maxPPMdModelMemory
+}
+
+// ErrUnsupportedCompression — формат/метод сжатия известен, но недоступен
+// (например, PPMd restore method 2/freeze, шифрованные записи).
 var ErrUnsupportedCompression = errors.New("unsupported compression method")
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -143,11 +169,19 @@ func ValidateEntryName(name string) error {
 }
 
 // zipArchive — ZIP-архив через archive/zip: записи индексируются по
-// очищенному пути для быстрого OpenEntry.
+// очищенному пути для быстрого OpenEntry. Для записей PPMd лениво
+// открывается второй хэндл файла с go-zip-ppmd reader — один на архив,
+// чтобы не парсить central directory заново на каждую запись.
 type zipArchive struct {
 	filePath string
 	reader   *zip.ReadCloser
 	files    map[string]*zip.File
+
+	ppmdOnce   sync.Once
+	ppmdFile   *os.File
+	ppmdReader *zipppmd.Reader
+	ppmdFiles  map[string]*zipppmd.File
+	ppmdErr    error
 }
 
 // openZIP открывает ZIP-архив и индексирует записи по очищенному пути.
@@ -165,6 +199,38 @@ func openZIP(filePath string) (*zipArchive, error) {
 		archive.files[path.Clean(file.Name)] = file
 	}
 	return archive, nil
+}
+
+// openPPMdReader лениво открывает go-zip-ppmd reader на отдельном хэндле
+// файла и индексирует его записи по имени. Результат кэшируется на время
+// жизни архива; хэндл закрывается в Close.
+func (archive *zipArchive) openPPMdReader() (*zipppmd.Reader, error) {
+	archive.ppmdOnce.Do(func() {
+		file, err := os.Open(archive.filePath)
+		if err != nil {
+			archive.ppmdErr = err
+			return
+		}
+		stat, err := file.Stat()
+		if err != nil {
+			archive.ppmdErr = err
+			_ = file.Close()
+			return
+		}
+		reader, err := zipppmd.NewReader(file, stat.Size(), zipppmd.WithMaxModelMemory(ppmdModelMemoryLimit()))
+		if err != nil {
+			archive.ppmdErr = fmt.Errorf("open ZIP PPMd reader: %w", err)
+			_ = file.Close()
+			return
+		}
+		archive.ppmdFile = file
+		archive.ppmdReader = reader
+		archive.ppmdFiles = make(map[string]*zipppmd.File, len(reader.File))
+		for _, entry := range reader.File {
+			archive.ppmdFiles[entry.Name] = entry
+		}
+	})
+	return archive.ppmdReader, archive.ppmdErr
 }
 
 // Format возвращает формат архива (zip).
@@ -188,7 +254,8 @@ func (archive *zipArchive) Entries() []Entry {
 
 // OpenEntry открывает поток записи ZIP. Записи с методом сжатия PPMd
 // (ZipMethodPPMd), которые стандартный пакет archive/zip не умеет
-// распаковывать, отдаются внешнему 7z (см. openExternal7z).
+// распаковывать, читаются нативным Go-декодером go-zip-ppmd (см.
+// openZIPPPMD).
 func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
@@ -198,99 +265,39 @@ func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 		return nil, fs.ErrNotExist
 	}
 	if file.Method == ZipMethodPPMd {
-		return openExternal7z(archive.filePath, file.Name)
+		return archive.openZIPPPMD(file.Name)
 	}
 	return file.Open()
 }
 
-// Close закрывает ZIP-архив и его файл.
+// Close закрывает ZIP-архив и его файл; go-zip-ppmd reader, если
+// открывался, закрывается вместе со своим хэндлом.
 func (archive *zipArchive) Close() error {
+	if archive.ppmdFile != nil {
+		_ = archive.ppmdFile.Close()
+	}
 	return archive.reader.Close()
 }
 
-// openExternal7z извлекает одну запись через внешний бинарник 7z
-// ("7z x -so": распаковка в stdout без запросов и индикатора прогресса).
-// Используется для ZIP с PPMd: Go-реализации PPMd в проекте нет, а менять
-// сами архивы библиотек нельзя. Можно полностью отключить через env
-// BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS=1 — тогда запись вернёт
+// openZIPPPMD открывает поток записи ZIP с методом PPMd (98) через
+// кэшированный go-zip-ppmd reader (см. openPPMdReader). Ошибки декодера
+// (битые свойства PPMd, restore method 2, шифрование, CRC) прокидываются
+// как есть; неподдерживаемые методы маппятся вызывающим кодом через
 // ErrUnsupportedCompression.
-func openExternal7z(archivePath string, entryName string) (io.ReadCloser, error) {
-	if os.Getenv("BOOKCATALOG_DISABLE_EXTERNAL_ARCHIVERS") == "1" {
-		return nil, fmt.Errorf("%w: ZIP PPMd (method %d)", ErrUnsupportedCompression, ZipMethodPPMd)
+func (archive *zipArchive) openZIPPPMD(entryName string) (io.ReadCloser, error) {
+	if _, err := archive.openPPMdReader(); err != nil {
+		return nil, err
 	}
-
-	commandName, err := lookupExternal7z()
-	if err != nil {
-		return nil, fmt.Errorf("%w: ZIP PPMd and external 7z is unavailable: %v", ErrUnsupportedCompression, err)
+	entry, ok := archive.ppmdFiles[entryName]
+	if !ok {
+		return nil, fs.ErrNotExist
 	}
-
-	// Fallback на внешний процесс: логгируем, чтобы при проблемах с
-	// производительностью было видно, какие архивы требуют 7z.
-	logger().Warn("zip entry uses PPMd, delegating to external 7z", "path", archivePath, "entry", entryName)
-
-	command := exec.Command(
-		commandName,
-		"x",
-		"-so",
-		"-y",
-		"-bd",
-		"--",
-		archivePath,
-		entryName,
-	)
-	stdout, err := command.StdoutPipe()
+	entryReader, err := entry.Open()
 	if err != nil {
 		return nil, err
 	}
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	if err := command.Start(); err != nil {
-		return nil, fmt.Errorf("start external 7z: %w", err)
-	}
-	return &external7zReadCloser{
-		command: command,
-		stdout:  stdout,
-		stderr:  &stderr,
-	}, nil
-}
-
-// lookupExternal7z ищет бинарник 7z в PATH по списку известных имён
-// (7z — Windows/Linux, 7zz — macOS Homebrew, 7za — standalone-сборка).
-func lookupExternal7z() (string, error) {
-	for _, candidate := range []string{"7z", "7zz", "7za"} {
-		path, err := exec.LookPath(candidate)
-		if err == nil {
-			return path, nil
-		}
-	}
-	return "", errors.New("7z, 7zz or 7za not found in PATH")
-}
-
-// external7zReadCloser — stdout запущенного 7z; Close дожидается завершения
-// процесса и подмешивает stderr в ошибку, чтобы диагностика 7z не терялась.
-type external7zReadCloser struct {
-	command *exec.Cmd
-	stdout  io.ReadCloser
-	stderr  *bytes.Buffer
-}
-
-// Read читает распакованные данные из stdout процесса 7z.
-func (readCloser *external7zReadCloser) Read(buffer []byte) (int, error) {
-	return readCloser.stdout.Read(buffer)
-}
-
-// Close закрывает stdout и дожидается завершения 7z; ненулевой код выхода
-// превращается в ошибку с текстом stderr.
-func (readCloser *external7zReadCloser) Close() error {
-	stdoutErr := readCloser.stdout.Close()
-	waitErr := readCloser.command.Wait()
-	if stdoutErr != nil {
-		return stdoutErr
-	}
-	if waitErr != nil {
-		return fmt.Errorf("external 7z: %w: %s", waitErr, strings.TrimSpace(readCloser.stderr.String()))
-	}
-	return nil
+	logger().Debug("zip entry uses PPMd, decoded by go-zip-ppmd", "path", archive.filePath, "entry", entryName)
+	return entryReader, nil
 }
 
 // sevenZipArchive — 7z-архив через github.com/bodgit/sevenzip (нативный Go,
