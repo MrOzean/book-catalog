@@ -1,7 +1,9 @@
 .git
+.github
 .gitignore
 .env
 bin
+build
 dist
 data
 cache

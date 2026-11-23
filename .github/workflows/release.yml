@@ -1,0 +1,181 @@
+name: Release
+
+on:
+  push:
+    tags: [v*]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Release checks
+    uses: ./.github/workflows/ci.yml
+
+  standalone:
+    name: Standalone ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            binary-ext: .exe
+            archive-ext: .zip
+          - goos: windows
+            goarch: arm64
+            binary-ext: .exe
+            archive-ext: .zip
+          - goos: linux
+            goarch: amd64
+            binary-ext: ""
+            archive-ext: .tar.gz
+          - goos: linux
+            goarch: arm64
+            binary-ext: ""
+            archive-ext: .tar.gz
+          - goos: darwin
+            goarch: amd64
+            binary-ext: ""
+            archive-ext: .tar.gz
+          - goos: darwin
+            goarch: arm64
+            binary-ext: ""
+            archive-ext: .tar.gz
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.27.x
+          cache: true
+
+      - name: Download production UI
+        uses: actions/download-artifact@v4
+        with:
+          name: angular-production
+          path: internal/webui/dist
+
+      - name: Build and package standalone server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BINARY_EXT: ${{ matrix.binary-ext }}
+          ARCHIVE_EXT: ${{ matrix.archive-ext }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_name="book-catalog_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}"
+          package_dir="build/${package_name}"
+          archive="dist/${package_name}${ARCHIVE_EXT}"
+          mkdir -p "${package_dir}" dist
+
+          CGO_ENABLED=0 go build \
+            -trimpath \
+            -buildvcs=false \
+            -ldflags="-s -w" \
+            -o "${package_dir}/book-catalog${BINARY_EXT:-}" \
+            ./cmd/book-catalog
+          cp README.md LICENSE "${package_dir}/"
+
+          if [[ "${GOOS}" == "windows" ]]; then
+            (cd build && zip -q -r "../${archive}" "${package_name}")
+          else
+            tar -czf "${archive}" -C build "${package_name}"
+          fi
+          (cd dist && sha256sum "$(basename "${archive}")" > "$(basename "${archive}").sha256")
+          (cd dist && sha256sum -c "$(basename "${archive}").sha256")
+
+      - name: Save standalone archive and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  docker:
+    name: Multi-arch GHCR image
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image tags
+        id: metadata
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - name: Build and push Linux AMD64 and ARM64 images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: standalone
+    permissions:
+      contents: write
+    steps:
+      - name: Collect standalone artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: standalone-*
+          path: release
+          merge-multiple: true
+
+      - name: Verify all release checksums
+        working-directory: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for checksum in *.sha256; do
+            sha256sum -c "${checksum}"
+          done
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" release/* --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" release/* \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

@@ -56,10 +56,10 @@
 - [x] Встроить production-сборку Angular в Go через `go:embed`.
 - [x] Обеспечить корректную раздачу SPA, reader assets, Swagger и API из одного процесса.
 - [x] Добавить multi-stage Dockerfile и Compose-пример с `/data`, `/cache` и read-only `/library`.
-- [ ] Собирать standalone-сервер для Windows/Linux/macOS и Docker images для `linux/amd64` и `linux/arm64`.
+- [x] Собирать standalone-сервер для Windows/Linux/macOS и Docker images для `linux/amd64` и `linux/arm64`.
 - [ ] Добавить healthcheck, graceful shutdown и запуск контейнера от non-root пользователя.
 - [ ] Описать установку, обновление, откат, reverse proxy/HTTPS и резервное копирование.
-- [ ] Автоматизировать релизные проверки и публикацию артефактов с контрольными суммами.
+- [x] Автоматизировать релизные проверки и публикацию артефактов с контрольными суммами.
 - [ ] Предоставить согласованные CLI-команды `serve`, `import`, `reindex`, `healthcheck`, `backup`, `restore` и `reset-admin`.
 
 **Готово, когда:** новый пользователь может установить релиз, подключить библиотеку и обновиться без установки Go/Node.js и без ручной сборки UI.

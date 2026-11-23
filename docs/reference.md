@@ -806,6 +806,41 @@ docker compose down       # удаляет контейнер, но сохран
 
 Не выполняйте `docker compose down -v`, если нужно сохранить каталог и пользовательские данные. Для переноса на другой хост дополнительно используйте backup/restore.
 
+## GitHub Actions и релизы
+
+Workflow `.github/workflows/ci.yml` выполняется для push в `master`, pull request и вручную через `workflow_dispatch`. Он собирает production Angular, запускает frontend tests, `go test ./...`, `go vet ./...` и чистую Docker-сборку `linux/amd64` без локальных UI-артефактов. Production UI сохраняется во временный workflow artifact для кросс-компиляции релизов.
+
+Workflow `.github/workflows/release.yml` запускается push-тега `v*`, повторно использует CI как reusable workflow и имеет три независимых результата:
+
+1. **Standalone:** кросс-компиляция с `CGO_ENABLED=0`, архив с бинарником, README и LICENSE, отдельный `.sha256` для каждого архива.
+2. **GHCR:** образ `ghcr.io/<owner>/<repository>:<version>` для `linux/amd64` и `linux/arm64`, теги `<major>.<minor>` и `latest` для стабильных semver-релизов.
+3. **GitHub Release:** повторная проверка SHA-256 и публикация всех standalone-архивов с автоматически сформированными notes.
+
+Поддерживаемые standalone-цели:
+
+| GOOS | Архитектуры | Архив |
+|---|---|---|
+| `windows` | `amd64`, `arm64` | ZIP |
+| `linux` | `amd64`, `arm64` | tar.gz |
+| `darwin` | `amd64`, `arm64` | tar.gz |
+
+32-bit цели сейчас не публикуются: `go-zip-ppmd v1.0.0` не компилируется для них из-за переполнения `int` (`cannot use 4294967259 as int value`). Это ограничение зависимости, а не GitHub Actions; оно не затрагивает перечисленные 64-bit сборки.
+
+```shell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Для доступа к GHCR workflow использует стандартный `GITHUB_TOKEN` с `packages: write`; отдельный registry secret не нужен. Релизный GitHub job получает `contents: write`. Повторный запуск для существующего тега обновляет файлы release с `--clobber`, а не создаёт дубликат.
+
+Чтобы Compose использовал GHCR вместо локальной сборки:
+
+```dotenv
+BOOKCATALOG_IMAGE=ghcr.io/owner/book-catalog:v0.1.0
+```
+
+После этого выполните `docker compose pull && docker compose up -d` без `--build`. Проверка локального standalone-архива на Linux/macOS: `sha256sum -c <archive>.sha256` из каталога с архивом и checksum-файлом. Бинарники пока не подписываются и не нотаризируются.
+
 ## Проверки
 
 ```shell

@@ -188,6 +188,19 @@ go run ./cmd/book-catalog restore -from ./backups/book-catalog
 
 Исходные книги, поисковый индекс и кэши в резервную копию не входят. Перед восстановлением текущие базы сохраняются с резервным суффиксом.
 
+## CI и релизные сборки
+
+GitHub Actions запускает для push в `master` и pull request Go/Angular-проверки и чистую Docker-сборку. Push тега `v*` дополнительно создаёт GitHub Release и публикует multi-arch образ в GHCR:
+
+```shell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+В release попадают архивы и файлы SHA-256 для Windows AMD64/ARM64, Linux AMD64/ARM64 и macOS AMD64/ARM64. Docker-образ `ghcr.io/<owner>/book-catalog:<version>` содержит варианты `linux/amd64` и `linux/arm64`; для стабильных тегов также обновляется `latest`.
+
+Для использования опубликованного образа укажите его в `.env` через `BOOKCATALOG_IMAGE` и запустите `docker compose up -d` без `--build`. Для локальной чистой сборки сохраните значение по умолчанию `book-catalog:local` и используйте `docker compose up -d --build`.
+
 ## Разработка и проверки
 
 ```shell

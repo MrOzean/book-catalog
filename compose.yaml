@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: book-catalog:local
+    image: ${BOOKCATALOG_IMAGE:-book-catalog:local}
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
