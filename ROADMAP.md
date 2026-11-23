@@ -57,7 +57,7 @@
 - [x] Обеспечить корректную раздачу SPA, reader assets, Swagger и API из одного процесса.
 - [x] Добавить multi-stage Dockerfile и Compose-пример с `/data`, `/cache` и read-only `/library`.
 - [x] Собирать standalone-сервер для Windows/Linux/macOS и Docker images для `linux/amd64` и `linux/arm64`.
-- [ ] Добавить healthcheck, graceful shutdown и запуск контейнера от non-root пользователя.
+- [x] Добавить healthcheck, graceful shutdown и запуск контейнера от non-root пользователя.
 - [ ] Описать установку, обновление, откат, reverse proxy/HTTPS и резервное копирование.
 - [x] Автоматизировать релизные проверки и публикацию артефактов с контрольными суммами.
 - [ ] Предоставить согласованные CLI-команды `serve`, `import`, `reindex`, `healthcheck`, `backup`, `restore` и `reset-admin`.

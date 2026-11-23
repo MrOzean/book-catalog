@@ -58,7 +58,7 @@ import (
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
 
 // main — точка входа: при наличии аргумента выполняет служебную команду
-// (reset-admin, backup, restore), иначе запускает HTTP-сервер.
+// (healthcheck, reset-admin, backup, restore), иначе запускает HTTP-сервер.
 func main() {
 	if len(os.Args) > 1 {
 		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
@@ -103,6 +103,8 @@ func runCommand(command string, arguments []string) error {
 
 	logger.Info("service command started", "command", command)
 	switch command {
+	case "healthcheck":
+		return runHealthcheck(arguments, cfg)
 	case "reset-admin":
 		flags := flag.NewFlagSet("reset-admin", flag.ExitOnError)
 		login := flags.String("login", "admin", "логин администратора")
@@ -166,7 +168,7 @@ func runCommand(command string, arguments []string) error {
 		logger.Info("restore complete", "data_dir", cfg.DataDir, "preserved", len(renamed))
 		return nil
 	default:
-		return fmt.Errorf("unknown command %q (available: reset-admin, backup, restore)", command)
+		return fmt.Errorf("unknown command %q (available: healthcheck, reset-admin, backup, restore)", command)
 	}
 }
 

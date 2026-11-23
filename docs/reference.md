@@ -89,7 +89,16 @@ go run ./cmd/book-catalog
 
 По умолчанию сервер слушает только `127.0.0.1:8080`. Тот же процесс раздаёт встроенный Angular UI на `http://127.0.0.1:8080/`, API, healthchecks и Swagger.
 
-Проверка:
+Проверка через CLI самим бинарником:
+
+```shell
+./book-catalog healthcheck
+./book-catalog healthcheck -url http://127.0.0.1:8080/readyz -timeout 3s
+```
+
+Без `-url` команда обращается к `http://127.0.0.1:<BOOKCATALOG_HTTP_PORT>/healthz`; `-timeout` по умолчанию равен `5s`. Успехом считается только HTTP 200, при другом статусе, ошибке соединения или таймауте команда завершается с ненулевым кодом. `/healthz` проверяет liveness процесса, `/readyz` дополнительно выполняет SQLite ping.
+
+Проверка через HTTP:
 
 ```shell
 curl http://127.0.0.1:8080/api/v1/health
@@ -797,6 +806,8 @@ BOOKCATALOG_ADMIN_PASSWORD=replace-with-a-long-password
 
 Для доступа с других устройств LAN задайте `BOOKCATALOG_BIND_ADDRESS=0.0.0.0`. Не публикуйте открытый каталог напрямую в интернет: настройте аутентификацию и reverse proxy/HTTPS. Внутри контейнера путь к источнику должен начинаться с `/library`, например `/library/flibusta` и `/library/flibusta/flibusta.inpx`.
 
+Runtime image объявляет `HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3`, вызывающий `/usr/local/bin/book-catalog healthcheck -timeout=4s`. Проверка выполняется без curl/wget и не открывает SQLite. Текущее состояние отображается в `docker compose ps`; restart policy сам по себе не перезапускает контейнер только из-за статуса unhealthy.
+
 ```shell
 docker compose logs -f book-catalog
 docker compose stop       # SIGTERM, graceful shutdown, stop_grace_period=30s
@@ -808,7 +819,7 @@ docker compose down       # удаляет контейнер, но сохран
 
 ## GitHub Actions и релизы
 
-Workflow `.github/workflows/ci.yml` выполняется для push в `master`, pull request и вручную через `workflow_dispatch`. Он собирает production Angular, запускает frontend tests, `go test ./...`, `go vet ./...` и чистую Docker-сборку `linux/amd64` без локальных UI-артефактов. Production UI сохраняется во временный workflow artifact для кросс-компиляции релизов.
+Workflow `.github/workflows/ci.yml` выполняется для push в `master`, pull request и вручную через `workflow_dispatch`. Он собирает production Angular, запускает frontend tests, `go test ./...`, `go vet ./...` и чистую Docker-сборку `linux/amd64` без локальных UI-артефактов. Smoke-тест запускает образ с `PUID=1234`/`PGID=2345`, ждёт Docker healthy, проверяет UID процесса и наличие embedded Angular UI. Production UI сохраняется во временный workflow artifact для кросс-компиляции релизов.
 
 Workflow `.github/workflows/release.yml` запускается push-тега `v*`, повторно использует CI как reusable workflow и имеет три независимых результата:
 

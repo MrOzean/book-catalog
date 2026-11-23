@@ -48,6 +48,15 @@ go run ./cmd/book-catalog
 curl http://127.0.0.1:8080/api/v1/health
 ```
 
+Тот же бинарник выполняет healthcheck без Go, curl и доступа к SQLite:
+
+```shell
+./book-catalog healthcheck
+./book-catalog healthcheck -url http://127.0.0.1:8080/readyz -timeout 3s
+```
+
+По умолчанию используются `BOOKCATALOG_HTTP_PORT`, endpoint `/healthz` и таймаут `5s`. `/readyz` дополнительно проверяет доступность SQLite.
+
 При первом запуске автоматически применяются миграции SQLite. Данные сохраняются в `data/`, кэши — в `cache/`. Для backend-разработки frontend собирать не требуется: пока production UI не создан, корневой маршрут возвращает `503` с инструкцией, а API и healthchecks работают обычно.
 
 ### Web-интерфейс
@@ -87,6 +96,8 @@ docker compose up -d --build
 Например, для библиотеки `/srv/books` задайте `BOOKCATALOG_LIBRARY_PATH=/srv/books`. Значения `PUID` и `PGID` можно получить на Linux командой `id`: это UID и GID пользователя, которому должны принадлежать создаваемые файлы. Как и в образах LinuxServer.io, init-система применяет их к пользователю `abc`, а сам сервер работает без root-прав. `/data` и `/cache` хранятся в именованных томах; библиотека монтируется в `/library` только для чтения и её владелец не изменяется. Выбранные UID:GID должны иметь право читать исходные книги.
 
 По умолчанию порт опубликован только на `127.0.0.1:8080`. Для доступа из локальной сети установите `BOOKCATALOG_BIND_ADDRESS=0.0.0.0` в `.env`; для доступа из интернета используйте reverse proxy с HTTPS и включённой аутентификацией.
+
+Образ содержит `HEALTHCHECK`, который вызывает `book-catalog healthcheck` каждые 30 секунд. Состояние видно через `docker compose ps`.
 
 Остановка с graceful shutdown и ожиданием активных запросов:
 

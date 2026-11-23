@@ -92,6 +92,8 @@ COPY --from=go-builder --chmod=0755 /out/book-catalog /usr/local/bin/book-catalo
 EXPOSE 8080
 VOLUME ["/data", "/cache"]
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/usr/local/bin/book-catalog", "healthcheck", "-timeout=4s"]
 
 # The base image keeps /init as entrypoint. Its init-adduser stage applies
 # PUID/PGID to abc; svc-book-catalog then runs the server as that user.
