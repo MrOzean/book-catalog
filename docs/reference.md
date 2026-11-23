@@ -749,7 +749,62 @@ cd ..
 go build -o bin/book-catalog ./cmd/book-catalog
 ```
 
-Postbuild-скрипт `web/scripts/sync-embedded.mjs` заменяет содержимое `internal/webui/dist` файлами из `web/dist/book-catalog/browser`. Пакет `internal/webui` встраивает их через `go:embed`, раздаёт вложенные reader assets и выполняет SPA fallback на `index.html` только для extensionless client-side маршрутов. Неизвестные `/api/*` и `/swagger/*`, равно как отсутствующие `.js`/`.css` и другие файлы с расширением, получают `404`, а не HTML. Hashed-ресурсы Angular отдаются с immutable cache, остальные файлы и `index.html` — с `Cache-Control: no-cache`.
+Postbuild-скрипт `web/scripts/sync-embedded.mjs` заменяет содержимое `internal/webui/dist` файлами из `web/dist/book-catalog/browser`. Сгенерированное содержимое игнорируется Git и `.dockerignore`; в репозитории остаётся только `.gitkeep`, необходимый для компиляции `go:embed` из чистого checkout. Без production UI backend запускается, но корневой UI-маршрут возвращает `503` с инструкцией по сборке. Пакет `internal/webui` встраивает сгенерированные файлы через `go:embed`, раздаёт вложенные reader assets и выполняет SPA fallback на `index.html` только для extensionless client-side маршрутов. Неизвестные `/api/*`, `/swagger/*`, `/healthz/*`, `/readyz/*`, равно как отсутствующие `.js`/`.css` и другие файлы с расширением, получают `404`, а не HTML. Hashed-ресурсы Angular отдаются с immutable cache, остальные файлы и `index.html` — с `Cache-Control: no-cache`.
+
+## Чистая Docker-сборка и развёртывание
+
+Docker не участвует в локальном цикле разработки: backend запускается через `go run`, frontend — через `npm start`. Multi-stage `Dockerfile` предназначен для воспроизводимой сборки и развёртывания: он не использует локальные `web/dist`, `internal/webui/dist` или каталог `docker/`, а создаёт frontend и s6-конфигурацию внутри build stage. Angular собирается в `node:26-alpine`, статический Go-бинарник компилируется с `CGO_ENABLED=0` в `golang:1.27-alpine`, runtime формируется на `ghcr.io/linuxserver/baseimage-alpine:3.24`. На хосте нужны только Docker и Docker Compose.
+
+```shell
+cp .env.example .env
+# Обязательно задать BOOKCATALOG_LIBRARY_PATH; проверить PUID/PGID.
+docker compose up -d --build
+```
+
+Пример `.env` для Linux-хоста:
+
+```dotenv
+BOOKCATALOG_LIBRARY_PATH=/srv/books
+PUID=1000
+PGID=1000
+TZ=Europe/Moscow
+BOOKCATALOG_BIND_ADDRESS=127.0.0.1
+BOOKCATALOG_PORT=8080
+BOOKCATALOG_AUTH_MODE=auto
+BOOKCATALOG_ADMIN_USERNAME=admin
+BOOKCATALOG_ADMIN_PASSWORD=replace-with-a-long-password
+```
+
+Не храните реальный `.env` в Git. Узнать UID/GID текущего пользователя можно командой `id`. Схема соответствует LinuxServer.io:
+
+1. `init-adduser` меняет UID/GID внутреннего пользователя `abc` на `PUID`/`PGID`;
+2. `init-book-catalog-config` создаёт `/data` и `/cache` и рекурсивно назначает их `abc:abc`;
+3. `svc-book-catalog` запускает `/usr/local/bin/book-catalog` через `s6-setuidgid abc`;
+4. `/library` монтируется с флагом `ro`, не переназначается и никогда не изменяется приложением.
+
+Пользователь с выбранными UID:GID должен иметь доступ на чтение к `BOOKCATALOG_LIBRARY_PATH`. При смене `PUID`/`PGID` существующие `/data` и `/cache` переназначаются при следующем запуске; на больших индексах и кэше это может увеличить время инициализации. Не используйте Compose-поле `user`: оно обходит стандартную init-схему LinuxServer.io.
+
+Тома и сетевые значения по умолчанию:
+
+| Настройка | Значение | Назначение |
+|---|---|---|
+| `book-catalog-data` | `/data` | SQLite, пользователи и Bleve-индекс |
+| `book-catalog-cache` | `/cache` | Обложки, ресурсы и временные файлы |
+| `BOOKCATALOG_LIBRARY_PATH` | `/library:ro` | Read-only исходные библиотеки |
+| `BOOKCATALOG_BIND_ADDRESS` | `127.0.0.1` | Адрес хоста для публикации порта |
+| `BOOKCATALOG_PORT` | `8080` | Порт на хосте |
+| `PUID` / `PGID` | `1000` / `1000` | UID:GID процесса и файлов данных |
+
+Для доступа с других устройств LAN задайте `BOOKCATALOG_BIND_ADDRESS=0.0.0.0`. Не публикуйте открытый каталог напрямую в интернет: настройте аутентификацию и reverse proxy/HTTPS. Внутри контейнера путь к источнику должен начинаться с `/library`, например `/library/flibusta` и `/library/flibusta/flibusta.inpx`.
+
+```shell
+docker compose logs -f book-catalog
+docker compose stop       # SIGTERM, graceful shutdown, stop_grace_period=30s
+docker compose up -d      # повторный запуск с теми же томами
+docker compose down       # удаляет контейнер, но сохраняет именованные тома
+```
+
+Не выполняйте `docker compose down -v`, если нужно сохранить каталог и пользовательские данные. Для переноса на другой хост дополнительно используйте backup/restore.
 
 ## Проверки
 

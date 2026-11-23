@@ -11,7 +11,7 @@ import (
 	"testing/fstest"
 )
 
-func TestHandlerServesEmbeddedApplication(t *testing.T) {
+func TestHandlerSupportsGeneratedAndSourceOnlyBuilds(t *testing.T) {
 	t.Parallel()
 
 	handler, err := Handler()
@@ -22,15 +22,40 @@ func TestHandlerServesEmbeddedApplication(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
-	}
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
 	}
-	if !strings.Contains(string(body), "<app-root>") {
-		t.Error("embedded index.html does not contain Angular root element")
+	switch response.Code {
+	case http.StatusOK:
+		if !strings.Contains(string(body), "<app-root>") {
+			t.Error("embedded index.html does not contain Angular root element")
+		}
+	case http.StatusServiceUnavailable:
+		if !strings.Contains(string(body), "npm run build") {
+			t.Error("source-only response does not explain how to build the UI")
+		}
+	default:
+		t.Fatalf("status = %d, want 200 with generated UI or 503 without it", response.Code)
+	}
+}
+
+func TestSourceOnlyHandler(t *testing.T) {
+	t.Parallel()
+
+	response := httptest.NewRecorder()
+	sourceOnlyHandler{}.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if !strings.Contains(response.Body.String(), "npm run build") {
+		t.Errorf("body = %q, want build instructions", response.Body.String())
+	}
+
+	apiResponse := httptest.NewRecorder()
+	sourceOnlyHandler{}.ServeHTTP(apiResponse, httptest.NewRequest(http.MethodGet, "/api/v1/unknown", nil))
+	if apiResponse.Code != http.StatusNotFound {
+		t.Errorf("API status = %d, want %d", apiResponse.Code, http.StatusNotFound)
 	}
 }
 

@@ -18,8 +18,12 @@ web/.angular/
 web/src/app/api/generated/
 web/npm-debug.log*
 
-# web build
-internal/webui/dist/
+# Generated embedded UI (only the placeholder remains tracked)
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+
+# Local Docker build/runtime internals; root Dockerfile and compose.yaml stay tracked
+/docker/
 
 # Editors and OS
 .idea/

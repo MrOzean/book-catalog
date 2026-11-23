@@ -29,7 +29,31 @@ func Handler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewHandler(files)
+	handler, err := NewHandler(files)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Generated UI files are intentionally not committed. A source-only
+		// checkout still runs the backend and Angular dev server normally.
+		return sourceOnlyHandler{}, nil
+	}
+	return handler, err
+}
+
+// sourceOnlyHandler explains how to add the generated UI without preventing
+// backend development from a clean checkout.
+type sourceOnlyHandler struct{}
+
+func (sourceOnlyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	if isServerRoute(path.Clean("/" + r.URL.Path)) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "Angular UI is not built; run `npm run build` in web or use the Angular dev server", http.StatusServiceUnavailable)
 }
 
 // NewHandler creates a static file and SPA fallback handler rooted at files.

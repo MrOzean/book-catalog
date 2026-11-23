@@ -229,7 +229,7 @@ book-catalog healthcheck
 1. Собирает Angular.
 2. Собирает Go binary.
 3. Формирует минимальный runtime image.
-4. Запускает приложение от non-root пользователя.
+4. Использует LinuxServer.io baseimage/s6-overlay: init применяет произвольные `PUID`/`PGID` к пользователю `abc`, а приложение запускается от этого non-root пользователя через `s6-setuidgid`.
 5. Предоставляет healthcheck самим бинарником.
 
 Целевые образы:
