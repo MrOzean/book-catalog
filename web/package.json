@@ -5,6 +5,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "postbuild": "node scripts/sync-embedded.mjs",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "api:generate": "openapi --input ../docs/swagger.json --output src/app/api/generated --client angular --useOptions --useUnionTypes",

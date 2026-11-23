@@ -22,6 +22,7 @@
 │   ├── jobs/            # фоновые задачи долгих операций: импорт, удаление, реиндекс
 │   ├── oidc/            # вход через внешних OIDC-провайдеров (PKCE, JWKS)
 │   ├── users/           # пользователи, Argon2id-пароли, долгоживущие сессии
+│   ├── webui/           # embedded Angular build, static files и SPA fallback
 │   └── storage/         # lifecycle SQLite, пулы и embedded-миграции
 │       ├── migrations/  # SQL-миграции catalog/users
 │       └── sqlite/      # pure-Go SQLite: writer/readers
@@ -86,7 +87,7 @@ Backend SQLite и Bleve уже подключены к lifecycle приложе�
 go run ./cmd/book-catalog
 ```
 
-По умолчанию сервер слушает только `127.0.0.1:8080`.
+По умолчанию сервер слушает только `127.0.0.1:8080`. Тот же процесс раздаёт встроенный Angular UI на `http://127.0.0.1:8080/`, API, healthchecks и Swagger.
 
 Проверка:
 
@@ -737,6 +738,18 @@ npm start
 ```
 
 Откройте `http://localhost:4200`. Dev-server проксирует `/api` и `/healthz` на Go backend, поэтому CORS в development не требуется.
+
+### Embedded production UI
+
+```shell
+cd web
+npm ci
+npm run build
+cd ..
+go build -o bin/book-catalog ./cmd/book-catalog
+```
+
+Postbuild-скрипт `web/scripts/sync-embedded.mjs` заменяет содержимое `internal/webui/dist` файлами из `web/dist/book-catalog/browser`. Пакет `internal/webui` встраивает их через `go:embed`, раздаёт вложенные reader assets и выполняет SPA fallback на `index.html` только для extensionless client-side маршрутов. Неизвестные `/api/*` и `/swagger/*`, равно как отсутствующие `.js`/`.css` и другие файлы с расширением, получают `404`, а не HTML. Hashed-ресурсы Angular отдаются с immutable cache, остальные файлы и `index.html` — с `Cache-Control: no-cache`.
 
 ## Проверки
 

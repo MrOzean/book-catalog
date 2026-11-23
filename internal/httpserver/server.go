@@ -114,6 +114,7 @@ type Dependencies struct {
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
 	OpenAPIDocument func() string
+	UI              http.Handler
 
 	// Users включает аутентификацию. AuthMode: "auto" (open mode, пока нет
 	// пользователей), "open" или "required". OIDC — опциональный внешний
@@ -223,6 +224,11 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/jobs", s.requireAuth(s.handleListJobs))
 		s.mux.HandleFunc("GET /api/v1/jobs/status", s.requireAuth(s.handleJobStatus))
 		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.requireAdmin(s.handleCancelJob))
+	}
+	if s.deps.UI != nil {
+		// Корневой маршрут обслуживает статические ресурсы и SPA fallback.
+		// Более специфичные API, healthcheck и Swagger маршруты имеют приоритет.
+		s.mux.Handle("GET /", s.deps.UI)
 	}
 }
 

@@ -31,10 +31,10 @@ ng generate --help
 To build the project run:
 
 ```bash
-ng build
+npm run build
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+This compiles the optimized production application into `dist/` and then copies the browser files to `../internal/webui/dist`. The Go server embeds that directory with `go:embed`, so use `npm run build` rather than calling `ng build` directly when preparing a server binary.
 
 ## Running unit tests
 

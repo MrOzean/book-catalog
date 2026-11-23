@@ -86,6 +86,41 @@ func TestOpenAPIDocumentEndpoint(t *testing.T) {
 	}
 }
 
+func TestUIRouteDoesNotOverrideServerRoutes(t *testing.T) {
+	t.Parallel()
+
+	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "angular")
+	})
+	handler := New(testLogger(), Dependencies{Readiness: healthChecker{}, UI: ui}).Handler()
+
+	rootResponse := httptest.NewRecorder()
+	handler.ServeHTTP(rootResponse, httptest.NewRequest(http.MethodGet, "/catalog", nil))
+	if rootResponse.Code != http.StatusOK || rootResponse.Body.String() != "angular" {
+		t.Fatalf("UI response = (%d, %q), want (200, %q)", rootResponse.Code, rootResponse.Body.String(), "angular")
+	}
+
+	for _, requestPath := range []string{"/api/v1/health", "/healthz", "/readyz"} {
+		t.Run(requestPath, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, requestPath, nil))
+			if response.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+			}
+			if contentType := response.Header().Get("Content-Type"); contentType != "application/json; charset=utf-8" {
+				t.Errorf("Content-Type = %q, want JSON", contentType)
+			}
+		})
+	}
+
+	wrongMethodResponse := httptest.NewRecorder()
+	handler.ServeHTTP(wrongMethodResponse, httptest.NewRequest(http.MethodPost, "/api/v1/health", nil))
+	if wrongMethodResponse.Code != http.StatusMethodNotAllowed {
+		t.Errorf("API wrong-method status = %d, want %d", wrongMethodResponse.Code, http.StatusMethodNotAllowed)
+	}
+}
+
 func TestUnknownRouteReturnsNotFound(t *testing.T) {
 	t.Parallel()
 

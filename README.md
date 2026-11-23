@@ -42,7 +42,7 @@ Backend написан на Go, использует SQLite и встроенн�
 go run ./cmd/book-catalog
 ```
 
-По умолчанию API слушает `127.0.0.1:8080`. Проверить запуск:
+По умолчанию сервер слушает `127.0.0.1:8080`. Встроенный web-интерфейс доступен на <http://127.0.0.1:8080/>. Проверить API:
 
 ```shell
 curl http://127.0.0.1:8080/api/v1/health
@@ -61,6 +61,18 @@ npm start
 ```
 
 Откройте <http://localhost:4200>. В режиме разработки Angular проксирует запросы к Go backend.
+
+### Production-сборка с встроенным UI
+
+```shell
+cd web
+npm ci
+npm run build
+cd ..
+go build -o bin/book-catalog ./cmd/book-catalog
+```
+
+`npm run build` создаёт production-сборку Angular и синхронизирует browser-файлы в `internal/webui/dist`. Go включает их в бинарник через `go:embed`: отдельная папка `static`, Node.js и Angular CLI для запуска собранного сервера не нужны. Обновлённые hashed-ресурсы кэшируются браузером, а `index.html` всегда проверяется повторно. SPA fallback работает для клиентских маршрутов, но не подменяет ответы API, Swagger и отсутствующих статических файлов.
 
 ## Первичная настройка
 

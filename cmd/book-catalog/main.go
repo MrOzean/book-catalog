@@ -32,6 +32,7 @@ import (
 	"bookcatalog/internal/storage"
 	"bookcatalog/internal/users"
 	userssqlite "bookcatalog/internal/users/sqlite"
+	"bookcatalog/internal/webui"
 )
 
 //go:generate go run github.com/swaggo/swag/cmd/swag init -g main.go -d .,../../internal --parseDependency --parseInternal -o ../../docs
@@ -290,6 +291,11 @@ func run() error {
 		jobsManager.Stop(stopCtx)
 	}()
 
+	webUI, err := webui.Handler()
+	if err != nil {
+		return fmt.Errorf("load embedded web UI: %w", err)
+	}
+
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
@@ -305,6 +311,7 @@ func run() error {
 			Readiness:       databases,
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,
+			UI:              webUI,
 			Users:           userService,
 			OIDC:            oidcClient,
 			AuthMode:        cfg.AuthMode,
