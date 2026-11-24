@@ -1,0 +1,99 @@
+<section class="catalog">
+  <header class="catalog__header">
+    <h1>{{ 'catalog.title' | transloco }}</h1>
+    <p class="catalog__count" aria-live="polite">
+      @if (!loading() && page(); as current) {
+        {{ 'catalog.page' | transloco: { page: current.page ?? 1 } }}
+      }
+    </p>
+  </header>
+
+  <div class="catalog__toolbar">
+    <app-search-input
+      class="catalog__search"
+      [value]="query().q"
+      [placeholder]="'catalog.searchPlaceholder' | transloco"
+      [ariaLabel]="'catalog.searchAria' | transloco"
+      (valueChange)="onSearch($event)"
+    />
+
+    <nz-select
+      [ngModel]="sortValue()"
+      [attr.aria-label]="'catalog.sort.aria' | transloco"
+      (ngModelChange)="onSortChange($event)"
+    >
+      @for (option of sortOptions; track option.value) {
+        <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
+      }
+    </nz-select>
+
+    <nz-select
+      [ngModel]="query().format"
+      [attr.aria-label]="'catalog.format.aria' | transloco"
+      (ngModelChange)="onFormatChange($event)"
+    >
+      <nz-option nzValue="" [nzLabel]="'catalog.format.all' | transloco" />
+      <nz-option nzValue="fb2" nzLabel="FB2" />
+      <nz-option nzValue="epub" nzLabel="EPUB" />
+    </nz-select>
+
+    <nz-select
+      [ngModel]="query().availability"
+      [attr.aria-label]="'catalog.availability.aria' | transloco"
+      (ngModelChange)="onAvailabilityChange($event)"
+    >
+      <nz-option nzValue="" [nzLabel]="'catalog.availability.all' | transloco" />
+      <nz-option nzValue="available" [nzLabel]="'catalog.availability.available' | transloco" />
+      <nz-option nzValue="missing" [nzLabel]="'catalog.availability.missing' | transloco" />
+    </nz-select>
+
+    <label
+      nz-checkbox
+      [ngModel]="query().hideDuplicates"
+      (ngModelChange)="onHideDuplicatesChange($event)"
+    >
+      {{ 'catalog.hideDuplicates' | transloco }}
+    </label>
+  </div>
+
+  @if (chips().length > 0) {
+    <app-filter-chips
+      [items]="chips()"
+      [attr.aria-label]="'catalog.filtersAria' | transloco"
+      (removed)="removeChip($event)"
+    />
+  }
+
+  @if (error(); as errorKind) {
+    <nz-alert
+      nzType="error"
+      nzShowIcon
+      [nzMessage]="(errorKind === 'search' ? 'catalog.errorSearch' : 'catalog.errorLoad') | transloco"
+    />
+  } @else {
+    <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
+      @if (!loading() && (page()?.items ?? []).length === 0) {
+        <nz-empty [nzNotFoundContent]="'catalog.empty' | transloco" />
+      } @else {
+        <ul class="catalog__grid">
+          @for (publication of page()?.items ?? []; track publication.id) {
+            <li>
+              <app-publication-card [publication]="publication" />
+            </li>
+          }
+        </ul>
+
+        <nz-pagination
+          class="catalog__pagination"
+          [nzPageIndex]="query().page"
+          [nzPageSize]="pageSize"
+          [nzTotal]="total()"
+          [nzShowSizeChanger]="false"
+          [nzShowQuickJumper]="false"
+          [attr.aria-label]="'catalog.paginationAria' | transloco"
+          (nzPageIndexChange)="goToPage($event)"
+        />
+      }
+    </nz-spin>
+  }
+</section>

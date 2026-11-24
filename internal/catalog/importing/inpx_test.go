@@ -324,3 +324,28 @@ func encodeCP1251(t *testing.T, value string) []byte {
 	}
 	return encoded
 }
+
+func TestCleanINPXTextRemovesLegacyArtifacts(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"flibusta quotes", "\x1cIf I Forget Thee, Oh Earth...\x1d", "«If I Forget Thee, Oh Earth...»"},
+		{"quotes inside", "\x1cГарри Поттер\x1d: Стоп", "«Гарри Поттер»: Стоп"},
+		{"bom prefix", "\ufeffСвидание с пантерой", "Свидание с пантерой"},
+		{"nbsp", "Война\u00a0и мир", "Война и мир"},
+		{"control chars", "Назва\x00ние\x07", "Название"},
+		{"plain text untouched", "Обычное название: часть 2", "Обычное название: часть 2"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			if got := cleanINPXText(testCase.value); got != testCase.want {
+				t.Errorf("cleanINPXText(%q) = %q, want %q", testCase.value, got, testCase.want)
+			}
+		})
+	}
+}

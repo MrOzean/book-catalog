@@ -1,58 +1,42 @@
-<main class="shell">
-  <header class="hero">
-    <p class="eyebrow">Self-hosted library</p>
-    <h1>Book Catalog</h1>
-    <p class="hero__description">
-      Книги и комиксы в одном каталоге. Go backend, Angular frontend,
-      локальное хранение и чтение на разных устройствах.
-    </p>
+<div class="shell">
+  <header class="topbar">
+    <a class="topbar__brand" routerLink="/">Book Catalog</a>
+
+    <nav class="topbar__nav" [attr.aria-label]="'topbar.mainNav' | transloco">
+      <a routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
+        {{ 'nav.home' | transloco }}
+      </a>
+      <a routerLink="/catalog" routerLinkActive="is-active">{{ 'nav.catalog' | transloco }}</a>
+    </nav>
+
+    <div class="topbar__user">
+      <nz-select
+        class="topbar__lang"
+        nzSize="small"
+        [ngModel]="language.current()"
+        [attr.aria-label]="'topbar.language' | transloco"
+        (ngModelChange)="onLanguageChange($event)"
+      >
+        @for (lang of language.languages; track lang.code) {
+          <nz-option [nzValue]="lang.code" [nzLabel]="lang.label" />
+        }
+      </nz-select>
+
+      @if (authStore.user(); as user) {
+        <span class="topbar__username">{{ user.displayName || user.login }}</span>
+        <button nz-button nzType="default" type="button" (click)="logout()">
+          <span nz-icon nzType="logout"></span>
+          {{ 'action.logout' | transloco }}
+        </button>
+      } @else if (authStore.state() === 'guest') {
+        <a nz-button nzType="primary" class="topbar__login" routerLink="/login">
+          {{ 'action.login' | transloco }}
+        </a>
+      }
+    </div>
   </header>
 
-  <section class="status" aria-label="Состояние backend" aria-live="polite">
-    @switch (healthState()) {
-      @case ('checking') {
-        <span class="status__indicator status__indicator--checking"></span>
-        <div>
-          <h2>Проверяем соединение</h2>
-          <p>Запрашиваем состояние Go API…</p>
-        </div>
-      }
-      @case ('online') {
-        <span class="status__indicator status__indicator--online"></span>
-        <div>
-          <h2>Backend на связи</h2>
-          <p><code>GET /api/v1/health</code> вернул успешный ответ.</p>
-        </div>
-      }
-      @case ('offline') {
-        <span class="status__indicator status__indicator--offline"></span>
-        <div>
-          <h2>Backend недоступен</h2>
-          <p>Запустите <code>go run ./cmd/book-catalog</code> в корне проекта.</p>
-          <button type="button" (click)="checkHealth()">Проверить снова</button>
-        </div>
-      }
-    }
-  </section>
-
-  <section class="foundation" aria-labelledby="foundation-title">
-    <h2 id="foundation-title">Фундамент проекта</h2>
-    <div class="foundation__grid">
-      <article>
-        <span class="card__number">01</span>
-        <h3>Go API</h3>
-        <p>Модульный монолит, структурированные логи, тесты и graceful shutdown.</p>
-      </article>
-      <article>
-        <span class="card__number">02</span>
-        <h3>Angular</h3>
-        <p>Standalone components, Signals, HttpClient и proxy для локальной разработки.</p>
-      </article>
-      <article>
-        <span class="card__number">03</span>
-        <h3>Дальше</h3>
-        <p>Доменная модель каталога, SQLite, импорт источников и поисковый вертикальный срез.</p>
-      </article>
-    </div>
-  </section>
-</main>
+  <main class="content">
+    <router-outlet />
+  </main>
+</div>

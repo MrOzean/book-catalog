@@ -1,0 +1,37 @@
+<a class="card" [routerLink]="['/catalog', publication().id]">
+  <div class="card__cover">
+    @if (cover(); as url) {
+      <img
+        [src]="url"
+        [alt]="'card.coverAlt' | transloco: { title: publication().title ?? '' }"
+        loading="lazy"
+        (error)="coverFailed.set(true)"
+      />
+    } @else {
+      <span class="card__placeholder" aria-hidden="true">{{ initials() }}</span>
+    }
+    @if (publication().file?.availability === 'missing') {
+      <span class="card__badge card__badge--missing">{{ 'card.missing' | transloco }}</span>
+    }
+  </div>
+  <div class="card__body">
+    <h3 class="card__title">{{ publication().title || ('card.noTitle' | transloco) }}</h3>
+    <p class="card__authors">{{ authorsLine() }}</p>
+    @if (publication().seriesName) {
+      <p class="card__series">
+        {{ publication().seriesName }}
+        @if (publication().seriesNumber) {
+          · {{ 'card.seriesNumber' | transloco: { number: publication().seriesNumber } }}
+        }
+      </p>
+    }
+    <p class="card__meta">
+      @if (publication().file?.format) {
+        <span class="card__badge">{{ publication().file?.format | uppercase }}</span>
+      }
+      @if (publication().year) {
+        <span>{{ publication().year }}</span>
+      }
+    </p>
+  </div>
+</a>

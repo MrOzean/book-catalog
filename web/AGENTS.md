@@ -1,0 +1,69 @@
+# AGENTS.md — Web UI (Angular)
+
+Angular 22 (standalone, signals, zoneless) + NG-ZORRO + Transloco. Собранный UI встраивается в Go-бинарник через `go:embed` (см. `postbuild`).
+
+## Структура `src/app/`
+
+```
+app.ts|html|scss|spec        — корневой shell (topbar, язык, пользователь, router-outlet)
+app.config.ts                — провайдеры: http+interceptor, router, zorro icons/i18n, transloco
+app.routes.ts                — lazy loadChildren по модулям; защищённые роуты под authGuard
+
+api/generated/               — swagger-gen клиенты. НЕ РЕДАКТИРОВАТЬ и не писать свои:
+                               перегенерация `npm run api:generate` (из ../docs/swagger.json,
+                               запускается автоматически в prebuild)
+
+services/                    — публичные сервисы приложения
+  auth/                      — auth-store (signals), auth.guard, auth.interceptor (401 → /login)
+  i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
+                               transloco-loader (fetch /i18n/<lang>.json)
+  format.ts                  — formatBytes, coverUrl, downloadUrl
+
+ui/                          — переиспользуемые компоненты без бизнес-логики модулей
+  publication-card/          — карточка книги (обложка, авторы, серия, бейджи)
+  search-input/              — строка поиска с debounce, синхрон с внешним value
+  filter-chips/              — чипы активных фильтров (nz-tag closeable)
+
+modules/                     — смысловые блоки = lazy chunks
+  auth/    auth.routes.ts + pages/login/
+  home/    home.routes.ts + pages/home/          — главная, список библиотек
+  catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/  — /catalog и /catalog/:id
+           catalog-query.ts — модель состояния каталога из query-параметров URL
+```
+
+Новые блоки (читалка, админка) — новая папка в `modules/` со своим `<name>.routes.ts`,
+подключается в `app.routes.ts` через `loadChildren`. Сервисы, нужные только модулю, живут
+внутри модуля; в `services/` — только общие.
+
+## Конвенции
+
+- **Компонент = папка**: `name.ts` + `name.html` + `name.scss` + `name.spec.ts` (+ ассеты при необходимости). Без inline template/styles. Суффиксы `.component` не используем.
+- **Импорты**: через границы (`api`, `services`, `ui`, `modules`) — alias `@app/*`; внутри своего модуля — относительные.
+- Standalone-компоненты, `inject()`, signals (`input()`/`output()`/`computed()`), новый control flow (`@if/@for`).
+- Все состояния страницы каталога — в query-параметрах URL (постоянные ссылки), парсинг в `catalog-query.ts` чистыми функциями.
+- **API — только через сгенерированные сервисы** (`api/generated/services/*`). `OpenAPI.BASE = ''` выставлен в `app.config.ts` — запросы same-origin (dev-proxy → Go, cookie-сессии работают). Обложки/скачивание — прямые URL из `services/format.ts`.
+- **UI-kit — NG-ZORRO**, велосипеды не изобретаем. Используемые иконки регистрируются в `APP_ICONS` в `app.config.ts` (иначе NzIconService тянет svg по HTTP). В v22 вместо `nz-input-group` — `nz-input-wrapper` + `nzInputPrefix`.
+- **i18n — Transloco 9** (для Angular ≥20; стоит 9.0.0-alpha, stable 8.x несовместим по peer deps). Все строки — ключи в `public/i18n/ru.json` и `en.json` (оба файла всегда синхронно), в шаблонах `| transloco`, локаль zorro переключается в `LanguageService.setLanguage`.
+
+## Тесты (vitest, `npx ng test --watch=false`)
+
+- Сгенерированный клиент отправляет HTTP после резолва промисов → перед `http.expectOne()` нужен `await tick()` (`setTimeout 0`); тело запроса — JSON-строка (`JSON.parse(request.body)`).
+- Компоненты с `| transloco` → `TranslocoTestingModule.forRoot({ langs, preloadLangs: true, translocoConfig })` в imports теста.
+- Компоненты с nz-icon → `provideNzIcons([...нужные иконки])`, иначе уйдут HTTP-запросы за svg и `http.verify()` упадёт.
+- zorro-локаль в тестах: `provideNzI18n(ru_RU)`.
+- `localStorage`/`navigator` в тестовом окружении могут отсутствовать — обращаться через защищённые обёртки (см. `language.service.ts`).
+
+## Команды
+
+```bash
+npm start                 # dev-server :4200, proxy /api → 127.0.0.1:8080 (нужен запущенный Go backend)
+npm run build             # api:generate + production build + sync в ../internal/webui/dist (go:embed)
+npm run api:generate      # перегенерация клиента из ../docs/swagger.json
+npx ng test --watch=false # тесты одним прогоном
+```
+
+## Особенности
+
+- `npm run build` перезаписывает `internal/webui/dist` — после него Go-бинарник нужно пересобрать, а запущенный dev-инстанс (`go run`) отдаёт СТАРЫЙ встроенный UI до перезапуска.
+- Бюджеты бандла в `angular.json` подняты под zorro css (~1.5MB warning / 3MB error initial).
+- Пагинация: API отдаёт только `hasMore` без total — `total` для nz-pagination имитируется в `pages/catalog` (см. комментарий в коде).

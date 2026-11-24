@@ -1,0 +1,113 @@
+{
+  "nav": {
+    "home": "Home",
+    "catalog": "Catalog"
+  },
+  "action": {
+    "login": "Sign in",
+    "logout": "Sign out",
+    "retry": "Try again"
+  },
+  "topbar": {
+    "mainNav": "Main navigation",
+    "language": "Interface language"
+  },
+  "home": {
+    "description": "Books and comics in one catalog. Choose a library or open the full catalog.",
+    "loading": "Loading libraries…",
+    "empty": "No libraries yet. Connect an INPX catalog or a folder with books — for now via the API (<code>POST /api/v1/libraries</code>).",
+    "error": "Failed to load libraries.",
+    "openAll": "Open the full catalog →"
+  },
+  "library": {
+    "kind": {
+      "books": "Books",
+      "comics": "Comics"
+    },
+    "source": {
+      "inpx": "INPX",
+      "folder": "Folder"
+    },
+    "disabled": "disabled"
+  },
+  "catalog": {
+    "title": "Catalog",
+    "loading": "Loading publications…",
+    "page": "Page {{page}}",
+    "searchPlaceholder": "Search by title, author, series…",
+    "searchAria": "Search the catalog",
+    "sort": {
+      "aria": "Sort",
+      "titleAsc": "Title: A–Z",
+      "titleDesc": "Title: Z–A",
+      "newest": "Newest first",
+      "oldest": "Oldest first"
+    },
+    "format": {
+      "aria": "Format",
+      "all": "All formats"
+    },
+    "availability": {
+      "aria": "File availability",
+      "all": "Any availability",
+      "available": "File available",
+      "missing": "File missing"
+    },
+    "hideDuplicates": "Hide duplicates",
+    "filtersAria": "Active filters",
+    "removeFilter": "Remove filter {{label}}",
+    "errorSearch": "Search failed. The search index may not be built yet.",
+    "errorLoad": "Failed to load the catalog.",
+    "empty": "Nothing found. Try changing the query or filters.",
+    "paginationAria": "Catalog pages",
+    "prev": "← Back",
+    "next": "Next →"
+  },
+  "filter": {
+    "author": "Author",
+    "series": "Series",
+    "genre": "Genre",
+    "language": "Language"
+  },
+  "card": {
+    "coverAlt": "Cover: {{title}}",
+    "noTitle": "Untitled",
+    "missing": "no file",
+    "seriesNumber": "No. {{number}}"
+  },
+  "publication": {
+    "back": "← Catalog",
+    "loading": "Loading publication…",
+    "notFound": "Publication not found. It may have been removed by an import.",
+    "coverAlt": "Cover: {{title}}",
+    "noCover": "No cover",
+    "noTitle": "Untitled",
+    "series": "Series",
+    "year": "Year",
+    "language": "Language",
+    "isbn": "ISBN",
+    "rating": "Rating",
+    "genres": "Genres",
+    "keywords": "Keywords",
+    "file": "File",
+    "format": "Format",
+    "size": "Size",
+    "state": "State",
+    "stateAvailable": "file available",
+    "stateMissing": "file missing",
+    "path": "Path",
+    "download": "Download file"
+  },
+  "login": {
+    "title": "Sign in",
+    "hint": "Enter your Book Catalog login and password.",
+    "loginLabel": "Login",
+    "passwordLabel": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…",
+    "oidc": "Sign in with OIDC",
+    "errorCredentials": "Invalid login or password.",
+    "errorRateLimit": "Too many login attempts. Wait a moment and try again.",
+    "errorGeneric": "Sign-in failed. Check that the server is reachable."
+  }
+}

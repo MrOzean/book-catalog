@@ -1,0 +1,123 @@
+<section class="publication">
+  <a class="publication__back" routerLink="/catalog">{{ 'publication.back' | transloco }}</a>
+
+  <nz-spin [nzSpinning]="loading()" [nzTip]="'publication.loading' | transloco">
+    @if (notFound() || (!loading() && !publication())) {
+      <nz-result nzStatus="404" [nzTitle]="'publication.notFound' | transloco" />
+    } @else if (publication(); as book) {
+      <div class="publication__layout">
+        <div class="publication__cover">
+          @if (cover(); as url) {
+            <img
+              [src]="url"
+              [alt]="'publication.coverAlt' | transloco: { title: book.title ?? '' }"
+              (error)="coverFailed.set(true)"
+            />
+          } @else {
+            <div class="publication__cover-placeholder" aria-hidden="true">
+              {{ 'publication.noCover' | transloco }}
+            </div>
+          }
+        </div>
+
+        <div class="publication__info">
+          <h1>{{ book.title || ('publication.noTitle' | transloco) }}</h1>
+
+          @if (book.authors?.length) {
+            <p class="publication__authors">
+              @for (author of book.authors; track author.id ?? author.name; let last = $last) {
+                <a [routerLink]="['/catalog']" [queryParams]="{ author: author.name }">{{
+                  author.name
+                }}</a>{{ last ? '' : ', ' }}
+              }
+            </p>
+          }
+
+          <nz-descriptions [nzColumn]="2" nzSize="small" nzBordered>
+            @if (book.seriesName) {
+              <nz-descriptions-item [nzTitle]="'publication.series' | transloco">
+                <a [routerLink]="['/catalog']" [queryParams]="{ series: book.seriesName }">{{
+                  book.seriesName
+                }}</a>
+                @if (book.seriesNumber) {
+                  · {{ 'card.seriesNumber' | transloco: { number: book.seriesNumber } }}
+                }
+              </nz-descriptions-item>
+            }
+            @if (book.year) {
+              <nz-descriptions-item [nzTitle]="'publication.year' | transloco">
+                {{ book.year }}
+              </nz-descriptions-item>
+            }
+            @if (book.language) {
+              <nz-descriptions-item [nzTitle]="'publication.language' | transloco">
+                {{ book.language }}
+              </nz-descriptions-item>
+            }
+            @if (book.isbn) {
+              <nz-descriptions-item [nzTitle]="'publication.isbn' | transloco">
+                {{ book.isbn }}
+              </nz-descriptions-item>
+            }
+            @if (book.rating) {
+              <nz-descriptions-item [nzTitle]="'publication.rating' | transloco">
+                {{ book.rating }}
+              </nz-descriptions-item>
+            }
+            @if (book.file; as file) {
+              <nz-descriptions-item [nzTitle]="'publication.format' | transloco">
+                {{ file.format?.toUpperCase() }}
+              </nz-descriptions-item>
+              @if (fileSize()) {
+                <nz-descriptions-item [nzTitle]="'publication.size' | transloco">
+                  {{ fileSize() }}
+                </nz-descriptions-item>
+              }
+              <nz-descriptions-item [nzTitle]="'publication.state' | transloco">
+                @if (file.availability === 'available') {
+                  <nz-tag nzColor="green">{{ 'publication.stateAvailable' | transloco }}</nz-tag>
+                } @else {
+                  <nz-tag nzColor="red">{{ 'publication.stateMissing' | transloco }}</nz-tag>
+                }
+              </nz-descriptions-item>
+              @if (filePath()) {
+                <nz-descriptions-item [nzTitle]="'publication.path' | transloco" [nzSpan]="2">
+                  <span class="publication__path">{{ filePath() }}</span>
+                </nz-descriptions-item>
+              }
+            }
+          </nz-descriptions>
+
+          @if (book.genres?.length) {
+            <div class="publication__tags">
+              <h2>{{ 'publication.genres' | transloco }}</h2>
+              @for (genre of book.genres; track genre) {
+                <a [routerLink]="['/catalog']" [queryParams]="{ genre }">
+                  <nz-tag>{{ genre }}</nz-tag>
+                </a>
+              }
+            </div>
+          }
+
+          @if (book.keywords?.length) {
+            <div class="publication__tags">
+              <h2>{{ 'publication.keywords' | transloco }}</h2>
+              @for (keyword of book.keywords; track keyword) {
+                <a [routerLink]="['/catalog']" [queryParams]="{ keyword }">
+                  <nz-tag>{{ keyword }}</nz-tag>
+                </a>
+              }
+            </div>
+          }
+
+          @if (download(); as url) {
+            <a nz-button nzType="primary" class="publication__download" [href]="url" download>
+              <span nz-icon nzType="download"></span>
+              {{ 'publication.download' | transloco }}
+            </a>
+          }
+        </div>
+      </div>
+    }
+  </nz-spin>
+</section>

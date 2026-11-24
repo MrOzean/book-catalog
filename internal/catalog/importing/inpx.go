@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -347,6 +348,24 @@ func resolveINPXStructure(archive archives.Archive, entries []archives.Entry) (i
 	return inpxStructure{}, errors.New("INPX catalog does not contain any .inp entries")
 }
 
+// cleanINPXText убирает артефакты старых коллекций из текстовых полей .inp.
+// В Flibusta/lib.rus.ec байты \x1C/\x1D исторически обозначают кавычки-ёлочки
+// «», а внутри полей встречаются BOM (U+FEFF), NBSP и прочие управляющие
+// символы. Без очистки такие названия отображаются в UI с «тофу»-символами.
+func cleanINPXText(value string) string {
+	value = strings.NewReplacer("\x1c", "«", "\x1d", "»").Replace(value)
+	value = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\u00a0':
+			return ' '
+		case r == '\ufeff' || unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, value)
+	return strings.TrimSpace(value)
+}
+
 // splitINPLine разбивает запись .inp по разделителю полей \x04. Завершающий
 // разделитель воспринимается как терминатор последнего поля.
 func splitINPLine(line string) []string {
@@ -519,7 +538,7 @@ func inpxRecordToPublication(
 	record map[string]string,
 	context inpScanContext,
 ) (catalog.Publication, *catalog.MediaFile, error) {
-	title := strings.TrimSpace(record["TITLE"])
+	title := cleanINPXText(record["TITLE"])
 	if title == "" {
 		return catalog.Publication{}, nil, errors.New("empty title")
 	}
@@ -570,8 +589,8 @@ func inpxRecordToPublication(
 		Keywords:      splitINPXList(record["KEYWORDS"]),
 		Year:          year,
 		Rating:        rating,
-		SeriesName:    record["SERIES"],
-		SeriesNumber:  record["SERNO"],
+		SeriesName:    cleanINPXText(record["SERIES"]),
+		SeriesNumber:  strings.TrimSpace(record["SERNO"]),
 		LibID:         record["LIBID"],
 	}, &catalog.MediaFile{
 		SourceItemKey: key,
@@ -595,13 +614,13 @@ func inpxAuthors(field string) []catalog.Contributor {
 		if len(parts) == 0 {
 			continue
 		}
-		lastName := strings.TrimSpace(parts[0])
+		lastName := cleanINPXText(parts[0])
 		firstName, middleName := "", ""
 		if len(parts) > 1 {
-			firstName = strings.TrimSpace(parts[1])
+			firstName = cleanINPXText(parts[1])
 		}
 		if len(parts) > 2 {
-			middleName = strings.TrimSpace(strings.Join(parts[2:], " "))
+			middleName = cleanINPXText(strings.Join(parts[2:], " "))
 		}
 		if lastName == "" && firstName == "" && middleName == "" {
 			continue
@@ -634,7 +653,7 @@ func joinNonEmpty(parts []string, separator string) string {
 func splitINPXList(field string) []string {
 	values := make([]string, 0, 4)
 	for _, value := range strings.Split(field, ":") {
-		value = strings.TrimSpace(value)
+		value = cleanINPXText(value)
 		if value != "" {
 			values = append(values, value)
 		}

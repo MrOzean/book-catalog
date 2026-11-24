@@ -1,0 +1,37 @@
+.login {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+.login__card {
+  width: min(400px, 100%);
+
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  h1 {
+    margin: 0 0 4px;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-weight: 400;
+    font-size: 1.8rem;
+  }
+}
+
+.login__hint {
+  margin: 0 0 16px;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.login__error {
+  margin-bottom: 16px;
+}
+
+.login__oidc {
+  margin-top: 10px;
+}

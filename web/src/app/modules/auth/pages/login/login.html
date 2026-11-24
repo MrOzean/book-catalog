@@ -1,0 +1,61 @@
+<main class="login">
+  <nz-card class="login__card">
+    <form nz-form (ngSubmit)="submit()">
+      <h1>{{ 'login.title' | transloco }}</h1>
+      <p class="login__hint">{{ 'login.hint' | transloco }}</p>
+
+      @if (errorKey(); as key) {
+        <nz-alert
+          class="login__error"
+          nzType="error"
+          nzShowIcon
+          [nzMessage]="key | transloco"
+        />
+      }
+
+      <nz-form-item>
+        <nz-form-control>
+          <input
+            nz-input
+            name="login"
+            type="text"
+            [(ngModel)]="login"
+            [placeholder]="'login.loginLabel' | transloco"
+            autocomplete="username"
+            required
+            autofocus
+          />
+        </nz-form-control>
+      </nz-form-item>
+
+      <nz-form-item>
+        <nz-form-control>
+          <input
+            nz-input
+            name="password"
+            type="password"
+            [(ngModel)]="password"
+            [placeholder]="'login.passwordLabel' | transloco"
+            autocomplete="current-password"
+            required
+          />
+        </nz-form-control>
+      </nz-form-item>
+
+      <button
+        nz-button
+        nzType="primary"
+        nzBlock
+        type="submit"
+        [nzLoading]="submitting()"
+        [disabled]="!login || !password"
+      >
+        {{ (submitting() ? 'login.submitting' : 'login.submit') | transloco }}
+      </button>
+
+      <button nz-button nzBlock type="button" class="login__oidc" (click)="oidcLogin()">
+        {{ 'login.oidc' | transloco }}
+      </button>
+    </form>
+  </nz-card>
+</main>

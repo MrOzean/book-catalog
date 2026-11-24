@@ -1,32 +1,47 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, inject } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
-import { HealthApi } from './core/api/health-api';
+import { TranslocoPipe } from '@jsverse/transloco';
+import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
-type HealthState = 'checking' | 'online' | 'offline';
+import { AuthStore } from './services/auth/auth-store';
+import { LanguageCode, LanguageService } from './services/i18n/language.service';
 
 @Component({
   selector: 'app-root',
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    FormsModule,
+    TranslocoPipe,
+    NzButtonComponent,
+    NzIconDirective,
+    NzSelectComponent,
+    NzOptionComponent
+  ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
 })
 export class App {
-  private readonly healthApi = inject(HealthApi);
-  private readonly destroyRef = inject(DestroyRef);
-
-  protected readonly healthState = signal<HealthState>('checking');
+  protected readonly authStore = inject(AuthStore);
+  protected readonly language = inject(LanguageService);
+  private readonly router = inject(Router);
 
   constructor() {
-    this.checkHealth();
+    // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.
+    void this.authStore.ensureLoaded();
   }
 
-  protected checkHealth(): void {
-    this.healthState.set('checking');
-    this.healthApi.check()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => this.healthState.set('online'),
-        error: () => this.healthState.set('offline')
-      });
+  protected async logout(): Promise<void> {
+    await this.authStore.logout();
+    await this.router.navigate(['/login']);
+  }
+
+  protected onLanguageChange(lang: string): void {
+    this.language.setLanguage(lang as LanguageCode);
   }
 }

@@ -1,13 +1,62 @@
-import { provideHttpClient, withFetch } from '@angular/common/http';
-import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
+import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
+import { ApplicationConfig, isDevMode, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
+import { provideTransloco } from '@jsverse/transloco';
+import {
+  CloseOutline,
+  DownOutline,
+  DownloadOutline,
+  LeftOutline,
+  LoadingOutline,
+  LogoutOutline,
+  RightOutline,
+  SearchOutline,
+  UpOutline
+} from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+import { en_US, provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
+
+import { OpenAPI } from './api/generated';
 import { routes } from './app.routes';
+import { authInterceptor } from './services/auth/auth.interceptor';
+import { AVAILABLE_LANGUAGES, detectLanguage } from './services/i18n/language.service';
+import { TranslocoHttpLoader } from './services/i18n/transloco-loader';
+
+// Сгенерированный клиент ходит на тот же origin, что и SPA: так работают
+// cookie-сессии, dev-proxy и раздача UI из Go-бинарника без CORS.
+OpenAPI.BASE = '';
+
+const APP_ICONS = [
+  CloseOutline,
+  DownOutline,
+  DownloadOutline,
+  LeftOutline,
+  LoadingOutline,
+  LogoutOutline,
+  RightOutline,
+  SearchOutline,
+  UpOutline
+];
+
+const initialLanguage = detectLanguage();
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideHttpClient(withFetch()),
-    provideRouter(routes)
+    provideHttpClient(withFetch(), withInterceptors([authInterceptor])),
+    provideRouter(routes),
+    provideNzIcons(APP_ICONS),
+    provideNzI18n(initialLanguage === 'en' ? en_US : ru_RU),
+    provideTransloco({
+      config: {
+        availableLangs: AVAILABLE_LANGUAGES.map((lang) => lang.code),
+        defaultLang: initialLanguage,
+        fallbackLang: 'ru',
+        reRenderOnLangChange: true,
+        prodMode: !isDevMode()
+      },
+      loader: TranslocoHttpLoader
+    })
   ]
 };
