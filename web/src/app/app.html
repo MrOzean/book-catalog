@@ -11,6 +11,9 @@
       </a>
       <a routerLink="/catalog/authors" routerLinkActive="is-active">{{ 'nav.authors' | transloco }}</a>
       <a routerLink="/catalog/series" routerLinkActive="is-active">{{ 'nav.series' | transloco }}</a>
+      @if (authStore.isAdmin()) {
+        <a routerLink="/admin" routerLinkActive="is-active">{{ 'nav.admin' | transloco }}</a>
+      }
     </nav>
 
     <div class="topbar__user">

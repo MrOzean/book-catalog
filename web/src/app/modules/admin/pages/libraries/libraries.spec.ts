@@ -1,0 +1,205 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import {
+  EditOutline,
+  PlayCircleOutline,
+  PlusOutline,
+  ReloadOutline,
+  SyncOutline
+} from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+import { NzMessageService } from 'ng-zorro-antd/message';
+
+import { OpenAPI } from '@app/api/generated';
+import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { AdminLibrariesPage } from './libraries';
+import { buildCreateInput, buildUpdateInput, canSaveLibrary, emptyLibraryForm, libraryFormFrom } from './library-form';
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+
+const FLIBUSTA: catalog_Library = {
+  id: 'lib-1',
+  name: 'Flibusta',
+  kind: 'books',
+  sourceType: 'inpx',
+  rootPath: '/library/books',
+  catalogPath: '/library/flibusta.inpx',
+  enabled: true
+};
+
+describe('library-form helpers', () => {
+  it('requires name, rootPath and catalogPath for inpx sources', () => {
+    const form = emptyLibraryForm();
+    expect(canSaveLibrary(form)).toBe(false);
+
+    form.name = 'Flibusta';
+    form.rootPath = '/library';
+    expect(canSaveLibrary(form)).toBe(false);
+
+    form.catalogPath = '/library/flibusta.inpx';
+    expect(canSaveLibrary(form)).toBe(true);
+  });
+
+  it('requires a parser profile for comics and drops inpx-only fields from folder payload', () => {
+    const form = emptyLibraryForm();
+    form.name = 'Manga';
+    form.kind = 'comics';
+    form.sourceType = 'folder';
+    form.rootPath = '/comics';
+    expect(canSaveLibrary(form)).toBe(false);
+
+    form.parserProfile = 'manga';
+    expect(canSaveLibrary(form)).toBe(true);
+
+    const input = buildCreateInput(form);
+    expect(input).toEqual({
+      name: 'Manga',
+      kind: 'comics',
+      sourceType: 'folder',
+      rootPath: '/comics',
+      catalogPath: undefined,
+      coversPath: undefined,
+      parserProfile: 'manga'
+    });
+  });
+
+  it('builds an update payload without immutable kind/sourceType', () => {
+    const form = libraryFormFrom(FLIBUSTA);
+    form.enabled = false;
+
+    const input = buildUpdateInput(form, 'lib-1');
+    expect(input).toEqual({
+      id: 'lib-1',
+      name: 'Flibusta',
+      rootPath: '/library/books',
+      enabled: false,
+      catalogPath: '/library/flibusta.inpx',
+      coversPath: undefined,
+      parserProfile: undefined
+    });
+    expect(input).not.toHaveProperty('kind');
+    expect(input).not.toHaveProperty('sourceType');
+  });
+});
+
+describe('AdminLibrariesPage', () => {
+  async function setup() {
+    OpenAPI.BASE = '';
+    await TestBed.configureTestingModule({
+      imports: [
+        AdminLibrariesPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzIcons([EditOutline, PlayCircleOutline, PlusOutline, ReloadOutline, SyncOutline])
+      ]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AdminLibrariesPage);
+    await fixture.whenStable();
+    return fixture;
+  }
+
+  function flushLibraries(http: HttpTestingController, items: catalog_Library[] = [FLIBUSTA]): void {
+    http.expectOne((r) => r.url === '/api/v1/libraries' && r.method === 'GET').flush({ items });
+  }
+
+  it('loads libraries into the table', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    flushLibraries(http);
+    await tick();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['libraries']()).toEqual([FLIBUSTA]);
+    const cell = (fixture.nativeElement as HTMLElement).querySelector('tbody td');
+    expect(cell?.textContent).toContain('Flibusta');
+    http.verify();
+  });
+
+  it('creates a source and reloads the list', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushLibraries(http, []);
+    await tick();
+
+    const page = fixture.componentInstance;
+    page['openCreate']();
+    page['form'].name = 'Flibusta';
+    page['form'].rootPath = '/library/books';
+    page['form'].catalogPath = '/library/flibusta.inpx';
+
+    const saved = page['save']();
+    await tick();
+    const create = http.expectOne((r) => r.url === '/api/v1/libraries' && r.method === 'POST');
+    expect(JSON.parse(create.request.body as string)).toEqual({
+      name: 'Flibusta',
+      kind: 'books',
+      sourceType: 'inpx',
+      rootPath: '/library/books',
+      catalogPath: '/library/flibusta.inpx'
+    });
+    create.flush(FLIBUSTA, { status: 201, statusText: 'Created' });
+    await tick();
+
+    flushLibraries(http);
+    await tick();
+    await saved;
+
+    expect(page['modalOpen']()).toBe(false);
+    http.verify();
+  });
+
+  it('warns about a conflicting job instead of failing silently', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    const message = TestBed.inject(NzMessageService);
+    const warning = vi.spyOn(message, 'warning').mockImplementation(() => ({}) as never);
+
+    await tick();
+    flushLibraries(http);
+    await tick();
+
+    fixture.componentInstance['startImport'](FLIBUSTA);
+    await tick();
+    http
+      .expectOne((r) => r.url === '/api/v1/libraries/import' && r.method === 'POST')
+      .flush({ error: 'job already running' }, { status: 409, statusText: 'Conflict' });
+    await tick();
+
+    expect(warning).toHaveBeenCalled();
+    expect(fixture.componentInstance['launching']().size).toBe(0);
+    http.verify();
+  });
+
+  it('toggles the enabled flag via PATCH', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    flushLibraries(http);
+    await tick();
+
+    fixture.componentInstance['toggleEnabled'](FLIBUSTA, false);
+    await tick();
+    const patch = http.expectOne((r) => r.url === '/api/v1/libraries' && r.method === 'PATCH');
+    expect(JSON.parse(patch.request.body as string)).toEqual({ id: 'lib-1', enabled: false });
+    patch.flush({ ...FLIBUSTA, enabled: false });
+    await tick();
+
+    expect(fixture.componentInstance['libraries']()[0].enabled).toBe(false);
+    http.verify();
+  });
+});

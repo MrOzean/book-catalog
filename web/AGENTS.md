@@ -14,7 +14,8 @@ api/generated/               — swagger-gen клиенты. НЕ РЕДАКТИ
                                запускается автоматически в prebuild)
 
 services/                    — публичные сервисы приложения
-  auth/                      — auth-store (signals), auth.guard, auth.interceptor (401 → /login)
+  auth/                      — auth-store (signals), auth.guard, admin.guard (только роль admin),
+                               auth.interceptor (401 → /login)
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
                                transloco-loader (fetch /i18n/<lang>.json)
   format.ts                  — formatBytes, coverUrl, downloadUrl
@@ -31,6 +32,13 @@ ui/                          — переиспользуемые компоне
 modules/                     — смысловые блоки = lazy chunks
   auth/    auth.routes.ts + pages/login/
   home/    home.routes.ts + pages/home/          — главная, список библиотек
+  admin/   admin.routes.ts + admin-layout/ (локальная навигация) + pages/libraries/ + pages/jobs/
+           /admin/libraries — CRUD источников (library-form.ts — чистые хелперы формы,
+           правила полей повторяют валидацию backend), запуск импорта/reindex (409 → warning);
+           /admin/jobs — список задач с polling (setTimeout-цепочка только пока есть
+           активные задачи, JOBS_POLL_INTERVAL_MS) и живыми счётчиками импорта
+           (/libraries/import/status). Realtime в backend нет — только polling.
+           Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            catalog-query.ts — модель состояния каталога из query-параметров URL

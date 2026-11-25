@@ -1,0 +1,52 @@
+.admin-libraries {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.admin-libraries__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+
+  h1 {
+    margin: 0;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-weight: 400;
+    font-size: 2rem;
+    letter-spacing: -0.03em;
+  }
+}
+
+.admin-libraries__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-libraries__path {
+  word-break: break-all;
+}
+
+.admin-libraries__subpath {
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+
+.admin-libraries__row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-libraries__save-error {
+  margin-bottom: 16px;
+}
+
+.admin-libraries__locked-hint {
+  margin: 0 0 16px;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}

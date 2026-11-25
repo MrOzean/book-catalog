@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 
+import { adminGuard } from './services/auth/admin.guard';
 import { authGuard } from './services/auth/auth.guard';
 
 // Каждый модуль — отдельный lazy chunk: загружается только при переходе
@@ -21,6 +22,11 @@ export const routes: Routes = [
       {
         path: 'catalog',
         loadChildren: () => import('./modules/catalog/catalog.routes').then((m) => m.CATALOG_ROUTES)
+      },
+      {
+        path: 'admin',
+        canActivate: [adminGuard],
+        loadChildren: () => import('./modules/admin/admin.routes').then((m) => m.ADMIN_ROUTES)
       }
     ]
   },

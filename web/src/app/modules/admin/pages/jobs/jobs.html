@@ -1,0 +1,88 @@
+<section class="admin-jobs">
+  <header class="admin-jobs__header">
+    <h1>{{ 'admin.jobs.title' | transloco }}</h1>
+    <button nz-button nzType="default" type="button" (click)="refresh()" [disabled]="loading()">
+      <span nz-icon nzType="reload"></span>
+      {{ 'admin.jobs.refresh' | transloco }}
+    </button>
+  </header>
+
+  @if (error()) {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.jobs.error' | transloco">
+      <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="refresh()">
+        {{ 'action.retry' | transloco }}
+      </button>
+    </nz-alert>
+  } @else {
+    <nz-table
+      #table
+      [nzData]="jobs()"
+      [nzLoading]="loading()"
+      [nzShowPagination]="false"
+      [nzNoResult]="emptyTpl"
+    >
+      <thead>
+        <tr>
+          <th>{{ 'admin.jobs.colKind' | transloco }}</th>
+          <th>{{ 'admin.jobs.colLibrary' | transloco }}</th>
+          <th>{{ 'admin.jobs.colStatus' | transloco }}</th>
+          <th>{{ 'admin.jobs.colProgress' | transloco }}</th>
+          <th>{{ 'admin.jobs.colCreated' | transloco }}</th>
+          <th>{{ 'admin.jobs.colFinished' | transloco }}</th>
+          <th>{{ 'admin.jobs.colActions' | transloco }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (job of table.data; track job.id) {
+          <tr>
+            <td>{{ ('admin.jobs.kind.' + job.kind) | transloco }}</td>
+            <td>{{ libraryLabel(job) }}</td>
+            <td>
+              <nz-tag [nzColor]="statusColor(job)">{{ ('admin.jobs.status.' + job.status) | transloco }}</nz-tag>
+              @if (job.error) {
+                <div class="admin-jobs__error">{{ job.error }}</div>
+              }
+            </td>
+            <td>
+              @if (progressOf(job); as progress) {
+                {{
+                  'admin.jobs.progress'
+                    | transloco
+                      : {
+                          imported: progress.importedCount ?? 0,
+                          skipped: progress.skippedCount ?? 0,
+                          issues: progress.issueCount ?? 0
+                        }
+                }}
+              } @else {
+                —
+              }
+            </td>
+            <td>{{ job.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
+            <td>{{ job.finishedAt ? (job.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
+            <td>
+              @if (isActive(job)) {
+                <button
+                  nz-button
+                  nzType="default"
+                  nzSize="small"
+                  nzDanger
+                  type="button"
+                  [nzLoading]="canceling().has(job.id ?? '')"
+                  (click)="cancel(job)"
+                >
+                  <span nz-icon nzType="stop"></span>
+                  {{ 'admin.jobs.cancel' | transloco }}
+                </button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </nz-table>
+  }
+</section>
+
+<ng-template #emptyTpl>
+  <nz-empty [nzNotFoundContent]="'admin.jobs.empty' | transloco" />
+</ng-template>

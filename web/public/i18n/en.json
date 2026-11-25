@@ -3,7 +3,8 @@
     "home": "Home",
     "catalog": "Catalog",
     "authors": "Authors",
-    "series": "Series"
+    "series": "Series",
+    "admin": "Administration"
   },
   "action": {
     "login": "Sign in",
@@ -17,7 +18,7 @@
   "home": {
     "description": "Books and comics in one catalog. Choose a library or open the full catalog.",
     "loading": "Loading libraries…",
-    "empty": "No libraries yet. Connect an INPX catalog or a folder with books — for now via the API (<code>POST /api/v1/libraries</code>).",
+    "empty": "No libraries yet. An administrator can connect an INPX catalog or a folder with books in the Administration section.",
     "error": "Failed to load libraries.",
     "openAll": "Open the full catalog →"
   },
@@ -118,6 +119,87 @@
     "stateMissing": "file missing",
     "path": "Path",
     "download": "Download file"
+  },
+  "admin": {
+    "nav": {
+      "aria": "Administration sections",
+      "libraries": "Sources",
+      "jobs": "Jobs"
+    },
+    "libraries": {
+      "title": "Sources",
+      "add": "Add source",
+      "refresh": "Refresh",
+      "error": "Failed to load sources.",
+      "empty": "No sources connected yet.",
+      "colName": "Name",
+      "colType": "Type",
+      "colPath": "Path",
+      "colEnabled": "Enabled",
+      "colActions": "Actions",
+      "catalogPathLabel": "Catalog",
+      "edit": "Edit",
+      "import": "Import",
+      "reindex": "Reindex",
+      "importQueued": "Import queued.",
+      "reindexQueued": "Index rebuild queued.",
+      "jobConflict": "A conflicting job is already running — wait for it on the Jobs tab.",
+      "actionFailed": "Failed to start the job.",
+      "toggleFailed": "Failed to change the source state.",
+      "modalCreateTitle": "New source",
+      "modalEditTitle": "Edit source",
+      "fieldName": "Name",
+      "fieldKind": "Library kind",
+      "fieldSourceType": "Source type",
+      "fieldRootPath": "Root path",
+      "fieldRootPathHintInpx": "Folder with book ZIP archives on the server.",
+      "fieldRootPathHintFolder": "Folder with FB2/EPUB files on the server, scanned recursively.",
+      "fieldCatalogPath": "Path to the INPX catalog",
+      "fieldCoversPath": "External covers folder (optional)",
+      "fieldParserProfile": "Parser profile",
+      "fieldEnabled": "Source enabled",
+      "profile": {
+        "manga": "Manga",
+        "comic": "Comic",
+        "comicVine": "Comic Vine"
+      },
+      "save": "Save",
+      "saving": "Saving…",
+      "cancel": "Cancel",
+      "saveFailed": "Failed to save the source. Check the fields.",
+      "kindLockedHint": "Library kind and source type cannot be changed after creation — recreate the source instead."
+    },
+    "jobs": {
+      "title": "Background jobs",
+      "refresh": "Refresh",
+      "error": "Failed to load jobs.",
+      "empty": "No jobs yet.",
+      "colKind": "Job",
+      "colLibrary": "Library",
+      "colStatus": "Status",
+      "colProgress": "Progress",
+      "colCreated": "Created",
+      "colFinished": "Finished",
+      "colActions": "Actions",
+      "allLibraries": "All libraries",
+      "cancel": "Cancel",
+      "cancelFailed": "Failed to cancel the job.",
+      "progress": "Imported: {{imported}}, skipped: {{skipped}}, issues: {{issues}}",
+      "kind": {
+        "library.import": "Import",
+        "library.delete": "Library deletion",
+        "library.cleanup": "Library cleanup",
+        "library.refresh_availability": "Availability refresh",
+        "search.reindex": "Index rebuild"
+      },
+      "status": {
+        "queued": "queued",
+        "running": "running",
+        "succeeded": "succeeded",
+        "failed": "failed",
+        "canceled": "canceled"
+      }
+    }
   },
   "login": {
     "title": "Sign in",
