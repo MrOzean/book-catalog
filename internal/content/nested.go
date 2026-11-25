@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"bookcatalog/internal/archives"
+	"bookcatalog/internal/imgconvert"
 )
 
 // nested.go — распознавание «двойной упаковки» книг. Коллекции lib.rus.ec
@@ -255,16 +256,7 @@ func repackEPUBTree(
 	loc bookLocation,
 ) (File, error) {
 	entries := nestedArchive.Entries()
-	epubRoot := ""
-	for _, entry := range entries {
-		if !entry.IsDir && path.Base(entry.Name) == "mimetype" {
-			epubRoot = path.Dir(entry.Name)
-			break
-		}
-	}
-	if epubRoot == "." {
-		epubRoot = ""
-	}
+	epubRoot := detectEPUBRoot(entries)
 
 	result, err := os.CreateTemp("", "bookcatalog-epub-*")
 	if err != nil {
@@ -314,7 +306,11 @@ func repackEPUBTree(
 		written["mimetype"] = true
 	}
 
-	// Остальные файлы дерева — со сжатием.
+	// Остальные файлы дерева — со сжатием. Изображения буферизуем целиком:
+	// внутри дерева epub встречается и сам JPEG XL (под именами .jpg), его
+	// транскодируем в JPEG. Имя записи сохраняем неизменным — на него
+	// ссылается OPF-манифест. Изображения крупнее лимита пропускаются
+	// (книга без картинки лучше обрезанной).
 	for _, entry := range entries {
 		if entry.IsDir {
 			continue
@@ -333,7 +329,7 @@ func repackEPUBTree(
 		if err != nil {
 			return fail(fmt.Errorf("open nested entry %q of %q: %w", entry.Name, opened.Name, err))
 		}
-		err = copyZipEntry(zipWriter, relative, entry.ModTime, reader)
+		err = copyTreeEntry(zipWriter, relative, entry.ModTime, reader)
 		_ = reader.Close()
 		if err != nil {
 			return fail(fmt.Errorf("repack nested entry %q of %q: %w", relative, opened.Name, err))
@@ -356,6 +352,35 @@ func repackEPUBTree(
 		return File{}, err
 	}
 	return tempResultFile(opened, result, append(temps, result.Name()))
+}
+
+// detectEPUBRoot определяет корень EPUB-дерева внутри вложенного архива.
+// Надёжный признак OCF — расположение META-INF/container.xml; если его нет,
+// fallback на каталог записи mimetype. Ориентироваться только на mimetype
+// нельзя: в коллекции Traum mimetype лежит в корне архива, а сам EPUB —
+// в подпапке, и перепаковка с корнем "" давала невалидный EPUB.
+func detectEPUBRoot(entries []archives.Entry) string {
+	mimetypeDir := ""
+	mimetypeFound := false
+	for _, entry := range entries {
+		if entry.IsDir {
+			continue
+		}
+		if path.Base(entry.Name) == "container.xml" && path.Base(path.Dir(entry.Name)) == "META-INF" {
+			if root := path.Dir(path.Dir(entry.Name)); root != "." {
+				return root
+			}
+			return ""
+		}
+		if !mimetypeFound && path.Base(entry.Name) == "mimetype" {
+			mimetypeFound = true
+			mimetypeDir = path.Dir(entry.Name)
+		}
+	}
+	if mimetypeDir == "." {
+		return ""
+	}
+	return mimetypeDir
 }
 
 // timeZero возвращает нулевое время для синтезированных записей:
@@ -384,6 +409,52 @@ func writeZipEntry(
 	}
 	_, err = writer.Write(data)
 	return err
+}
+
+// imageLikeExtensions — расширения записей, которые буферизуются при
+// перепаковке дерева ради sniffing'а (транскодинг JXL внутри epub).
+var imageLikeExtensions = map[string]bool{
+	".jpg":  true,
+	".jpeg": true,
+	".png":  true,
+	".gif":  true,
+	".webp": true,
+	".bmp":  true,
+	".avif": true,
+	".heic": true,
+	".jxl":  true,
+	".svg":  true,
+}
+
+// copyTreeEntry копирует запись дерева в перепаковываемый EPUB. Изображения
+// читаются целиком: JPEG XL транскодируется в JPEG (под именами .jpg он
+// лежит и внутри дерева), иные форматы проходят без изменений. Неизображения
+// и записи крупнее лимита копируются потоково как есть.
+func copyTreeEntry(zipWriter *zip.Writer, name string, modified time.Time, reader io.Reader) error {
+	if !imageLikeExtensions[strings.ToLower(path.Ext(name))] {
+		return copyZipEntry(zipWriter, name, modified, reader)
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, maxSidecarImageBytes+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) > maxSidecarImageBytes {
+		// Крупная запись: байты уже прочитаны частично, потоковый откат
+		// невозможен. Пропускаем изображение: книга без картинки лучше,
+		// чем обрезанная.
+		logger().Debug("tree image exceeds limit, skipping", "entry", name)
+		return nil
+	}
+	if imgconvert.NeedsTranscode(data) {
+		converted, err := imgconvert.TranscodeToJPEG(data)
+		if err != nil {
+			logger().Debug("tree image transcode failed, keeping original",
+				"entry", name, "error", err)
+		} else {
+			data = converted
+		}
+	}
+	return writeZipEntry(zipWriter, name, modified, zip.Deflate, data)
 }
 
 // copyZipEntry потоково копирует запись вложенного архива в zipWriter.
@@ -523,6 +594,18 @@ func attachSidecarImages(
 					"name", bookName, "id", ref.ID, "num", ref.Num, "error", err)
 			}
 			continue
+		}
+		// Зеркала пережимают иллюстрации в JPEG XL/HEIC под именами .jpg:
+		// перекодируем, иначе скачанный EPUB получит картинки, которые
+		// не откроет ни один ридер.
+		if imgconvert.NeedsTranscode(image) {
+			converted, err := imgconvert.TranscodeToJPEG(image)
+			if err != nil {
+				logger().Debug("sidecar image transcode failed, skipping",
+					"name", bookName, "id", ref.ID, "error", err)
+				continue
+			}
+			image = converted
 		}
 		if err := writeZipEntry(zipWriter, relative, timeZero(), zip.Deflate, image); err != nil {
 			return err

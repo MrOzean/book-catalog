@@ -28,7 +28,7 @@ func TestHandlerSupportsGeneratedAndSourceOnlyBuilds(t *testing.T) {
 	}
 	switch response.Code {
 	case http.StatusOK:
-		if !strings.Contains(string(body), "<app-root>") {
+		if !strings.Contains(string(body), "<bc-root>") {
 			t.Error("embedded index.html does not contain Angular root element")
 		}
 	case http.StatusServiceUnavailable:

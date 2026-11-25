@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -44,12 +45,12 @@ func (opener *fakeFileOpener) OpenFile(_ context.Context, _ uuid.UUID, _ string)
 
 func fb2File(t *testing.T) content.File {
 	t.Helper()
-	encoded := bytes.Repeat([]byte("QUJD"), 4)
+	encoded := []byte(base64.StdEncoding.EncodeToString(fakeJPEG))
 	data := []byte(`<?xml version="1.0"?><FictionBook xmlns:l="x">` +
 		`<description><title-info><book-title>T</book-title>` +
 		`<coverpage><image l:href="#c"/></coverpage></title-info></description>` +
 		`<body><section><p>x</p></section></body>` +
-		`<binary id="c" content-type="image/png">` + string(encoded) + `</binary></FictionBook>`)
+		`<binary id="c" content-type="image/jpeg">` + string(encoded) + `</binary></FictionBook>`)
 	return content.File{
 		Reader:  io.NopCloser(bytes.NewReader(data)),
 		Name:    "book.fb2",
@@ -84,7 +85,7 @@ func TestServiceExtractsEmbeddedFB2AndCaches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cover() error = %v", err)
 	}
-	if cover.ContentType != "image/png" || len(cover.Data) == 0 {
+	if cover.ContentType != "image/jpeg" || len(cover.Data) == 0 {
 		t.Errorf("cover = %d bytes, %q", len(cover.Data), cover.ContentType)
 	}
 	if opener.openCalls.Load() != 1 {
@@ -182,8 +183,8 @@ func TestServiceFallsBackToEmbeddedWhenExternalMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cover() error = %v", err)
 	}
-	if cover.ContentType != "image/png" {
-		t.Errorf("content type = %q, want embedded image/png", cover.ContentType)
+	if cover.ContentType != "image/jpeg" {
+		t.Errorf("content type = %q, want embedded image/jpeg", cover.ContentType)
 	}
 	if opener.openCalls.Load() != 1 {
 		t.Errorf("OpenFile calls = %d, want 1", opener.openCalls.Load())
@@ -227,8 +228,8 @@ func TestServiceFallsBackWhenCoverEntryMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Cover() error = %v", err)
 	}
-	if cover.ContentType != "image/png" {
-		t.Errorf("content type = %q, want embedded image/png fallback", cover.ContentType)
+	if cover.ContentType != "image/jpeg" {
+		t.Errorf("content type = %q, want embedded image/jpeg fallback", cover.ContentType)
 	}
 }
 

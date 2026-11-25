@@ -3,11 +3,14 @@ module bookcatalog
 go 1.27.0
 
 require (
+	github.com/MrOzean/go-zip-ppmd v1.0.0
 	github.com/blevesearch/bleve/v2 v2.6.3
 	github.com/bodgit/sevenzip v1.6.5
+	github.com/gen2brain/jxl v0.2.2
 	github.com/google/uuid v1.6.0
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/pressly/goose/v3 v3.30.1
+	github.com/pschlump/heif-go v0.1.1
 	github.com/swaggo/http-swagger/v2 v2.0.2
 	github.com/swaggo/swag v1.16.6
 	github.com/ulikunitz/xz v0.5.17
@@ -21,7 +24,6 @@ require (
 
 require (
 	github.com/KyleBanks/depth v1.2.1 // indirect
-	github.com/MrOzean/go-zip-ppmd v1.0.0 // indirect
 	github.com/RoaringBitmap/roaring/v2 v2.14.5 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/bits-and-blooms/bitset v1.24.2 // indirect

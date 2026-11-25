@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 )
 
@@ -137,6 +139,93 @@ func TestOpenFileRepacksNestedEPUBWithSidecarImages(t *testing.T) {
 	sidecarCover := readTestdataZipEntry(t, filepath.Join("testdata", "covers", "nested-epub.zip"), "474900")
 	if !bytes.Equal(byName["OPS/CoverDesign.jpg"], sidecarCover) {
 		t.Error("OPS/CoverDesign.jpg differs from covers sidecar entry")
+	}
+}
+
+// stubArchive — in-memory archives.Archive для тестов перепаковки.
+type stubArchive struct {
+	order   []string
+	entries map[string][]byte
+}
+
+func (archive *stubArchive) Format() archives.Format { return archives.FormatSevenZIP }
+
+func (archive *stubArchive) Entries() []archives.Entry {
+	entries := make([]archives.Entry, 0, len(archive.order))
+	for _, name := range archive.order {
+		entries = append(entries, archives.Entry{Name: name, Size: int64(len(archive.entries[name]))})
+	}
+	return entries
+}
+
+func (archive *stubArchive) OpenEntry(name string) (io.ReadCloser, error) {
+	data, ok := archive.entries[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func (archive *stubArchive) Close() error { return nil }
+
+// Регрессия (коллекция Traum): mimetype лежит в корне вложенного архива,
+// а сам EPUB — в подпапке. Корень дерева определяется по META-INF/container.xml,
+// иначе перепаковка давала EPUB с контентом в подпапке, и обложка не извлекалась.
+func TestRepackEPUBTreeDetectsRootByContainerXML(t *testing.T) {
+	t.Parallel()
+
+	stub := &stubArchive{
+		order: []string{"mimetype", "137877/META-INF/container.xml", "137877/OPS/content.opf"},
+		entries: map[string][]byte{
+			"mimetype":                      []byte("application/epub+zip"),
+			"137877/META-INF/container.xml": []byte(`<?xml version="1.0"?><container/>`),
+			"137877/OPS/content.opf":        []byte(`<?xml version="1.0"?><package/>`),
+		},
+	}
+
+	result, err := repackEPUBTree(File{Name: "137877.epub", Format: "epub"}, stub, nil, bookLocation{})
+	if err != nil {
+		t.Fatalf("repackEPUBTree() error = %v", err)
+	}
+	t.Cleanup(func() { _ = result.Reader.Close() })
+
+	entries := zipEntriesOf(t, result)
+	if len(entries) == 0 || entries[0].Name != "mimetype" {
+		t.Fatalf("first entry = %+v, want mimetype", entries)
+	}
+	byName := make(map[string][]byte, len(entries))
+	for _, entry := range entries[1:] {
+		byName[entry.Name] = entry.Body
+	}
+	for _, want := range []string{"META-INF/container.xml", "OPS/content.opf"} {
+		if _, ok := byName[want]; !ok {
+			t.Errorf("repacked EPUB has no root entry %q; entries: %v", want, namesOf(entries))
+		}
+	}
+}
+
+func TestDetectEPUBRoot(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		entries []string
+		want    string
+	}{
+		{"container at root", []string{"mimetype", "META-INF/container.xml", "OPS/content.opf"}, ""},
+		{"tree in subfolder", []string{"474900/mimetype", "474900/META-INF/container.xml"}, "474900"},
+		{"traum layout", []string{"mimetype", "137877/META-INF/container.xml"}, "137877"},
+		{"mimetype fallback", []string{"474900/mimetype", "474900/OPS/content.opf"}, "474900"},
+		{"no markers", []string{"readme.txt"}, ""},
+	}
+	for _, testCase := range cases {
+		entries := make([]archives.Entry, 0, len(testCase.entries))
+		for _, name := range testCase.entries {
+			entries = append(entries, archives.Entry{Name: name})
+		}
+		if got := detectEPUBRoot(entries); got != testCase.want {
+			t.Errorf("%s: detectEPUBRoot() = %q, want %q", testCase.name, got, testCase.want)
+		}
 	}
 }
 

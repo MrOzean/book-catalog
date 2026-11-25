@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/imgconvert"
 )
 
 // maxCoverBytes ограничивает размер одной обложки (защита от повреждённых
@@ -180,7 +180,17 @@ func (service *Service) externalCover(source catalog.CoverSource) (content.Cover
 	if int64(len(data)) > maxCoverBytes {
 		return content.Cover{}, time.Time{}, fmt.Errorf("cover %q exceeds %d bytes", entryName, maxCoverBytes)
 	}
-	return content.Cover{Data: data, ContentType: detectImageContentType(data)}, info.ModTime().UTC(), nil
+	// Внешние обложки коллекций могут лежать в JPEG XL (зеркала пережимают
+	// их с сохранением имён .jpg): транскодируем в JPEG, иначе браузер
+	// не отрисует. Не изображение (посторонняя запись) — промах, идём
+	// дальше по цепочке (встроенная обложка).
+	converted, contentType, ok := normalizeCoverData(data)
+	if !ok {
+		service.logger.Debug("external cover is not an image, trying embedded",
+			"path", coverZipPath, "entry", entryName)
+		return content.Cover{}, time.Time{}, nil
+	}
+	return content.Cover{Data: converted, ContentType: contentType}, info.ModTime().UTC(), nil
 }
 
 // archiveHasEntry проверяет наличие записи в архиве по очищенному пути.
@@ -192,15 +202,6 @@ func archiveHasEntry(archive archives.Archive, name string) bool {
 		}
 	}
 	return false
-}
-
-// detectImageContentType определяет MIME-тип по magic bytes: записи
-// sidecar-ZIP не имеют расширений, поэтому расширению доверять нельзя.
-func detectImageContentType(data []byte) string {
-	if contentType := http.DetectContentType(data); strings.HasPrefix(contentType, "image/") {
-		return contentType
-	}
-	return "image/jpeg"
 }
 
 // embeddedCover извлекает обложку из самой книги. Для EPUB нужен
@@ -312,6 +313,13 @@ func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 		service.logger.Debug("cover cache unreadable, extracting", "file_id", fileID, "path", latest, "error", err)
 		return content.Cover{}, false
 	}
+	// Кэш, записанный до появления транскодинга, может содержать JXL/HEIC
+	// под именем .jpg: такая запись считается промахом, обложка
+	// переизвлекается и перезаписывается уже транскодированной.
+	if imgconvert.NeedsTranscode(data) {
+		service.logger.Debug("cover cache holds untranscoded image, re-extracting", "file_id", fileID, "path", latest)
+		return content.Cover{}, false
+	}
 	contentType := contentTypeByExtension(filepath.Ext(latest))
 	if contentType == "" {
 		contentType = "image/jpeg"
@@ -368,7 +376,7 @@ func safeJoin(rootPath, relativePath string) (string, error) {
 
 // extensionByContentType возвращает расширение кэш-файла по MIME-типу
 // обложки; неизвестные типы сохраняются как .jpg (умолчание совпадает с
-// fallback'ом detectImageContentType).
+// историческим поведением endpoint'а).
 func extensionByContentType(contentType string) string {
 	switch strings.ToLower(contentType) {
 	case "image/png":
@@ -377,6 +385,10 @@ func extensionByContentType(contentType string) string {
 		return ".gif"
 	case "image/webp":
 		return ".webp"
+	case "image/jxl":
+		return ".jxl"
+	case "image/svg+xml":
+		return ".svg"
 	default:
 		return ".jpg"
 	}

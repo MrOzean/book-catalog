@@ -21,6 +21,7 @@ import (
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/imgconvert"
 )
 
 // maxResourceBytes ограничивает размер одного внешнего ресурса.
@@ -174,6 +175,16 @@ func (service *Service) loadResource(
 	data, err := service.readSidecar(source, num)
 	if err != nil {
 		return content.Cover{}, err
+	}
+	// Зеркала пережимают иллюстрации в JPEG XL/HEIC под именами .jpg:
+	// транскодируем в JPEG, иначе браузер не отрисует ресурс.
+	if imgconvert.NeedsTranscode(data) {
+		converted, err := imgconvert.TranscodeToJPEG(data)
+		if err != nil {
+			service.logger.Debug("sidecar image transcode failed", "file_id", fileID, "id", id, "error", err)
+			return content.Cover{}, ErrNotFound
+		}
+		data = converted
 	}
 	cover := content.Cover{Data: data, ContentType: detectContentType(data, id)}
 	if err := service.writeCache(cacheKey, cover); err != nil {

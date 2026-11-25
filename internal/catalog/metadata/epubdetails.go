@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"golang.org/x/net/html/charset"
@@ -62,7 +63,7 @@ func ParseEPUBDetails(readerAt io.ReaderAt, size int64) (EPUBDetails, error) {
 		return EPUBDetails{}, fmt.Errorf("EPUB container has no rootfile")
 	}
 
-	opfPath := strings.TrimPrefix(container.Rootfiles[0].FullPath, "/")
+	opfPath := UnescapeEPUBPath(strings.TrimPrefix(container.Rootfiles[0].FullPath, "/"))
 	opfFile, err := openZIPFile(archive, opfPath)
 	if err != nil {
 		return EPUBDetails{}, err
@@ -142,12 +143,24 @@ func normalizeDescription(values []string) string {
 	return joined
 }
 
+// UnescapeEPUBPath декодирует URL-encoded путь записи EPUB: href'ы
+// манифеста и full-path container.xml — URI, где пробелы и не-ASCII
+// экранированы (%20, %5B, кириллица в UTF-8-%XX), а имена записей в zip
+// хранятся уже декодированными. Невалидный escape оставляем как есть.
+func UnescapeEPUBPath(value string) string {
+	unescaped, err := url.PathUnescape(value)
+	if err != nil {
+		return value
+	}
+	return unescaped
+}
+
 // ResolveEPUBPath приводит href манифеста EPUB к пути записи в архиве.
 // Href с ведущим "/" отсчитывается от корня контейнера (по спецификации
 // EPUB), остальные — от директории OPF-файла; выход за пределы контейнера
-// отклоняется пустой строкой.
+// отклоняется пустой строкой. URL-encoding href'а снимается до нормализации.
 func ResolveEPUBPath(opfPath, href string) string {
-	href = strings.TrimSpace(href)
+	href = UnescapeEPUBPath(strings.TrimSpace(href))
 	if href == "" {
 		return ""
 	}
