@@ -2333,6 +2333,10 @@ const docTemplate = `{
                 },
                 "pageSize": {
                     "type": "integer"
+                },
+                "total": {
+                    "description": "Total — общее число поколений, подходящих под фильтр запроса.",
+                    "type": "integer"
                 }
             }
         },
@@ -2715,6 +2719,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "description": "Total — общее число записей, подходящих под фильтр запроса.",
                     "type": "integer"
                 }
             }

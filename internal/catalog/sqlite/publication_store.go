@@ -1718,6 +1718,15 @@ func (store *PublicationStore) ListGenerations(
 		args = append(args, encodeUUID(query.LibraryID))
 	}
 
+	// считаем total, для этих запросов  бесплатен в отличии от COUNT(*) по каталогу
+	var total int
+	if err := store.db.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM import_generations `+where.String(), args...,
+	).Scan(&total); err != nil {
+		logger().Error("count import generations failed", "library_id", query.LibraryID, "error", err)
+		return catalog.ImportGenerationPage{}, fmt.Errorf("count import generations: %w", err)
+	}
+
 	args = append(args, query.PageSize+1, query.Offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT id, library_id, revision, status, fingerprint, skipped_count, started_at, finished_at, error
@@ -1753,6 +1762,7 @@ func (store *PublicationStore) ListGenerations(
 		Page:     query.Page,
 		PageSize: query.PageSize,
 		HasMore:  hasMore,
+		Total:    total,
 	}, nil
 }
 
@@ -1916,6 +1926,15 @@ func (store *PublicationStore) ListScanIssues(
 		args = append(args, encodeUUID(query.GenerationID))
 	}
 
+	// считаем total, для этих запросов  бесплатен в отличии от COUNT(*) по каталогу
+	var total int
+	if err := store.db.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM scan_issues `+where.String(), args...,
+	).Scan(&total); err != nil {
+		logger().Error("count scan issues failed", "library_id", query.LibraryID, "generation_id", query.GenerationID, "error", err)
+		return catalog.ScanIssuePage{}, fmt.Errorf("count scan issues: %w", err)
+	}
+
 	args = append(args, query.PageSize+1, query.Offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT id, library_id, generation_id, path, code, message, created_at
@@ -1952,6 +1971,7 @@ func (store *PublicationStore) ListScanIssues(
 		Page:     query.Page,
 		PageSize: query.PageSize,
 		HasMore:  hasMore,
+		Total:    total,
 	}, nil
 }
 

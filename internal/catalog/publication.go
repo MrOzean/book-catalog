@@ -450,6 +450,8 @@ type ImportGenerationPage struct {
 	Page     int                `json:"page"`
 	PageSize int                `json:"pageSize"`
 	HasMore  bool               `json:"hasMore"`
+	// Total — общее число поколений, подходящих под фильтр запроса.
+	Total int `json:"total"`
 }
 
 // ScanIssueQuery — параметры списка записей о проблемах сканирования.
@@ -486,6 +488,8 @@ type ScanIssuePage struct {
 	Page     int         `json:"page"`
 	PageSize int         `json:"pageSize"`
 	HasMore  bool        `json:"hasMore"`
+	// Total — общее число записей, подходящих под фильтр запроса.
+	Total int `json:"total"`
 }
 
 // ImportResult — итог одного импорта библиотеки: созданное поколение и

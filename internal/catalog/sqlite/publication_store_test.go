@@ -317,6 +317,9 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	if len(generationPage.Items) != 1 {
 		t.Fatalf("generations = %+v, want one", generationPage.Items)
 	}
+	if generationPage.Total != 1 {
+		t.Errorf("generation page total = %d, want 1", generationPage.Total)
+	}
 	if generationPage.Items[0].ID != result.Generation.ID || generationPage.Items[0].Revision != 1 || generationPage.Items[0].Status != catalog.GenerationStatusPublished {
 		t.Errorf("generation = %+v", generationPage.Items[0])
 	}
@@ -327,6 +330,9 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	}
 	if len(issuePage.Items) != 1 {
 		t.Fatalf("scan issues = %+v, want one", issuePage.Items)
+	}
+	if issuePage.Total != 1 {
+		t.Errorf("issue page total = %d, want 1", issuePage.Total)
 	}
 	issue := issuePage.Items[0]
 	if issue.Path != "broken.fb2" || issue.Code != string(catalog.ScanIssueCodeMetadataParse) {
