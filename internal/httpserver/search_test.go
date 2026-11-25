@@ -98,6 +98,7 @@ func TestListSearchFiltersEndpoint(t *testing.T) {
 	target := "/api/v1/search/filters" +
 		"?field=authors" +
 		"&query=" + url.QueryEscape("Дэн") +
+		"&match=prefix" +
 		"&libraryId=" + libraryID.String() +
 		"&limit=10"
 	request := httptest.NewRequest(http.MethodGet, target, nil)
@@ -117,8 +118,23 @@ func TestListSearchFiltersEndpoint(t *testing.T) {
 	}
 	filterQuery := searcher.filterValueQuery
 	if filterQuery.Field != catalog.FilterValueAuthors || filterQuery.Search != "дэн" ||
+		filterQuery.Match != catalog.FilterValueMatchPrefix ||
 		filterQuery.LibraryID != libraryID || filterQuery.Limit != 10 {
 		t.Errorf("query = %+v", filterQuery)
+	}
+}
+
+func TestListSearchFiltersRejectsInvalidMatch(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{Search: &fakePublicationSearcher{}}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/filters?field=authors&match=fuzzy", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
 	}
 }
 

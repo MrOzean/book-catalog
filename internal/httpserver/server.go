@@ -604,7 +604,8 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Tags			search
 //	@Produce		json
 //	@Param			libraryId	query		string	false	"UUID библиотеки"
-//	@Param			page		query		int		false	"Номер страницы"	minimum(1)
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует линейно с номером страницы — для последовательного листания используйте cursor"	minimum(1)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах"
 //	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
 //	@Param			query		query		string	false	"Поисковый запрос"	maxlength(500)
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
@@ -730,11 +731,12 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 // распаковывают архив заново.
 //
 //	@Summary		Обложка публикации
-//	@Description	Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. 404, если обложки нет.
+//	@Description	Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. Если обложки нет — 204 без тела (штатная ситуация, чтобы <img> в браузере не логировал ошибки).
 //	@Tags			publications
 //	@Produce		jpeg
 //	@Param			fileId	query	string	true	"UUID media-файла из publication.file.id"
 //	@Success		200	{file}	binary	"Изображение обложки"
+//	@Success		204	"Обложка отсутствует"
 //	@Failure		400	{object}	ErrorResponse
 //	@Failure		404	{object}	ErrorResponse
 //	@Failure		410	{object}	ErrorResponse
@@ -760,7 +762,11 @@ func (s *Server) handleDownloadCover(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, content.ErrFileUnavailable):
 			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
 		case errors.Is(err, covers.ErrNotFound):
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "cover not found"})
+			// Отсутствие обложки — штатная ситуация. 204 не засоряет консоль
+			// браузера ошибками (в отличие от 404 на <img>) и кэшируется,
+			// поэтому повторные просмотры не дёргают сервер.
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			s.writeCatalogError(w, err, "load cover")
 		}
@@ -820,7 +826,8 @@ func (s *Server) handleMaintenanceStatus(w http.ResponseWriter, r *http.Request)
 //	@Tags			search
 //	@Produce		json
 //	@Param			field		query		string	true	"Тип значений"	Enums(authors,series,genres,keywords,languages,formats)
-//	@Param			query		query		string	false	"Начало значения"	maxlength(500)
+//	@Param			query		query		string	false	"Строка поиска значения"	maxlength(500)
+//	@Param			match		query		string	false	"Режим сопоставления: contains — подстрока (по умолчанию), prefix — значения, у которых со строки начинается любое слово"	Enums(contains,prefix)
 //	@Param			libraryId	query		string	false	"UUID библиотеки"
 //	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(100)
 //	@Success		200			{object}	catalog.FilterValuePage
@@ -832,6 +839,7 @@ func (s *Server) handleListSearchFilters(w http.ResponseWriter, r *http.Request)
 	query := catalog.FilterValueQuery{
 		Field:  catalog.FilterValueField(queryValues.Get("field")),
 		Search: queryValues.Get("query"),
+		Match:  catalog.FilterValueMatch(queryValues.Get("match")),
 	}
 	if query.Field == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "field is required"})

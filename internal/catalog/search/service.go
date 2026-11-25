@@ -48,11 +48,12 @@ type Service struct {
 }
 
 // filterCacheKey — ключ кэша значений фильтров: поле фильтра вместе с
-// библиотекой, поисковой подстрокой и лимитом.
+// библиотекой, поисковой подстрокой, режимом сопоставления и лимитом.
 type filterCacheKey struct {
 	libraryID uuid.UUID
 	field     catalog.FilterValueField
 	search    string
+	match     catalog.FilterValueMatch
 	limit     int
 }
 
@@ -148,8 +149,15 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 
 	// Фасеты Bleve по всем документам библиотеки занимают секунды, поэтому
 	// прогреваем кэш значений фильтров в фоне, не блокируя ответ импорта.
-	go service.warmFilterCache(libraryID)
+	service.WarmFilterCache(libraryID)
 	return nil
+}
+
+// WarmFilterCache запускает фоновый прогрев кэша значений фильтров и снимков
+// словарей термов: после синхронизации библиотеки или при старте сервера,
+// чтобы первый запрос UI не ждал секундные фасеты и перебор словаря.
+func (service *Service) WarmFilterCache(libraryID uuid.UUID) {
+	go service.warmFilterCache(libraryID)
 }
 
 // Search выполняет поиск публикаций. Browse-запросы (без текста и фильтров)
@@ -163,12 +171,12 @@ func (service *Service) Search(
 		return catalog.PublicationPage{}, err
 	}
 
-	// Пустой запрос без фильтров («просто каталог») Bleve выполняет как
-	// полный обход всех документов индекса с сортировкой (~1,5 с на 2 млн
-	// документов). SQLite с keyset-пагинацией отдаёт ту же страницу за
-	// миллисекунды и с тем же порядком (byte-order UUID/строк), поэтому
-	// browse-запросы обслуживаем напрямую из каталога. С hideDuplicates=true
-	// путь через SQLite недоступен: дедупликация обязана пройти через Bleve.
+	// Пустой запрос без фильтров Bleve выполняет как полный обход всех
+	// документов индекса с сортировкой (~1,5 с на 2 млн документов). SQLite
+	// с индексами сортировки отдаёт ту же страницу за миллисекунды и с тем же
+	// порядком (byte-order UUID/строк), поэтому чистые browse-запросы
+	// обслуживаем напрямую из каталога. С hideDuplicates=true путь через
+	// SQLite недоступен: дедупликация обязана пройти через Bleve.
 	if isBrowseQuery(query) && !query.HideDuplicates {
 		logger().DebugContext(ctx, "browse query served from catalog storage",
 			"library_id", query.LibraryID, "page_size", query.PageSize)
@@ -197,10 +205,10 @@ func (service *Service) Search(
 	if err != nil {
 		return catalog.PublicationPage{}, err
 	}
-	hasMore := len(ids) > query.PageSize
-	if hasMore {
-		ids = ids[:query.PageSize]
-	}
+	// engine.Search возвращает не больше PageSize идентификаторов («лишний»
+	// хит он использует внутри), поэтому признак следующей страницы —
+	// непустой курсор, а не длина среза.
+	hasMore := nextCursor != ""
 
 	publications, err := service.hydratePublications(ctx, ids)
 	if err != nil {
@@ -259,6 +267,7 @@ func (service *Service) ListFilterValues(
 		libraryID: query.LibraryID,
 		field:     query.Field,
 		search:    query.Search,
+		match:     query.Match,
 		limit:     query.Limit,
 	}
 	if page, ok := service.lookupFilterCache(key); ok {
@@ -278,10 +287,17 @@ func (service *Service) ListFilterValues(
 }
 
 // isBrowseQuery определяет запрос «просто каталог»: без поискового текста и
-// фильтров. Его можно отдать напрямую в SQLite, минуя полный скан Bleve.
-// Фильтры (author/series/language) намеренно не включены: семантика их
-// значений в Bleve (canonical name, нормализованный язык) отличается от
-// колонок SQLite (sort_name, сырой язык), см. engine.go.
+// фильтров. Его можно отдать напрямую в SQLite (индекс сортировки + LIMIT),
+// минуя обход всех документов Bleve (~секунда на большой библиотеке).
+// Любые фильтры остаются за Bleve, и на это есть две причины:
+//  1. Семантика значений в Bleve (canonical name, нормализованные ISBN и
+//     язык) отличается от колонок SQLite (sort_name, сырой isbn с дефисами),
+//     см. engine.go.
+//  2. План SQLite для фильтра по файлу неустойчив к селективности: скан
+//     publications по индексу сортировки мгновенен, когда совпадения плотные,
+//     но вырождается в полный обход таблицы (минуты), когда их почти нет
+//     (например format=epub&availability=missing). Bleve по пересечению
+//     постингов обрабатывает оба случая за время до ~секунды.
 func isBrowseQuery(query catalog.PublicationQuery) bool {
 	return query.Search == "" &&
 		query.Format == "" &&
@@ -350,9 +366,19 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 		catalog.FilterValueKeywords,
 		catalog.FilterValueFormats,
 	}
-	for _, scope := range []uuid.UUID{libraryID, uuid.Nil} {
+	scopes := []uuid.UUID{libraryID, uuid.Nil}
+	if libraryID == uuid.Nil {
+		// Прогрев при старте сервера: только глобальный список.
+		scopes = scopes[:1]
+	}
+	for _, scope := range scopes {
 		for _, field := range fields {
-			query := catalog.FilterValueQuery{Field: field, LibraryID: scope, Limit: catalog.DefaultFilterValueLimit}
+			query := catalog.FilterValueQuery{
+				Field:     field,
+				Match:     catalog.FilterValueMatchContains,
+				LibraryID: scope,
+				Limit:     catalog.DefaultFilterValueLimit,
+			}
 			page, err := service.engine.FilterValues(ctx, query)
 			if err != nil {
 				// Прогрев — оптимизация: его ошибки не ломают синхронизацию,
@@ -366,6 +392,7 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 				service.filterCache[filterCacheKey{
 					libraryID: scope,
 					field:     field,
+					match:     query.Match,
 					limit:     query.Limit,
 				}] = filterCacheEntry{
 					items:     page,

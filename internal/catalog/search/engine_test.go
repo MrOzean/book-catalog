@@ -203,6 +203,21 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 			wantItems: []string{"Дэн Абнетт"},
 		},
 		{
+			name:      "authors by prefix",
+			query:     catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, LibraryID: libraryID, Search: "дэн", Match: catalog.FilterValueMatchPrefix, Limit: 10},
+			wantItems: []string{"Дэн Абнетт"},
+		},
+		{
+			name:      "authors prefix matches inner word start",
+			query:     catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, LibraryID: libraryID, Search: "абнетт", Match: catalog.FilterValueMatchPrefix, Limit: 10},
+			wantItems: []string{"Дэн Абнетт"},
+		},
+		{
+			name:      "authors prefix rejects word middle",
+			query:     catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, LibraryID: libraryID, Search: "бнетт", Match: catalog.FilterValueMatchPrefix, Limit: 10},
+			wantItems: []string{},
+		},
+		{
 			name:      "series",
 			query:     catalog.FilterValueQuery{Field: catalog.FilterValueSeries, LibraryID: libraryID, Search: "horus", Limit: 10},
 			wantItems: []string{"Horus Heresy"},
@@ -307,6 +322,121 @@ func TestEngineSupportsRequestedLanguages(t *testing.T) {
 				t.Fatalf("Search() error = %v", err)
 			}
 			assertUUIDSet(t, ids, test.wantIDs)
+		})
+	}
+}
+
+// TestEngineFilterValuesPrefixAndCoAuthors проверяет оба пути подсказок
+// значений: глобальный (перебор словаря термов) и по библиотеке (фасет),
+// включая отсечение соавторов, попадающих в фасет из-за мультиавторских книг.
+func TestEngineFilterValuesPrefixAndCoAuthors(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "filter-values.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	book := testPublication(libraryID, "Возвышение Хоруса", "Дэн Абнетт", "ru", "fb2", now)
+	anthology := testPublication(libraryID, "Антология фантастики", "Роберт Блох", "ru", "fb2", now.Add(time.Second))
+	anthology.Authors = append(anthology.Authors, catalog.Contributor{Name: "Айзек Азимов", Role: "author"})
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, publication := range []catalog.Publication{book, anthology} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	tests := []struct {
+		name      string
+		query     catalog.FilterValueQuery
+		wantItems []string
+	}{
+		{
+			name: "scoped prefix drops co-author",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors, LibraryID: libraryID,
+				Search: "блох", Match: catalog.FilterValueMatchPrefix, Limit: 10,
+			},
+			wantItems: []string{"Роберт Блох"},
+		},
+		{
+			name: "scoped contains drops co-author",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors, LibraryID: libraryID,
+				Search: "блох", Limit: 10,
+			},
+			wantItems: []string{"Роберт Блох"},
+		},
+		{
+			name: "global prefix",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors,
+				Search: "дэн", Match: catalog.FilterValueMatchPrefix, Limit: 10,
+			},
+			wantItems: []string{"Дэн Абнетт"},
+		},
+		{
+			name: "global prefix matches inner word",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors,
+				Search: "абнетт", Match: catalog.FilterValueMatchPrefix, Limit: 10,
+			},
+			wantItems: []string{"Дэн Абнетт"},
+		},
+		{
+			name: "global prefix rejects word middle",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors,
+				Search: "бнетт", Match: catalog.FilterValueMatchPrefix, Limit: 10,
+			},
+			wantItems: []string{},
+		},
+		{
+			name: "global contains",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors,
+				Search: "азимов", Limit: 10,
+			},
+			wantItems: []string{"Айзек Азимов"},
+		},
+		{
+			name: "global prefix letter matches both authors",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors,
+				Search: "а", Match: catalog.FilterValueMatchPrefix, Limit: 10,
+			},
+			wantItems: []string{"Айзек Азимов", "Дэн Абнетт"},
+		},
+		{
+			name: "global without search returns all",
+			query: catalog.FilterValueQuery{
+				Field: catalog.FilterValueAuthors, Limit: 10,
+			},
+			wantItems: []string{"Айзек Азимов", "Дэн Абнетт", "Роберт Блох"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			query := test.query
+			if err := catalog.NormalizeFilterValueQuery(&query); err != nil {
+				t.Fatalf("NormalizeFilterValueQuery() error = %v", err)
+			}
+			values, err := engine.FilterValues(ctx, query)
+			if err != nil {
+				t.Fatalf("FilterValues() error = %v", err)
+			}
+			assertStringSet(t, values.Items, test.wantItems)
 		})
 	}
 }

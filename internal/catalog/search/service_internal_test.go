@@ -86,6 +86,101 @@ func TestSearchBrowseQueryUsesCatalogRepository(t *testing.T) {
 	}
 }
 
+func TestIsBrowseQuery(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		query catalog.PublicationQuery
+		want  bool
+	}{
+		{name: "pure browse", query: catalog.PublicationQuery{}, want: true},
+		{name: "library scope", query: catalog.PublicationQuery{LibraryID: uuid.Must(uuid.NewV7())}, want: true},
+		{name: "sort stays browse", query: catalog.PublicationQuery{Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderDescending}, want: true},
+		{name: "search text uses Bleve", query: catalog.PublicationQuery{Search: "хорус"}, want: false},
+		// Любой фильтр уходит в Bleve: семантика значений отличается от
+		// колонок SQLite (нормализация ISBN/языка, canonical name), а план
+		// SQLite для фильтра по файлу неустойчив к селективности.
+		{name: "format uses Bleve", query: catalog.PublicationQuery{Format: "fb2"}, want: false},
+		{name: "availability uses Bleve", query: catalog.PublicationQuery{Availability: "available"}, want: false},
+		{name: "year uses Bleve", query: catalog.PublicationQuery{Year: 2006}, want: false},
+		{name: "rating uses Bleve", query: catalog.PublicationQuery{Rating: 8}, want: false},
+		{name: "ratingMin uses Bleve", query: catalog.PublicationQuery{RatingMin: 4}, want: false},
+		{name: "isbn uses Bleve", query: catalog.PublicationQuery{ISBN: "9785170123456"}, want: false},
+		{name: "author uses Bleve", query: catalog.PublicationQuery{Author: "Абнетт"}, want: false},
+		{name: "series uses Bleve", query: catalog.PublicationQuery{Series: "Хорус"}, want: false},
+		{name: "genre uses Bleve", query: catalog.PublicationQuery{Genre: "sf"}, want: false},
+		{name: "keyword uses Bleve", query: catalog.PublicationQuery{Keyword: "heresy"}, want: false},
+		{name: "language uses Bleve", query: catalog.PublicationQuery{Language: "ru"}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := isBrowseQuery(test.query); got != test.want {
+				t.Errorf("isBrowseQuery(%+v) = %v, want %v", test.query, got, test.want)
+			}
+		})
+	}
+}
+
+// TestSearchBlevePathReportsHasMore проверяет, что на поисковом пути
+// (Bleve) hasMore не зависит от длины среза ID: engine возвращает не больше
+// PageSize идентификаторов, признак следующей страницы — курсор.
+func TestSearchBlevePathReportsHasMore(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "hasmore.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	publications := []catalog.Publication{
+		testPublication(libraryID, "Возвышение Хоруса", "Дэн Абнетт", "ru", "fb2", now),
+		testPublication(libraryID, "Хорус. Ложные боги", "Грэм Макнилл", "ru", "fb2", now.Add(time.Second)),
+		testPublication(libraryID, "Хорус. Галактика в огне", "Бен Каунтер", "ru", "fb2", now.Add(2*time.Second)),
+	}
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	byIDs := make(map[uuid.UUID]catalog.Publication, len(publications))
+	for _, publication := range publications {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+		byIDs[publication.ID] = publication
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	service := NewService(engine, &fakePublicationRepository{byIDs: byIDs}, nil)
+	page, err := service.Search(ctx, catalog.PublicationQuery{Search: "хорус", PageSize: 2})
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("len(Items) = %d, want 2", len(page.Items))
+	}
+	if !page.HasMore {
+		t.Error("HasMore = false, want true (есть третья книга)")
+	}
+	if page.NextCursor == "" {
+		t.Error("NextCursor пуст, want непустой")
+	}
+
+	last, err := service.Search(ctx, catalog.PublicationQuery{Search: "хорус", PageSize: 10})
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+	if last.HasMore {
+		t.Error("HasMore = true на последней странице, want false")
+	}
+}
+
 func TestSearchHideDuplicatesUsesBleveDeduplication(t *testing.T) {
 	t.Parallel()
 

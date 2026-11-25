@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bookcatalog/docs"
+	"github.com/google/uuid"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	"bookcatalog/internal/backup"
@@ -219,6 +220,10 @@ func run() error {
 	}()
 	logger.Info("search index opened", "path", filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
+	// Фоновый прогрев снимков словарей и кэша значений фильтров, чтобы первый
+	// запрос подсказок UI не платил за перебор словаря Bleve.
+	searchService.WarmFilterCache(uuid.Nil)
+
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	contentService := content.NewService(publicationStore, libraryStore)
 	coverService := covers.NewService(

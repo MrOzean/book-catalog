@@ -1196,7 +1196,6 @@ func (store *PublicationStore) ListPublications(
 	if query.Order == catalog.SortOrderDescending {
 		orderDirection = "DESC"
 	}
-
 	limitClause := "LIMIT ?"
 	// +1 к PageSize: «лишняя» строка сигнализирует о наличии следующей
 	// страницы без отдельного COUNT-запроса.
@@ -1218,10 +1217,17 @@ func (store *PublicationStore) ListPublications(
 		FROM publications p
 		-- Файл берётся только из активного поколения публикации, иначе
 		-- старые файлы предыдущих поколений «просвечивали» бы в списке.
+		-- Порядок соединения намеренно отдан оптимизатору: принудительный
+		-- CROSS JOIN (publications первой) мгновенен при плотных совпадениях
+		-- фильтра по файлу, но вырождается в полный обход таблицы на редких
+		-- (format=epub&availability=missing), см. isBrowseQuery в search.
 		LEFT JOIN media_files f
 			ON f.publication_id = p.id AND f.generation_id = p.generation_id
 		`+where.String()+`
-		ORDER BY `+orderColumn+` `+orderDirection+`, p.id ASC
+		-- Тай-брейкер id в том же направлении, что и основная колонка:
+		-- смешанное направление не ложится в индекс (sort_title, id) и
+		-- заставляет SQLite сортировать всю выборку во TEMP B-TREE.
+		ORDER BY `+orderColumn+` `+orderDirection+`, p.id `+orderDirection+`
 		`+limitClause+`
 	`, args...)
 	if err != nil {
@@ -1964,6 +1970,8 @@ func (cursor *publicationCursor) matches(query catalog.PublicationQuery) error {
 // whereClause возвращает SQL-условие позиции после курсора. Для сортировки
 // по title/createdAt нужен составной предикат «значение, затем id» как
 // стабильный тай-брейкер; для сортировки по id — сравнение только ключа.
+// Направление сравнения id совпадает с направлением сортировки — так же,
+// как в ORDER BY листинга.
 func (cursor *publicationCursor) whereClause() string {
 	comparison := ">"
 	if cursor.Order == catalog.SortOrderDescending {
@@ -1972,9 +1980,9 @@ func (cursor *publicationCursor) whereClause() string {
 
 	switch cursor.Sort {
 	case catalog.PublicationSortTitle:
-		return " AND (p.sort_title " + comparison + " ? OR (p.sort_title = ? AND p.id > ?))"
+		return " AND (p.sort_title " + comparison + " ? OR (p.sort_title = ? AND p.id " + comparison + " ?))"
 	case catalog.PublicationSortCreatedAt:
-		return " AND (p.created_at " + comparison + " ? OR (p.created_at = ? AND p.id > ?))"
+		return " AND (p.created_at " + comparison + " ? OR (p.created_at = ? AND p.id " + comparison + " ?))"
 	default:
 		return " AND p.id " + comparison + " ?"
 	}

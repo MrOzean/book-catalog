@@ -301,10 +301,23 @@ const (
 	MaxFilterValueLimit     = 100
 )
 
+// FilterValueMatch — режим сопоставления поисковой подстроки со значениями
+// фильтра: contains ищет подстроку в любом месте (автоподсказки), prefix —
+// значения, у которых с неё начинается любое слово (алфавитная навигация:
+// «Абнетт» находится под буквой «А» в «Дэн Абнетт»).
+type FilterValueMatch string
+
+// Допустимые режимы сопоставления подсказок фильтров.
+const (
+	FilterValueMatchContains FilterValueMatch = "contains"
+	FilterValueMatchPrefix   FilterValueMatch = "prefix"
+)
+
 // FilterValueQuery — параметры подсказки значений фильтра (autocomplete).
 type FilterValueQuery struct {
 	Field     FilterValueField
 	Search    string
+	Match     FilterValueMatch
 	LibraryID uuid.UUID
 	Limit     int
 }
@@ -320,6 +333,12 @@ func NormalizeFilterValueQuery(query *FilterValueQuery) error {
 	query.Search = strings.ToLower(strings.TrimSpace(query.Search))
 	if len(query.Search) > MaxPublicationSearch {
 		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
+	}
+	if query.Match == "" {
+		query.Match = FilterValueMatchContains
+	}
+	if query.Match != FilterValueMatchContains && query.Match != FilterValueMatchPrefix {
+		return ValidationError("match must be contains or prefix")
 	}
 	if query.Limit == 0 {
 		query.Limit = DefaultFilterValueLimit

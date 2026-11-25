@@ -1282,7 +1282,7 @@ const docTemplate = `{
         },
         "/api/v1/publications/cover": {
             "get": {
-                "description": "Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. 404, если обложки нет.",
+                "description": "Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. Если обложки нет — 204 без тела (штатная ситуация, чтобы \u003cimg\u003e в браузере не логировал ошибки).",
                 "produces": [
                     "image/jpeg"
                 ],
@@ -1305,6 +1305,9 @@ const docTemplate = `{
                         "schema": {
                             "type": "file"
                         }
+                    },
+                    "204": {
+                        "description": "Обложка отсутствует"
                     },
                     "400": {
                         "description": "Bad Request",
@@ -1515,8 +1518,18 @@ const docTemplate = `{
                     {
                         "maxLength": 500,
                         "type": "string",
-                        "description": "Начало значения",
+                        "description": "Строка поиска значения",
                         "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "contains",
+                            "prefix"
+                        ],
+                        "type": "string",
+                        "description": "Режим сопоставления: contains — подстрока (по умолчанию), prefix — значения, у которых со строки начинается любое слово",
+                        "name": "match",
                         "in": "query"
                     },
                     {
@@ -1576,8 +1589,14 @@ const docTemplate = `{
                     {
                         "minimum": 1,
                         "type": "integer",
-                        "description": "Номер страницы",
+                        "description": "Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует линейно с номером страницы — для последовательного листания используйте cursor",
                         "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах",
+                        "name": "cursor",
                         "in": "query"
                     },
                     {

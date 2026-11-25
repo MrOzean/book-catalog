@@ -1583,7 +1583,8 @@ paths:
     get:
       description: Возвращает обложку по UUID media-файла. Сначала проверяется внешний
         каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка
-        FB2/EPUB. 404, если обложки нет.
+        FB2/EPUB. Если обложки нет — 204 без тела (штатная ситуация, чтобы <img> в
+        браузере не логировал ошибки).
       parameters:
       - description: UUID media-файла из publication.file.id
         in: query
@@ -1597,6 +1598,8 @@ paths:
           description: Изображение обложки
           schema:
             type: file
+        "204":
+          description: Обложка отсутствует
         "400":
           description: Bad Request
           schema:
@@ -1739,10 +1742,18 @@ paths:
         name: field
         required: true
         type: string
-      - description: Начало значения
+      - description: Строка поиска значения
         in: query
         maxLength: 500
         name: query
+        type: string
+      - description: 'Режим сопоставления: contains — подстрока (по умолчанию), prefix
+          — значения, у которых со строки начинается любое слово'
+        enum:
+        - contains
+        - prefix
+        in: query
+        name: match
         type: string
       - description: UUID библиотеки
         in: query
@@ -1781,11 +1792,18 @@ paths:
         in: query
         name: libraryId
         type: string
-      - description: Номер страницы
+      - description: Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует
+          линейно с номером страницы — для последовательного листания используйте
+          cursor
         in: query
         minimum: 1
         name: page
         type: integer
+      - description: Cursor из nextCursor предыдущей страницы; keyset-пагинация без
+          деградации на глубоких страницах
+        in: query
+        name: cursor
+        type: string
       - default: 50
         description: Размер страницы
         in: query

@@ -88,8 +88,29 @@ type Engine struct {
 	index                 bleve.Index
 	schemaHasDuplicateKey bool
 
+	// dictSnapshots — кэш снимков словарей термов display-полей для глобальных
+	// подсказок значений фильтров: полный перебор словаря Bleve стоит около
+	// секунды на большой библиотеке, поэтому снимок строится один раз и
+	// инвалидируется при изменении индекса (синхронизация, Recreate).
+	dictMu        sync.RWMutex
+	dictSnapshots map[string]*fieldDictSnapshot
+
 	syncMu sync.Mutex
 	batch  *bleve.Batch
+}
+
+// fieldDictSnapshot — отсортированный снимок словаря термов одного поля:
+// по популярности (числу документов), при равенстве — по алфавиту, как фасет.
+type fieldDictSnapshot struct {
+	terms []dictTerm
+}
+
+// dictTerm — терм словаря с lowercase-формой (предикаты фильтров работают
+// без повторного приведения регистра) и числом документов.
+type dictTerm struct {
+	term  string
+	lower string
+	count uint64
 }
 
 // searchDocument — документ поискового индекса. Поля разделены на три группы:
@@ -345,6 +366,7 @@ func (engine *Engine) Recreate() error {
 	}
 	engine.index = index
 	engine.schemaHasDuplicateKey = true
+	engine.invalidateDictSnapshots()
 	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
 }
@@ -362,6 +384,7 @@ func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID)
 	if err := engine.deleteLibraryDocuments(ctx, libraryID); err != nil {
 		return err
 	}
+	engine.invalidateDictSnapshots()
 	engine.batch = engine.index.NewBatch()
 	return nil
 }
@@ -409,7 +432,17 @@ func (engine *Engine) EndLibrarySync() error {
 	}
 	engine.batch.Reset()
 	engine.batch = nil
+	// Снимок мог быть построен посреди синхронизации — сбрасываем ещё раз,
+	// чтобы следующий запрос увидел финальное состояние индекса.
+	engine.invalidateDictSnapshots()
 	return nil
+}
+
+// invalidateDictSnapshots сбрасывает кэш снимков словарей термов.
+func (engine *Engine) invalidateDictSnapshots() {
+	engine.dictMu.Lock()
+	defer engine.dictMu.Unlock()
+	engine.dictSnapshots = make(map[string]*fieldDictSnapshot)
 }
 
 // deleteLibraryDocuments удаляет из индекса все документы библиотеки.
@@ -963,8 +996,11 @@ var filterMatchFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueFormats:   "format",
 }
 
-// FilterValues возвращает страницу значений фильтра (подсказки для UI) —
-// фасет Bleve по полю отображения с учётом библиотеки и поисковой подстроки.
+// FilterValues возвращает страницу значений фильтра (подсказки для UI).
+// Глобальный список (без библиотеки) собирается перебором словаря термов —
+// это десятки миллисекунд даже на холодном индексе. Список с фильтром по
+// библиотеке требует фасета по документам Bleve и потому заметно дороже;
+// результат кэшируется на уровне Service.
 func (engine *Engine) FilterValues(
 	ctx context.Context,
 	filterQuery catalog.FilterValueQuery,
@@ -973,24 +1009,162 @@ func (engine *Engine) FilterValues(
 	if !ok {
 		return catalog.FilterValuePage{}, catalog.ValidationError("unsupported filter value field")
 	}
+	if filterQuery.LibraryID == uuid.Nil {
+		return engine.filterValuesFromDictionary(filterQuery, field)
+	}
+	return engine.filterValuesFromFacet(ctx, filterQuery, field)
+}
+
+// filterValueMatches повторяет семантику match-режимов над lowercase-значением:
+// prefix — ввод совпадает с началом любого слова значения («Абнетт» в
+// «Дэн Абнетт»), contains — ввод встречается в любом месте.
+func filterValueMatches(lowerValue string, filterQuery catalog.FilterValueQuery) bool {
+	if filterQuery.Search == "" {
+		return true
+	}
+	if filterQuery.Match == catalog.FilterValueMatchPrefix {
+		return strings.HasPrefix(lowerValue, filterQuery.Search) ||
+			strings.Contains(lowerValue, " "+filterQuery.Search)
+	}
+	return strings.Contains(lowerValue, filterQuery.Search)
+}
+
+// filterValuesFromDictionary собирает значения фильтра из кэшированного
+// снимка словаря термов поля отображения, без поиска по документам и фасета.
+// Счётчики словаря глобальные, поэтому путь применим только без фильтра по
+// библиотеке. Снимок уже отсортирован по популярности — берём первые limit
+// подходящих термов.
+func (engine *Engine) filterValuesFromDictionary(
+	filterQuery catalog.FilterValueQuery,
+	field string,
+) (catalog.FilterValuePage, error) {
+	snapshot, err := engine.dictSnapshot(filterQuery.Field, field)
+	if err != nil {
+		return catalog.FilterValuePage{}, err
+	}
+
+	values := make([]string, 0, filterQuery.Limit)
+	for _, term := range snapshot.terms {
+		if !filterValueMatches(term.lower, filterQuery) {
+			continue
+		}
+		values = append(values, term.term)
+		if len(values) >= filterQuery.Limit {
+			break
+		}
+	}
+	return catalog.FilterValuePage{Items: values}, nil
+}
+
+// dictSnapshot возвращает снимок словаря термов поля, строя его при первом
+// обращении после изменения индекса. Построение — полный перебор словаря
+// Bleve (~секунда на большой библиотеке), поэтому результат кэшируется.
+func (engine *Engine) dictSnapshot(filterField catalog.FilterValueField, field string) (*fieldDictSnapshot, error) {
+	engine.dictMu.RLock()
+	snapshot := engine.dictSnapshots[field]
+	engine.dictMu.RUnlock()
+	if snapshot != nil {
+		return snapshot, nil
+	}
+
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
+	// Повторная проверка: снимок мог построить параллельный запрос.
+	engine.dictMu.RLock()
+	snapshot = engine.dictSnapshots[field]
+	engine.dictMu.RUnlock()
+	if snapshot != nil {
+		return snapshot, nil
+	}
+
+	start := time.Now()
+	dict, err := engine.index.FieldDict(field)
+	if err != nil {
+		logger().Error("Bleve field dictionary open failed", "field", field, "error", err)
+		return nil, fmt.Errorf("search filter values %q: %w", filterField, err)
+	}
+	defer dict.Close()
+
+	terms := make([]dictTerm, 0, 1024)
+	for {
+		entry, err := dict.Next()
+		if err != nil {
+			return nil, fmt.Errorf("search filter values %q: %w", filterField, err)
+		}
+		if entry == nil {
+			break
+		}
+		term := strings.TrimSpace(entry.Term)
+		if term == "" {
+			continue
+		}
+		terms = append(terms, dictTerm{term: term, lower: strings.ToLower(term), count: entry.Count})
+	}
+	slices.SortFunc(terms, func(a, b dictTerm) int {
+		if a.count != b.count {
+			if a.count > b.count {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.term, b.term)
+	})
+	snapshot = &fieldDictSnapshot{terms: terms}
+
+	engine.dictMu.Lock()
+	if engine.dictSnapshots == nil {
+		engine.dictSnapshots = make(map[string]*fieldDictSnapshot)
+	}
+	engine.dictSnapshots[field] = snapshot
+	engine.dictMu.Unlock()
+
+	logger().Debug("filter values dictionary snapshot built",
+		"field", field, "terms", len(terms), "duration", time.Since(start))
+	return snapshot, nil
+}
+
+// filterValuesFromFacet собирает значения фильтра фасетом Bleve по документам
+// выбранной библиотеки. Фасет агрегирует все значения совпавших документов,
+// поэтому у книги с несколькими авторами в выдачу протекают соавторы, не
+// подходящие под запрос, — они отсекаются тем же предикатом, что и в
+// словарном пути.
+func (engine *Engine) filterValuesFromFacet(
+	ctx context.Context,
+	filterQuery catalog.FilterValueQuery,
+	field string,
+) (catalog.FilterValuePage, error) {
 	matchField := filterMatchFields[filterQuery.Field]
 
 	must := make([]query.Query, 0, 2)
-	if filterQuery.LibraryID != uuid.Nil {
-		must = append(must, termFilter("libraryId", filterQuery.LibraryID.String()))
-	}
+	must = append(must, termFilter("libraryId", filterQuery.LibraryID.String()))
 	if filterQuery.Search != "" {
-		// Подстрока, а не префикс: по фамилии («пушкин») должны находиться
-		// авторы с полным именем «Александр Сергеевич Пушкин».
-		wildcard := bleve.NewWildcardQuery("*" + sanitizeWildcardValue(filterQuery.Search) + "*")
-		wildcard.SetField(matchField)
-		must = append(must, wildcard)
+		value := sanitizeWildcardValue(filterQuery.Search)
+		if filterQuery.Match == catalog.FilterValueMatchPrefix {
+			// Keyword-поле — один терм, поэтому дизъюнкция wildcard'ов: строка
+			// начинается с ввода либо ввод идёт после пробела.
+			first := bleve.NewWildcardQuery(value + "*")
+			first.SetField(matchField)
+			inner := bleve.NewWildcardQuery("* " + value + "*")
+			inner.SetField(matchField)
+			must = append(must, query.NewDisjunctionQuery([]query.Query{first, inner}))
+		} else {
+			wildcard := bleve.NewWildcardQuery("*" + value + "*")
+			wildcard.SetField(matchField)
+			must = append(must, wildcard)
+		}
 	} else {
 		must = append(must, bleve.NewMatchAllQuery())
 	}
 
+	// Отсечение соавторов пост-фильтром уменьшает выдачу, поэтому при
+	// поисковой строке фасет запрашивается с запасом.
+	facetSize := filterQuery.Limit
+	if filterQuery.Search != "" {
+		facetSize *= 4
+	}
 	request := bleve.NewSearchRequestOptions(query.NewBooleanQuery(must, nil, nil), 0, 0, false)
-	request.AddFacet(string(filterQuery.Field), bleve.NewFacetRequest(field, filterQuery.Limit))
+	request.AddFacet(string(filterQuery.Field), bleve.NewFacetRequest(field, facetSize))
 
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
@@ -1016,6 +1190,9 @@ func (engine *Engine) FilterValues(
 	values := make([]string, 0, len(facet.Terms.Terms()))
 	for _, term := range facet.Terms.Terms() {
 		if strings.TrimSpace(term.Term) == "" {
+			continue
+		}
+		if !filterValueMatches(strings.ToLower(term.Term), filterQuery) {
 			continue
 		}
 		values = append(values, term.Term)
