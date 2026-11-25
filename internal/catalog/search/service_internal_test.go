@@ -12,12 +12,15 @@ import (
 )
 
 type fakePublicationRepository struct {
-	page       catalog.PublicationPage
-	byIDs      map[uuid.UUID]catalog.Publication
-	byLibrary  map[uuid.UUID]catalog.PublicationPage
-	listCalls  int
-	byIDsCalls int
-	err        error
+	page            catalog.PublicationPage
+	byIDs           map[uuid.UUID]catalog.Publication
+	byLibrary       map[uuid.UUID]catalog.PublicationPage
+	browsePage      catalog.AvailableBrowsePage
+	listCalls       int
+	byIDsCalls      int
+	browseCalls     int
+	lastBrowseQuery catalog.AvailableBrowseQuery
+	err             error
 }
 
 func (fake *fakePublicationRepository) ListPublications(
@@ -32,6 +35,18 @@ func (fake *fakePublicationRepository) ListPublications(
 		return fake.byLibrary[query.LibraryID], nil
 	}
 	return fake.page, nil
+}
+
+func (fake *fakePublicationRepository) ListAvailableBrowseIDs(
+	_ context.Context,
+	query catalog.AvailableBrowseQuery,
+) (catalog.AvailableBrowsePage, error) {
+	fake.browseCalls++
+	fake.lastBrowseQuery = query
+	if fake.err != nil {
+		return catalog.AvailableBrowsePage{}, fake.err
+	}
+	return fake.browsePage, nil
 }
 
 func (fake *fakePublicationRepository) ListPublicationsByIDs(

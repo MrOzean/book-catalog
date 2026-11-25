@@ -764,6 +764,13 @@ func (engine *Engine) Search(
 	}
 	request := bleve.NewSearchRequestOptions(root, publicationQuery.PageSize+1, offset, false)
 	request.SortBy(sortOrder(publicationQuery))
+	// Скор не участвует в ранжировании (сортировка всегда по полю, см.
+	// sortOrder), поэтому отключаем его: searchers перестают читать norms
+	// на каждый документ, а конъюнкция/дизъюнкция переходят на
+	// оптимизированный путь без скоринга. Замерено на 500 тыс. документов:
+	// пустая выдача 2.7 мс -> 0.3 мс, плотные фильтры ~4%. Если появится
+	// сортировка по релевантности — для неё скоринг нужно вернуть.
+	request.Score = bleve.ScoreNone
 	if cursor != nil {
 		request.SearchAfter = cursor.After
 	}
@@ -878,6 +885,8 @@ func (engine *Engine) SearchDeduplicated(
 		request.SortBy(sorting)
 		request.Fields = []string{duplicateKeyField, availabilityField}
 		request.SearchAfter = searchAfter
+		// Скор не используется (сортировка по полю) — см. Engine.Search.
+		request.Score = bleve.ScoreNone
 
 		result, err := engine.index.SearchInContext(ctx, request)
 		if err != nil {
@@ -1318,9 +1327,17 @@ func maximumInclusive(maximum *float64, inclusive bool) *bool {
 
 // sortOrder возвращает поля сортировки Bleve: основное поле по запрошенному
 // признаку (с минусом для desc) и «id» как тай-брейк, чтобы порядок был
-// детерминированным при равных значениях сортировки.
+// детерминированным при равных значениях сортировки. Тай-брейк идёт в том же
+// направлении, что и основное поле, — как в SQLite-листинге
+// (ORDER BY ... , id DESC для desc) и в снимке browseSnapshot (desc = обход
+// массива с конца); только так выдача всех трёх путей совпадает на записях
+// с равными ключами сортировки, а курсоры остаются взаимозаменяемыми.
 func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 	field := "id"
+	tiebreak := "id"
+	if publicationQuery.Order == catalog.SortOrderDescending {
+		tiebreak = "-id"
+	}
 	switch publicationQuery.Sort {
 	case catalog.PublicationSortTitle:
 		field = "sortTitle"
@@ -1330,7 +1347,7 @@ func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 	if publicationQuery.Order == catalog.SortOrderDescending {
 		field = "-" + field
 	}
-	return []string{field, "id"}
+	return []string{field, tiebreak}
 }
 
 // searchCursor — keyset-позиция поисковой выдачи. After хранит значения

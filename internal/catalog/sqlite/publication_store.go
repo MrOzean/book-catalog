@@ -539,13 +539,17 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 	// Upsert по естественному ключу (library_id, source_item_key): повторный
 	// импорт обновляет существующую запись, а не плодит дубликаты.
 	// RETURNING id, created_at отдаёт стабильный ID записи и время создания.
+	// available_format сбрасывается в '': upsert публикации начинает новое
+	// поколение, колонка выставится следом upsert'ом её файла (см.
+	// setAvailableFormat) — так она всегда отражает файлы активного поколения.
 	insertPublication, err := tx.PrepareContext(ctx, `
 		INSERT INTO publications (
 			id, library_id, generation_id, source_item_key,
 			title, sort_title, language, publication_type,
 			year, rating, isbn, series_name, sort_series_name, series_number,
-			genres, keywords, libid, raw_data, deleted, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, ?, ?)
+			genres, keywords, libid, raw_data, deleted, available_format,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, '', ?, ?)
 		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			title = excluded.title,
@@ -563,6 +567,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 			libid = excluded.libid,
 			raw_data = excluded.raw_data,
 			deleted = 0,
+			available_format = '',
 			updated_at = excluded.updated_at
 		RETURNING id, created_at
 	`)
@@ -593,6 +598,18 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 	`)
 	if err != nil {
 		return nil, rollback(fmt.Errorf("prepare media insert: %w", err))
+	}
+
+	// setAvailableFormat выставляет материализованный формат доступного
+	// файла после upsert'а файла. MAX(...) — детерминированный агрегат по
+	// файлам публикации (как в бэкфилле и пересчёте availability): пустая
+	// строка недоступного файла никогда не затирает формат доступного.
+	setAvailableFormat, err := tx.PrepareContext(ctx, `
+		UPDATE publications SET available_format = MAX(available_format, ?)
+		WHERE id = ?
+	`)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("prepare available format update: %w", err))
 	}
 
 	insertContributor, err := tx.PrepareContext(ctx, `
@@ -638,6 +655,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		libraryID:             libraryID,
 		insertPublication:     insertPublication,
 		insertMediaFile:       insertMediaFile,
+		setAvailableFormat:    setAvailableFormat,
 		insertContributor:     insertContributor,
 		insertContributorLink: insertContributorLink,
 		insertScanIssue:       insertScanIssue,
@@ -654,6 +672,7 @@ type publicationImportSession struct {
 	libraryID             uuid.UUID
 	insertPublication     *sql.Stmt
 	insertMediaFile       *sql.Stmt
+	setAvailableFormat    *sql.Stmt
 	insertContributor     *sql.Stmt
 	insertContributorLink *sql.Stmt
 	insertScanIssue       *sql.Stmt
@@ -808,6 +827,17 @@ func (session *publicationImportSession) AddPublication(
 		file.CreatedAt, err = parseTime(createdAt)
 		if err != nil {
 			return fmt.Errorf("parse media file created_at: %w", err)
+		}
+
+		// Материализованный формат дефолтного browse-режима: upsert
+		// публикации выше сбросил его в '', доступный файл выставляет свой
+		// формат, недоступный не меняет ничего.
+		availableFormat := ""
+		if file.Availability == "available" {
+			availableFormat = file.Format
+		}
+		if _, err := session.setAvailableFormat.ExecContext(ctx, availableFormat, encodeUUID(publication.ID)); err != nil {
+			return fmt.Errorf("update available format: %w", err)
 		}
 	}
 
@@ -1279,6 +1309,119 @@ func (store *PublicationStore) ListPublications(
 	}, nil
 }
 
+// ListAvailableBrowseIDs возвращает страницу идентификаторов дефолтного
+// browse-режима (availability=available, опционально format, без других
+// фильтров) по частичным индексам материализованного available_format.
+// Выборка — keyset-скан индекса сортировки (для format — индекса с ведущей
+// колонкой available_format): миллисекунды на любой странице, включая
+// глубокие и номерные (OFFSET по доступным записям тоже идёт по индексу).
+// Колонка эквивалентна условию join файла в ListPublications («доступный
+// файл активного поколения», его формат), поэтому множество записей совпадает
+// с выдачей Bleve по фильтрам availability=available[&format=...].
+func (store *PublicationStore) ListAvailableBrowseIDs(
+	ctx context.Context,
+	query catalog.AvailableBrowseQuery,
+) (catalog.AvailableBrowsePage, error) {
+	// Колонка сортировки и выражение курсора под каждую сортировку.
+	// created_at хранится строкой RFC3339Nano, сравнимой лексикографически;
+	// sort_title сортируется побайтово (BINARY) — так же, как термы Bleve.
+	orderColumn := "p.id"
+	cursorClause := ""
+	switch query.Sort {
+	case catalog.PublicationSortTitle:
+		orderColumn = "p.sort_title"
+		cursorClause = " AND (p.sort_title {cmp} ? OR (p.sort_title = ? AND p.id {cmp} ?))"
+	case catalog.PublicationSortCreatedAt:
+		orderColumn = "p.created_at"
+		cursorClause = " AND (p.created_at {cmp} ? OR (p.created_at = ? AND p.id {cmp} ?))"
+	}
+
+	comparison := ">"
+	orderDirection := "ASC"
+	if query.Order == catalog.SortOrderDescending {
+		comparison = "<"
+		orderDirection = "DESC"
+	}
+
+	where := strings.Builder{}
+	where.WriteString("WHERE p.deleted = 0 AND p.available_format != ''")
+	args := make([]any, 0, 7)
+	if query.Format != "" {
+		// Частичные индексы с ведущей колонкой available_format сужают скан
+		// до одного формата, дальше — порядок сортировки.
+		where.WriteString(" AND p.available_format = ?")
+		args = append(args, query.Format)
+	}
+	if query.HasCursor {
+		if query.Sort == catalog.PublicationSortID {
+			where.WriteString(" AND p.id " + comparison + " ?")
+			args = append(args, encodeUUID(query.AfterID))
+		} else {
+			where.WriteString(strings.ReplaceAll(cursorClause, "{cmp}", comparison))
+			args = append(args, query.AfterKey, query.AfterKey, encodeUUID(query.AfterID))
+		}
+	}
+
+	limitClause := "LIMIT ?"
+	args = append(args, query.PageSize+1)
+	if !query.HasCursor {
+		limitClause += " OFFSET ?"
+		args = append(args, query.Offset)
+	}
+
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT p.id, `+orderColumn+`
+		FROM publications p
+		`+where.String()+`
+		-- Тай-брейкер id в том же направлении, что и основная колонка, —
+		-- как в ListPublications и Bleve-пути: единый порядок всех путей.
+		ORDER BY `+orderColumn+` `+orderDirection+`, p.id `+orderDirection+`
+		`+limitClause+`
+	`, args...)
+	if err != nil {
+		logger().Error("query available browse page failed", "error", err)
+		return catalog.AvailableBrowsePage{}, fmt.Errorf("query available browse page: %w", err)
+	}
+	defer rows.Close()
+
+	page := catalog.AvailableBrowsePage{
+		IDs: make([]uuid.UUID, 0, query.PageSize+1),
+	}
+	keys := make([]string, 0, query.PageSize+1)
+	for rows.Next() {
+		var idBytes []byte
+		var key string
+		if err := rows.Scan(&idBytes, &key); err != nil {
+			return catalog.AvailableBrowsePage{}, fmt.Errorf("scan available browse row: %w", err)
+		}
+		id, err := decodeUUID(idBytes)
+		if err != nil {
+			return catalog.AvailableBrowsePage{}, err
+		}
+		page.IDs = append(page.IDs, id)
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		logger().Error("iterate available browse page failed", "error", err)
+		return catalog.AvailableBrowsePage{}, fmt.Errorf("iterate available browse page: %w", err)
+	}
+
+	page.HasMore = len(page.IDs) > query.PageSize
+	if page.HasMore {
+		page.IDs = page.IDs[:query.PageSize]
+	}
+	if len(page.IDs) != 0 {
+		last := len(page.IDs) - 1
+		page.LastKey = keys[last]
+		page.LastID = page.IDs[last]
+	}
+	logger().Debug("available browse page loaded",
+		"sort", string(query.Sort), "order", string(query.Order),
+		"count", len(page.IDs), "has_more", page.HasMore,
+	)
+	return page, nil
+}
+
 // CleanupLibrary удаляет устаревшие данные библиотеки одной транзакцией:
 // файлы и публикации неактивных поколений, неактивные поколения импорта,
 // все записи о проблемах сканирования и контрибуторов-сирот.
@@ -1724,6 +1867,28 @@ func (store *PublicationStore) UpdateAvailabilityByArchives(
 		return result, fmt.Errorf("mark absent archives missing: %w", err)
 	}
 	result.SetMissing = affected
+
+	// Пересчёт материализованного available_format под новые availability:
+	// тем же условием, что join файла в ListPublications (файл активного
+	// поколения), тем же агрегатом MAX, что в импорте и бэкфилле.
+	// Запускается, только когда что-то изменилось: полный пересчёт по
+	// библиотеке — секунды на больших каталогах, а refresh availability —
+	// редкая операция.
+	if result.SetAvailable+result.SetMissing != 0 {
+		if _, err := deleteRows(ctx, store.db.Writer(), `
+			UPDATE publications SET available_format = COALESCE((
+				SELECT MAX(f.format) FROM media_files f
+				WHERE f.publication_id = publications.id
+				  AND f.generation_id = publications.generation_id
+				  AND f.availability = 'available'
+			), '')
+			WHERE library_id = ? AND deleted = 0
+		`, encodedID); err != nil {
+			logger().Error("recompute available formats failed", "library_id", libraryID, "error", err)
+			return result, fmt.Errorf("recompute available formats: %w", err)
+		}
+	}
+
 	logger().Info("availability refreshed",
 		"library_id", libraryID,
 		"duration", time.Since(startedAt),

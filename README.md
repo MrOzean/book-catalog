@@ -235,6 +235,7 @@ go generate ./cmd/book-catalog
 
 - [Установка, обновление, откат, HTTPS и backup](docs/deployment.md)
 - [Технический справочник: API, конфигурация и эксплуатация](docs/reference.md)
+- [Производительность фильтрованного browse в Bleve: анализ и варианты](docs/bleve-browse-performance.md)
 - [Roadmap и приоритеты развития](ROADMAP.md)
 - [Целевая архитектура](ARCHITECTURE.md)
 

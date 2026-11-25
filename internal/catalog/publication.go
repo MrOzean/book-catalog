@@ -354,6 +354,33 @@ type FilterValuePage struct {
 	Items []string `json:"items"`
 }
 
+// AvailableBrowseQuery — параметры keyset-листинга дефолтного browse-режима
+// (неудалённые публикации с доступным файлом активного поколения) по
+// материализованной колонке available_format и частичным индексам
+// сортировки. Format — опциональный фильтр по формату доступного файла.
+// Позиция курсора — значение колонки сортировки и id последней отданной
+// записи; HasCursor=false включает номерной режим (Offset).
+type AvailableBrowseQuery struct {
+	Sort      PublicationSort
+	Order     SortOrder
+	Format    string
+	PageSize  int
+	Offset    int
+	HasCursor bool
+	AfterKey  string
+	AfterID   uuid.UUID
+}
+
+// AvailableBrowsePage — страница идентификаторов дефолтного browse-режима:
+// до PageSize идентификаторов в порядке сортировки, признак следующей
+// страницы и позиция последней отданной записи для курсора.
+type AvailableBrowsePage struct {
+	IDs     []uuid.UUID
+	HasMore bool
+	LastKey string
+	LastID  uuid.UUID
+}
+
 // PublicationPage — страница публикаций: элементы плюс данные пагинации
 // (номер страницы или nextCursor для бесконечного скролла).
 type PublicationPage struct {

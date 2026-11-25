@@ -22,11 +22,12 @@ const (
 	filterWarmupTimeout = 10 * time.Minute
 )
 
-// PublicationRepository — источник карточек публикаций (SQLite) для индексации
-// и гидрации результатов поиска.
+// PublicationRepository — источник карточек публикаций (SQLite) для индексации,
+// гидрации результатов поиска и листинга дефолтного browse-режима.
 type PublicationRepository interface {
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
+	ListAvailableBrowseIDs(ctx context.Context, query catalog.AvailableBrowseQuery) (catalog.AvailableBrowsePage, error)
 }
 
 // LibraryRepository — источник списка библиотек для полного реиндекса.
@@ -181,6 +182,14 @@ func (service *Service) Search(
 		logger().DebugContext(ctx, "browse query served from catalog storage",
 			"library_id", query.LibraryID, "page_size", query.PageSize)
 		return service.publications.ListPublications(ctx, query)
+	}
+
+	// Дефолтный режим UI (без фильтров вовсе, availability=available, опционально format, без
+	// других фильтров) идёт в SQLite: keyset-листинг по частичным индексам
+	// материализованного available_format — миллисекунды на любой странице
+	// вместо ~секунды полного обхода совпадений в Bleve.
+	if isDefaultBrowseQuery(query) {
+		return service.searchAvailableBrowse(ctx, query)
 	}
 
 	if query.HideDuplicates {
