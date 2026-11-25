@@ -1,0 +1,66 @@
+.facets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+
+  &__header h1 {
+    margin: 0;
+  }
+
+  &__toolbar {
+    max-width: 480px;
+  }
+
+  &__alphabet {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  &__letter {
+    min-width: 32px;
+    padding: 2px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+
+    &:hover {
+      border-color: rgba(0, 0, 0, 0.15);
+    }
+
+    &:focus-visible {
+      outline: 2px solid #1677ff;
+      outline-offset: 1px;
+    }
+
+    &.is-active {
+      background: #1677ff;
+      color: #fff;
+    }
+  }
+
+  &__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 4px 24px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    a {
+      display: block;
+      padding: 4px 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  &__note {
+    margin: 8px 0 0;
+    color: rgba(0, 0, 0, 0.45);
+    font-size: 13px;
+  }
+}

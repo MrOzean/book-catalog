@@ -56,6 +56,33 @@
     </label>
   </div>
 
+  <div class="catalog__facet-filters">
+    <app-suggest-input
+      field="authors"
+      [value]="query().author"
+      [libraryId]="query().libraryId"
+      [placeholder]="'catalog.filters.authorPlaceholder' | transloco"
+      [ariaLabel]="'filter.author' | transloco"
+      (commit)="onAuthorChange($event)"
+    />
+    <app-suggest-input
+      field="series"
+      [value]="query().series"
+      [libraryId]="query().libraryId"
+      [placeholder]="'catalog.filters.seriesPlaceholder' | transloco"
+      [ariaLabel]="'filter.series' | transloco"
+      (commit)="onSeriesChange($event)"
+    />
+    <app-suggest-input
+      field="genres"
+      [value]="query().genre"
+      [libraryId]="query().libraryId"
+      [placeholder]="'catalog.filters.genrePlaceholder' | transloco"
+      [ariaLabel]="'filter.genre' | transloco"
+      (commit)="onGenreChange($event)"
+    />
+  </div>
+
   @if (chips().length > 0) {
     <app-filter-chips
       [items]="chips()"

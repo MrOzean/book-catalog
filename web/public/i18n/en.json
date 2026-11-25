@@ -1,7 +1,9 @@
 {
   "nav": {
     "home": "Home",
-    "catalog": "Catalog"
+    "catalog": "Catalog",
+    "authors": "Authors",
+    "series": "Series"
   },
   "action": {
     "login": "Sign in",
@@ -54,6 +56,11 @@
       "missing": "File missing"
     },
     "hideDuplicates": "Hide duplicates",
+    "filters": {
+      "authorPlaceholder": "Author…",
+      "seriesPlaceholder": "Series…",
+      "genrePlaceholder": "Genre…"
+    },
     "filtersAria": "Active filters",
     "removeFilter": "Remove filter {{label}}",
     "errorSearch": "Search failed. The search index may not be built yet.",
@@ -68,6 +75,20 @@
     "series": "Series",
     "genre": "Genre",
     "language": "Language"
+  },
+  "facet": {
+    "alphabetAria": "Alphabet navigation",
+    "all": "All",
+    "loading": "Loading…",
+    "empty": "Nothing found. Try another letter or query.",
+    "error": "Failed to load the list.",
+    "truncated": "Showing the first {{limit}} values — refine the search.",
+    "authors": {
+      "placeholder": "Search authors…"
+    },
+    "series": {
+      "placeholder": "Search series…"
+    }
   },
   "card": {
     "coverAlt": "Cover: {{title}}",

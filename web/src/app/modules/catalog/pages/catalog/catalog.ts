@@ -12,12 +12,11 @@ import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
-import { PublicationsService } from '@app/api/generated/services/PublicationsService';
-import { SearchService } from '@app/api/generated/services/SearchService';
-import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
+import { SearchService } from '@app/api/generated/services/SearchService';import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { SearchInput } from '@app/ui/search-input/search-input';
+import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
 import { activeFilterChips, parseCatalogQuery, CatalogQuery } from '../../catalog-query';
 
 const PAGE_SIZE = 24;
@@ -45,7 +44,8 @@ type CatalogError = 'search' | 'load' | '';
     NzSpinComponent,
     FilterChips,
     PublicationCard,
-    SearchInput
+    SearchInput,
+    SuggestInput
   ],
   templateUrl: './catalog.html',
   styleUrl: './catalog.scss'
@@ -53,7 +53,6 @@ type CatalogError = 'search' | 'load' | '';
 export class CatalogPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly publicationsService = inject(PublicationsService);
   private readonly searchService = inject(SearchService);
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
@@ -72,22 +71,37 @@ export class CatalogPage {
   protected readonly sortValue = computed(() => `${this.query().sort}:${this.query().order}`);
   protected readonly pageSize = PAGE_SIZE;
 
-  // API не возвращает общее число записей, только hasMore — имитируем total для nz-pagination.
+  // API не возвращает общее число записей, только hasMore — имитируем total
+  // для nz-pagination. Номер страницы берём из URL: в курсорном режиме
+  // backend не знает номера запрошенной страницы.
   protected readonly total = computed(() => {
     const page = this.page();
     if (!page) {
       return 0;
     }
-    const current = page.page ?? this.query().page;
+    const current = this.query().page;
     const items = page.items?.length ?? 0;
     return page.hasMore ? current * PAGE_SIZE + 1 : (current - 1) * PAGE_SIZE + items;
   });
 
   private activeRequest?: Subscription;
 
+  // Кэш курсоров последовательного листания: номер страницы → cursor из
+  // nextCursor предыдущей. OFFSET-пагинация деградирует линейно с номером
+  // страницы (Bleve собирает и сортирует offset+size хитов), keyset-курсор
+  // отдаёт страницу за постоянное время. Произвольный переход по номеру
+  // (клик по пагинатору) идёт через OFFSET один раз, дальше — по курсорам.
+  private pageCursors = new Map<number, string>();
+  private cursorsQueryKey = '';
+
   constructor() {
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
       const query = parseCatalogQuery(params);
+      const queryKey = JSON.stringify({ ...query, page: 0 });
+      if (queryKey !== this.cursorsQueryKey) {
+        this.pageCursors.clear();
+        this.cursorsQueryKey = queryKey;
+      }
       this.query.set(query);
       this.load(query);
     });
@@ -120,6 +134,24 @@ export class CatalogPage {
     this.updateParams({ availability: value || null, page: null });
   }
 
+  protected onAuthorChange(value: string): void {
+    if (value !== this.query().author) {
+      this.updateParams({ author: value || null, page: null });
+    }
+  }
+
+  protected onSeriesChange(value: string): void {
+    if (value !== this.query().series) {
+      this.updateParams({ series: value || null, page: null });
+    }
+  }
+
+  protected onGenreChange(value: string): void {
+    if (value !== this.query().genre) {
+      this.updateParams({ genre: value || null, page: null });
+    }
+  }
+
   protected onHideDuplicatesChange(checked: boolean): void {
     this.updateParams({ hideDuplicates: checked ? true : null, page: null });
   }
@@ -141,7 +173,6 @@ export class CatalogPage {
 
     const filters = {
       libraryId: query.libraryId || undefined,
-      page: query.page,
       pageSize: PAGE_SIZE,
       format: (query.format || undefined) as 'fb2' | 'epub' | undefined,
       availability: (query.availability || undefined) as 'available' | 'missing' | undefined,
@@ -154,17 +185,26 @@ export class CatalogPage {
       order: query.order
     };
 
-    // Полнотекстовый поиск — через Bleve; обычный листинг — напрямую из SQLite.
-    const request$ = query.q
-      ? this.searchService.getApiV1SearchPublications({
-          ...filters,
-          query: query.q,
-          hideDuplicates: query.hideDuplicates || undefined
-        })
-      : this.publicationsService.getApiV1LibrariesPublications(filters);
-
-    this.activeRequest = request$.subscribe({
+    // Каталог всегда идёт через поисковый endpoint: Bleve быстро обрабатывает
+    // фильтры и сортировки, а чистый browse backend сам отдаёт в SQLite
+    // (isBrowseQuery). /api/v1/libraries/publications — админский endpoint,
+    // фильтры там могут выполняться десятки секунд.
+    const cursor = this.pageCursors.get(query.page);
+    this.activeRequest = this.searchService
+      .getApiV1SearchPublications({
+        ...filters,
+        // page и cursor несовместимы (API отклоняет их вместе): с известным
+        // курсором номер страницы не отправляем.
+        page: cursor ? undefined : query.page,
+        cursor: cursor || undefined,
+        query: query.q || undefined,
+        hideDuplicates: query.hideDuplicates || undefined
+      })
+      .subscribe({
       next: (page) => {
+        if (page.nextCursor) {
+          this.pageCursors.set(query.page + 1, page.nextCursor);
+        }
         this.page.set(page);
         this.loading.set(false);
       },

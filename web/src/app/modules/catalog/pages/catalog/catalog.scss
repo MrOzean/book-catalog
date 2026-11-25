@@ -38,6 +38,17 @@
   flex: 1 1 280px;
 }
 
+.catalog__facet-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  app-suggest-input {
+    flex: 1 1 200px;
+    max-width: 320px;
+  }
+}
+
 .catalog__chips {
   display: flex;
   flex-wrap: wrap;

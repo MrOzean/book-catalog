@@ -1,0 +1,15 @@
+<input
+  nz-input
+  type="text"
+  role="combobox"
+  [formControl]="control"
+  [nzAutocomplete]="suggest"
+  [placeholder]="placeholder()"
+  [attr.aria-label]="ariaLabel() || placeholder()"
+  (keydown)="onKeydown($event)"
+/>
+<nz-autocomplete #suggest (selectionChange)="onSelectionChange($event)">
+  @for (option of options(); track option) {
+    <nz-auto-option [nzValue]="option" [nzLabel]="option" />
+  }
+</nz-autocomplete>

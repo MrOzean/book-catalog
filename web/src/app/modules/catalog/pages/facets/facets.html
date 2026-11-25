@@ -1,0 +1,57 @@
+<section class="facets">
+  <header class="facets__header">
+    <h1>{{ titleKey | transloco }}</h1>
+  </header>
+
+  <div class="facets__toolbar">
+    <app-search-input
+      class="facets__search"
+      [value]="query().q"
+      [placeholder]="placeholderKey | transloco"
+      [ariaLabel]="placeholderKey | transloco"
+      (valueChange)="onSearch($event)"
+    />
+  </div>
+
+  <nav class="facets__alphabet" [attr.aria-label]="'facet.alphabetAria' | transloco">
+    <button
+      type="button"
+      class="facets__letter"
+      [class.is-active]="!query().letter && !query().q"
+      (click)="onLetter('')"
+    >
+      {{ 'facet.all' | transloco }}
+    </button>
+    @for (letter of alphabet; track letter) {
+      <button
+        type="button"
+        class="facets__letter"
+        [class.is-active]="query().letter === letter"
+        (click)="onLetter(letter)"
+      >
+        {{ letter }}
+      </button>
+    }
+  </nav>
+
+  @if (error()) {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="'facet.error' | transloco" />
+  } @else {
+    <nz-spin [nzSpinning]="loading()" [nzTip]="'facet.loading' | transloco">
+      @if (!loading() && items().length === 0) {
+        <nz-empty [nzNotFoundContent]="'facet.empty' | transloco" />
+      } @else {
+        <ul class="facets__list">
+          @for (item of items(); track item) {
+            <li>
+              <a [routerLink]="['/catalog']" [queryParams]="catalogParams(item)">{{ item }}</a>
+            </li>
+          }
+        </ul>
+        @if (items().length >= limit) {
+          <p class="facets__note">{{ 'facet.truncated' | transloco: { limit: limit } }}</p>
+        }
+      }
+    </nz-spin>
+  }
+</section>

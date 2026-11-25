@@ -22,6 +22,13 @@ export class PublicationCard {
     this.coverFailed() ? null : coverUrl(this.publication().file?.id)
   );
 
+  /** API отдаёт 204 без тела, когда обложки нет: показываем плейсхолдер. */
+  protected onCoverLoad(event: Event): void {
+    if (!(event.target as HTMLImageElement).naturalWidth) {
+      this.coverFailed.set(true);
+    }
+  }
+
   protected readonly authorsLine = computed(() => {
     const authors = this.publication().authors ?? [];
     return authors.map((author) => author.name).filter(Boolean).join(', ');

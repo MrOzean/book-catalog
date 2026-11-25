@@ -48,6 +48,13 @@ export class PublicationPage {
     return coverUrl(this.publication()?.file?.id);
   });
 
+  /** API отдаёт 204 без тела, когда обложки нет: показываем плейсхолдер. */
+  protected onCoverLoad(event: Event): void {
+    if (!(event.target as HTMLImageElement).naturalWidth) {
+      this.coverFailed.set(true);
+    }
+  }
+
   protected readonly download = computed(() => {
     const file = this.publication()?.file;
     return downloadUrl(file?.id, file?.format);

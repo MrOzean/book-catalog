@@ -12,6 +12,7 @@
               [src]="url"
               [alt]="'publication.coverAlt' | transloco: { title: book.title ?? '' }"
               (error)="coverFailed.set(true)"
+              (load)="onCoverLoad($event)"
             />
           } @else {
             <div class="publication__cover-placeholder" aria-hidden="true">

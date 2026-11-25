@@ -6,6 +6,7 @@
         [alt]="'card.coverAlt' | transloco: { title: publication().title ?? '' }"
         loading="lazy"
         (error)="coverFailed.set(true)"
+        (load)="onCoverLoad($event)"
       />
     } @else {
       <span class="card__placeholder" aria-hidden="true">{{ initials() }}</span>

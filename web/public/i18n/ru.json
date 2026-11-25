@@ -1,7 +1,9 @@
 {
   "nav": {
     "home": "Главная",
-    "catalog": "Каталог"
+    "catalog": "Каталог",
+    "authors": "Авторы",
+    "series": "Серии"
   },
   "action": {
     "login": "Войти",
@@ -54,6 +56,11 @@
       "missing": "Файл отсутствует"
     },
     "hideDuplicates": "Скрывать дубликаты",
+    "filters": {
+      "authorPlaceholder": "Автор…",
+      "seriesPlaceholder": "Серия…",
+      "genrePlaceholder": "Жанр…"
+    },
     "filtersAria": "Активные фильтры",
     "removeFilter": "Убрать фильтр {{label}}",
     "errorSearch": "Поиск не выполнен. Возможно, поисковый индекс ещё не построен.",
@@ -68,6 +75,20 @@
     "series": "Серия",
     "genre": "Жанр",
     "language": "Язык"
+  },
+  "facet": {
+    "alphabetAria": "Алфавитная навигация",
+    "all": "Все",
+    "loading": "Загружаем…",
+    "empty": "Ничего не найдено. Попробуйте другую букву или запрос.",
+    "error": "Не удалось загрузить список.",
+    "truncated": "Показаны первые {{limit}} значений — уточните поиск.",
+    "authors": {
+      "placeholder": "Поиск автора…"
+    },
+    "series": {
+      "placeholder": "Поиск серии…"
+    }
   },
   "card": {
     "coverAlt": "Обложка: {{title}}",
