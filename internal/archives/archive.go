@@ -103,26 +103,32 @@ func DetectFormat(filePath string) (Format, error) {
 	if _, err := io.ReadFull(file, header); err != nil {
 		return FormatUnknown, err
 	}
+	return DetectFormatHeader(header), nil
+}
 
+// DetectFormatHeader определяет формат по первым байтам заголовка
+// (минимум 4, типично 8). Используется и для сниффинга потоков, где путь
+// к файлу недоступен (см. normalizeBookFile в content).
+func DetectFormatHeader(header []byte) Format {
 	switch {
 	case len(header) >= 4 && string(header[:4]) == "PK\x03\x04":
-		return FormatZIP, nil
+		return FormatZIP
 	case len(header) >= 4 && string(header[:4]) == "PK\x05\x06":
-		return FormatZIP, nil
+		return FormatZIP
 	case len(header) >= 6 && string(header[:6]) == "7z\xbc\xaf'\x1c":
-		return FormatSevenZIP, nil
+		return FormatSevenZIP
 	case len(header) >= 7 && string(header[:7]) == "Rar!\x1a\x07\x00":
-		return FormatRAR, nil
+		return FormatRAR
 	case len(header) >= 8 && string(header[:8]) == "Rar!\x1a\x07\x01\x00":
-		return FormatRAR, nil
+		return FormatRAR
 	case header[0] == 0x1f && header[1] == 0x8b:
-		return FormatGzip, nil
+		return FormatGzip
 	case len(header) >= 3 && string(header[:3]) == "BZh":
-		return FormatBzip2, nil
+		return FormatBzip2
 	case len(header) >= 6 && string(header[:6]) == "\xfd7zXZ\x00":
-		return FormatXZ, nil
+		return FormatXZ
 	default:
-		return FormatUnknown, nil
+		return FormatUnknown
 	}
 }
 
@@ -196,7 +202,7 @@ func openZIP(filePath string) (*zipArchive, error) {
 		files:    make(map[string]*zip.File, len(reader.File)),
 	}
 	for _, file := range reader.File {
-		archive.files[path.Clean(file.Name)] = file
+		archive.files[normalizeEntryName(file.Name)] = file
 	}
 	return archive, nil
 }
@@ -227,7 +233,7 @@ func (archive *zipArchive) openPPMdReader() (*zipppmd.Reader, error) {
 		archive.ppmdReader = reader
 		archive.ppmdFiles = make(map[string]*zipppmd.File, len(reader.File))
 		for _, entry := range reader.File {
-			archive.ppmdFiles[entry.Name] = entry
+			archive.ppmdFiles[normalizeEntryName(entry.Name)] = entry
 		}
 	})
 	return archive.ppmdReader, archive.ppmdErr
@@ -243,7 +249,7 @@ func (archive *zipArchive) Entries() []Entry {
 	entries := make([]Entry, 0, len(archive.reader.File))
 	for _, file := range archive.reader.File {
 		entries = append(entries, Entry{
-			Name:    path.Clean(file.Name),
+			Name:    normalizeEntryName(file.Name),
 			Size:    int64(file.UncompressedSize64),
 			IsDir:   file.FileInfo().IsDir(),
 			ModTime: file.Modified,
@@ -257,10 +263,11 @@ func (archive *zipArchive) Entries() []Entry {
 // распаковывать, читаются нативным Go-декодером go-zip-ppmd (см.
 // openZIPPPMD).
 func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
+	name = normalizeEntryName(name)
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
 	}
-	file, ok := archive.files[path.Clean(name)]
+	file, ok := archive.files[name]
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
@@ -288,7 +295,7 @@ func (archive *zipArchive) openZIPPPMD(entryName string) (io.ReadCloser, error) 
 	if _, err := archive.openPPMdReader(); err != nil {
 		return nil, err
 	}
-	entry, ok := archive.ppmdFiles[entryName]
+	entry, ok := archive.ppmdFiles[normalizeEntryName(entryName)]
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
@@ -309,6 +316,14 @@ type sevenZipArchive struct {
 	files  map[string]*sevenzip.File
 }
 
+// normalizeEntryName приводит имя записи к каноническому виду: Windows-
+// упаковщики (реальные коллекции lib.rus.ec) пишут в 7z пути с обратными
+// слэшами, поэтому перед индексацией и поиском они заменяются на "/",
+// после чего путь очищается.
+func normalizeEntryName(name string) string {
+	return path.Clean(strings.ReplaceAll(name, "\\", "/"))
+}
+
 // openSevenZIP открывает 7z-архив и индексирует записи по очищенному пути.
 func openSevenZIP(filePath string) (*sevenZipArchive, error) {
 	reader, err := sevenzip.OpenReader(filePath)
@@ -317,7 +332,7 @@ func openSevenZIP(filePath string) (*sevenZipArchive, error) {
 	}
 	archive := &sevenZipArchive{reader: reader, files: make(map[string]*sevenzip.File, len(reader.File))}
 	for _, file := range reader.File {
-		archive.files[path.Clean(file.Name)] = file
+		archive.files[normalizeEntryName(file.Name)] = file
 	}
 	return archive, nil
 }
@@ -332,7 +347,7 @@ func (archive *sevenZipArchive) Entries() []Entry {
 	entries := make([]Entry, 0, len(archive.reader.File))
 	for _, file := range archive.reader.File {
 		entries = append(entries, Entry{
-			Name:    path.Clean(file.Name),
+			Name:    normalizeEntryName(file.Name),
 			Size:    int64(file.UncompressedSize),
 			IsDir:   file.FileInfo().IsDir(),
 			ModTime: file.Modified,
@@ -343,10 +358,11 @@ func (archive *sevenZipArchive) Entries() []Entry {
 
 // OpenEntry открывает поток записи 7z.
 func (archive *sevenZipArchive) OpenEntry(name string) (io.ReadCloser, error) {
+	name = normalizeEntryName(name)
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
 	}
-	file, ok := archive.files[path.Clean(name)]
+	file, ok := archive.files[name]
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
@@ -384,7 +400,7 @@ func openRAR(filePath string) (*rarArchive, error) {
 			return nil, err
 		}
 		archive.entries = append(archive.entries, Entry{
-			Name:    path.Clean(header.Name),
+			Name:    normalizeEntryName(header.Name),
 			Size:    header.UnPackedSize,
 			IsDir:   header.IsDir,
 			ModTime: header.ModificationTime,
@@ -406,6 +422,7 @@ func (archive *rarArchive) Entries() []Entry {
 // OpenEntry заново открывает файл и последовательно ищет нужную запись:
 // rardecode не позволяет обратиться к записи напрямую.
 func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
+	name = normalizeEntryName(name)
 	if err := ValidateEntryName(name); err != nil {
 		return nil, err
 	}
@@ -424,7 +441,7 @@ func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
 			_ = reader.Close()
 			return nil, err
 		}
-		if path.Clean(header.Name) == cleanedName {
+		if normalizeEntryName(header.Name) == cleanedName {
 			return reader, nil
 		}
 	}

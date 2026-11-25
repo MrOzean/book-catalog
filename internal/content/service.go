@@ -182,6 +182,18 @@ func (service *Service) loadDocumentDetails(
 		logger().Debug("origin document details unavailable", "file_id", fileID, "error", err)
 		return
 	}
+	// Раскрываем вложенную упаковку (epub-дерево в 7z и т.п.), иначе
+	// сведения EPUB не соберутся из записи-контейнера. Sidecar-картинки
+	// для деталей не нужны (парсится только OPF), coversPath не передаём.
+	opened, err = normalizeBookFile(opened, mediaFile.Format, bookLocation{
+		rootPath:    info.Library.RootPath,
+		archivePath: mediaFile.ArchivePath,
+		innerPath:   mediaFile.InnerPath,
+	})
+	if err != nil {
+		logger().Debug("origin document details unavailable", "file_id", fileID, "error", err)
+		return
+	}
 	defer opened.Reader.Close()
 
 	if mediaFile.Format == "fb2" {
@@ -253,9 +265,27 @@ func (service *Service) OpenFile(
 	}
 
 	if mediaFile.ContainerKind == "" {
-		return openPlainFile(library.RootPath, mediaFile)
+		opened, err := openPlainFile(library.RootPath, mediaFile)
+		if err != nil {
+			return File{}, err
+		}
+		return normalizeBookFile(opened, mediaFile.Format, bookLocation{
+			rootPath:    library.RootPath,
+			coversPath:  library.CoversPath,
+			archivePath: mediaFile.ArchivePath,
+			innerPath:   mediaFile.InnerPath,
+		})
 	}
-	return openArchivedFile(library.RootPath, mediaFile)
+	opened, err := openArchivedFile(library.RootPath, mediaFile)
+	if err != nil {
+		return File{}, err
+	}
+	return normalizeBookFile(opened, mediaFile.Format, bookLocation{
+		rootPath:    library.RootPath,
+		coversPath:  library.CoversPath,
+		archivePath: mediaFile.ArchivePath,
+		innerPath:   mediaFile.InnerPath,
+	})
 }
 
 // openPlainFile открывает обычный файл folder-источника. Полный путь
