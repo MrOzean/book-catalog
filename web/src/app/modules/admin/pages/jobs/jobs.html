@@ -1,88 +1,135 @@
 <section class="admin-jobs">
-  <header class="admin-jobs__header">
-    <h1>{{ 'admin.jobs.title' | transloco }}</h1>
-    <button nz-button nzType="default" type="button" (click)="refresh()" [disabled]="loading()">
-      <span nz-icon nzType="reload"></span>
-      {{ 'admin.jobs.refresh' | transloco }}
-    </button>
-  </header>
-
-  @if (error()) {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.jobs.error' | transloco">
-      <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="refresh()">
-        {{ 'action.retry' | transloco }}
+  <bc-data-table
+    titleKey="admin.jobs.title"
+    [headingLevel]="1"
+    emptyKey="admin.jobs.empty"
+    [items]="jobs()"
+    [loading]="loading()"
+    [error]="error()"
+    [trackBy]="byId"
+    (retry)="refresh()"
+  >
+    <div dataTableActions>
+      <button nz-button nzType="default" type="button" (click)="refresh()" [disabled]="loading()">
+        <span nz-icon nzType="reload"></span>
+        {{ 'common.refresh' | transloco }}
       </button>
-    </nz-alert>
-  } @else {
-    <nz-table
-      #table
-      [nzData]="jobs()"
-      [nzLoading]="loading()"
-      [nzShowPagination]="false"
-      [nzNoResult]="emptyTpl"
-    >
-      <thead>
-        <tr>
-          <th>{{ 'admin.jobs.colKind' | transloco }}</th>
-          <th>{{ 'admin.jobs.colLibrary' | transloco }}</th>
-          <th>{{ 'admin.jobs.colStatus' | transloco }}</th>
-          <th>{{ 'admin.jobs.colProgress' | transloco }}</th>
-          <th>{{ 'admin.jobs.colCreated' | transloco }}</th>
-          <th>{{ 'admin.jobs.colFinished' | transloco }}</th>
-          <th>{{ 'admin.jobs.colActions' | transloco }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (job of table.data; track job.id) {
-          <tr>
-            <td>{{ ('admin.jobs.kind.' + job.kind) | transloco }}</td>
-            <td>{{ libraryLabel(job) }}</td>
-            <td>
-              <nz-tag [nzColor]="statusColor(job)">{{ ('admin.jobs.status.' + job.status) | transloco }}</nz-tag>
-              @if (job.error) {
-                <div class="admin-jobs__error">{{ job.error }}</div>
-              }
-            </td>
-            <td>
-              @if (progressOf(job); as progress) {
-                {{
-                  'admin.jobs.progress'
-                    | transloco
-                      : {
-                          imported: progress.importedCount ?? 0,
-                          skipped: progress.skippedCount ?? 0,
-                          issues: progress.issueCount ?? 0
-                        }
-                }}
-              } @else {
-                —
-              }
-            </td>
-            <td>{{ job.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
-            <td>{{ job.finishedAt ? (job.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
-            <td>
-              @if (isActive(job)) {
-                <button
-                  nz-button
-                  nzType="default"
-                  nzSize="small"
-                  nzDanger
-                  type="button"
-                  [nzLoading]="canceling().has(job.id ?? '')"
-                  (click)="cancel(job)"
-                >
-                  <span nz-icon nzType="stop"></span>
-                  {{ 'admin.jobs.cancel' | transloco }}
-                </button>
-              }
-            </td>
-          </tr>
-        }
-      </tbody>
-    </nz-table>
-  }
-</section>
+    </div>
 
-<ng-template #emptyTpl>
-  <nz-empty [nzNotFoundContent]="'admin.jobs.empty' | transloco" />
-</ng-template>
+    <div dataTableFilters>
+      <bc-filter-drawer
+        [activeCount]="chips().length"
+        [chips]="chips()"
+        (chipRemove)="removeFilter($event)"
+        (opened)="syncDraft()"
+        (apply)="applyFilters()"
+        (reset)="resetFilters()"
+      >
+        <nz-form-item>
+          <nz-form-label>{{ 'admin.jobs.colStatus' | transloco }}</nz-form-label>
+          <nz-form-control>
+            <nz-select
+              [(ngModel)]="draft.status"
+              nzBlock
+              nzAllowClear
+              [nzPlaceHolder]="'admin.jobs.colStatus' | transloco"
+            >
+              @for (status of statuses; track status) {
+                <nz-option [nzValue]="status" [nzLabel]="('admin.jobs.status.' + status) | transloco" />
+              }
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+
+        <nz-form-item>
+          <nz-form-label>{{ 'admin.jobs.colKind' | transloco }}</nz-form-label>
+          <nz-form-control>
+            <nz-select
+              [(ngModel)]="draft.kind"
+              nzBlock
+              nzAllowClear
+              [nzPlaceHolder]="'admin.jobs.colKind' | transloco"
+            >
+              @for (kind of kinds; track kind) {
+                <nz-option [nzValue]="kind" [nzLabel]="('admin.jobs.kind.' + kind) | transloco" />
+              }
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+
+        <nz-form-item>
+          <nz-form-label>{{ 'admin.jobs.colLibrary' | transloco }}</nz-form-label>
+          <nz-form-control>
+            <nz-select
+              [(ngModel)]="draft.libraryId"
+              nzBlock
+              nzAllowClear
+              nzShowSearch
+              [nzPlaceHolder]="'admin.jobs.colLibrary' | transloco"
+            >
+              @for (library of libraryOptions(); track library.id) {
+                <nz-option [nzValue]="library.id" [nzLabel]="library.name" />
+              }
+            </nz-select>
+          </nz-form-control>
+        </nz-form-item>
+      </bc-filter-drawer>
+    </div>
+
+    <ng-template #head>
+      <tr>
+        <th>{{ 'admin.jobs.colKind' | transloco }}</th>
+        <th>{{ 'admin.jobs.colLibrary' | transloco }}</th>
+        <th>{{ 'admin.jobs.colStatus' | transloco }}</th>
+        <th>{{ 'admin.jobs.colProgress' | transloco }}</th>
+        <th>{{ 'admin.jobs.colCreated' | transloco }}</th>
+        <th>{{ 'admin.jobs.colFinished' | transloco }}</th>
+        <th>{{ 'admin.jobs.colActions' | transloco }}</th>
+      </tr>
+    </ng-template>
+
+    <ng-template #row let-job>
+      <td>{{ ('admin.jobs.kind.' + job.kind) | transloco }}</td>
+      <td>{{ libraryLabel(job) }}</td>
+      <td>
+        <nz-tag [nzColor]="statusColor(job)">{{ ('admin.jobs.status.' + job.status) | transloco }}</nz-tag>
+        @if (job.error) {
+          <div class="admin-jobs__error">{{ job.error }}</div>
+        }
+      </td>
+      <td>
+        @if (progressOf(job); as progress) {
+          {{
+            'admin.jobs.progress'
+              | transloco
+                : {
+                    imported: progress.importedCount ?? 0,
+                    skipped: progress.skippedCount ?? 0,
+                    issues: progress.issueCount ?? 0
+                  }
+          }}
+        } @else {
+          —
+        }
+      </td>
+      <td>{{ job.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
+      <td>{{ job.finishedAt ? (job.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
+      <td>
+        @if (isActive(job)) {
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            nzDanger
+            type="button"
+            [nzLoading]="canceling().has(job.id ?? '')"
+            (click)="cancel(job)"
+          >
+            <span nz-icon nzType="stop"></span>
+            {{ 'admin.jobs.cancel' | transloco }}
+          </button>
+        }
+      </td>
+    </ng-template>
+  </bc-data-table>
+</section>

@@ -12,7 +12,7 @@ import { NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent } fro
  * и синхронизируется с внешним значением (например, из query-параметров URL).
  */
 @Component({
-  selector: 'app-search-input',
+  selector: 'bc-search-input',
   imports: [ReactiveFormsModule, NzIconDirective, NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent],
   templateUrl: './search-input.html',
   styleUrl: './search-input.scss'

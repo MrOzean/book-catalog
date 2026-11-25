@@ -1,0 +1,125 @@
+import { Component } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import { ColumnHeightOutline, LeftOutline, RightOutline } from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+
+import { DataTable } from './data-table';
+
+interface Row {
+  id: string;
+  name: string;
+}
+
+@Component({
+  imports: [DataTable],
+  template: `
+    <bc-data-table
+      titleKey="t.title"
+      emptyKey="t.empty"
+      [items]="items"
+      [total]="total"
+      [hasMore]="hasMore"
+      [page]="page"
+      [pageSize]="10"
+      (pageChange)="lastPageChange = $event"
+    >
+      <ng-template #head>
+        <tr>
+          <th>Name</th>
+        </tr>
+      </ng-template>
+      <ng-template #row let-item>
+        <td>{{ item.name }}</td>
+      </ng-template>
+    </bc-data-table>
+  `
+})
+class HostComponent {
+  items: Row[] = [];
+  total: number | null = null;
+  hasMore: boolean | null = null;
+  page = 1;
+  lastPageChange: number | null = null;
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+
+describe('DataTable', () => {
+  async function setup() {
+    await TestBed.configureTestingModule({
+      imports: [
+        HostComponent,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [provideNzIcons([ColumnHeightOutline, LeftOutline, RightOutline])]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(HostComponent);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  /** nz-table перекладывает nzData в свой RxJS-конвейер — нужен второй цикл CD. */
+  async function render(fixture: { detectChanges: () => void }): Promise<void> {
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+  }
+
+  function rows(fixture: { nativeElement: HTMLElement }): number {
+    return fixture.nativeElement.querySelectorAll('tbody tr').length;
+  }
+
+  it('renders all rows beyond the nz-table default page size', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = Array.from({ length: 15 }, (_, i) => ({ id: `${i}`, name: `Row ${i}` }));
+    await render(fixture);
+
+    expect(rows(fixture)).toBe(15);
+  });
+
+  it('shows full pagination when total is provided', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = [{ id: '1', name: 'A' }];
+    fixture.componentInstance.total = 25;
+    await render(fixture);
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('nz-pagination')).not.toBeNull();
+    expect(host.querySelector('.data-table__pager')).toBeNull();
+  });
+
+  it('shows prev/next pager when only hasMore is provided', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = [{ id: '1', name: 'A' }];
+    fixture.componentInstance.hasMore = true;
+    await render(fixture);
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('nz-pagination')).toBeNull();
+    const pager = host.querySelector('.data-table__pager');
+    expect(pager).not.toBeNull();
+
+    const buttons = pager!.querySelectorAll('button');
+    expect((buttons[0] as HTMLButtonElement).disabled).toBe(true);
+    (buttons[1] as HTMLButtonElement).click();
+    expect(fixture.componentInstance.lastPageChange).toBe(2);
+  });
+
+  it('hides pagination for a single page', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = [{ id: '1', name: 'A' }];
+    fixture.componentInstance.total = 1;
+    await render(fixture);
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('nz-pagination')).toBeNull();
+    expect(host.querySelector('.data-table__pager')).toBeNull();
+  });
+});

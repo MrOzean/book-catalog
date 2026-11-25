@@ -23,7 +23,7 @@ export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'langu
  * Событие commit — выбор подсказки либо Enter со свободным текстом.
  */
 @Component({
-  selector: 'app-suggest-input',
+  selector: 'bc-suggest-input',
   imports: [
     ReactiveFormsModule,
     NzAutocompleteComponent,

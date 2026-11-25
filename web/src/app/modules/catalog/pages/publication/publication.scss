@@ -56,7 +56,7 @@ nz-spin {
 
   h1 {
     margin: 0;
-    font-family: Georgia, 'Times New Roman', serif;
+    font-family: var(--font-display);
     font-weight: 400;
     font-size: clamp(1.6rem, 4vw, 2.4rem);
     line-height: 1.15;

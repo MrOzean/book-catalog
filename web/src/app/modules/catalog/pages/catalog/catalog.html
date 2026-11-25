@@ -9,7 +9,7 @@
   </header>
 
   <div class="catalog__toolbar">
-    <app-search-input
+    <bc-search-input
       class="catalog__search"
       [value]="query().q"
       [placeholder]="'catalog.searchPlaceholder' | transloco"
@@ -57,7 +57,7 @@
   </div>
 
   <div class="catalog__facet-filters">
-    <app-suggest-input
+    <bc-suggest-input
       field="authors"
       [value]="query().author"
       [libraryId]="query().libraryId"
@@ -65,7 +65,7 @@
       [ariaLabel]="'filter.author' | transloco"
       (commit)="onAuthorChange($event)"
     />
-    <app-suggest-input
+    <bc-suggest-input
       field="series"
       [value]="query().series"
       [libraryId]="query().libraryId"
@@ -73,7 +73,7 @@
       [ariaLabel]="'filter.series' | transloco"
       (commit)="onSeriesChange($event)"
     />
-    <app-suggest-input
+    <bc-suggest-input
       field="genres"
       [value]="query().genre"
       [libraryId]="query().libraryId"
@@ -84,7 +84,7 @@
   </div>
 
   @if (chips().length > 0) {
-    <app-filter-chips
+    <bc-filter-chips
       [items]="chips()"
       [attr.aria-label]="'catalog.filtersAria' | transloco"
       (removed)="removeChip($event)"
@@ -105,7 +105,7 @@
         <ul class="catalog__grid">
           @for (publication of page()?.items ?? []; track publication.id) {
             <li>
-              <app-publication-card [publication]="publication" />
+              <bc-publication-card [publication]="publication" />
             </li>
           }
         </ul>

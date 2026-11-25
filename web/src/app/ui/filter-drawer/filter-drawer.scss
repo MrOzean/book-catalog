@@ -1,0 +1,18 @@
+.filter-drawer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filter-drawer__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.filter-drawer__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

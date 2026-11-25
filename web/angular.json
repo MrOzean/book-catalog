@@ -15,7 +15,7 @@
       },
       "root": "",
       "sourceRoot": "src",
-      "prefix": "app",
+      "prefix": "bc",
       "architect": {
         "build": {
           "builder": "@angular/build:application",
@@ -30,7 +30,7 @@
               }
             ],
             "styles": [
-              "node_modules/ng-zorro-antd/ng-zorro-antd.min.css",
+              "node_modules/ng-zorro-antd/ng-zorro-antd.variable.min.css",
               "src/styles.scss"
             ]
           },

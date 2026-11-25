@@ -8,8 +8,21 @@
   },
   "action": {
     "login": "Sign in",
-    "logout": "Sign out",
-    "retry": "Try again"
+    "logout": "Sign out"
+  },
+  "common": {
+    "refresh": "Refresh",
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "loadError": "Failed to load data.",
+    "paginationAria": "Pages",
+    "prevPage": "← Back",
+    "nextPage": "Next →",
+    "pageLabel": "Page {{page}}",
+    "densityToggle": "Table density",
+    "filters": "Filters",
+    "apply": "Apply",
+    "reset": "Reset"
   },
   "topbar": {
     "mainNav": "Main navigation",
@@ -126,11 +139,13 @@
       "libraries": "Sources",
       "jobs": "Jobs"
     },
+    "launch": {
+      "conflict": "A conflicting job is already running — wait for it on the Jobs tab.",
+      "failed": "Failed to start the job."
+    },
     "libraries": {
       "title": "Sources",
       "add": "Add source",
-      "refresh": "Refresh",
-      "error": "Failed to load sources.",
       "empty": "No sources connected yet.",
       "colName": "Name",
       "colType": "Type",
@@ -143,8 +158,6 @@
       "reindex": "Reindex",
       "importQueued": "Import queued.",
       "reindexQueued": "Index rebuild queued.",
-      "jobConflict": "A conflicting job is already running — wait for it on the Jobs tab.",
-      "actionFailed": "Failed to start the job.",
       "toggleFailed": "Failed to change the source state.",
       "modalCreateTitle": "New source",
       "modalEditTitle": "Edit source",
@@ -165,14 +178,73 @@
       },
       "save": "Save",
       "saving": "Saving…",
-      "cancel": "Cancel",
       "saveFailed": "Failed to save the source. Check the fields.",
       "kindLockedHint": "Library kind and source type cannot be changed after creation — recreate the source instead."
     },
+    "library": {
+      "back": "← Sources",
+      "error": "Failed to load the library.",
+      "notFound": "Library not found. It may have been deleted already.",
+      "statsError": "Failed to load statistics.",
+      "statPublications": "Publications",
+      "statAvailable": "Files available",
+      "statMissing": "Files missing",
+      "statAuthors": "Authors",
+      "statSeries": "Series",
+      "statIssues": "Scan issues",
+      "formats": "Formats:",
+      "languages": "Languages:",
+      "refreshAvailability": "File availability",
+      "availabilityQueued": "Availability refresh queued.",
+      "cleanup": "Cleanup",
+      "cleanupQueued": "Library cleanup queued.",
+      "delete": "Delete",
+      "deleteTitle": "Delete library",
+      "deleteHint": "The library \"{{name}}\" and all its publications will be removed by a background job. Type the library name to confirm.",
+      "deletePlaceholder": "Library name",
+      "deleteConfirm": "Delete library",
+      "deleting": "Deleting…",
+      "deleteQueued": "Library deletion queued.",
+      "deleteFailed": "Failed to start library deletion."
+    },
+    "generations": {
+      "title": "Import generations",
+      "empty": "No imports yet.",
+      "colRevision": "Revision",
+      "colStatus": "Status",
+      "colStarted": "Started",
+      "colFinished": "Finished",
+      "colSkipped": "Skipped",
+      "colActions": "Actions",
+      "showIssues": "Issues",
+      "cleanup": "Clean up archived",
+      "cleanupConfirm": "Remove archived import generations?",
+      "cleanupOk": "Clean up",
+      "cleaned": "Generations removed: {{count}}.",
+      "cleanupFailed": "Failed to clean up generations.",
+      "status": {
+        "staging": "importing",
+        "published": "published",
+        "failed": "failed",
+        "archived": "archived"
+      }
+    },
+    "issues": {
+      "title": "Scan issues",
+      "filteredByGeneration": "for the selected generation",
+      "empty": "No scan issues.",
+      "colCode": "Code",
+      "colPath": "Path",
+      "colMessage": "Message",
+      "colCreated": "Time",
+      "cleanup": "Clean up issues",
+      "cleanupConfirm": "Remove scan issue records?",
+      "cleanupOk": "Clean up",
+      "cleaned": "Issues removed: {{count}}.",
+      "cleanupFailed": "Failed to clean up issues."
+    },
     "jobs": {
       "title": "Background jobs",
-      "refresh": "Refresh",
-      "error": "Failed to load jobs.",
       "empty": "No jobs yet.",
       "colKind": "Job",
       "colLibrary": "Library",
@@ -182,7 +254,6 @@
       "colFinished": "Finished",
       "colActions": "Actions",
       "allLibraries": "All libraries",
-      "cancel": "Cancel",
       "cancelFailed": "Failed to cancel the job.",
       "progress": "Imported: {{imported}}, skipped: {{skipped}}, issues: {{issues}}",
       "kind": {

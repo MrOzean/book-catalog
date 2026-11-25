@@ -1,0 +1,167 @@
+<section class="library">
+  <a class="library__back" routerLink="/admin/libraries">{{ 'admin.library.back' | transloco }}</a>
+
+  <nz-spin [nzSpinning]="loading()">
+    @if (error()) {
+      <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.library.error' | transloco">
+        <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="load()">
+          {{ 'common.retry' | transloco }}
+        </button>
+      </nz-alert>
+    } @else if (notFound()) {
+      <nz-result nzStatus="404" [nzTitle]="'admin.library.notFound' | transloco" />
+    } @else if (library(); as lib) {
+      <div class="library__body">
+      <header class="library__header">
+        <div class="library__title">
+          <h1>{{ lib.name }}</h1>
+          <div class="library__badges">
+            <nz-tag>{{ ('library.kind.' + (lib.kind ?? 'books')) | transloco }}</nz-tag>
+            <nz-tag>{{ ('library.source.' + (lib.sourceType ?? 'inpx')) | transloco }}</nz-tag>
+            @if (lib.enabled === false) {
+              <nz-tag nzColor="red">{{ 'library.disabled' | transloco }}</nz-tag>
+            }
+          </div>
+          <p class="library__path">{{ lib.rootPath }}</p>
+        </div>
+
+        <div class="library__actions">
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [nzLoading]="launcher.isLaunching(libraryId + ':import')"
+            (click)="startImport()"
+          >
+            <span nz-icon nzType="play-circle"></span>
+            {{ 'admin.libraries.import' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [nzLoading]="launcher.isLaunching(libraryId + ':reindex')"
+            (click)="startReindex()"
+          >
+            <span nz-icon nzType="sync"></span>
+            {{ 'admin.libraries.reindex' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [nzLoading]="launcher.isLaunching(libraryId + ':availability')"
+            (click)="refreshAvailability()"
+          >
+            <span nz-icon nzType="reload"></span>
+            {{ 'admin.library.refreshAvailability' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [nzLoading]="launcher.isLaunching(libraryId + ':cleanup')"
+            (click)="cleanupLibrary()"
+          >
+            <span nz-icon nzType="clear"></span>
+            {{ 'admin.library.cleanup' | transloco }}
+          </button>
+          <button nz-button nzType="default" nzDanger type="button" (click)="openDelete()">
+            <span nz-icon nzType="delete"></span>
+            {{ 'admin.library.delete' | transloco }}
+          </button>
+        </div>
+      </header>
+
+      @if (statsLoading()) {
+        <!-- Скелетон повторяет весь блок статистики: сетку счётчиков и строки тегов
+             форматов/языков (они приходят тем же запросом), чтобы не было скачка layout. -->
+        <div class="library__stats-region" [attr.aria-busy]="true">
+          <div class="library__stats">
+            @for (cell of skeletonCells; track cell) {
+              <nz-skeleton [nzActive]="true" [nzParagraph]="{ rows: 1 }" />
+            }
+          </div>
+          <!-- max-width задаётся обёртке, а не nz-skeleton: у него display:table
+               и перекрытие ломает table-cell-раскладку (скелетон схлопывается). -->
+          <div class="library__statline-skeleton">
+            <nz-skeleton [nzActive]="true" [nzTitle]="false" [nzParagraph]="{ rows: 2, width: ['45%', '30%'] }" />
+          </div>
+        </div>
+      } @else if (statsError()) {
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="'admin.library.statsError' | transloco" />
+      } @else if (stats(); as s) {
+        <div class="library__stats">
+          <nz-statistic [nzTitle]="'admin.library.statPublications' | transloco" [nzValue]="s.publications ?? 0" />
+          <nz-statistic [nzTitle]="'admin.library.statAvailable' | transloco" [nzValue]="s.availableFiles ?? 0" />
+          <nz-statistic [nzTitle]="'admin.library.statMissing' | transloco" [nzValue]="s.missingFiles ?? 0" />
+          <nz-statistic [nzTitle]="'admin.library.statAuthors' | transloco" [nzValue]="s.authors ?? 0" />
+          <nz-statistic [nzTitle]="'admin.library.statSeries' | transloco" [nzValue]="s.series ?? 0" />
+          <nz-statistic [nzTitle]="'admin.library.statIssues' | transloco" [nzValue]="s.issues ?? 0" />
+        </div>
+
+        @if (s.formats?.length) {
+          <div class="library__statline">
+            <span class="library__statline-label">{{ 'admin.library.formats' | transloco }}</span>
+            @for (format of s.formats; track format.name) {
+              <nz-tag>{{ format.name }} · {{ format.count }}</nz-tag>
+            }
+          </div>
+        }
+        @if (s.languages?.length) {
+          <div class="library__statline">
+            <span class="library__statline-label">{{ 'admin.library.languages' | transloco }}</span>
+            @for (language of s.languages; track language.name) {
+              <nz-tag>{{ language.name }} · {{ language.count }}</nz-tag>
+            }
+          </div>
+        }
+      }
+
+      <bc-admin-generations [libraryId]="libraryId" (showIssues)="onShowIssues($event)" />
+      <bc-admin-issues
+        [libraryId]="libraryId"
+        [generationId]="issuesGenerationId()"
+        (clearFilter)="issuesGenerationId.set('')"
+      />
+      </div>
+    }
+  </nz-spin>
+</section>
+
+<nz-modal
+  [nzVisible]="deleteOpen()"
+  [nzTitle]="'admin.library.deleteTitle' | transloco"
+  [nzFooter]="deleteFooterTpl"
+  [nzMaskClosable]="false"
+  (nzOnCancel)="closeDelete()"
+>
+  <ng-container *nzModalContent>
+    <p class="library__delete-hint">
+      {{ 'admin.library.deleteHint' | transloco: { name: library()?.name ?? '' } }}
+    </p>
+    <input
+      nz-input
+      [(ngModel)]="deleteConfirm"
+      [placeholder]="'admin.library.deletePlaceholder' | transloco"
+      [attr.aria-label]="'admin.library.deletePlaceholder' | transloco"
+    />
+  </ng-container>
+</nz-modal>
+
+<ng-template #deleteFooterTpl>
+  <button nz-button nzType="default" type="button" (click)="closeDelete()" [disabled]="deleting()">
+    {{ 'common.cancel' | transloco }}
+  </button>
+  <button
+    nz-button
+    nzType="primary"
+    nzDanger
+    type="button"
+    [nzLoading]="deleting()"
+    [disabled]="!canDelete()"
+    (click)="confirmDelete()"
+  >
+    {{ (deleting() ? 'admin.library.deleting' : 'admin.library.deleteConfirm') | transloco }}
+  </button>
+</ng-template>

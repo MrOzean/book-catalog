@@ -1,104 +1,91 @@
 <section class="admin-libraries">
-  <header class="admin-libraries__header">
-    <h1>{{ 'admin.libraries.title' | transloco }}</h1>
-    <div class="admin-libraries__actions">
+  <bc-data-table
+    titleKey="admin.libraries.title"
+    [headingLevel]="1"
+    emptyKey="admin.libraries.empty"
+    [items]="libraries()"
+    [loading]="loading()"
+    [error]="error()"
+    [trackBy]="byId"
+    (retry)="load()"
+  >
+    <div dataTableActions>
       <button nz-button nzType="default" type="button" (click)="load()" [disabled]="loading()">
         <span nz-icon nzType="reload"></span>
-        {{ 'admin.libraries.refresh' | transloco }}
+        {{ 'common.refresh' | transloco }}
       </button>
       <button nz-button nzType="primary" type="button" (click)="openCreate()">
         <span nz-icon nzType="plus"></span>
         {{ 'admin.libraries.add' | transloco }}
       </button>
     </div>
-  </header>
 
-  @if (error()) {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.libraries.error' | transloco">
-      <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="load()">
-        {{ 'action.retry' | transloco }}
-      </button>
-    </nz-alert>
-  } @else {
-    <nz-table
-      #table
-      [nzData]="libraries()"
-      [nzLoading]="loading()"
-      [nzShowPagination]="false"
-      [nzNoResult]="emptyTpl"
-    >
-      <thead>
-        <tr>
-          <th>{{ 'admin.libraries.colName' | transloco }}</th>
-          <th>{{ 'admin.libraries.colType' | transloco }}</th>
-          <th>{{ 'admin.libraries.colPath' | transloco }}</th>
-          <th>{{ 'admin.libraries.colEnabled' | transloco }}</th>
-          <th>{{ 'admin.libraries.colActions' | transloco }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (library of table.data; track library.id) {
-          <tr>
-            <td>{{ library.name }}</td>
-            <td>
-              <nz-tag>{{ ('library.kind.' + (library.kind ?? 'books')) | transloco }}</nz-tag>
-              <nz-tag>{{ ('library.source.' + (library.sourceType ?? 'inpx')) | transloco }}</nz-tag>
-            </td>
-            <td class="admin-libraries__path">
-              <div>{{ library.rootPath }}</div>
-              @if (library.catalogPath) {
-                <div class="admin-libraries__subpath">
-                  {{ 'admin.libraries.catalogPathLabel' | transloco }}: {{ library.catalogPath }}
-                </div>
-              }
-            </td>
-            <td>
-              <nz-switch
-                [ngModel]="library.enabled !== false"
-                (ngModelChange)="toggleEnabled(library, $event)"
-                [attr.aria-label]="'admin.libraries.colEnabled' | transloco"
-              />
-            </td>
-            <td>
-              <div class="admin-libraries__row-actions">
-                <button
-                  nz-button
-                  nzType="default"
-                  nzSize="small"
-                  type="button"
-                  [nzLoading]="isLaunching(library, 'import')"
-                  (click)="startImport(library)"
-                >
-                  <span nz-icon nzType="play-circle"></span>
-                  {{ 'admin.libraries.import' | transloco }}
-                </button>
-                <button
-                  nz-button
-                  nzType="default"
-                  nzSize="small"
-                  type="button"
-                  [nzLoading]="isLaunching(library, 'reindex')"
-                  (click)="startReindex(library)"
-                >
-                  <span nz-icon nzType="sync"></span>
-                  {{ 'admin.libraries.reindex' | transloco }}
-                </button>
-                <button nz-button nzType="default" nzSize="small" type="button" (click)="openEdit(library)">
-                  <span nz-icon nzType="edit"></span>
-                  {{ 'admin.libraries.edit' | transloco }}
-                </button>
-              </div>
-            </td>
-          </tr>
+    <ng-template #head>
+      <tr>
+        <th>{{ 'admin.libraries.colName' | transloco }}</th>
+        <th>{{ 'admin.libraries.colType' | transloco }}</th>
+        <th>{{ 'admin.libraries.colPath' | transloco }}</th>
+        <th>{{ 'admin.libraries.colEnabled' | transloco }}</th>
+        <th>{{ 'admin.libraries.colActions' | transloco }}</th>
+      </tr>
+    </ng-template>
+
+    <ng-template #row let-library>
+      <td>
+        <a [routerLink]="['/admin/libraries', library.id]">{{ library.name }}</a>
+      </td>
+      <td>
+        <nz-tag>{{ ('library.kind.' + (library.kind ?? 'books')) | transloco }}</nz-tag>
+        <nz-tag>{{ ('library.source.' + (library.sourceType ?? 'inpx')) | transloco }}</nz-tag>
+      </td>
+      <td class="admin-libraries__path">
+        <div>{{ library.rootPath }}</div>
+        @if (library.catalogPath) {
+          <div class="admin-libraries__subpath">
+            {{ 'admin.libraries.catalogPathLabel' | transloco }}: {{ library.catalogPath }}
+          </div>
         }
-      </tbody>
-    </nz-table>
-  }
+      </td>
+      <td>
+        <nz-switch
+          [ngModel]="library.enabled !== false"
+          (ngModelChange)="toggleEnabled(library, $event)"
+          [attr.aria-label]="'admin.libraries.colEnabled' | transloco"
+        />
+      </td>
+      <td>
+        <div class="admin-libraries__row-actions">
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            type="button"
+            [nzLoading]="isLaunching(library, 'import')"
+            (click)="startImport(library)"
+          >
+            <span nz-icon nzType="play-circle"></span>
+            {{ 'admin.libraries.import' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            type="button"
+            [nzLoading]="isLaunching(library, 'reindex')"
+            (click)="startReindex(library)"
+          >
+            <span nz-icon nzType="sync"></span>
+            {{ 'admin.libraries.reindex' | transloco }}
+          </button>
+          <button nz-button nzType="default" nzSize="small" type="button" (click)="openEdit(library)">
+            <span nz-icon nzType="edit"></span>
+            {{ 'admin.libraries.edit' | transloco }}
+          </button>
+        </div>
+      </td>
+    </ng-template>
+  </bc-data-table>
 </section>
-
-<ng-template #emptyTpl>
-  <nz-empty [nzNotFoundContent]="'admin.libraries.empty' | transloco" />
-</ng-template>
 
 <nz-modal
   [nzVisible]="modalOpen()"
@@ -205,7 +192,7 @@
 
 <ng-template #footerTpl>
   <button nz-button nzType="default" type="button" (click)="closeModal()" [disabled]="saving()">
-    {{ 'admin.libraries.cancel' | transloco }}
+    {{ 'common.cancel' | transloco }}
   </button>
   <button
     nz-button

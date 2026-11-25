@@ -1,5 +1,5 @@
 @for (item of items(); track item.id) {
   <nz-tag nzMode="closeable" (nzOnClose)="onClose($event, item.id)">
-    {{ item.labelKey | transloco }}: {{ item.value }}
+    {{ item.labelKey | transloco }}: {{ item.valueKey ? (item.valueKey | transloco) : item.value }}
   </nz-tag>
 }

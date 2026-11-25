@@ -19,7 +19,7 @@
 }
 
 .topbar__brand {
-  font-family: Georgia, 'Times New Roman', serif;
+  font-family: var(--font-display);
   font-size: 1.25rem;
   color: var(--color-text);
   text-decoration: none;

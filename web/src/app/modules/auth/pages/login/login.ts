@@ -15,7 +15,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 type LoginError = 'login.errorCredentials' | 'login.errorRateLimit' | 'login.errorGeneric';
 
 @Component({
-  selector: 'app-login',
+  selector: 'bc-login',
   imports: [
     FormsModule,
     TranslocoPipe,

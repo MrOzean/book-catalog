@@ -11,7 +11,7 @@
 
   h1 {
     margin: 0;
-    font-family: Georgia, 'Times New Roman', serif;
+    font-family: var(--font-display);
     font-weight: 400;
     font-size: 2rem;
   }
@@ -43,7 +43,7 @@
   flex-wrap: wrap;
   gap: 10px;
 
-  app-suggest-input {
+  bc-suggest-input {
     flex: 1 1 200px;
     max-width: 320px;
   }

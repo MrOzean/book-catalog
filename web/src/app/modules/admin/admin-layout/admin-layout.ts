@@ -3,10 +3,13 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 
+import { JobLauncher } from '../job-launcher';
+
 /** Каркас админки: локальная навигация по разделам и outlet для дочерних страниц. */
 @Component({
-  selector: 'app-admin-layout',
+  selector: 'bc-admin-layout',
   imports: [RouterOutlet, RouterLink, RouterLinkActive, TranslocoPipe],
+  providers: [JobLauncher],
   templateUrl: './admin-layout.html',
   styleUrl: './admin-layout.scss'
 })

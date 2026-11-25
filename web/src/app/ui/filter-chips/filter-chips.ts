@@ -8,11 +8,13 @@ export interface FilterChipItem {
   id: string;
   labelKey: string;
   value: string;
+  /** Ключ перевода значения (для перечислимых фильтров вроде статуса); приоритетнее value. */
+  valueKey?: string;
 }
 
 /** Активные фильтры чипсами с кнопкой снятия; эмитит id снятого фильтра. */
 @Component({
-  selector: 'app-filter-chips',
+  selector: 'bc-filter-chips',
   imports: [TranslocoPipe, NzTagComponent],
   templateUrl: './filter-chips.html',
   styleUrl: './filter-chips.scss'

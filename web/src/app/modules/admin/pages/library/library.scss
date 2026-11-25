@@ -1,0 +1,109 @@
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+// Контент внутри nz-spin — единственный его ребёнок, поэтому gap
+// задаётся отдельной обёрткой, иначе секции «прилипают» друг к другу.
+.library__body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.library__back {
+  align-self: flex-start;
+  color: var(--color-accent);
+  text-decoration: none;
+  font-weight: 600;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.library__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.library__title {
+  h1 {
+    margin: 0 0 8px;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 2rem;
+    letter-spacing: -0.03em;
+  }
+}
+
+.library__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.library__path {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+
+.library__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+nz-spin {
+  display: block;
+  min-height: 160px;
+}
+
+.library__stats-region {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.library__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.library__statline-skeleton {
+  max-width: 480px;
+}
+
+.library__statline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  line-height: 1;
+
+  // nz-tag выше строки текста: без отступов строка тегов «прилипает» к статистике.
+  nz-tag {
+    margin-inline-end: 0;
+    padding: 3px 8px;
+  }
+}
+
+.library__statline-label {
+  margin-right: 4px;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.library__delete-hint {
+  margin: 0 0 12px;
+}

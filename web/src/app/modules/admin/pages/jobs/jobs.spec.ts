@@ -1,14 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { ReloadOutline, StopOutline } from '@ant-design/icons-angular/icons';
+import { CloseOutline, ColumnHeightOutline, FilterOutline, ReloadOutline, StopOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
-import { AdminJobsPage } from './jobs';
+import { AdminJobsPage, parseJobsFilters } from './jobs';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
@@ -37,9 +39,28 @@ const RUNNING_IMPORT: jobs_Job = {
   createdAt: '2026-11-25T12:00:00Z'
 };
 
+describe('parseJobsFilters', () => {
+  it('parses known values and drops garbage', () => {
+    expect(parseJobsFilters(convertToParamMap({ status: 'running', kind: 'search.reindex', libraryId: 'lib-1' }))).toEqual({
+      status: 'running',
+      kind: 'search.reindex',
+      libraryId: 'lib-1'
+    });
+    expect(parseJobsFilters(convertToParamMap({ status: 'nope', kind: 'nope' }))).toEqual({
+      status: '',
+      kind: '',
+      libraryId: ''
+    });
+  });
+});
+
 describe('AdminJobsPage', () => {
-  async function setup() {
+  let params$: BehaviorSubject<ParamMap>;
+
+  async function setup(initialParams: Record<string, string> = {}) {
     OpenAPI.BASE = '';
+    params$ = new BehaviorSubject(convertToParamMap(initialParams));
+
     await TestBed.configureTestingModule({
       imports: [
         AdminJobsPage,
@@ -50,9 +71,11 @@ describe('AdminJobsPage', () => {
         })
       ],
       providers: [
+        provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([ReloadOutline, StopOutline])
+        provideNzIcons([CloseOutline, ColumnHeightOutline, FilterOutline, ReloadOutline, StopOutline]),
+        { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } }
       ]
     }).compileComponents();
 
@@ -82,6 +105,77 @@ describe('AdminJobsPage', () => {
     expect(page['libraryLabel'](SUCCEEDED_IMPORT)).toBe('Flibusta');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Flibusta');
     // Завершённых задач не опрашиваем повторно: http.verify() упал бы на следующем запросе.
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('passes URL filters to the API and shows chips', async () => {
+    const fixture = await setup({ status: 'succeeded', libraryId: 'lib-1' });
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    http.expectOne((r) => r.url === '/api/v1/libraries' && r.method === 'GET').flush({
+      items: [{ id: 'lib-1', name: 'Flibusta' }]
+    });
+    const jobsRequest = http.expectOne((r) => r.url.startsWith('/api/v1/jobs?') && r.method === 'GET');
+    expect(jobsRequest.request.url).toContain('status=succeeded');
+    expect(jobsRequest.request.url).toContain('libraryId=lib-1');
+    jobsRequest.flush({ items: [SUCCEEDED_IMPORT] });
+    await tick();
+    fixture.detectChanges();
+
+    const page = fixture.componentInstance;
+    expect(page['chips']().map((chip) => chip.id)).toEqual(['status', 'libraryId']);
+    expect(page['chips']()[1].value).toBe('Flibusta');
+    expect((fixture.nativeElement as HTMLElement).querySelectorAll('nz-tag[nzmode="closeable"], .ant-tag-closeable').length)
+      .toBeGreaterThan(0);
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('applies the draft via router navigation', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    await tick();
+    flushInitial(http, []);
+    await tick();
+
+    const page = fixture.componentInstance;
+    page['syncDraft']();
+    page['draft'].status = 'failed';
+    page['draft'].kind = 'search.reindex';
+    page['applyFilters']();
+
+    expect(navigate).toHaveBeenCalledWith([], {
+      relativeTo: expect.anything(),
+      queryParams: { status: 'failed', kind: 'search.reindex', libraryId: null },
+      queryParamsHandling: 'merge'
+    });
+    fixture.destroy();
+    http.verify();
+  });
+
+  it('removes a single filter from the URL', async () => {
+    const fixture = await setup({ status: 'failed' });
+    const http = TestBed.inject(HttpTestingController);
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    await tick();
+    http.expectOne((r) => r.url === '/api/v1/libraries' && r.method === 'GET').flush({ items: [] });
+    http.expectOne((r) => r.url.startsWith('/api/v1/jobs?')).flush({ items: [] });
+    await tick();
+
+    fixture.componentInstance['removeFilter']('status');
+
+    expect(navigate).toHaveBeenCalledWith([], {
+      relativeTo: expect.anything(),
+      queryParams: { status: null },
+      queryParamsHandling: 'merge'
+    });
     fixture.destroy();
     http.verify();
   });

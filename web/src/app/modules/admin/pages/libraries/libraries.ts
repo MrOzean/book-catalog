@@ -1,12 +1,11 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
-import type { Observable } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
-import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzFormControlComponent, NzFormItemComponent, NzFormLabelComponent } from 'ng-zorro-antd/form';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
@@ -14,15 +13,14 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSwitchComponent } from 'ng-zorro-antd/switch';
-import { NzTableModule } from 'ng-zorro-antd/table';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
-import { ApiError } from '@app/api/generated/core/ApiError';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
-import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { DataTable } from '@app/ui/data-table/data-table';
+import { JobLauncher } from '../../job-launcher';
 import {
   LibraryForm,
   buildCreateInput,
@@ -33,13 +31,13 @@ import {
 } from './library-form';
 
 @Component({
-  selector: 'app-admin-libraries',
+  selector: 'bc-admin-libraries',
   imports: [
     FormsModule,
+    RouterLink,
     TranslocoPipe,
     NzAlertComponent,
     NzButtonComponent,
-    NzEmptyComponent,
     NzFormItemComponent,
     NzFormControlComponent,
     NzFormLabelComponent,
@@ -49,8 +47,8 @@ import {
     NzOptionComponent,
     NzSelectComponent,
     NzSwitchComponent,
-    NzTableModule,
-    NzTagComponent
+    NzTagComponent,
+    DataTable
   ],
   templateUrl: './libraries.html',
   styleUrl: './libraries.scss'
@@ -61,18 +59,18 @@ export class AdminLibrariesPage {
   private readonly searchService = inject(SearchService);
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  protected readonly launcher = inject(JobLauncher);
 
   protected readonly libraries = signal<catalog_Library[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
+  protected readonly byId = (library: catalog_Library) => library.id;
 
   protected readonly modalOpen = signal(false);
   protected readonly saving = signal(false);
   protected readonly saveError = signal(false);
   /** null — создание нового источника, иначе UUID редактируемого. */
   protected readonly editingId = signal<string | null>(null);
-  /** Ключи запущенных действий вида `${libraryId}:import`, чтобы не дублировать запуск. */
-  protected readonly launching = signal<ReadonlySet<string>>(new Set());
 
   protected form: LibraryForm = emptyLibraryForm();
 
@@ -166,52 +164,14 @@ export class AdminLibrariesPage {
   }
 
   protected startImport(library: catalog_Library): void {
-    this.launch(library, 'import', 'admin.libraries.importQueued', () =>
-      this.importsService.postApiV1LibrariesImport({ request: { libraryId: library.id } })
-    );
+    this.launcher.launch(`${library.id}:import`, () => this.importsService.postApiV1LibrariesImport({ request: { libraryId: library.id } }), 'admin.libraries.importQueued');
   }
 
   protected startReindex(library: catalog_Library): void {
-    this.launch(library, 'reindex', 'admin.libraries.reindexQueued', () =>
-      this.searchService.postApiV1SearchReindex({ request: { libraryId: library.id } })
-    );
+    this.launcher.launch(`${library.id}:reindex`, () => this.searchService.postApiV1SearchReindex({ request: { libraryId: library.id } }), 'admin.libraries.reindexQueued');
   }
 
   protected isLaunching(library: catalog_Library, action: string): boolean {
-    return this.launching().has(`${library.id}:${action}`);
-  }
-
-  private launch(
-    library: catalog_Library,
-    action: string,
-    successKey: string,
-    call: () => Observable<jobs_Job>
-  ): void {
-    const key = `${library.id}:${action}`;
-    if (this.launching().has(key)) {
-      return;
-    }
-    this.launching.update((set) => new Set(set).add(key));
-    const release = () =>
-      this.launching.update((set) => {
-        const next = new Set(set);
-        next.delete(key);
-        return next;
-      });
-
-    call().subscribe({
-      next: () => {
-        release();
-        this.message.success(this.transloco.translate(successKey));
-      },
-      error: (err: unknown) => {
-        release();
-        if (err instanceof ApiError && err.status === 409) {
-          this.message.warning(this.transloco.translate('admin.libraries.jobConflict'));
-        } else {
-          this.message.error(this.transloco.translate('admin.libraries.actionFailed'));
-        }
-      }
-    });
+    return this.launcher.isLaunching(`${library.id}:${action}`);
   }
 }

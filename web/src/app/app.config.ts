@@ -4,15 +4,20 @@ import { provideRouter } from '@angular/router';
 
 import { provideTransloco } from '@jsverse/transloco';
 import {
+  ClearOutline,
   CloseOutline,
+  ColumnHeightOutline,
+  DeleteOutline,
   DownOutline,
   DownloadOutline,
   EditOutline,
+  FilterOutline,
   LeftOutline,
   LoadingOutline,
   LogoutOutline,
   PlayCircleOutline,
   PlusOutline,
+  QuestionCircleOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,
@@ -34,15 +39,20 @@ import { TranslocoHttpLoader } from './services/i18n/transloco-loader';
 OpenAPI.BASE = '';
 
 const APP_ICONS = [
+  ClearOutline,
   CloseOutline,
+  ColumnHeightOutline,
+  DeleteOutline,
   DownOutline,
   DownloadOutline,
   EditOutline,
+  FilterOutline,
   LeftOutline,
   LoadingOutline,
   LogoutOutline,
   PlayCircleOutline,
   PlusOutline,
+  QuestionCircleOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,

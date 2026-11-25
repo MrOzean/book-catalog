@@ -8,7 +8,7 @@
   @if (error()) {
     <nz-alert nzType="error" nzShowIcon [nzMessage]="'home.error' | transloco">
       <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
-        {{ 'action.retry' | transloco }}
+        {{ 'common.retry' | transloco }}
       </button>
     </nz-alert>
   } @else {

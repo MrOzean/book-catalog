@@ -55,7 +55,7 @@ export function parseFacetQuery(params: ParamMap): FacetQuery {
  * ведёт в каталог с применённым фильтром.
  */
 @Component({
-  selector: 'app-facets',
+  selector: 'bc-facets',
   imports: [RouterLink, TranslocoPipe, NzAlertComponent, NzEmptyComponent, NzSpinComponent, SearchInput],
   templateUrl: './facets.html',
   styleUrl: './facets.scss'

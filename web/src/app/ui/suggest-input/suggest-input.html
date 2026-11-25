@@ -10,6 +10,8 @@
 />
 <nz-autocomplete #suggest (selectionChange)="onSelectionChange($event)">
   @for (option of options(); track option) {
-    <nz-auto-option [nzValue]="option" [nzLabel]="option" />
+    <!-- nz-auto-option рендерит только ng-content (nzLabel — лишь текст инпута
+         после выбора), поэтому текст опции проецируем явно. -->
+    <nz-auto-option [nzValue]="option" [nzLabel]="option">{{ option }}</nz-auto-option>
   }
 </nz-autocomplete>

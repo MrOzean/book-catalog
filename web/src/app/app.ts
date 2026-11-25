@@ -8,10 +8,11 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { AuthStore } from './services/auth/auth-store';
+import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
 
 @Component({
-  selector: 'app-root',
+  selector: 'bc-root',
   imports: [
     RouterOutlet,
     RouterLink,
@@ -29,6 +30,8 @@ import { LanguageCode, LanguageService } from './services/i18n/language.service'
 export class App {
   protected readonly authStore = inject(AuthStore);
   protected readonly language = inject(LanguageService);
+  // Инжекция при старте: сервис применяет сохранённую плотность к <html>.
+  protected readonly density = inject(DensityService);
   private readonly router = inject(Router);
 
   constructor() {

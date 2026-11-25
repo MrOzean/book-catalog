@@ -8,7 +8,7 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import { coverUrl } from '@app/services/format';
 
 @Component({
-  selector: 'app-publication-card',
+  selector: 'bc-publication-card',
   imports: [RouterLink, UpperCasePipe, TranslocoPipe],
   templateUrl: './publication-card.html',
   styleUrl: './publication-card.scss'

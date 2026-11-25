@@ -17,7 +17,7 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import { coverUrl, downloadUrl, formatBytes } from '@app/services/format';
 
 @Component({
-  selector: 'app-publication',
+  selector: 'bc-publication',
   imports: [
     RouterLink,
     TranslocoPipe,

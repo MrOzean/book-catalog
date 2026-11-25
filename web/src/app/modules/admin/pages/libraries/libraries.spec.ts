@@ -1,9 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
+  ColumnHeightOutline,
   EditOutline,
   PlayCircleOutline,
   PlusOutline,
@@ -15,6 +17,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { OpenAPI } from '@app/api/generated';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { JobLauncher } from '../../job-launcher';
 import { AdminLibrariesPage } from './libraries';
 import { buildCreateInput, buildUpdateInput, canSaveLibrary, emptyLibraryForm, libraryFormFrom } from './library-form';
 
@@ -98,9 +101,11 @@ describe('AdminLibrariesPage', () => {
         })
       ],
       providers: [
+        provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([EditOutline, PlayCircleOutline, PlusOutline, ReloadOutline, SyncOutline])
+        provideNzIcons([ColumnHeightOutline, EditOutline, PlayCircleOutline, PlusOutline, ReloadOutline, SyncOutline]),
+        JobLauncher
       ]
     }).compileComponents();
 
@@ -180,7 +185,7 @@ describe('AdminLibrariesPage', () => {
     await tick();
 
     expect(warning).toHaveBeenCalled();
-    expect(fixture.componentInstance['launching']().size).toBe(0);
+    expect(fixture.componentInstance['launcher'].isLaunching('lib-1:import')).toBe(false);
     http.verify();
   });
 

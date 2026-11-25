@@ -18,9 +18,20 @@ services/                    — публичные сервисы прилож�
                                auth.interceptor (401 → /login)
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
                                transloco-loader (fetch /i18n/<lang>.json)
+  density.service.ts         — глобальная плотность таблиц (comfortable/compact, localStorage,
+                               data-density на <html>; отступы — токены в styles.scss)
   format.ts                  — formatBytes, coverUrl, downloadUrl
 
 ui/                          — переиспользуемые компоненты без бизнес-логики модулей
+  data-table/                — ЕДИНСТВЕННЫЙ способ рендерить таблицы: заголовок с действиями
+                               и переключателем плотности, состояния error/empty, слоты
+                               [dataTableActions]/[dataTableFilters], шаблоны #head/#row,
+                               пагинация трёх режимов (total → nz-pagination, только
+                               hasMore → «Назад/Вперёд», ничего → без пагинации).
+                               nzFrontPagination=false зашит внутри
+  filter-drawer/             — узел фильтрации таблиц: кнопка «Фильтры» со счётчиком,
+                               чипы активных (снятие мгновенное), drawer с ng-content
+                               контролами и футером «Сбросить/Применить» (черновик)
   publication-card/          — карточка книги (обложка, авторы, серия, бейджи)
   search-input/              — строка поиска с debounce, синхрон с внешним value
   suggest-input/             — поле фильтра с серверными подсказками (/search/filters):
@@ -32,9 +43,20 @@ ui/                          — переиспользуемые компоне
 modules/                     — смысловые блоки = lazy chunks
   auth/    auth.routes.ts + pages/login/
   home/    home.routes.ts + pages/home/          — главная, список библиотек
-  admin/   admin.routes.ts + admin-layout/ (локальная навигация) + pages/libraries/ + pages/jobs/
+  admin/   admin.routes.ts + admin-layout/ (локальная навигация, провайдер JobLauncher)
+           + pages/libraries/ + pages/library/ + pages/jobs/
+           job-launcher.ts — общий запуск фоновых задач (защита от повторного клика,
+           success/409/error-сообщения); провайдер в AdminLayout, состояние общее
+           для всех страниц админки
            /admin/libraries — CRUD источников (library-form.ts — чистые хелперы формы,
            правила полей повторяют валидацию backend), запуск импорта/reindex (409 → warning);
+           /admin/libraries/:id — детали библиотеки: статистика (nz-statistic + skeleton
+           на время загрузки), действия (импорт/reindex/доступность/очистка), удаление
+           с подтверждением точным именем; generations/ и issues/ — секции на bc-data-table
+           с серверной пагинацией (backend отдаёт total); эффект читает фильтры через
+           untracked, чтобы page() не сбрасывал сам себя; очистка через nz-popconfirm;
+           issues фильтруется по поколению (кнопка «Ошибки» в строке поколения →
+           input generationId, чип в слоте [dataTableFilters]);
            /admin/jobs — список задач с polling (setTimeout-цепочка только пока есть
            активные задачи, JOBS_POLL_INTERVAL_MS) и живыми счётчиками импорта
            (/libraries/import/status). Realtime в backend нет — только polling.
@@ -52,7 +74,10 @@ modules/                     — смысловые блоки = lazy chunks
 
 ## Конвенции
 
+- **Префикс селекторов — `bc`** (Book Catalog): `bc-data-table`, `bc-root` и т.д.; задан в angular.json.
 - **Компонент = папка**: `name.ts` + `name.html` + `name.scss` + `name.spec.ts` (+ ассеты при необходимости). Без inline template/styles. Суффиксы `.component` не используем.
+- **Таблицы — только через `bc-data-table`**, голый nz-table в страницах не используем.
+- **Цвета/шрифты/радиусы — только дизайн-токены из styles.scss** (`var(--color-*)`, `var(--font-display)`, `var(--radius-card)`), ни одного hex в стилях компонентов. Темы (white/gray/sepia/dark) появятся как блоки `[data-theme='...']` с переопределением токенов; zorro подключён variable-сборкой (`ng-zorro-antd.variable.min.css`), акцентные цвета компонентов замкнуты на токены через `--ant-*` в styles.scss.
 - **Импорты**: через границы (`api`, `services`, `ui`, `modules`) — alias `@app/*`; внутри своего модуля — относительные.
 - Standalone-компоненты, `inject()`, signals (`input()`/`output()`/`computed()`), новый control flow (`@if/@for`).
 - Все состояния страницы каталога — в query-параметрах URL (постоянные ссылки), парсинг в `catalog-query.ts` чистыми функциями.
@@ -68,6 +93,10 @@ modules/                     — смысловые блоки = lazy chunks
 - zorro-локаль в тестах: `provideNzI18n(ru_RU)`.
 - `localStorage`/`navigator` в тестовом окружении могут отсутствовать — обращаться через защищённые обёртки (см. `language.service.ts`).
 
+## Кодировка файлов
+
+Все файлы — **UTF-8 без BOM**. Правила работы с кодировкой на Windows (запрет правок через PowerShell, признаки mojibake, способ починки) — в корневом [AGENTS.md](../AGENTS.md#кодировка-файлов-windows). Кратко: файлы правим только edit/write-инструментами агента, после массовых правок проверяем `JSON.parse` и grep по `РЎ|С‚|в†|�`.
+
 ## Команды
 
 ```bash
@@ -79,7 +108,20 @@ npx ng test --watch=false # тесты одним прогоном
 
 ## Особенности
 
-- `npm run build` перезаписывает `internal/webui/dist` — после него Go-бинарник нужно пересобрать, а запущенный dev-инстанс (`go run`) отдаёт СТАРЫЙ встроенный UI до перезапуска.
+- **nz-table с серверными данными требует `[nzFrontPagination]="false"`** (иначе молча режет
+  `nzData` до `nzPageSize=10`) — поэтому таблицы рендерятся только через `bc-data-table`,
+  где это зашито; голый nz-table в страницах не заводим.
+- nz-table перекладывает `nzData` в свой RxJS-конвейер → в тестах после изменения items
+  нужен второй цикл CD (`detectChanges` + `await tick()` + `detectChanges`).
+- **nz-auto-option рендерит только ng-content**: `nzLabel` идёт лишь в текст инпута после
+  выбора, в списке опция будет пустой — текст проецируем явно (`<nz-auto-option …>{{ option }}</nz-auto-option>`).
+  Панель автокомплита в тестах открывается событием `focusin` на инпуте (не `focus`).
+- Фильтры таблиц — через `bc-filter-drawer` (кнопка со счётчиком + чипы + drawer
+  «черновик/Применить/Сбросить»); состояние фильтров страница хранит в query-параметрах URL
+  (см. `pages/jobs`: `parseJobsFilters` чистой функцией, применение через router.navigate).
+- Общие строки (refresh/retry/cancel/loadError/пагинация/плотность) — в неймспейсе
+  `common.*` i18n-файлов, секционные ключи заводим только для специфичного текста.
+- `npm run build` перезаписывает `internal/webui/dist` — после него Go-бинарник нужно пересобрать, а запущенный dev-инстанс (`go run`) отдаёт СТАРЫЙ встроенный UI до перезапуска. Осторожно: `go run` плодит процессы — перед проверкой в браузере убеждаться, что порт 8080 не держит старый инстанс.
 - Бюджеты бандла в `angular.json` подняты под zorro css (~1.5MB warning / 3MB error initial).
 - Пагинация: API отдаёт только `hasMore` без total — `total` для nz-pagination имитируется в `pages/catalog` (см. комментарий в коде).
 - Каталог всегда ходит через `/api/v1/search/publications` (backend сам отдаёт browse-запросы в SQLite). `/api/v1/libraries/publications` — админский endpoint, из UI каталога не использовать.

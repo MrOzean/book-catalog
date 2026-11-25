@@ -1,0 +1,60 @@
+<bc-data-table
+  titleKey="admin.issues.title"
+  emptyKey="admin.issues.empty"
+  [items]="items()"
+  [loading]="loading()"
+  [error]="error()"
+  [trackBy]="byId"
+  [page]="page()"
+  [pageSize]="pageSize"
+  [total]="total()"
+  [hasMore]="hasMore()"
+  (pageChange)="goToPage($event)"
+  (retry)="reload()"
+>
+  <div dataTableActions>
+    <button nz-button nzType="default" nzSize="small" type="button" (click)="reload()" [disabled]="loading()">
+      <span nz-icon nzType="reload"></span>
+      {{ 'common.refresh' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="default"
+      nzSize="small"
+      type="button"
+      nz-popconfirm
+      [nzPopconfirmTitle]="'admin.issues.cleanupConfirm' | transloco"
+      [nzOkText]="'admin.issues.cleanupOk' | transloco"
+      [nzCancelText]="'common.cancel' | transloco"
+      (nzOnConfirm)="cleanup()"
+      [nzLoading]="cleaning()"
+    >
+      <span nz-icon nzType="clear"></span>
+      {{ 'admin.issues.cleanup' | transloco }}
+    </button>
+  </div>
+
+  @if (generationId()) {
+    <div dataTableFilters>
+      <nz-tag nzMode="closeable" nzColor="blue" (nzOnClose)="clearFilter.emit()">
+        {{ 'admin.issues.filteredByGeneration' | transloco }}
+      </nz-tag>
+    </div>
+  }
+
+  <ng-template #head>
+    <tr>
+      <th>{{ 'admin.issues.colCode' | transloco }}</th>
+      <th>{{ 'admin.issues.colPath' | transloco }}</th>
+      <th>{{ 'admin.issues.colMessage' | transloco }}</th>
+      <th>{{ 'admin.issues.colCreated' | transloco }}</th>
+    </tr>
+  </ng-template>
+
+  <ng-template #row let-issue>
+    <td><nz-tag nzColor="red">{{ issue.code }}</nz-tag></td>
+    <td class="issues__path">{{ issue.path }}</td>
+    <td class="issues__message">{{ issue.message || '—' }}</td>
+    <td>{{ issue.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
+  </ng-template>
+</bc-data-table>

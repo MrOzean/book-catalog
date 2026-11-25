@@ -13,7 +13,7 @@ import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 
 @Component({
-  selector: 'app-home',
+  selector: 'bc-home',
   imports: [
     RouterLink,
     TranslocoPipe,

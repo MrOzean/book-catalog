@@ -78,6 +78,30 @@ describe('SuggestInput', () => {
     http.verify();
   });
 
+  // Регрессия: nz-auto-option рендерит только ng-content, nzLabel в списке не
+  // отображается — текст опции должен быть спроецирован явно.
+  it('renders suggestion text inside the dropdown options', async () => {
+    const fixture = TestBed.createComponent(SuggestInput);
+    fixture.componentRef.setInput('field', 'authors');
+    fixture.componentRef.setInput('debounceMs', 0);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+
+    const input = (fixture.nativeElement as HTMLElement).querySelector('input')!;
+    input.dispatchEvent(new Event('focusin'));
+    await typeValue(fixture, 'пуш');
+    http.expectOne((r) => r.url.startsWith('/api/v1/search/filters')).flush({ items: ['Пушкин А.'] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await tick();
+
+    const contents = [...document.querySelectorAll('.ant-select-item-option-content')].map((el) =>
+      el.textContent?.trim()
+    );
+    expect(contents).toContain('Пушкин А.');
+    http.verify();
+  });
+
   it('emits commit on option selection', async () => {
     const fixture = TestBed.createComponent(SuggestInput);
     fixture.componentRef.setInput('field', 'authors');

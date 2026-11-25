@@ -1,0 +1,67 @@
+<bc-data-table
+  titleKey="admin.generations.title"
+  emptyKey="admin.generations.empty"
+  [items]="items()"
+  [loading]="loading()"
+  [error]="error()"
+  [trackBy]="byId"
+  [page]="page()"
+  [pageSize]="pageSize"
+  [total]="total()"
+  [hasMore]="hasMore()"
+  (pageChange)="goToPage($event)"
+  (retry)="reload()"
+>
+  <div dataTableActions>
+    <button nz-button nzType="default" nzSize="small" type="button" (click)="reload()" [disabled]="loading()">
+      <span nz-icon nzType="reload"></span>
+      {{ 'common.refresh' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="default"
+      nzSize="small"
+      type="button"
+      nz-popconfirm
+      [nzPopconfirmTitle]="'admin.generations.cleanupConfirm' | transloco"
+      [nzOkText]="'admin.generations.cleanupOk' | transloco"
+      [nzCancelText]="'common.cancel' | transloco"
+      (nzOnConfirm)="cleanup()"
+      [nzLoading]="cleaning()"
+    >
+      <span nz-icon nzType="clear"></span>
+      {{ 'admin.generations.cleanup' | transloco }}
+    </button>
+  </div>
+
+  <ng-template #head>
+    <tr>
+      <th>{{ 'admin.generations.colRevision' | transloco }}</th>
+      <th>{{ 'admin.generations.colStatus' | transloco }}</th>
+      <th>{{ 'admin.generations.colStarted' | transloco }}</th>
+      <th>{{ 'admin.generations.colFinished' | transloco }}</th>
+      <th>{{ 'admin.generations.colSkipped' | transloco }}</th>
+      <th>{{ 'admin.generations.colActions' | transloco }}</th>
+    </tr>
+  </ng-template>
+
+  <ng-template #row let-generation>
+    <td>#{{ generation.revision }}</td>
+    <td>
+      <nz-tag [nzColor]="statusColor(generation)">
+        {{ ('admin.generations.status.' + generation.status) | transloco }}
+      </nz-tag>
+      @if (generation.error) {
+        <div class="generations__error">{{ generation.error }}</div>
+      }
+    </td>
+    <td>{{ generation.startedAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
+    <td>{{ generation.finishedAt ? (generation.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
+    <td>{{ generation.skippedCount ?? 0 }}</td>
+    <td>
+      <button nz-button nzType="link" nzSize="small" type="button" (click)="showIssues.emit(generation.id ?? '')">
+        {{ 'admin.generations.showIssues' | transloco }}
+      </button>
+    </td>
+  </ng-template>
+</bc-data-table>

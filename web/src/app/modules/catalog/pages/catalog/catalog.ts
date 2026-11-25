@@ -31,7 +31,7 @@ const SORT_OPTIONS = [
 type CatalogError = 'search' | 'load' | '';
 
 @Component({
-  selector: 'app-catalog',
+  selector: 'bc-catalog',
   imports: [
     FormsModule,
     TranslocoPipe,

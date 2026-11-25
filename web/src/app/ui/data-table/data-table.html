@@ -1,0 +1,98 @@
+<section class="data-table">
+  <header class="data-table__header">
+    @if (headingLevel() === 1) {
+      <h1>{{ titleKey() | transloco }}</h1>
+    } @else {
+      <h2>{{ titleKey() | transloco }}</h2>
+    }
+    <div class="data-table__actions">
+      <ng-content select="[dataTableActions]" />
+      <button
+        nz-button
+        nzType="default"
+        nzSize="small"
+        type="button"
+        class="data-table__density"
+        [attr.aria-label]="'common.densityToggle' | transloco"
+        [attr.aria-pressed]="density.current() === 'compact'"
+        [title]="'common.densityToggle' | transloco"
+        (click)="density.toggle()"
+      >
+        <span nz-icon nzType="column-height"></span>
+      </button>
+    </div>
+  </header>
+
+  <div class="data-table__filters">
+    <ng-content select="[dataTableFilters]" />
+  </div>
+
+  @if (error()) {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+      <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="retry.emit()">
+        {{ 'common.retry' | transloco }}
+      </button>
+    </nz-alert>
+  } @else {
+    <nz-table
+      #table
+      [nzData]="items()"
+      [nzLoading]="loading()"
+      [nzShowPagination]="false"
+      [nzFrontPagination]="false"
+      [nzNoResult]="emptyTpl"
+    >
+      <thead>
+        <ng-container *ngTemplateOutlet="headTpl()" />
+      </thead>
+      <tbody>
+        @for (item of table.data; track key(item)) {
+          <tr>
+            <ng-container *ngTemplateOutlet="rowTpl(); context: rowContext(item)" />
+          </tr>
+        }
+      </tbody>
+    </nz-table>
+
+    @if (paginationMode() === 'total') {
+      <nz-pagination
+        class="data-table__pagination"
+        [nzPageIndex]="page()"
+        [nzPageSize]="pageSize()"
+        [nzTotal]="total() ?? 0"
+        [nzShowSizeChanger]="false"
+        [nzShowQuickJumper]="false"
+        [attr.aria-label]="'common.paginationAria' | transloco"
+        (nzPageIndexChange)="pageChange.emit($event)"
+      />
+    } @else if (paginationMode() === 'more') {
+      <div class="data-table__pager" role="navigation" [attr.aria-label]="'common.paginationAria' | transloco">
+        <button
+          nz-button
+          nzType="default"
+          nzSize="small"
+          type="button"
+          [disabled]="page() <= 1"
+          (click)="pageChange.emit(page() - 1)"
+        >
+          {{ 'common.prevPage' | transloco }}
+        </button>
+        <span class="data-table__pager-page">{{ 'common.pageLabel' | transloco: { page: page() } }}</span>
+        <button
+          nz-button
+          nzType="default"
+          nzSize="small"
+          type="button"
+          [disabled]="!hasMore()"
+          (click)="pageChange.emit(page() + 1)"
+        >
+          {{ 'common.nextPage' | transloco }}
+        </button>
+      </div>
+    }
+  }
+</section>
+
+<ng-template #emptyTpl>
+  <nz-empty [nzNotFoundContent]="emptyKey() | transloco" />
+</ng-template>
