@@ -4,6 +4,10 @@
 // ставят задачу и сразу возвращают её состояние (202 Accepted), а клиент
 // наблюдает прогресс через GET /api/v1/jobs/{id}.
 //
+// Задачи не отклоняются из-за занятости: они встают в очередь (StatusQueued)
+// и запускаются по мере освобождения в порядке постановки с учётом
+// эксклюзивности (см. SubmitOptions.Exclusive).
+//
 // Состояние задач намеренно держится в памяти процесса: персистентная
 // история импортов хранится в import_generations, а поисковый индекс и
 // каталог восстанавливаются перезапуском соответствующей операции.
@@ -55,8 +59,9 @@ const (
 var ErrJobNotFound = errors.New("job not found")
 
 // ErrJobAlreadyRunning возвращается, когда задача с тем же ключом уже
-// выполняется: повторный импорт той же библиотеки не должен запускаться
-// параллельно первому.
+// активна (выполняется или ждёт в очереди): повторный импорт той же
+// библиотеки не должен запускаться второй раз. Конфликт эксклюзивности
+// ошибкой не является — такие задачи ждут своей очереди.
 var ErrJobAlreadyRunning = errors.New("job with the same key is already running")
 
 // Job — снимок состояния фоновой задачи для API.
@@ -104,11 +109,11 @@ type SubmitOptions struct {
 	// ставится, пока предыдущая не завершится. Для операций библиотеки
 	// обычно "kind:libraryId".
 	Key string
-	// Exclusive сериализует задачу с остальными: эксклюзивная задача не
-	// ставится, пока активна любая другая, и неэксклюзивная не ставится,
-	// пока активна эксклюзивная. Нужно операциям, меняющим поисковый индекс
-	// (импорт, удаление библиотеки, реиндекс): движок поиска обслуживает
-	// одну синхронизацию библиотеки за раз.
+	// Exclusive сериализует выполнение задачи с остальными: эксклюзивная
+	// задача ждёт в очереди завершения всех активных, а пока активна
+	// эксклюзивная, не стартует никто. Нужно операциям, меняющим поисковый
+	// индекс (импорт, удаление библиотеки, реиндекс): движок поиска
+	// обслуживает одну синхронизацию библиотеки за раз.
 	Exclusive bool
 	// Run выполняет работу. Возвращаемое значение попадает в Job.Result.
 	Run func(ctx context.Context) (any, error)
@@ -121,16 +126,22 @@ type record struct {
 	cancel    context.CancelFunc
 	dedupKey  string
 	exclusive bool
+	// seq — порядковый номер постановки, задаёт FIFO-порядок очереди.
+	seq uint64
+	run func(ctx context.Context) (any, error)
 }
 
 // Manager запускает задачи в фоновых goroutine и хранит их состояние.
+// Задачи ставятся в очередь: диспетчер запускает их по мере освобождения
+// с учётом эксклюзивности.
 type Manager struct {
 	logger  *slog.Logger
 	maxKept int
 
-	mu   sync.Mutex
-	jobs map[uuid.UUID]*record
-	wg   sync.WaitGroup
+	mu      sync.Mutex
+	jobs    map[uuid.UUID]*record
+	nextSeq uint64
+	wg      sync.WaitGroup
 }
 
 // NewManager создаёт менеджер, хранящий историю из последних maxKept
@@ -149,10 +160,13 @@ func NewManager(logger *slog.Logger, maxKept int) *Manager {
 	}
 }
 
-// Submit ставит задачу и сразу запускает её в фоне. Контекст задачи оторван
-// от HTTP-запроса: обрыв соединения клиента не отменяет импорт. Ошибки Run
+// Submit ставит задачу в очередь и запускает её, как только это позволяют
+// ограничения эксклюзивности: неэксклюзивные задачи выполняются параллельно,
+// эксклюзивные ждут завершения остальных. Контекст задачи оторван от
+// HTTP-запроса: обрыв соединения клиента не отменяет импорт. Ошибки Run
 // фиксируются в состоянии задачи и не возвращаются здесь; из синхронных
-// ошибок возможны только ErrJobAlreadyRunning и ошибка генерации ID.
+// ошибок возможны только ErrJobAlreadyRunning (дубликат активного ключа)
+// и ошибка генерации ID.
 func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	if options.Run == nil {
 		return Job{}, errors.New("job run function is required")
@@ -161,30 +175,17 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 
-	var active *record
-	activeExclusive := false
-	for _, existing := range manager.jobs {
-		if existing.job.Status != StatusQueued && existing.job.Status != StatusRunning {
-			continue
+	if options.Key != "" {
+		for _, existing := range manager.jobs {
+			if existing.job.Status != StatusQueued && existing.job.Status != StatusRunning {
+				continue
+			}
+			if existing.dedupKey == options.Key {
+				manager.logger.Debug("job submission rejected: dedup key already active",
+					"job_id", existing.job.ID, "kind", options.Kind, "key", options.Key)
+				return existing.snapshot(), ErrJobAlreadyRunning
+			}
 		}
-		if options.Key != "" && existing.dedupKey == options.Key {
-			manager.logger.Debug("job submission rejected: dedup key already running",
-				"job_id", existing.job.ID, "kind", options.Kind, "key", options.Key)
-			return existing.snapshot(), ErrJobAlreadyRunning
-		}
-		if active == nil {
-			active = existing
-		}
-		if existing.exclusive {
-			activeExclusive = true
-		}
-	}
-	// Эксклюзивная задача ждёт завершения всех активных; неэксклюзивная
-	// ждёт завершения активной эксклюзивной.
-	if (options.Exclusive && active != nil) || activeExclusive {
-		manager.logger.Debug("job submission rejected: conflicting active job",
-			"job_id", active.job.ID, "kind", options.Kind)
-		return active.snapshot(), ErrJobAlreadyRunning
 	}
 
 	id, err := uuid.NewV7()
@@ -195,11 +196,14 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	// Cancel или Stop.
 	ctx, cancel := context.WithCancel(context.Background())
 
+	manager.nextSeq++
 	record := &record{
 		ctx:       ctx,
 		cancel:    cancel,
 		dedupKey:  options.Key,
 		exclusive: options.Exclusive,
+		seq:       manager.nextSeq,
+		run:       options.Run,
 	}
 	record.job = Job{
 		ID:        id,
@@ -213,11 +217,11 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	}
 	manager.jobs[id] = record
 
-	manager.wg.Add(1)
-	go manager.run(record, options.Run)
+	manager.dispatchLocked()
 
 	manager.pruneLocked()
-	manager.logger.Info("job submitted", "job_id", id, "kind", options.Kind)
+	manager.logger.Info("job submitted",
+		"job_id", id, "kind", options.Kind, "status", record.job.Status)
 	return record.snapshot(), nil
 }
 
@@ -227,18 +231,54 @@ func (record *record) snapshot() Job {
 	return record.job
 }
 
-// run выполняет задачу и фиксирует итоговое состояние.
-func (manager *Manager) run(record *record, run func(ctx context.Context) (any, error)) {
+// dispatchLocked запускает ожидающие задачи в порядке постановки (FIFO).
+// Неэксклюзивная задача стартует, если не выполняется эксклюзивная;
+// эксклюзивная — только когда не выполняется ничего. Первая несовместимая
+// задача останавливает раздачу, чтобы поздние задачи не обгоняли ранние,
+// а эксклюзивные не голодали. Вызывается под mutex менеджера.
+func (manager *Manager) dispatchLocked() {
+	running := 0
+	runningExclusive := false
+	queued := make([]*record, 0, len(manager.jobs))
+	for _, record := range manager.jobs {
+		switch record.job.Status {
+		case StatusRunning:
+			running++
+			runningExclusive = runningExclusive || record.exclusive
+		case StatusQueued:
+			queued = append(queued, record)
+		}
+	}
+	if len(queued) == 0 {
+		return
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		return queued[i].seq < queued[j].seq
+	})
+	for _, record := range queued {
+		if runningExclusive || (record.exclusive && running > 0) {
+			break
+		}
+		record.job.Status = StatusRunning
+		startedAt := time.Now().UTC()
+		record.job.StartedAt = &startedAt
+		running++
+		runningExclusive = runningExclusive || record.exclusive
+		manager.wg.Add(1)
+		go manager.run(record)
+	}
+}
+
+// run выполняет задачу, фиксирует итоговое состояние и передаёт очередь
+// дальше. Запускается только диспетчером, который уже выставил StatusRunning
+// и StartedAt.
+func (manager *Manager) run(record *record) {
 	defer manager.wg.Done()
 
-	manager.mu.Lock()
-	record.job.Status = StatusRunning
-	startedAt := time.Now().UTC()
-	record.job.StartedAt = &startedAt
-	manager.mu.Unlock()
+	startedAt := *record.job.StartedAt
 	manager.logger.Info("job started", "job_id", record.job.ID, "kind", record.job.Kind)
 
-	result, err := run(record.ctx)
+	result, err := record.run(record.ctx)
 
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
@@ -260,6 +300,9 @@ func (manager *Manager) run(record *record, run func(ctx context.Context) (any, 
 	manager.logger.Info("job finished",
 		"job_id", record.job.ID, "kind", record.job.Kind,
 		"status", record.job.Status, "duration", finishedAt.Sub(startedAt))
+
+	// Освободившееся место отдаём ожидающим задачам.
+	manager.dispatchLocked()
 }
 
 // Get возвращает снимок задачи.
@@ -302,24 +345,33 @@ func (manager *Manager) List(filter Filter) []Job {
 	return jobs
 }
 
-// Cancel отменяет выполняющуюся или ожидающую задачу. Отменённая задача
-// переходит в StatusCanceled после того, как Run заметит отмену контекста.
+// Cancel отменяет выполняющуюся или ожидающую задачу. Ожидающая задача
+// переходит в StatusCanceled сразу, не запускаясь; выполняющаяся — после
+// того, как Run заметит отмену контекста.
 func (manager *Manager) Cancel(id uuid.UUID) (Job, error) {
 	manager.mu.Lock()
+	defer manager.mu.Unlock()
 	record, ok := manager.jobs[id]
 	if !ok {
-		manager.mu.Unlock()
 		return Job{}, ErrJobNotFound
 	}
-	if record.job.Status == StatusQueued || record.job.Status == StatusRunning {
+	switch record.job.Status {
+	case StatusQueued:
+		// Задача ещё не стартовала: завершаем её сразу, не дожидаясь Run.
+		record.job.Status = StatusCanceled
+		finishedAt := time.Now().UTC()
+		record.job.FinishedAt = &finishedAt
+		record.cancel()
+		record.cancel = nil
+		manager.logger.Info("queued job canceled", "job_id", id, "kind", record.job.Kind)
+		manager.dispatchLocked()
+	case StatusRunning:
 		if record.cancel != nil {
 			record.cancel()
 			manager.logger.Info("job cancel requested", "job_id", id, "kind", record.job.Kind)
 		}
 	}
-	job := record.snapshot()
-	manager.mu.Unlock()
-	return job, nil
+	return record.snapshot(), nil
 }
 
 // Stop отменяет все активные задачи и ждёт их завершения не дольше ctx.
@@ -327,7 +379,15 @@ func (manager *Manager) Cancel(id uuid.UUID) (Job, error) {
 func (manager *Manager) Stop(ctx context.Context) {
 	manager.mu.Lock()
 	for _, record := range manager.jobs {
-		if record.job.Status == StatusQueued || record.job.Status == StatusRunning {
+		switch record.job.Status {
+		case StatusQueued:
+			// Ожидающие задачи не запускаются: завершаем их сразу.
+			record.job.Status = StatusCanceled
+			finishedAt := time.Now().UTC()
+			record.job.FinishedAt = &finishedAt
+			record.cancel()
+			record.cancel = nil
+		case StatusRunning:
 			if record.cancel != nil {
 				record.cancel()
 			}

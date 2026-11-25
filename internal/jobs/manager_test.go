@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -304,13 +305,131 @@ func TestStopCancelsActiveJobs(t *testing.T) {
 	}
 }
 
-func TestExclusiveJobSerializesWithOthers(t *testing.T) {
+func TestExclusiveJobQueuesBehindActive(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var finished []Kind
+
+	importJob, err := manager.Submit(SubmitOptions{
+		Kind:      KindLibraryImport,
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			<-release
+			mu.Lock()
+			finished = append(finished, KindLibraryImport)
+			mu.Unlock()
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	waitForStatus(t, manager, importJob.ID, StatusRunning, 5*time.Second)
+
+	// Неэксклюзивная задача другой библиотеки встаёт в очередь за эксклюзивной.
+	cleanup, err := manager.Submit(SubmitOptions{
+		Kind: KindLibraryCleanup,
+		Run: func(ctx context.Context) (any, error) {
+			mu.Lock()
+			finished = append(finished, KindLibraryCleanup)
+			mu.Unlock()
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit(cleanup) error = %v", err)
+	}
+	if cleanup.Status != StatusQueued {
+		t.Fatalf("cleanup status = %q, want queued", cleanup.Status)
+	}
+	// Вторая эксклюзивная задача тоже ждёт в очереди.
+	reindex, err := manager.Submit(SubmitOptions{
+		Kind:      KindSearchReindex,
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			mu.Lock()
+			finished = append(finished, KindSearchReindex)
+			mu.Unlock()
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit(reindex) error = %v", err)
+	}
+	if reindex.Status != StatusQueued {
+		t.Fatalf("reindex status = %q, want queued", reindex.Status)
+	}
+
+	// Пока эксклюзивная задача выполняется, очередь не двигается.
+	if got := manager.List(Filter{Status: StatusQueued}); len(got) != 2 {
+		t.Fatalf("queued jobs = %d, want 2", len(got))
+	}
+
+	close(release)
+	waitForJob(t, manager, cleanup.ID, 5*time.Second)
+	final := waitForJob(t, manager, reindex.ID, 5*time.Second)
+	if final.Status != StatusSucceeded {
+		t.Fatalf("reindex status = %q, want succeeded", final.Status)
+	}
+
+	// Порядок FIFO: import, затем cleanup, затем reindex.
+	mu.Lock()
+	defer mu.Unlock()
+	want := []Kind{KindLibraryImport, KindLibraryCleanup, KindSearchReindex}
+	if len(finished) != len(want) {
+		t.Fatalf("finished = %v, want %v", finished, want)
+	}
+	for i, kind := range want {
+		if finished[i] != kind {
+			t.Fatalf("finished = %v, want %v", finished, want)
+		}
+	}
+}
+
+func TestNonExclusiveJobsRunInParallel(t *testing.T) {
 	t.Parallel()
 
 	manager := NewManager(nil, 0)
 	release := make(chan struct{})
 
-	importJob, err := manager.Submit(SubmitOptions{
+	first, err := manager.Submit(SubmitOptions{
+		Kind: KindLibraryCleanup,
+		Run: func(ctx context.Context) (any, error) {
+			<-release
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	second, err := manager.Submit(SubmitOptions{
+		Kind: KindLibraryRefreshAvailability,
+		Run: func(ctx context.Context) (any, error) {
+			<-release
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	defer close(release)
+
+	// Обе неэксклюзивные задачи стартуют сразу, без очереди.
+	waitForStatus(t, manager, first.ID, StatusRunning, 5*time.Second)
+	waitForStatus(t, manager, second.ID, StatusRunning, 5*time.Second)
+}
+
+func TestCancelQueuedJob(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	release := make(chan struct{})
+	var ran atomic.Bool
+
+	blocking, err := manager.Submit(SubmitOptions{
 		Kind:      KindLibraryImport,
 		Exclusive: true,
 		Run: func(ctx context.Context) (any, error) {
@@ -321,35 +440,79 @@ func TestExclusiveJobSerializesWithOthers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Submit() error = %v", err)
 	}
+	waitForStatus(t, manager, blocking.ID, StatusRunning, 5*time.Second)
 
-	// Неэксклюзивная задача другой библиотеки тоже ждёт эксклюзивную.
-	if _, err := manager.Submit(SubmitOptions{
+	queued, err := manager.Submit(SubmitOptions{
 		Kind: KindLibraryCleanup,
-		Run:  func(ctx context.Context) (any, error) { return nil, nil },
-	}); !errors.Is(err, ErrJobAlreadyRunning) {
-		t.Fatalf("Submit(cleanup) error = %v, want ErrJobAlreadyRunning", err)
+		Run: func(ctx context.Context) (any, error) {
+			ran.Store(true)
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
 	}
-	// Вторая эксклюзивная задача тоже отклоняется.
-	if _, err := manager.Submit(SubmitOptions{
-		Kind:      KindSearchReindex,
-		Exclusive: true,
-		Run:       func(ctx context.Context) (any, error) { return nil, nil },
-	}); !errors.Is(err, ErrJobAlreadyRunning) {
-		t.Fatalf("Submit(reindex) error = %v, want ErrJobAlreadyRunning", err)
+
+	canceled, err := manager.Cancel(queued.ID)
+	if err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	if canceled.Status != StatusCanceled {
+		t.Fatalf("status = %q, want canceled", canceled.Status)
+	}
+	if canceled.FinishedAt == nil {
+		t.Error("finishedAt is not set")
 	}
 
 	close(release)
-	waitForJob(t, manager, importJob.ID, 5*time.Second)
+	waitForJob(t, manager, blocking.ID, 5*time.Second)
+	if ran.Load() {
+		t.Error("canceled queued job ran")
+	}
+}
 
-	// После завершения новые задачи ставятся.
-	cleanup, err := manager.Submit(SubmitOptions{
+func TestStopCancelsQueuedJobs(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	release := make(chan struct{})
+
+	blocking, err := manager.Submit(SubmitOptions{
+		Kind:      KindLibraryImport,
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			<-release
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	waitForStatus(t, manager, blocking.ID, StatusRunning, 5*time.Second)
+
+	queued, err := manager.Submit(SubmitOptions{
 		Kind: KindLibraryCleanup,
 		Run:  func(ctx context.Context) (any, error) { return nil, nil },
 	})
 	if err != nil {
-		t.Fatalf("Submit(cleanup) after completion error = %v", err)
+		t.Fatalf("Submit() error = %v", err)
 	}
-	waitForJob(t, manager, cleanup.ID, 5*time.Second)
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go manager.Stop(stopCtx)
+	// Stop ждёт выполняющуюся задачу: отпускаем её после начала остановки.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	<-stopCtx.Done()
+
+	final, err := manager.Get(queued.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if final.Status != StatusCanceled {
+		t.Errorf("status = %q, want canceled", final.Status)
+	}
 }
 
 func TestPruneKeepsOnlyRecentCompletedJobs(t *testing.T) {
