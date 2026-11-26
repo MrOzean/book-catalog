@@ -6,9 +6,11 @@
   color-scheme: light;
   --color-background: #f5f3ee;
   --color-surface: #fbfaf7;
+  --color-field: #fff;
   --color-text: #20241f;
   --color-muted: #646a61;
   --color-accent: #8d4f35;
+  --color-required: #cf3a1f;
   --color-border: #dcd9d0;
   --color-code: #eae7df;
 
@@ -35,6 +37,11 @@
   --ant-primary-color-outline: color-mix(in srgb, var(--color-accent) 20%, transparent);
   --ant-primary-1: color-mix(in srgb, var(--color-accent) 8%, #fff);
   --ant-primary-2: color-mix(in srgb, var(--color-accent) 16%, #fff);
+  // Ступени палитры: hover-рамки инпутов/селектов/пикеров идут через
+  // primary-5/7 (кнопки — через primary-color-hover выше), без переопределения
+  // остаются голубыми дефолтами zorro.
+  --ant-primary-5: var(--ant-primary-color-hover);
+  --ant-primary-7: var(--ant-primary-color-active);
 }
 
 * {
@@ -66,4 +73,12 @@ a:focus-visible {
 .ant-table tfoot > tr > th,
 .ant-table tfoot > tr > td {
   padding: var(--table-cell-padding-y) var(--table-cell-padding-x);
+}
+
+// CDK BlockScrollStrategy (дровера/модалы zorro) фиксирует html и рисует
+// нерабочий скроллбар-гаттер (overflow-y: scroll на .cdk-global-scrollblock) —
+// рядом со скроллбаром самого дровера выходит двойной. Гаттер глушим:
+// фон перекрыт маской, прыжка вёрстки видно не будет.
+.cdk-global-scrollblock {
+  overflow-y: hidden !important;
 }

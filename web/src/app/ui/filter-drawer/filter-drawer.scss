@@ -5,6 +5,13 @@
   flex-wrap: wrap;
 }
 
+// Бейдж счётчика позиционируется относительно хоста nz-badge и вылезает
+// за правый край кнопки: отступ на хосте, иначе соседняя кнопка его
+// перекрывает (ступеньки видны, когда активных фильтров нет, не нужны).
+.filter-drawer__badge--badged {
+  margin-right: 16px;
+}
+
 .filter-drawer__body {
   display: flex;
   flex-direction: column;

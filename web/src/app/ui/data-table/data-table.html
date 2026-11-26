@@ -6,11 +6,14 @@
       <h2>{{ titleKey() | transloco }}</h2>
     }
     <div class="data-table__actions">
-      <ng-content select="[dataTableActions]" />
+      <!-- Обёртка над ng-content: спроецированный div несёт чужой атрибут
+           инкапсуляции, стилизовать его из этого компонента напрямую нельзя. -->
+      <div class="data-table__actions-slot">
+        <ng-content select="[dataTableActions]" />
+      </div>
       <button
         nz-button
         nzType="default"
-        nzSize="small"
         type="button"
         class="data-table__density"
         [attr.aria-label]="'common.densityToggle' | transloco"

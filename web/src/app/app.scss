@@ -4,7 +4,9 @@
 }
 
 .shell {
-  width: min(1120px, calc(100% - 48px));
+  // Флюид до 2400px: на 16/9 почти весь экран, на 21/9 не остаётся
+  // «пустых полос», а текстовые страницы не растягиваются до простыни.
+  width: min(2400px, calc(100% - 48px));
   margin: 0 auto;
   padding-bottom: 64px;
 }
@@ -15,7 +17,7 @@
   gap: 24px;
   padding: 18px 0;
   border-bottom: 1px solid var(--color-border);
-  margin-bottom: 32px;
+  margin-bottom: 16px;
 }
 
 .topbar__brand {
@@ -75,7 +77,7 @@
 
 @media (max-width: 640px) {
   .shell {
-    width: min(100% - 32px, 1120px);
+    width: min(100% - 32px, 2400px);
   }
 
   .topbar {

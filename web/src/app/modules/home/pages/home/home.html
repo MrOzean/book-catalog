@@ -5,45 +5,85 @@
     <p class="home__description">{{ 'home.description' | transloco }}</p>
   </header>
 
-  @if (error()) {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="'home.error' | transloco">
-      <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
-        {{ 'common.retry' | transloco }}
-      </button>
-    </nz-alert>
-  } @else {
-    <nz-spin [nzSpinning]="loading()" [nzTip]="'home.loading' | transloco">
-      @if (!loading() && libraries().length === 0) {
-        <nz-empty [nzNotFoundContent]="emptyContent" />
-        <ng-template #emptyContent>
-          <span [innerHTML]="'home.empty' | transloco"></span>
-        </ng-template>
-      } @else {
-        <ul class="home__grid">
-          @for (library of libraries(); track library.id) {
-            <li>
-              <nz-card
-                class="library"
-                [routerLink]="['/catalog']"
-                [queryParams]="{ libraryId: library.id }"
-              >
-                <div class="library__badges">
-                  <nz-tag [nzColor]="library.kind === 'comics' ? 'purple' : 'blue'">
-                    {{ kindKey(library) | transloco }}
-                  </nz-tag>
-                  <nz-tag>{{ sourceKey(library) | transloco }}</nz-tag>
-                  @if (!library.enabled) {
-                    <nz-tag nzColor="red">{{ 'library.disabled' | transloco }}</nz-tag>
-                  }
-                </div>
-                <h2>{{ library.name }}</h2>
-                <p class="library__path">{{ library.rootPath }}</p>
-              </nz-card>
-            </li>
-          }
-        </ul>
-        <a class="home__all" routerLink="/catalog">{{ 'home.openAll' | transloco }}</a>
-      }
-    </nz-spin>
-  }
+  <section class="home__section">
+    <div class="home__section-head">
+      <h2>{{ 'home.recentTitle' | transloco }}</h2>
+      <a
+        class="home__more"
+        routerLink="/catalog"
+        [queryParams]="{ sort: 'createdAt', order: 'desc' }"
+      >
+        {{ 'home.openAll' | transloco }}
+      </a>
+    </div>
+
+    @if (recentError()) {
+      <nz-alert nzType="error" nzShowIcon [nzMessage]="'home.recentError' | transloco">
+        <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadRecent()">
+          {{ 'common.retry' | transloco }}
+        </button>
+      </nz-alert>
+    } @else {
+      <nz-spin [nzSpinning]="recentLoading()" [nzTip]="'catalog.loading' | transloco">
+        @if (!recentLoading() && recent().length === 0) {
+          <p class="home__empty">{{ 'home.recentEmpty' | transloco }}</p>
+        } @else {
+          <ul class="home__recent">
+            @for (publication of recent(); track publication.id) {
+              <li>
+                <bc-publication-card [publication]="publication" />
+              </li>
+            }
+          </ul>
+        }
+      </nz-spin>
+    }
+  </section>
+
+  <section class="home__section">
+    <div class="home__section-head">
+      <h2>{{ 'home.librariesTitle' | transloco }}</h2>
+    </div>
+
+    @if (error()) {
+      <nz-alert nzType="error" nzShowIcon [nzMessage]="'home.error' | transloco">
+        <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadLibraries()">
+          {{ 'common.retry' | transloco }}
+        </button>
+      </nz-alert>
+    } @else {
+      <nz-spin [nzSpinning]="loading()" [nzTip]="'home.loading' | transloco">
+        @if (!loading() && libraries().length === 0) {
+          <nz-empty [nzNotFoundContent]="emptyContent" />
+          <ng-template #emptyContent>
+            <span [innerHTML]="'home.empty' | transloco"></span>
+          </ng-template>
+        } @else {
+          <ul class="home__grid">
+            @for (library of libraries(); track library.id) {
+              <li>
+                <nz-card
+                  class="library"
+                  [routerLink]="['/catalog']"
+                  [queryParams]="{ libraryId: library.id }"
+                >
+                  <div class="library__badges">
+                    <nz-tag [nzColor]="library.kind === 'comics' ? 'purple' : 'blue'">
+                      {{ kindKey(library) | transloco }}
+                    </nz-tag>
+                    <nz-tag>{{ sourceKey(library) | transloco }}</nz-tag>
+                    @if (!library.enabled) {
+                      <nz-tag nzColor="red">{{ 'library.disabled' | transloco }}</nz-tag>
+                    }
+                  </div>
+                  <h3>{{ library.name }}</h3>
+                  <p class="library__path">{{ library.rootPath }}</p>
+                </nz-card>
+              </li>
+            }
+          </ul>
+        }
+      </nz-spin>
+    }
+  </section>
 </section>

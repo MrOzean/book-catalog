@@ -1,7 +1,7 @@
 .home {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 36px;
 }
 
 .home__header {
@@ -21,21 +21,66 @@ h1 {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: clamp(2.4rem, 6vw, 4rem);
+  font-size: clamp(2rem, 5vw, 3rem);
   letter-spacing: -0.04em;
 }
 
 .home__description {
-  margin: 16px 0 0;
+  margin: 12px 0 0;
   color: var(--color-muted);
   font-size: 1.05rem;
   line-height: 1.6;
 }
 
+.home__section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.home__section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+
+  h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 1.4rem;
+  }
+}
+
+.home__more {
+  color: var(--color-accent);
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.home__recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home__empty {
+  margin: 0;
+  color: var(--color-muted);
+}
+
 .home__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -50,9 +95,9 @@ h1 {
     border-color: var(--color-accent);
   }
 
-  h2 {
+  h3 {
     margin: 12px 0 4px;
-    font-size: 1.15rem;
+    font-size: 1.05rem;
   }
 }
 
@@ -67,18 +112,6 @@ h1 {
   color: var(--color-muted);
   font-size: 0.82rem;
   word-break: break-all;
-}
-
-.home__all {
-  display: inline-block;
-  margin-top: 20px;
-  color: var(--color-accent);
-  text-decoration: none;
-  font-weight: 600;
-
-  &:hover {
-    text-decoration: underline;
-  }
 }
 
 nz-spin {

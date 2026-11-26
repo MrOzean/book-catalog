@@ -6,11 +6,10 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
-import { NzFormControlComponent, NzFormItemComponent, NzFormLabelComponent } from 'ng-zorro-antd/form';
+import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSwitchComponent } from 'ng-zorro-antd/switch';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -20,6 +19,8 @@ import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { DataTable } from '@app/ui/data-table/data-table';
+import { Input } from '@app/ui/input/input';
+import { Select } from '@app/ui/select/select';
 import { JobLauncher } from '../../job-launcher';
 import {
   LibraryForm,
@@ -39,17 +40,16 @@ import {
     TranslocoPipe,
     NzAlertComponent,
     NzButtonComponent,
-    NzFormItemComponent,
-    NzFormControlComponent,
-    NzFormLabelComponent,
+    NzDrawerModule,
     NzIconDirective,
     NzInputDirective,
-    NzModalModule,
     NzOptionComponent,
     NzSelectComponent,
     NzSwitchComponent,
     NzTagComponent,
-    DataTable
+    DataTable,
+    Input,
+    Select
   ],
   templateUrl: './libraries.html',
   styleUrl: './libraries.scss'
@@ -67,7 +67,7 @@ export class AdminLibrariesPage {
   protected readonly error = signal(false);
   protected readonly byId = (library: catalog_Library) => library.id;
 
-  protected readonly modalOpen = signal(false);
+  protected readonly drawerOpen = signal(false);
   protected readonly saving = signal(false);
   protected readonly saveError = signal(false);
   /** null — создание нового источника, иначе UUID редактируемого. */
@@ -98,19 +98,19 @@ export class AdminLibrariesPage {
     this.form = emptyLibraryForm();
     this.editingId.set(null);
     this.saveError.set(false);
-    this.modalOpen.set(true);
+    this.drawerOpen.set(true);
   }
 
   protected openEdit(library: catalog_Library): void {
     this.form = libraryFormFrom(library);
     this.editingId.set(library.id ?? null);
     this.saveError.set(false);
-    this.modalOpen.set(true);
+    this.drawerOpen.set(true);
   }
 
-  protected closeModal(): void {
+  protected closeDrawer(): void {
     if (!this.saving()) {
-      this.modalOpen.set(false);
+      this.drawerOpen.set(false);
     }
   }
 
@@ -140,7 +140,7 @@ export class AdminLibrariesPage {
       } else {
         await firstValueFrom(this.librariesService.postApiV1Libraries({ request: buildCreateInput(this.form) }));
       }
-      this.modalOpen.set(false);
+      this.drawerOpen.set(false);
       this.load();
     } catch {
       this.saveError.set(true);

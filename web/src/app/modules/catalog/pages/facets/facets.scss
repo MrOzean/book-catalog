@@ -27,17 +27,17 @@
     font: inherit;
 
     &:hover {
-      border-color: rgba(0, 0, 0, 0.15);
+      border-color: var(--color-border);
     }
 
     &:focus-visible {
-      outline: 2px solid #1677ff;
+      outline: 2px solid var(--color-accent);
       outline-offset: 1px;
     }
 
     &.is-active {
-      background: #1677ff;
-      color: #fff;
+      background: var(--color-accent);
+      color: var(--color-field, #fff);
     }
   }
 
@@ -60,7 +60,7 @@
 
   &__note {
     margin: 8px 0 0;
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--color-muted);
     font-size: 13px;
   }
 }

@@ -21,6 +21,7 @@
     "pageLabel": "Page {{page}}",
     "densityToggle": "Table density",
     "filters": "Filters",
+    "filtersAria": "Active filters",
     "apply": "Apply",
     "reset": "Reset"
   },
@@ -33,7 +34,11 @@
     "loading": "Loading libraries…",
     "empty": "No libraries yet. An administrator can connect an INPX catalog or a folder with books in the Administration section.",
     "error": "Failed to load libraries.",
-    "openAll": "Open the full catalog →"
+    "openAll": "Open the full catalog →",
+    "recentTitle": "Recent additions",
+    "recentError": "Failed to load recent additions.",
+    "recentEmpty": "The catalog is empty.",
+    "librariesTitle": "Libraries"
   },
   "library": {
     "kind": {
@@ -49,7 +54,7 @@
   "catalog": {
     "title": "Catalog",
     "loading": "Loading publications…",
-    "page": "Page {{page}}",
+    "loadingMore": "Loading more…",
     "searchPlaceholder": "Search by title, author, series…",
     "searchAria": "Search the catalog",
     "sort": {
@@ -61,8 +66,7 @@
       "oldest": "Oldest first"
     },
     "format": {
-      "aria": "Format",
-      "all": "All formats"
+      "aria": "Format"
     },
     "availability": {
       "aria": "File availability",
@@ -76,40 +80,61 @@
       "seriesPlaceholder": "Series…",
       "keywordPlaceholder": "Keyword…",
       "isbnPlaceholder": "ISBN…",
+      "yearExactPlaceholder": "Exact year",
       "yearFromPlaceholder": "Year from",
       "yearToPlaceholder": "Year to"
     },
-    "filtersAria": "Active filters",
+    "yearMode": {
+      "toggle": "Toggle year mode",
+      "toExact": "Exact year",
+      "toRange": "Year range"
+    },
     "removeFilter": "Remove filter {{label}}",
     "errorSearch": "Search failed. The search index may not be built yet.",
     "errorLoad": "Failed to load the catalog.",
     "empty": "Nothing found. Try changing the query or filters.",
-    "paginationAria": "Catalog pages",
-    "prev": "← Back",
-    "next": "Next →",
+    "groups": {
+      "main": "General",
+      "meta": "Metadata",
+      "params": "Parameters"
+    },
+    "panel": {
+      "title": "Filter panel",
+      "hint": "Select the filters to show on the panel next to the search box."
+    },
+    "mode": {
+      "toggle": "Toggle view mode",
+      "pager": "Pages",
+      "infinite": "Feed"
+    },
+    "resetAll": "Reset all filters",
     "rating": {
       "aria": "Minimum rating",
       "any": "Any rating",
       "from": "{{value}} and up"
     },
     "genre": {
-      "placeholder": "Genre…"
-    },
-    "language": {
-      "all": "All languages"
+      "placeholder": "Genre…",
+      "selected": "Genres: {{count}}",
+      "searchPlaceholder": "Search genres…",
+      "limit": "You can select up to 20 genres"
     },
     "library": {
-      "aria": "Library",
-      "all": "All libraries"
+      "aria": "Library"
     }
   },
   "filter": {
+    "library": "Library",
+    "format": "Format",
+    "availability": "Availability",
+    "hideDuplicates": "Hide duplicates",
     "author": "Author",
     "series": "Series",
     "genre": "Genre",
     "language": "Language",
     "keyword": "Keyword",
     "isbn": "ISBN",
+    "year": "Year",
     "yearMin": "Year from",
     "yearMax": "Year to",
     "ratingMin": "Rating"
@@ -188,11 +213,9 @@
       "fieldName": "Name",
       "fieldKind": "Library kind",
       "fieldSourceType": "Source type",
-      "fieldRootPath": "Root path",
-      "fieldRootPathHintInpx": "Folder with book ZIP archives on the server.",
-      "fieldRootPathHintFolder": "Folder with FB2/EPUB files on the server, scanned recursively.",
-      "fieldCatalogPath": "Path to the INPX catalog",
-      "fieldCoversPath": "External covers folder (optional)",
+      "fieldRootPath": "Full path to the folder with book ZIP archives",
+      "fieldCatalogPath": "Full path to the INPX catalog",
+      "fieldCoversPath": "Path to the covers folder (relative to the archives or full)",
       "fieldParserProfile": "Parser profile",
       "fieldEnabled": "Source enabled",
       "profile": {

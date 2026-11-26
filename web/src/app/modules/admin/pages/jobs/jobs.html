@@ -14,66 +14,67 @@
         <span nz-icon nzType="reload"></span>
         {{ 'common.refresh' | transloco }}
       </button>
-    </div>
 
-    <div dataTableFilters>
+      <!-- Фильтры — в шапке таблицы, как в каталоге: кнопка со счётчиком,
+           контролы в дровере. Чипсы живут строкой ниже (dataTableFilters),
+           чтобы не раздвигать кнопки шапки. -->
       <bc-filter-drawer
         [activeCount]="chips().length"
-        [chips]="chips()"
         (chipRemove)="removeFilter($event)"
         (opened)="syncDraft()"
         (apply)="applyFilters()"
         (reset)="resetFilters()"
       >
-        <nz-form-item>
-          <nz-form-label>{{ 'admin.jobs.colStatus' | transloco }}</nz-form-label>
-          <nz-form-control>
-            <nz-select
-              [(ngModel)]="draft.status"
-              nzBlock
-              nzAllowClear
-              [nzPlaceHolder]="'admin.jobs.colStatus' | transloco"
-            >
-              @for (status of statuses; track status) {
-                <nz-option [nzValue]="status" [nzLabel]="('admin.jobs.status.' + status) | transloco" />
-              }
-            </nz-select>
-          </nz-form-control>
-        </nz-form-item>
+        <bc-select [label]="'admin.jobs.colStatus' | transloco">
+          <nz-select
+            [(ngModel)]="draft.status"
+            nzBlock
+            nzAllowClear
+            [attr.aria-label]="'admin.jobs.colStatus' | transloco"
+          >
+            @for (status of statuses; track status) {
+              <nz-option [nzValue]="status" [nzLabel]="('admin.jobs.status.' + status) | transloco" />
+            }
+          </nz-select>
+        </bc-select>
 
-        <nz-form-item>
-          <nz-form-label>{{ 'admin.jobs.colKind' | transloco }}</nz-form-label>
-          <nz-form-control>
-            <nz-select
-              [(ngModel)]="draft.kind"
-              nzBlock
-              nzAllowClear
-              [nzPlaceHolder]="'admin.jobs.colKind' | transloco"
-            >
-              @for (kind of kinds; track kind) {
-                <nz-option [nzValue]="kind" [nzLabel]="('admin.jobs.kind.' + kind) | transloco" />
-              }
-            </nz-select>
-          </nz-form-control>
-        </nz-form-item>
+        <bc-select [label]="'admin.jobs.colKind' | transloco">
+          <nz-select
+            [(ngModel)]="draft.kind"
+            nzBlock
+            nzAllowClear
+            [attr.aria-label]="'admin.jobs.colKind' | transloco"
+          >
+            @for (kind of kinds; track kind) {
+              <nz-option [nzValue]="kind" [nzLabel]="('admin.jobs.kind.' + kind) | transloco" />
+            }
+          </nz-select>
+        </bc-select>
 
-        <nz-form-item>
-          <nz-form-label>{{ 'admin.jobs.colLibrary' | transloco }}</nz-form-label>
-          <nz-form-control>
-            <nz-select
-              [(ngModel)]="draft.libraryId"
-              nzBlock
-              nzAllowClear
-              nzShowSearch
-              [nzPlaceHolder]="'admin.jobs.colLibrary' | transloco"
-            >
-              @for (library of libraryOptions(); track library.id) {
-                <nz-option [nzValue]="library.id" [nzLabel]="library.name" />
-              }
-            </nz-select>
-          </nz-form-control>
-        </nz-form-item>
+        <bc-select [label]="'admin.jobs.colLibrary' | transloco">
+          <nz-select
+            [(ngModel)]="draft.libraryId"
+            nzBlock
+            nzAllowClear
+            nzShowSearch
+            [attr.aria-label]="'admin.jobs.colLibrary' | transloco"
+          >
+            @for (library of libraryOptions(); track library.id) {
+              <nz-option [nzValue]="library.id" [nzLabel]="library.name" />
+            }
+          </nz-select>
+        </bc-select>
       </bc-filter-drawer>
+    </div>
+
+    <div dataTableFilters>
+      @if (chips().length > 0) {
+        <bc-filter-chips
+          [items]="chips()"
+          [attr.aria-label]="'catalog.filtersAria' | transloco"
+          (removed)="removeFilter($event)"
+        />
+      }
     </div>
 
     <ng-template #head>

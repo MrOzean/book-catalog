@@ -1,0 +1,72 @@
+// Селект с плавающим лейблом: лейбл в покое заменяет плейсхолдер (визуально
+// разметка не меняется), при фокусе/выбранном значении встаёт на рамку.
+// Детект «заполнен» — по .ant-select-selection-item в DOM (single/multiple).
+.select {
+  // column-флекс: спроецированный nz-select растягивается на всю ширину
+  // без единого стиля на нём (инкапсуляция его стилизовать не даст).
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  // Локальный контекст наложения: z-index лейбла сравнивается строго
+  // с соседями внутри обёртки, без влияния внешних контекстов.
+  isolation: isolate;
+}
+
+.select__label {
+  position: absolute;
+  // Покой: вертикально по центру поля, как текст/плейсхолдер внутри.
+  top: 50%;
+  left: 11px;
+  z-index: 2;
+  max-width: calc(100% - 40px);
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateY(-50%);
+  // Фон прозрачен в покое: лейбл «внутри» поля, вырез рамки не нужен.
+  transition:
+    top 0.15s ease,
+    transform 0.15s ease,
+    font-size 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  .select:focus-within &,
+  .select:has(.ant-select-selection-item) & {
+    // Лейбл накрывает рамку пополам; подложка цвета поля вырезает линию
+    // рамки под текстом (токен --color-field, темы переопределят).
+    // Лейбл накрывает рамку пополам; подложка цвета поля вырезает линию
+    // рамки под текстом. Сдвиг чуть выше середины, как у Material.
+    top: 0;
+    font-size: 0.75rem;
+    background: var(--color-field, #fff);
+    border-radius: 6px;
+    transform: translateY(-62%);
+  }
+
+  .select:focus-within & {
+    color: var(--color-accent);
+  }
+}
+
+// Обязательное поле: вертикальная метка по левому краю внутри поля.
+// Псевдоэлемент на обёртке — не зависит от метрик шрифта, не сдвигает
+// текст и не вылезает за пределы обёртки.
+.select--required::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  z-index: 1;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--color-required);
+  transform: translateY(-50%);
+  pointer-events: none;
+}

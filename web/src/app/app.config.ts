@@ -12,6 +12,7 @@ import {
   ClearOutline,
   CloseOutline,
   ColumnHeightOutline,
+  ColumnWidthOutline,
   DeleteOutline,
   DownOutline,
   DownloadOutline,
@@ -20,14 +21,18 @@ import {
   LeftOutline,
   LoadingOutline,
   LogoutOutline,
+  MenuOutline,
+  MinusOutline,
   PlayCircleOutline,
   PlusOutline,
   QuestionCircleOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,
+  SettingOutline,
   StopOutline,
   SyncOutline,
+  TableOutline,
   UpOutline
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
@@ -47,6 +52,7 @@ const APP_ICONS = [
   ClearOutline,
   CloseOutline,
   ColumnHeightOutline,
+  ColumnWidthOutline,
   DeleteOutline,
   DownOutline,
   DownloadOutline,
@@ -55,14 +61,18 @@ const APP_ICONS = [
   LeftOutline,
   LoadingOutline,
   LogoutOutline,
+  MenuOutline,
+  MinusOutline,
   PlayCircleOutline,
   PlusOutline,
   QuestionCircleOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,
+  SettingOutline,
   StopOutline,
   SyncOutline,
+  TableOutline,
   UpOutline
 ];
 

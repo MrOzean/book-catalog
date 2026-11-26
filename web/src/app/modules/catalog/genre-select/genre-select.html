@@ -1,0 +1,66 @@
+<!-- Витрина: bc-select с nz-select в режиме тегов показывает выбранные
+     жанры (названия, не коды). Клики перехватываем (mousedown — zorro
+     открывает дропдаун по нажатию, click — на всякий случай) и открываем
+     модалку: дропдаун здесь не нужен никогда. -->
+<div class="genre-select" (mousedown)="onActivate($event)" (click)="onActivate($event)">
+  <bc-select [label]="label()">
+    <nz-select
+      class="genre-select__control"
+      [ngModel]="values()"
+      nzMode="multiple"
+      [nzMaxTagCount]="1"
+      [attr.aria-label]="label()"
+    >
+      @for (leaf of leafOptions(); track leaf.key) {
+        <nz-option [nzValue]="leaf.key" [nzLabel]="leaf.title" />
+      }
+    </nz-select>
+  </bc-select>
+</div>
+
+<!-- Модалка выбора жанров: ширина фиксированная, но не шире вьюпорта,
+     вертикально по центру. На телефоне займёт весь экран, на 27" — аккуратное
+     окно. -->
+<nz-modal
+  [nzVisible]="open()"
+  [nzTitle]="label()"
+  nzCentered
+  nzWidth="560px"
+  [nzStyle]="{ maxWidth: 'calc(100vw - 24px)' }"
+  [nzBodyStyle]="{ height: '70vh', padding: '0', overflow: 'hidden' }"
+  [nzMaskClosable]="true"
+  [nzFooter]="null"
+  (nzOnCancel)="open.set(false)"
+>
+  <!-- Два контейнера: шапка с поиском (без скролла) и скроллящийся контейнер
+       дерева высотой от модалки (flex). -->
+  <ng-container *nzModalContent>
+    <div class="genre-select__body">
+      <div class="genre-select__search">
+        <input
+          nz-input
+          type="search"
+          [placeholder]="'catalog.genre.searchPlaceholder' | transloco"
+          [ngModel]="search()"
+          (ngModelChange)="onSearch($event)"
+        />
+      </div>
+      <div class="genre-select__tree">
+        @if (limitReached()) {
+          <p class="genre-select__limit">{{ 'catalog.genre.limit' | transloco }}</p>
+        }
+        <nz-tree
+          [nzData]="modalNodes()"
+          nzCheckable
+          nzMultiple
+          [nzCheckStrictly]="false"
+          [nzCheckedKeys]="checkedKeys()"
+          [nzSearchValue]="search()"
+          [nzHideUnMatched]="!!search()"
+          [nzBlockNode]="true"
+          (nzCheckedKeysChange)="onKeysChange($event)"
+        />
+      </div>
+    </div>
+  </ng-container>
+</nz-modal>

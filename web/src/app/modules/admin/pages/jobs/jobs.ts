@@ -6,7 +6,6 @@ import { ActivatedRoute, Router } from '@angular/router';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
-import { NzFormControlComponent, NzFormItemComponent, NzFormLabelComponent } from 'ng-zorro-antd/form';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
@@ -20,8 +19,9 @@ import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { JobsService } from '@app/api/generated/services/JobsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { DataTable } from '@app/ui/data-table/data-table';
-import { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
+import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
+import { Select } from '@app/ui/select/select';
 
 /** Интервал опроса, пока есть активные задачи. SSE/WebSocket в backend нет — только polling. */
 export const JOBS_POLL_INTERVAL_MS = 2000;
@@ -70,15 +70,14 @@ export function parseJobsFilters(params: { get(name: string): string | null }): 
     FormsModule,
     TranslocoPipe,
     NzButtonComponent,
-    NzFormItemComponent,
-    NzFormControlComponent,
-    NzFormLabelComponent,
     NzIconDirective,
     NzOptionComponent,
     NzSelectComponent,
     NzTagComponent,
     DataTable,
-    FilterDrawer
+    FilterChips,
+    FilterDrawer,
+    Select
   ],
   templateUrl: './jobs.html',
   styleUrl: './jobs.scss'

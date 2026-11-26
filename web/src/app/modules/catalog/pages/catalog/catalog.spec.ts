@@ -5,8 +5,18 @@ import { ActivatedRoute, ParamMap, convertToParamMap, provideRouter } from '@ang
 import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { SearchOutline } from '@ant-design/icons-angular/icons';
+import {
+  CloseOutline,
+  ColumnWidthOutline,
+  FilterOutline,
+  MenuOutline,
+  MinusOutline,
+  SearchOutline,
+  SettingOutline,
+  TableOutline
+} from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
+import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { OpenAPI } from '@app/api/generated';
 import { CatalogPage } from './catalog';
@@ -27,6 +37,16 @@ describe('CatalogPage cursor pagination', () => {
 
   beforeEach(async () => {
     OpenAPI.BASE = '';
+    // Тестовое окружение без localStorage — минимальный стаб для CatalogPrefs.
+    const store = new Map<string, string>();
+    (globalThis as Record<string, unknown>)['localStorage'] = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+      clear: () => store.clear(),
+      key: (index: number) => [...store.keys()][index] ?? null,
+      length: 0
+    } as Storage;
     params$ = new BehaviorSubject(convertToParamMap({}));
     const routeStub = {
       snapshot: { data: {}, queryParamMap: convertToParamMap({}) },
@@ -46,8 +66,19 @@ describe('CatalogPage cursor pagination', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([SearchOutline]),
-        { provide: ActivatedRoute, useValue: routeStub }
+        provideNzIcons([
+          CloseOutline,
+          ColumnWidthOutline,
+          FilterOutline,
+          MenuOutline,
+          MinusOutline,
+          SearchOutline,
+          SettingOutline,
+          TableOutline
+        ]),
+        { provide: ActivatedRoute, useValue: routeStub },
+        // CatalogPage показывает сообщения валидации фильтров тостами.
+        { provide: NzMessageService, useValue: { warning: () => void 0, error: () => void 0 } }
       ]
     }).compileComponents();
   });
@@ -144,6 +175,51 @@ describe('CatalogPage cursor pagination', () => {
     expect(request.request.url).not.toContain('year=');
     request.flush({ items: [], page: 1, pageSize: 24, hasMore: false });
     await tick();
+
+    http.verify();
+  });
+
+  it('in infinite mode ignores the page param and appends the next portion by cursor', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+    params$.next(convertToParamMap({ page: '5' }));
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+
+    // Фоновые подстановки фильтров — как в обычном режиме.
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    // Лента всегда начинает с первой порции: номер страницы из URL игнорируем.
+    const first = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(first.request.url).toContain('page=1');
+    expect(first.request.url).not.toContain('cursor=');
+    first.flush({ items: [{ id: 'p1' }], page: 1, pageSize: 24, hasMore: true, nextCursor: 'cursor-2' });
+    await tick();
+
+    // Следующая порция догружается по курсору и дописывается в список.
+    const instance = fixture.componentInstance as unknown as { loadMore(): void };
+    instance.loadMore();
+    await tick();
+    const second = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(second.request.url).toContain('cursor=cursor-2');
+    expect(second.request.url).not.toContain('page=');
+    second.flush({ items: [{ id: 'p2' }], page: 2, pageSize: 24, hasMore: false });
+    await tick();
+
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.map((item) => item.id)).toEqual(['p1', 'p2']);
 
     http.verify();
   });

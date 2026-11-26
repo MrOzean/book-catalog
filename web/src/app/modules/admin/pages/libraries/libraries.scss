@@ -14,12 +14,36 @@
   gap: 6px;
 }
 
-.admin-libraries__save-error {
-  margin-bottom: 16px;
+// Форма источника в дровере: контролы с плавающими лейблами (bc-input/bc-select)
+// стопкой. Гэп единый со всеми дроверами (см. filter-drawer__body,
+// catalog__drawer-group).
+.admin-libraries__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .admin-libraries__locked-hint {
-  margin: 0 0 16px;
+  margin: 0;
   color: var(--color-muted);
   font-size: 0.85rem;
+}
+
+.admin-libraries__switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-libraries__switch-label {
+  color: var(--color-text);
+  font-size: 0.9rem;
+}
+
+// Футер дровера — общий вид с дровером фильтров (см. filter-drawer.scss).
+.admin-libraries__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

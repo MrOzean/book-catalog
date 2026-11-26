@@ -1,10 +1,27 @@
-<nz-input-wrapper class="search-input">
-  <span nzInputPrefix nz-icon nzType="search"></span>
-  <input
-    nz-input
-    type="search"
-    [formControl]="control"
-    [placeholder]="placeholder()"
-    [attr.aria-label]="ariaLabel() || placeholder()"
-  />
-</nz-input-wrapper>
+@if (label()) {
+  <!-- Плавающий лейбл: placeholder=" " — для детекта заполнения у bc-input;
+       сдвиг лейбла вправо (освобождаем место иконке) — в search-input.scss. -->
+  <bc-input [label]="label()">
+    <nz-input-wrapper class="search-input">
+      <span nzInputPrefix nz-icon nzType="search"></span>
+      <input
+        nz-input
+        type="search"
+        [formControl]="control"
+        placeholder=" "
+        [attr.aria-label]="ariaLabel() || label()"
+      />
+    </nz-input-wrapper>
+  </bc-input>
+} @else {
+  <nz-input-wrapper class="search-input">
+    <span nzInputPrefix nz-icon nzType="search"></span>
+    <input
+      nz-input
+      type="search"
+      [formControl]="control"
+      [placeholder]="placeholder()"
+      [attr.aria-label]="ariaLabel() || placeholder()"
+    />
+  </nz-input-wrapper>
+}

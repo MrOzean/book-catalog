@@ -1,0 +1,71 @@
+// Поле ввода с плавающим лейблом. Механика как у bc-select, но детект
+// «заполнен» — по :placeholder-shown внутреннего input (см. комментарий
+// в input.ts: placeholder обязателен). Стили намеренно не шарим между
+// контролами — фокусы разных типов полей правим независимо.
+.input {
+  // column-флекс: спроецированный input растягивается на всю ширину
+  // без единого стиля на нём (инкапсуляция его стилизовать не даст).
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  // Локальный контекст наложения: z-index лейбла сравнивается строго
+  // с соседями внутри обёртки, без влияния внешних контекстов.
+  isolation: isolate;
+}
+
+.input__label {
+  position: absolute;
+  // Покой: вертикально по центру поля, как текст/плейсхолдер внутри.
+  top: 50%;
+  left: 11px;
+  z-index: 2;
+  max-width: calc(100% - 40px);
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateY(-50%);
+  // Фон прозрачен в покое: лейбл «внутри» поля, вырез рамки не нужен.
+  transition:
+    top 0.15s ease,
+    transform 0.15s ease,
+    font-size 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  .input:focus-within &,
+  .input:has(input:not(:placeholder-shown)) & {
+    // Лейбл накрывает рамку пополам; подложка цвета поля вырезает линию
+    // рамки под текстом. Сдвиг чуть выше середины, как у Material.
+    top: 0;
+    font-size: 0.75rem;
+    background: var(--color-field, #fff);
+    border-radius: 6px;
+    transform: translateY(-62%);
+  }
+
+  .input:focus-within & {
+    color: var(--color-accent);
+  }
+}
+
+// Обязательное поле: вертикальная метка по левому краю внутри поля.
+// Псевдоэлемент на обёртке — не зависит от метрик шрифта, не сдвигает
+// текст и не вылезает за пределы обёртки.
+.input--required::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  z-index: 1;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--color-required);
+  transform: translateY(-50%);
+  pointer-events: none;
+}

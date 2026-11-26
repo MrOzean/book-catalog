@@ -1,96 +1,130 @@
 .catalog {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-}
-
-.catalog__header {
-  display: flex;
-  align-items: baseline;
   gap: 16px;
-
-  h1 {
-    margin: 0;
-    font-family: var(--font-display);
-    font-weight: 400;
-    font-size: 2rem;
-  }
 }
 
-.catalog__count {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 0.9rem;
-}
-
+// Компактный закреплённый тулбар: поиск, сортировка, быстрые фильтры,
+// кнопки «Фильтры»/настройки панели/режима листания. Быстрые фильтры —
+// настраиваемое подмножество всех фильтров (см. CatalogPrefs).
 .catalog__toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
+  padding: 8px 0;
+  background: var(--color-background);
+  // Рамка и тень — только в «прилипшем» состоянии (см. .catalog__toolbar--stuck):
+  // тулбар в потоке остаётся чистым, при прокрутке отделяется от контента.
+  border-bottom: 1px solid transparent;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 
-  nz-select {
-    min-width: 170px;
+  &.catalog__toolbar--stuck {
+    border-bottom-color: var(--color-border);
+    box-shadow: 0 6px 12px -10px color-mix(in srgb, var(--color-text) 35%, transparent);
+  }
+
+  nz-select,
+  nz-tree-select {
+    min-width: 140px;
+  }
+
+  // Хосты обёрток контролов: ширина по контенту, внутренний селект
+  // (min-width выше) растягивается на хост.
+  bc-select,
+  bc-genre-select {
+    flex: 0 1 auto;
+    min-width: 140px;
+  }
+
+  bc-suggest-input {
+    flex: 0 1 200px;
+  }
+
+  // Год на панели — компактный: фиксированные ширины инпутов.
+  .catalog__year-control {
+    flex: 0 1 auto;
+  }
+
+  .catalog__years {
+    flex: 0 0 auto;
+  }
+
+  .catalog__year {
+    flex: none;
+    width: 92px;
+  }
+
+  .catalog__year-exact {
+    flex: none;
+    width: 120px;
+  }
+
+  label[nz-checkbox] {
+    white-space: nowrap;
   }
 }
 
 .catalog__search {
-  flex: 1 1 280px;
+  flex: 1 1 260px;
 }
 
-.catalog__facet-filters {
+// Сентинел над тулбаром (1px): ушёл из вьюпорта вверх — тулбар прилип.
+.catalog__toolbar-sentinel {
+  height: 1px;
+}
+
+// Бейдж счётчика позиционируется абсолютно относительно хоста nz-badge и
+// вылезает за правый край кнопки: отступ вешаем на хост (не на кнопку
+// внутри), иначе бейдж якорится к углу пустого места.
+.catalog__filters-badge--badged {
+  // Бейдж с центром на углу кнопки: половина его ширины (~10–16px на 1–3
+  // знака) выступает наружу — резервируем место до соседней кнопки.
+  margin-right: 16px;
+}
+
+// Контрол года: точный год (один инпут) или диапазон от/до + кнопка
+// переключения режима. Базово инпуты делят доступную ширину (дровер),
+// на панели ширины фиксированные (см. .catalog__toolbar выше).
+.catalog__year-control {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 6px;
+}
 
-  bc-suggest-input {
-    flex: 1 1 180px;
-    max-width: 280px;
-  }
-
-  .catalog__isbn {
-    flex: 1 1 160px;
-    max-width: 240px;
-  }
-
-  .catalog__genre {
-    flex: 1 1 220px;
-    max-width: 320px;
-  }
-
-  .catalog__library {
-    min-width: 190px;
-    max-width: 260px;
-  }
-
-  // Некликабельные группы в выпадающем дереве жанров — серым, как заголовки.
-  .catalog__genre-group {
-    color: var(--color-muted);
-  }
-
-  .catalog__language {
-    min-width: 170px;
-  }
-
-  // Диапазон годов: пара компактных инпутов «от/до».
-  .catalog__years {
-    display: flex;
-    gap: 6px;
-  }
+.catalog__years {
+  display: flex;
+  flex: 1;
+  gap: 6px;
 
   .catalog__year {
-    width: 100px;
-  }
-
-  .catalog__rating {
-    min-width: 150px;
+    flex: 1;
+    min-width: 80px;
   }
 }
 
-.catalog__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.catalog__year-exact {
+  flex: 1;
+  min-width: 100px;
+}
+
+// Кнопка режима года: фиксированная высота вровень с nz-input-number,
+// иначе baseline кнопки даёт ступеньку относительно инпута.
+.catalog__year-mode {
+  flex: none;
+  width: 32px;
+  height: var(--ant-control-height, 32px);
+  padding: 0;
+}
+
+// Некликабельные группы в выпадающем дереве жанров — серым, как заголовки.
+.catalog__genre-group {
+  color: var(--color-muted);
 }
 
 .catalog__grid {
@@ -111,13 +145,115 @@ nz-empty {
   margin: 40px 0;
 }
 
-.catalog__pagination {
+// Пейджер без total: «Назад / Страница N / Вперёд» (total API не отдаёт).
+.catalog__pager {
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: 12px;
   margin-top: 24px;
 }
 
+.catalog__pager-page {
+  color: var(--color-muted);
+}
+
+// Бесконечная лента: индикатор догрузки и сентинел для IntersectionObserver.
+.catalog__more {
+  margin: 16px 0 0;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.catalog__more-error {
+  margin-top: 16px;
+}
+
+.catalog__sentinel {
+  height: 1px;
+}
+
+// Дровер всех фильтров: контролы во всю ширину, группы с подзаголовками.
+.catalog__drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
+  h3 {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  nz-select,
+  nz-tree-select,
+  bc-suggest-input,
+  bc-select,
+  bc-genre-select {
+    width: 100%;
+  }
+
+  // Хосты обёрток — инлайн по умолчанию: блочным делает их width из списка
+  // выше не сработает, нужен display.
+  bc-select,
+  bc-genre-select {
+    display: block;
+  }
+
+  label[nz-checkbox] {
+    white-space: normal;
+  }
+}
+
+.catalog__drawer-group {
+  // Единый гэп контролов дроверов (см. filter-drawer__body,
+  // admin-libraries__form): парящий лейбл следующего поля выступает над
+  // рамкой ~10px, меньший гэп даёт визуальный наезд.
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+// Футер дровера — общий вид с дровером фильтров (см. filter-drawer.scss).
+.catalog__drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+// Дровер настройки панели: чекбоксы списком.
+.catalog__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  label[nz-checkbox] {
+    display: flex;
+    margin: 0;
+  }
+}
+
+.catalog__panel-hint {
+  margin: 0 0 4px;
+  color: var(--color-muted);
+}
+
 @media (max-width: 640px) {
+  .catalog__toolbar {
+    .catalog__search {
+      flex-basis: 100%;
+    }
+
+    nz-select,
+    nz-tree-select {
+      flex: 1 1 130px;
+      min-width: 0;
+    }
+  }
+
   .catalog__grid {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
     gap: 12px;

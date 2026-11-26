@@ -7,14 +7,27 @@ import { debounce, distinctUntilChanged } from 'rxjs/operators';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent } from 'ng-zorro-antd/input';
 
+import { Input as BcInput } from '../input/input';
+
 /**
  * Строка поиска с debounce: эмитит valueChange после паузы в вводе
  * и синхронизируется с внешним значением (например, из query-параметров URL).
+ *
+ * Опциональный label включает режим «плавающего лейбла» (обёртка bc-input):
+ * лейбл в покое на месте плейсхолдера, при вводе встаёт на рамку. Лейбл
+ * сдвинут вправо (--input-label-left), чтобы не налезать на иконку-префикс.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-search-input',
-  imports: [ReactiveFormsModule, NzIconDirective, NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent],
+  imports: [
+    ReactiveFormsModule,
+    NzIconDirective,
+    NzInputDirective,
+    NzInputPrefixDirective,
+    NzInputWrapperComponent,
+    BcInput
+  ],
   templateUrl: './search-input.html',
   styleUrl: './search-input.scss'
 })
@@ -23,6 +36,8 @@ export class SearchInput {
   readonly placeholder = input('');
   readonly ariaLabel = input('');
   readonly debounceMs = input(400);
+  /** Плавающий лейбл; задан — плейсхолдер не используется. */
+  readonly label = input('');
 
   readonly valueChange = output<string>();
 

@@ -87,121 +87,101 @@
   </bc-data-table>
 </section>
 
-<nz-modal
-  [nzVisible]="modalOpen()"
+<nz-drawer
+  [nzVisible]="drawerOpen()"
   [nzTitle]="(editingId() ? 'admin.libraries.modalEditTitle' : 'admin.libraries.modalCreateTitle') | transloco"
   [nzFooter]="footerTpl"
+  [nzWidth]="480"
   [nzMaskClosable]="false"
-  (nzOnCancel)="closeModal()"
+  (nzOnClose)="closeDrawer()"
 >
-  <ng-container *nzModalContent>
-    @if (saveError()) {
-      <nz-alert
-        class="admin-libraries__save-error"
-        nzType="error"
-        nzShowIcon
-        [nzMessage]="'admin.libraries.saveFailed' | transloco"
-      />
-    }
+  <ng-container *nzDrawerContent>
+    <div class="admin-libraries__form">
+      @if (saveError()) {
+        <nz-alert
+          nzType="error"
+          nzShowIcon
+          [nzMessage]="'admin.libraries.saveFailed' | transloco"
+        />
+      }
 
-    <nz-form-item>
-      <nz-form-label [nzRequired]="true">{{ 'admin.libraries.fieldName' | transloco }}</nz-form-label>
-      <nz-form-control>
-        <input nz-input [(ngModel)]="form.name" maxlength="200" />
-      </nz-form-control>
-    </nz-form-item>
+      <bc-input [label]="'admin.libraries.fieldName' | transloco" [required]="true">
+        <input nz-input [(ngModel)]="form.name" maxlength="200" required placeholder=" " />
+      </bc-input>
 
-    @if (!editingId()) {
-      <nz-form-item>
-        <nz-form-label>{{ 'admin.libraries.fieldKind' | transloco }}</nz-form-label>
-        <nz-form-control>
+      @if (!editingId()) {
+        <bc-select [label]="'admin.libraries.fieldKind' | transloco">
           <nz-select [(ngModel)]="form.kind" (ngModelChange)="onKindChange()" nzBlock>
             <nz-option nzValue="books" [nzLabel]="'library.kind.books' | transloco" />
             <nz-option nzValue="comics" [nzLabel]="'library.kind.comics' | transloco" />
           </nz-select>
-        </nz-form-control>
-      </nz-form-item>
+        </bc-select>
 
-      <nz-form-item>
-        <nz-form-label>{{ 'admin.libraries.fieldSourceType' | transloco }}</nz-form-label>
-        <nz-form-control>
+        <bc-select [label]="'admin.libraries.fieldSourceType' | transloco">
           <nz-select [(ngModel)]="form.sourceType" nzBlock [nzDisabled]="form.kind === 'comics'">
             <nz-option nzValue="inpx" [nzLabel]="'library.source.inpx' | transloco" />
             <nz-option nzValue="folder" [nzLabel]="'library.source.folder' | transloco" />
           </nz-select>
-        </nz-form-control>
-      </nz-form-item>
-    } @else {
-      <p class="admin-libraries__locked-hint">{{ 'admin.libraries.kindLockedHint' | transloco }}</p>
-    }
+        </bc-select>
+      } @else {
+        <p class="admin-libraries__locked-hint">{{ 'admin.libraries.kindLockedHint' | transloco }}</p>
+      }
 
-    <nz-form-item>
-      <nz-form-label [nzRequired]="true">{{ 'admin.libraries.fieldRootPath' | transloco }}</nz-form-label>
-      <nz-form-control [nzExtra]="rootPathHint">
-        <input nz-input [(ngModel)]="form.rootPath" />
-      </nz-form-control>
-    </nz-form-item>
-    <ng-template #rootPathHint>
-      {{
-        (form.sourceType === 'inpx'
-          ? 'admin.libraries.fieldRootPathHintInpx'
-          : 'admin.libraries.fieldRootPathHintFolder'
-        ) | transloco
-      }}
-    </ng-template>
+      <bc-input [label]="'admin.libraries.fieldRootPath' | transloco" [required]="true">
+        <input nz-input [(ngModel)]="form.rootPath" required placeholder=" " />
+      </bc-input>
 
-    @if (form.sourceType === 'inpx') {
-      <nz-form-item>
-        <nz-form-label [nzRequired]="true">{{ 'admin.libraries.fieldCatalogPath' | transloco }}</nz-form-label>
-        <nz-form-control>
-          <input nz-input [(ngModel)]="form.catalogPath" />
-        </nz-form-control>
-      </nz-form-item>
+      @if (form.sourceType === 'inpx') {
+        <bc-input [label]="'admin.libraries.fieldCatalogPath' | transloco" [required]="true">
+          <input nz-input [(ngModel)]="form.catalogPath" required placeholder=" " />
+        </bc-input>
 
-      <nz-form-item>
-        <nz-form-label>{{ 'admin.libraries.fieldCoversPath' | transloco }}</nz-form-label>
-        <nz-form-control>
-          <input nz-input [(ngModel)]="form.coversPath" />
-        </nz-form-control>
-      </nz-form-item>
-    }
+        <bc-input [label]="'admin.libraries.fieldCoversPath' | transloco">
+          <input nz-input [(ngModel)]="form.coversPath" placeholder=" " />
+        </bc-input>
+      }
 
-    @if (form.kind === 'comics') {
-      <nz-form-item>
-        <nz-form-label [nzRequired]="true">{{ 'admin.libraries.fieldParserProfile' | transloco }}</nz-form-label>
-        <nz-form-control>
-          <nz-select [(ngModel)]="form.parserProfile" nzBlock>
+      @if (form.kind === 'comics') {
+        <bc-select [label]="'admin.libraries.fieldParserProfile' | transloco" [required]="true">
+          <nz-select
+            [(ngModel)]="form.parserProfile"
+            nzBlock
+            required
+            [attr.aria-required]="true"
+          >
             <nz-option nzValue="manga" [nzLabel]="'admin.libraries.profile.manga' | transloco" />
             <nz-option nzValue="comic" [nzLabel]="'admin.libraries.profile.comic' | transloco" />
             <nz-option nzValue="comic_vine" [nzLabel]="'admin.libraries.profile.comicVine' | transloco" />
           </nz-select>
-        </nz-form-control>
-      </nz-form-item>
-    }
+        </bc-select>
+      }
 
-    @if (editingId()) {
-      <nz-form-item>
-        <nz-form-label>{{ 'admin.libraries.fieldEnabled' | transloco }}</nz-form-label>
-        <nz-form-control>
+      @if (editingId()) {
+        <div class="admin-libraries__switch-row">
+          <span class="admin-libraries__switch-label">{{ 'admin.libraries.fieldEnabled' | transloco }}</span>
           <nz-switch [(ngModel)]="form.enabled" />
-        </nz-form-control>
-      </nz-form-item>
-    }
+        </div>
+      }
+    </div>
   </ng-container>
-</nz-modal>
+</nz-drawer>
 
 <ng-template #footerTpl>
-  <button nz-button nzType="default" type="button" (click)="closeModal()" [disabled]="saving()">
-    {{ 'common.cancel' | transloco }}
-  </button>
-  <button
-    nz-button
-    nzType="primary"
-    type="button"
-    [nzLoading]="saving()"
-    [disabled]="!canSave()"
-    (click)="save()"
-  >
-    {{ (saving() ? 'admin.libraries.saving' : 'admin.libraries.save') | transloco }}
-  </button>
+  <!-- Общий вид футера — как у дровера фильтров: действия справа, основное
+       справа-крайнее primary-кнопкой. -->
+  <div class="admin-libraries__footer">
+    <button nz-button nzType="default" type="button" (click)="closeDrawer()" [disabled]="saving()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="saving()"
+      [disabled]="!canSave()"
+      (click)="save()"
+    >
+      {{ (saving() ? 'admin.libraries.saving' : 'admin.libraries.save') | transloco }}
+    </button>
+  </div>
 </ng-template>

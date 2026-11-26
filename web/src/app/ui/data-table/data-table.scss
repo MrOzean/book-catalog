@@ -15,7 +15,7 @@
     margin: 0;
     font-family: var(--font-display);
     font-weight: 400;
-    font-size: 2rem;
+    font-size: 1.6rem;
     letter-spacing: -0.03em;
   }
 
@@ -27,6 +27,16 @@
 }
 
 .data-table__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+// Слот действий: без собственного flex кнопки проецируемой страницы слипаются.
+// ::ng-deep необходим: спроецированный div несёт атрибут инкапсуляции
+// родительской страницы, обычный селектор его не достаёт.
+.data-table__actions-slot ::ng-deep [dataTableActions] {
   display: flex;
   align-items: center;
   gap: 8px;

@@ -166,4 +166,10 @@ describe('activeFilterChips', () => {
       { id: 'yearMax', key: 'yearMax', value: '2000' }
     ]);
   });
+
+  it('emits a single chip when both year bounds match (exact year)', () => {
+    const query = parseCatalogQuery(convertToParamMap({ year: '2006' }));
+
+    expect(activeFilterChips(query)).toEqual([{ id: 'year', key: 'year', value: '2006' }]);
+  });
 });

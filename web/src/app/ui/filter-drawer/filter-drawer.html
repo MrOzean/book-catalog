@@ -1,5 +1,11 @@
 <div class="filter-drawer">
-  <nz-badge [nzCount]="activeCount()" [nzShowZero]="false" [nzOffset]="[8, 8]">
+  <nz-badge
+    [nzCount]="activeCount()"
+    [nzShowZero]="false"
+    [nzOffset]="[0, 0]"
+    class="filter-drawer__badge"
+    [class.filter-drawer__badge--badged]="activeCount() > 0"
+  >
     <button nz-button nzType="default" type="button" (click)="open()">
       <span nz-icon nzType="filter"></span>
       {{ 'common.filters' | transloco }}

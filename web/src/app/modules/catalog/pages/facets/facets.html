@@ -7,7 +7,7 @@
     <bc-search-input
       class="facets__search"
       [value]="query().q"
-      [placeholder]="placeholderKey | transloco"
+      [label]="placeholderKey | transloco"
       [ariaLabel]="placeholderKey | transloco"
       (valueChange)="onSearch($event)"
     />

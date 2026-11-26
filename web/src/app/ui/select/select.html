@@ -1,0 +1,7 @@
+<!-- Класс --required на внутреннем div: метка ::before позиционируется
+     относительно обёртки с position:relative, а не хост-элемента. -->
+<div class="select" [class.select--required]="required()">
+  <!-- title: обрезанный лейбл можно прочитать целиком с hover. -->
+  <span class="select__label" [title]="label()">{{ label() }}</span>
+  <ng-content />
+</div>

@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
+  CloseOutline,
   ColumnHeightOutline,
   EditOutline,
   PlayCircleOutline,
@@ -104,7 +105,15 @@ describe('AdminLibrariesPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([ColumnHeightOutline, EditOutline, PlayCircleOutline, PlusOutline, ReloadOutline, SyncOutline]),
+        provideNzIcons([
+          CloseOutline,
+          ColumnHeightOutline,
+          EditOutline,
+          PlayCircleOutline,
+          PlusOutline,
+          ReloadOutline,
+          SyncOutline
+        ]),
         JobLauncher
       ]
     }).compileComponents();
@@ -163,7 +172,7 @@ describe('AdminLibrariesPage', () => {
     await tick();
     await saved;
 
-    expect(page['modalOpen']()).toBe(false);
+    expect(page['drawerOpen']()).toBe(false);
     http.verify();
   });
 

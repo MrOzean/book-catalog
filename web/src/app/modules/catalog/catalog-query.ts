@@ -123,12 +123,17 @@ function parseRatingMin(raw: string | null): number {
 }
 
 export type FilterChipKey =
+  | 'library'
+  | 'format'
+  | 'availability'
+  | 'hideDuplicates'
   | 'author'
   | 'series'
   | 'genre'
   | 'language'
   | 'keyword'
   | 'isbn'
+  | 'year'
   | 'yearMin'
   | 'yearMax'
   | 'ratingMin';
@@ -151,17 +156,32 @@ export function activeFilterChips(query: CatalogQuery): FilterChip[] {
       chips.push({ id: `${key}:${value}`, key, value });
     }
   };
+  // Библиотека/формат/доступность/дубликаты живут в дровере фильтров —
+  // без чипсов их активное состояние было бы не видно вовсе.
+  list('library', query.libraryIds);
+  list('format', query.formats);
+  if (query.availability) {
+    chips.push({ id: 'availability', key: 'availability', value: query.availability });
+  }
+  if (query.hideDuplicates) {
+    chips.push({ id: 'hideDuplicates', key: 'hideDuplicates', value: '' });
+  }
   list('author', query.authors);
   list('series', query.series);
   list('genre', query.genres);
   list('language', query.languages);
   list('keyword', query.keywords);
   list('isbn', query.isbns);
-  if (query.yearMin > 0) {
-    chips.push({ id: 'yearMin', key: 'yearMin', value: String(query.yearMin) });
-  }
-  if (query.yearMax > 0) {
-    chips.push({ id: 'yearMax', key: 'yearMax', value: String(query.yearMax) });
+  // Совпавшие границы — точный год, один чип вместо пары.
+  if (query.yearMin > 0 && query.yearMin === query.yearMax) {
+    chips.push({ id: 'year', key: 'year', value: String(query.yearMin) });
+  } else {
+    if (query.yearMin > 0) {
+      chips.push({ id: 'yearMin', key: 'yearMin', value: String(query.yearMin) });
+    }
+    if (query.yearMax > 0) {
+      chips.push({ id: 'yearMax', key: 'yearMax', value: String(query.yearMax) });
+    }
   }
   if (query.ratingMin > 0) {
     chips.push({ id: 'ratingMin', key: 'ratingMin', value: String(query.ratingMin) });
