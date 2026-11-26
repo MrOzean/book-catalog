@@ -325,6 +325,100 @@ func encodeCP1251(t *testing.T, value string) []byte {
 	return encoded
 }
 
+// viewLatin1 показывает байты строки как Latin-1 — так в старых сборках
+// выглядит двойное кодирование UTF-8/CP1251 → Latin-1. Представления строим
+// программно, чтобы не хранить mojibake-литералы в исходниках.
+func viewLatin1(value string) string {
+	runes := make([]rune, 0, len(value))
+	for _, b := range []byte(value) {
+		runes = append(runes, rune(b))
+	}
+	return string(runes)
+}
+
+// viewEncoding показывает байты строки в указанной однобайтовой кодировке
+// (CP1252/CP1251) — второй вариант двойного кодирования из старых сборок.
+func viewEncoding(t *testing.T, encoding *charmap.Charmap, value string) string {
+	t.Helper()
+	decoded, err := encoding.NewDecoder().Bytes([]byte(value))
+	if err != nil {
+		t.Fatalf("view %v: %v", encoding, err)
+	}
+	return string(decoded)
+}
+
+func TestRepairMojibake(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		value string
+		want  string
+	}{
+		// UTF-8 как CP1252: байт 0x80 («р») виден как «€».
+		{"utf8 as cp1252", viewEncoding(t, charmap.Windows1252, "Здоровье"), "Здоровье"},
+		// UTF-8 как Latin-1: байты 0x80–0x9F видны как управляющие U+0080–U+009F.
+		{"utf8 as latin1", viewLatin1("Современная русская литература"), "Современная русская литература"},
+		// CP1251 как Latin-1.
+		{"cp1251 as latin1", viewLatin1(string(encodeCP1251(t, "полный параллельный перевод"))), "полный параллельный перевод"},
+		{"cp1251 as latin1 capital", viewLatin1(string(encodeCP1251(t, "Ребекка"))), "Ребекка"},
+		// UTF-8 как CP1251.
+		{"utf8 as cp1251", viewEncoding(t, charmap.Windows1251, "Служба"), "Служба"},
+		// Смешанное поле: нормальный текст соседствует с mojibake.
+		{"mixed field", "Эльфицид: " + viewEncoding(t, charmap.Windows1251, "Служба"), "Эльфицид: Служба"},
+		// Легитимные тексты не трогаем.
+		{"spanish untouched", "MI CONFESION CARLOS CASTAÑO revela sus secretos", "MI CONFESION CARLOS CASTAÑO revela sus secretos"},
+		{"spanish lower untouched", "señor Niño", "señor Niño"},
+		{"french untouched", "Éléonore à la carte", "Éléonore à la carte"},
+		{"russian untouched", "Обычный русский текст «с кавычками»", "Обычный русский текст «с кавычками»"},
+		{"plain ascii untouched", "network_literature", "network_literature"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			if got := repairMojibake(testCase.value); got != testCase.want {
+				t.Errorf("repairMojibake(%q) = %q, want %q", testCase.value, got, testCase.want)
+			}
+		})
+	}
+}
+
+// Реальные значения из каталога (старые librusec-сборки): двойное кодирование
+// в исходных .inp, а не ошибка парсера.
+func TestCleanINPXTextRepairsRealWorldMojibake(t *testing.T) {
+	t.Parallel()
+
+	samples := map[string]string{
+		"Ð\u0097Ð´Ð¾Ñ\u0080Ð¾Ð²Ñ\u008cÐµ": "Здоровье",
+		"ïîëíûé ïàðàëëåëüíûé ïåðåâîä êíèãè \"Ðåáåêêà\" äëÿ ÷òåíèÿ íà ìîáèëüíûõ óñòðîéñòâàõ": "полный параллельный перевод книги \"Ребекка\" для чтения на мобильных устройствах",
+		// Эти строки повреждены безвозвратно: байты 0x80–0x9F (U+0080–U+009F)
+		// были вырезаны старой чисткой до появления ремонта. Восстановить
+		// нельзя — но и превращать в «РЎРѕРІСРµ…» повторным декодированием
+		// нельзя, поэтому значения остаются как есть.
+		"Ð¡Ð¾Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð°Ñ ÑÑÑÑÐºÐ°Ñ Ð»Ð¸ÑÐµÑÐ°ÑÑÑÐ°": "Ð¡Ð¾Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð°Ñ ÑÑÑÑÐºÐ°Ñ Ð»Ð¸ÑÐµÑÐ°ÑÑÑÐ°",
+		"ÐÐµÐ´Ð¸ÑÐ¸Ð½Ð°, ÐÐ´Ð¾ÑÐ¾Ð²ÑÐµ, ÐÐ±ÑÐ°Ñ Ð¿ÑÐ¸ÑÐ¾Ð»Ð¾Ð³Ð¸Ñ": "ÐÐµÐ´Ð¸ÑÐ¸Ð½Ð°, ÐÐ´Ð¾ÑÐ¾Ð²ÑÐµ, ÐÐ±ÑÐ°Ñ Ð¿ÑÐ¸ÑÐ¾Ð»Ð¾Ð³Ð¸Ñ",
+		// Заголовок, прочитанный целиком как CP1251: ремонт собирает
+		// «Служба» из «РЎР»СѓР¶Р±Р°».
+		"РЎР»СѓР¶Р±Р°": "Служба",
+	}
+	for input, want := range samples {
+		if got := cleanINPXText(input); got != want {
+			t.Errorf("cleanINPXText(%q) =\n  %q, want\n  %q", input, got, want)
+		}
+	}
+}
+
+func TestCleanINPXTextRepairsMojibakeBeforeStrippingControls(t *testing.T) {
+	t.Parallel()
+
+	// «р» в UTF-8 — байт 0x80; в Latin-1-виде это управляющий U+0080.
+	// Если чистка управляющих символов выполнится раньше ремонта,
+	// байт потеряется и слово станет невосстановимым.
+	if got := cleanINPXText(viewLatin1("Здоровье")); got != "Здоровье" {
+		t.Errorf("cleanINPXText(mojibake) = %q, want %q", got, "Здоровье")
+	}
+}
+
 func TestCleanINPXTextRemovesLegacyArtifacts(t *testing.T) {
 	t.Parallel()
 

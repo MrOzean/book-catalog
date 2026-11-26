@@ -352,8 +352,12 @@ func resolveINPXStructure(archive archives.Archive, entries []archives.Entry) (i
 // В Flibusta/lib.rus.ec байты \x1C/\x1D исторически обозначают кавычки-ёлочки
 // «», а внутри полей встречаются BOM (U+FEFF), NBSP и прочие управляющие
 // символы. Без очистки такие названия отображаются в UI с «тофу»-символами.
+// Двойное кодирование ремонтируется до удаления управляющих символов:
+// байты 0x80–0x9F в Latin-1-представлении — это U+0080–U+009F, и их потеря
+// делает ремонт необратимым.
 func cleanINPXText(value string) string {
 	value = strings.NewReplacer("\x1c", "«", "\x1d", "»").Replace(value)
+	value = repairMojibake(value)
 	value = strings.Map(func(r rune) rune {
 		switch {
 		case r == '\u00a0':
@@ -365,6 +369,174 @@ func cleanINPXText(value string) string {
 	}, value)
 	return strings.TrimSpace(value)
 }
+
+// cp1251ViewMarkers — символы, характерные для UTF-8-байтов, показанных как
+// CP1251 (маппинг байтов 0x80–0xBF). Общие с нормальным русским текстом
+// символы («»—–•…№ё) не включены: они дают ложные срабатывания фильтра.
+const cp1251ViewMarkers = "ЂЃ‚ѓ„†‡‰Љ‹ЊЌЋЏђљ›њќџЎўЈ¤Ґ¦ЄЅѕјЇІі"
+
+// cp1252Specials — обратный маппинг символов CP1252 в байты 0x80–0x9F:
+// двойно закодированный текст мог быть показан как CP1252, а не Latin-1.
+var cp1252Specials = map[rune]byte{
+	'€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85,
+	'†': 0x86, '‡': 0x87, 'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a,
+	'‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e, '‘': 0x91, '’': 0x92,
+	'“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97,
+	'˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c,
+	'ž': 0x9e, 'Ÿ': 0x9f,
+}
+
+// repairMojibake восстанавливает текст, дважды закодированный в старых
+// сборках коллекций (исходные .inp уже содержат mojibake, парсер здесь
+// ни при чём): UTF-8 как CP1252/Latin-1 («Ð—Ð´Ð¾Ñ€Ð¾Ð²ÑŒÐµ»), CP1251 как
+// Latin-1 («ïîëíûé») и UTF-8 как CP1251 («РЎР»СѓР¶Р±Р°»). Ремонт потокенный,
+// потому что в одном поле нормальный текст соседствует с mojibake
+// («Эльфицид: РЎР»СѓР¶Р±Р°»). Кандидат принимается только после строгой
+// валидации, поэтому легитимные «Ñ»/«Ð» (испанский, исландский) и обычная
+// кириллица не затрагиваются.
+func repairMojibake(value string) string {
+	if !hasMojibakeMarkers(value) {
+		return value
+	}
+	var out strings.Builder
+	out.Grow(len(value))
+	tokenStart := -1
+	flush := func(end int) {
+		if tokenStart >= 0 {
+			out.WriteString(repairMojibakeToken(value[tokenStart:end]))
+			tokenStart = -1
+		}
+	}
+	for index, r := range value {
+		if unicode.IsSpace(r) {
+			flush(index)
+			out.WriteRune(r)
+		} else if tokenStart < 0 {
+			tokenStart = index
+		}
+	}
+	flush(len(value))
+	return out.String()
+}
+
+// hasMojibakeMarkers — дешёвый фильтр: есть ли символы из Latin-1
+// доп-диапазона или характерные для CP1251-представления UTF-8.
+func hasMojibakeMarkers(value string) bool {
+	return strings.IndexFunc(value, func(r rune) bool {
+		return (r >= 0x80 && r <= 0xff) || strings.ContainsRune(cp1251ViewMarkers, r)
+	}) >= 0
+}
+
+func hasCP1251ViewMarkers(value string) bool {
+	return strings.ContainsAny(value, cp1251ViewMarkers)
+}
+
+// repairMojibakeToken пытается три обратимых преобразования и возвращает
+// первое прошедшее валидацию; иначе токен остаётся как есть.
+func repairMojibakeToken(token string) string {
+	// UTF-8 как CP1252/Latin-1: любая кириллица даёт ведущий «Ð»/«Ñ»
+	// (байты 0xD0/0xD1). Валидация utf8.Valid отсекает легитимные
+	// испанские/исландские слова с Ñ/Ð.
+	if strings.ContainsAny(token, "ÐÑ") {
+		if raw, ok := latin1ishBytes(token); ok && utf8.Valid(raw) {
+			if repaired := string(raw); countCyrillic(repaired) > 0 {
+				return repaired
+			}
+		}
+	}
+	// UTF-8 как CP1251: «Р»/«С» (байты 0xD0/0xD1) + символы второго байта.
+	if strings.ContainsAny(token, "РС") && hasCP1251ViewMarkers(token) {
+		if encoded, err := charmap.Windows1251.NewEncoder().String(token); err == nil && utf8.ValidString(encoded) {
+			if countCyrillic(encoded) >= 2 {
+				return encoded
+			}
+		}
+	}
+	// CP1251 как Latin-1: слово целиком из «кириллических» байтов CP1251.
+	if isCP1251Latin1Candidate(token) {
+		raw := make([]byte, 0, len(token))
+		for _, r := range token {
+			raw = append(raw, byte(r))
+		}
+		if decoded, err := charmap.Windows1251.NewDecoder().Bytes(raw); err == nil {
+			if repaired := string(decoded); countCyrillic(repaired) >= 2 {
+				return repaired
+			}
+		}
+	}
+	return token
+}
+
+// isCP1251TextByte — байты, из которых состоит русский текст в CP1251:
+// буквы А–я (0xC0–0xFF), Ё/ё (0xA8/0xB8), кавычки «» (0xAB/0xBB) и № (0xB9).
+// Прочие байты 0x80–0xBF — признак не CP1251-текста, а обрезанного
+// UTF-8-как-Latin-1 (ведущие байты 0x80–0xBF там массовые).
+func isCP1251TextByte(b byte) bool {
+	switch {
+	case b >= 0xc0, b == 0xa8, b == 0xb8, b == 0xab, b == 0xbb, b == 0xb9:
+		return true
+	}
+	return false
+}
+
+// isCP1251Latin1Candidate — токен похож на CP1251-текст, показанный как
+// Latin-1: все не-ASCII символы укладываются в байты CP1251-текста, ASCII-
+// букв нет (иначе это европейское слово с диакритикой), а «кириллических»
+// байтов ≥2. Строгий фильтр не даёт повторно «чинить» строки UTF-8-как-
+// Latin-1 с уже потерянными байтами 0x80–0x9F: они декодировались бы
+// в мусор вида «РЎРѕРІСРµ…», а восстановить потерянное всё равно нельзя.
+func isCP1251Latin1Candidate(token string) bool {
+	letters := 0
+	for _, r := range token {
+		switch {
+		case r < 0x80:
+			if unicode.IsLetter(r) {
+				return false
+			}
+		case r <= 0xff:
+			if !isCP1251TextByte(byte(r)) {
+				return false
+			}
+			if r >= 0xc0 {
+				letters++
+			}
+		default:
+			return false
+		}
+	}
+	return letters >= 2
+}
+
+// latin1ishBytes восстанавливает исходные байты из Latin-1/CP1252-вида:
+// символы U+0000–U+00FF — это сами байты, спецсимволы CP1252 — по таблице.
+func latin1ishBytes(value string) ([]byte, bool) {
+	raw := make([]byte, 0, len(value))
+	for _, r := range value {
+		switch {
+		case r < 0x100:
+			raw = append(raw, byte(r))
+		default:
+			b, ok := cp1252Specials[r]
+			if !ok {
+				return nil, false
+			}
+			raw = append(raw, b)
+		}
+	}
+	return raw, true
+}
+
+func countCyrillic(value string) int {
+	count := 0
+	for _, r := range value {
+		if unicode.Is(unicode.Cyrillic, r) {
+			count++
+		}
+	}
+	return count
+}
+
+
 
 // splitINPLine разбивает запись .inp по разделителю полей \x04. Завершающий
 // разделитель воспринимается как терминатор последнего поля.
