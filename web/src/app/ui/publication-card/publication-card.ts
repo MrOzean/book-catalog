@@ -1,32 +1,41 @@
 import { UpperCasePipe } from '@angular/common';
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, effect, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
-import { coverUrl } from '@app/services/format';
+import { Cover } from '@app/ui/cover/cover';
 
 @Component({
   selector: 'bc-publication-card',
-  imports: [RouterLink, UpperCasePipe, TranslocoPipe],
+  imports: [RouterLink, UpperCasePipe, TranslocoPipe, Cover],
   templateUrl: './publication-card.html',
   styleUrl: './publication-card.scss'
 })
 export class PublicationCard {
   readonly publication = input.required<catalog_Publication>();
 
-  protected readonly coverFailed = signal(false);
+  /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */
+  protected readonly fileGone = signal(false);
 
-  protected readonly cover = computed(() =>
-    this.coverFailed() ? null : coverUrl(this.publication().file?.id)
+  protected readonly missing = computed(
+    () => this.fileGone() || this.publication().file?.availability === 'missing'
   );
 
-  /** API отдаёт 204 без тела, когда обложки нет: показываем плейсхолдер. */
-  protected onCoverLoad(event: Event): void {
-    if (!(event.target as HTMLImageElement).naturalWidth) {
-      this.coverFailed.set(true);
-    }
+  private lastFileId?: string;
+
+  constructor() {
+    // Сбрасываем признак только при смене самого файла: при обновлении
+    // списка bc-cover не перезапрашивает обложку с тем же fileId и
+    // повторного 410 не будет.
+    effect(() => {
+      const fileId = this.publication().file?.id;
+      if (fileId !== this.lastFileId) {
+        this.lastFileId = fileId;
+        this.fileGone.set(false);
+      }
+    });
   }
 
   protected readonly authorsLine = computed(() => {

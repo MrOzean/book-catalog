@@ -1,19 +1,13 @@
 <a class="card" [routerLink]="['/catalog', publication().id]">
   <div class="card__cover">
-    @if (cover(); as url) {
-      <img
-        [src]="url"
-        [alt]="'card.coverAlt' | transloco: { title: publication().title ?? '' }"
-        loading="lazy"
-        decoding="async"
-        fetchpriority="low"
-        (error)="coverFailed.set(true)"
-        (load)="onCoverLoad($event)"
-      />
-    } @else {
+    <bc-cover
+      [fileId]="publication().file?.id"
+      [alt]="'card.coverAlt' | transloco: { title: publication().title ?? '' }"
+      (gone)="fileGone.set(true)"
+    >
       <span class="card__placeholder" aria-hidden="true">{{ initials() }}</span>
-    }
-    @if (publication().file?.availability === 'missing') {
+    </bc-cover>
+    @if (missing()) {
       <span class="card__badge card__badge--missing">{{ 'card.missing' | transloco }}</span>
     }
   </div>

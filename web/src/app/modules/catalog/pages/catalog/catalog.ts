@@ -13,6 +13,7 @@ import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { SearchService } from '@app/api/generated/services/SearchService';import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
+import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { SearchInput } from '@app/ui/search-input/search-input';
@@ -55,6 +56,7 @@ export class CatalogPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly searchService = inject(SearchService);
+  private readonly coverLoader = inject(CoverLoader);
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
   protected readonly page = signal<catalog_PublicationPage | null>(null);
@@ -169,6 +171,10 @@ export class CatalogPage {
 
   private load(query: CatalogQuery): void {
     this.activeRequest?.unsubscribe();
+    // Карточки прежней страницы остаются в DOM до прихода новых данных:
+    // гасим их загрузки обложек, чтобы не качать впустую и не держать
+    // соединения браузера.
+    this.coverLoader.cancelPending();
     this.loading.set(true);
     this.error.set('');
 

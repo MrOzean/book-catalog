@@ -14,7 +14,8 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { PublicationsService } from '@app/api/generated/services/PublicationsService';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
-import { coverUrl, downloadUrl, formatBytes } from '@app/services/format';
+import { downloadUrl, formatBytes } from '@app/services/format';
+import { Cover } from '@app/ui/cover/cover';
 
 @Component({
   selector: 'bc-publication',
@@ -27,7 +28,8 @@ import { coverUrl, downloadUrl, formatBytes } from '@app/services/format';
     NzIconDirective,
     NzResultComponent,
     NzSpinComponent,
-    NzTagComponent
+    NzTagComponent,
+    Cover
   ],
   templateUrl: './publication.html',
   styleUrl: './publication.scss'
@@ -39,26 +41,25 @@ export class PublicationPage {
   protected readonly publication = signal<catalog_Publication | null>(null);
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
-  protected readonly coverFailed = signal(false);
-
-  protected readonly cover = computed(() => {
-    if (this.coverFailed()) {
-      return null;
-    }
-    return coverUrl(this.publication()?.file?.id);
-  });
-
-  /** API отдаёт 204 без тела, когда обложки нет: показываем плейсхолдер. */
-  protected onCoverLoad(event: Event): void {
-    if (!(event.target as HTMLImageElement).naturalWidth) {
-      this.coverFailed.set(true);
-    }
-  }
 
   protected readonly download = computed(() => {
     const file = this.publication()?.file;
+    if (file?.availability === 'missing') {
+      return null;
+    }
     return downloadUrl(file?.id, file?.format);
   });
+
+  /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */
+  protected markFileMissing(): void {
+    const publication = this.publication();
+    if (publication?.file) {
+      this.publication.set({
+        ...publication,
+        file: { ...publication.file, availability: 'missing' }
+      });
+    }
+  }
 
   protected readonly filePath = computed(() => {
     const file = this.publication()?.file;
@@ -81,7 +82,6 @@ export class PublicationPage {
           this.loading.set(true);
           this.notFound.set(false);
           this.publication.set(null);
-          this.coverFailed.set(false);
           if (!id) {
             this.notFound.set(true);
             this.loading.set(false);

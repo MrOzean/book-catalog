@@ -7,19 +7,16 @@
     } @else if (publication(); as book) {
       <div class="publication__layout">
         <div class="publication__cover">
-          @if (cover(); as url) {
-            <img
-              [src]="url"
-              [alt]="'publication.coverAlt' | transloco: { title: book.title ?? '' }"
-              decoding="async"
-              (error)="coverFailed.set(true)"
-              (load)="onCoverLoad($event)"
-            />
-          } @else {
+          <bc-cover
+            [fileId]="book.file?.id"
+            [alt]="'publication.coverAlt' | transloco: { title: book.title ?? '' }"
+            eager
+            (gone)="markFileMissing()"
+          >
             <div class="publication__cover-placeholder" aria-hidden="true">
               {{ 'publication.noCover' | transloco }}
             </div>
-          }
+          </bc-cover>
         </div>
 
         <div class="publication__info">

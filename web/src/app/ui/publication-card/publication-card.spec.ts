@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
@@ -17,6 +19,8 @@ const TEST_LANGS = {
 };
 
 describe('PublicationCard', () => {
+  let http: HttpTestingController;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [
@@ -27,8 +31,13 @@ describe('PublicationCard', () => {
           translocoConfig: { defaultLang: 'ru', availableLangs: ['ru'] }
         })
       ],
-      providers: [provideRouter([])]
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()]
     }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    http.verify();
   });
 
   it('renders title, authors, series and format', async () => {
@@ -42,6 +51,10 @@ describe('PublicationCard', () => {
       year: 1961,
       file: { id: 'file-1', format: 'fb2', availability: 'available' }
     });
+    fixture.detectChanges();
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-1')
+      .flush(null, { status: 204, statusText: 'No Content' });
     await fixture.whenStable();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -59,28 +72,49 @@ describe('PublicationCard', () => {
     await fixture.whenStable();
 
     const compiled = fixture.nativeElement as HTMLElement;
+    http.expectNone((request) => request.url.includes('/publications/cover'));
     expect(compiled.querySelector('img')).toBeNull();
     expect(compiled.querySelector('.card__placeholder')?.textContent).toContain('С');
   });
 
-  it('shows the missing badge and falls back to placeholder on cover error', async () => {
+  it('shows the missing badge and keeps the placeholder when there is no cover (204)', async () => {
     const fixture = TestBed.createComponent(PublicationCard);
     fixture.componentRef.setInput('publication', {
       id: 'pub-3',
       title: 'Солярис',
       file: { id: 'file-3', availability: 'missing' }
     });
-    await fixture.whenStable();
+    fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.card__badge--missing')?.textContent).toContain('нет файла');
 
-    const image = compiled.querySelector('img')!;
-    expect(image.getAttribute('src')).toContain('fileId=file-3');
-    image.dispatchEvent(new Event('error'));
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-3')
+      .flush(null, { status: 204, statusText: 'No Content' });
     await fixture.whenStable();
 
     expect(compiled.querySelector('img')).toBeNull();
     expect(compiled.querySelector('.card__placeholder')).not.toBeNull();
+  });
+
+  it('shows the missing badge when the cover answers 410 Gone', async () => {
+    const fixture = TestBed.createComponent(PublicationCard);
+    fixture.componentRef.setInput('publication', {
+      id: 'pub-4',
+      title: 'Солярис',
+      file: { id: 'file-4', availability: 'available' }
+    });
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.card__badge--missing')).toBeNull();
+
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-4')
+      .flush(new Blob(['gone']), { status: 410, statusText: 'Gone' });
+    await fixture.whenStable();
+
+    expect(compiled.querySelector('.card__badge--missing')?.textContent).toContain('нет файла');
   });
 });
