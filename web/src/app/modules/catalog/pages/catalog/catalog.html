@@ -73,14 +73,74 @@
       [ariaLabel]="'filter.series' | transloco"
       (commit)="onSeriesChange($event)"
     />
-    <bc-suggest-input
-      field="genres"
-      [value]="query().genre"
-      [libraryId]="query().libraryId"
-      [placeholder]="'catalog.filters.genrePlaceholder' | transloco"
-      [ariaLabel]="'filter.genre' | transloco"
-      (commit)="onGenreChange($event)"
+    <nz-tree-select
+      class="catalog__genre"
+      [nzNodes]="genreNodes()"
+      [ngModel]="query().genre"
+      [nzShowSearch]="true"
+      [nzAllowClear]="true"
+      [nzPlaceHolder]="'catalog.genre.placeholder' | transloco"
+      [nzTreeTemplate]="genreTreeTemplate"
+      [attr.aria-label]="'filter.genre' | transloco"
+      (ngModelChange)="onGenreChange($event)"
     />
+    <ng-template #genreTreeTemplate let-node>
+      <span [class.catalog__genre-group]="!node.selectable">{{ node.title }}</span>
+    </ng-template>
+
+    <nz-select
+      class="catalog__language"
+      nzShowSearch
+      [ngModel]="query().language"
+      [attr.aria-label]="'filter.language' | transloco"
+      (ngModelChange)="onLanguageChange($event)"
+    >
+      <nz-option nzValue="" [nzLabel]="'catalog.language.all' | transloco" />
+      @for (option of languageOptions(); track option.code) {
+        <nz-option [nzValue]="option.code" [nzLabel]="option.label" />
+      }
+    </nz-select>
+
+    <bc-suggest-input
+      field="keywords"
+      [value]="query().keyword"
+      [libraryId]="query().libraryId"
+      [placeholder]="'catalog.filters.keywordPlaceholder' | transloco"
+      [ariaLabel]="'filter.keyword' | transloco"
+      (commit)="onKeywordChange($event)"
+    />
+
+    <bc-search-input
+      class="catalog__isbn"
+      [value]="query().isbn"
+      [debounceMs]="600"
+      [placeholder]="'catalog.filters.isbnPlaceholder' | transloco"
+      [ariaLabel]="'filter.isbn' | transloco"
+      (valueChange)="onIsbnChange($event)"
+    />
+
+    <nz-input-number
+      class="catalog__year"
+      [ngModel]="yearValue()"
+      [nzMin]="0"
+      [nzMax]="2100"
+      [nzPrecision]="0"
+      [nzPlaceHolder]="'catalog.filters.yearPlaceholder' | transloco"
+      [attr.aria-label]="'filter.year' | transloco"
+      (ngModelChange)="onYearChange($event)"
+    />
+
+    <nz-select
+      class="catalog__rating"
+      [ngModel]="ratingMinValue()"
+      [attr.aria-label]="'catalog.rating.aria' | transloco"
+      (ngModelChange)="onRatingMinChange($event)"
+    >
+      <nz-option [nzValue]="anyRating" [nzLabel]="'catalog.rating.any' | transloco" />
+      @for (option of ratingMinOptions; track option) {
+        <nz-option [nzValue]="option" [nzLabel]="'catalog.rating.from' | transloco: { value: option }" />
+      }
+    </nz-select>
   </div>
 
   @if (chips().length > 0) {

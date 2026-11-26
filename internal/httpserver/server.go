@@ -610,7 +610,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			query		query		string	false	"Поисковый запрос"	maxlength(500)
 //	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
-//	@Param			language	query		string	false	"Фильтр языка"	Enums(ru,en)
+//	@Param			language	query		string	false	"Фильтр языка (ISO 639-1, например ru, en, uk)"
 //	@Param			author		query		string	false	"Фильтр автора (по префиксу)"
 //	@Param			series		query		string	false	"Фильтр серии (по префиксу)"
 //	@Param			genre		query		string	false	"Фильтр жанра (по префиксу)"
@@ -836,7 +836,7 @@ func (s *Server) handleMaintenanceStatus(w http.ResponseWriter, r *http.Request)
 //	@Param			query		query		string	false	"Строка поиска значения"	maxlength(500)
 //	@Param			match		query		string	false	"Режим сопоставления: contains — подстрока (по умолчанию), prefix — значения, у которых со строки начинается любое слово"	Enums(contains,prefix)
 //	@Param			libraryId	query		string	false	"UUID библиотеки"
-//	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(100)
+//	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(2000)
 //	@Success		200			{object}	catalog.FilterValuePage
 //	@Failure		400			{object}	ErrorResponse
 //	@Failure		500			{object}	ErrorResponse

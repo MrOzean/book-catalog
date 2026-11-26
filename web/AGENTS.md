@@ -82,6 +82,22 @@ modules/                     — смысловые блоки = lazy chunks
            sort=relevance, order всегда desc)
            facets — общая страница авторов/серий (route data facet), алфавитная
            навигация: буква = match=prefix, строка поиска = match=contains
+           расширенные фильтры каталога: ключевые слова — suggest-input,
+           ISBN — debounce-строка, год — nz-input-number, рейтинг — nz-select
+           «от N и выше» (ratingMin); все — в URL + чипсы.
+           Жанр — nz-tree-select по справочному дереву genreTree из i18n
+           (24 группы/275 жанров FB2-Флибусты, ru/en в одной структуре);
+           группы раскрываются и ищутся, но не выбираются (genre= — один
+           жанр). GenreDictionary (providedIn root) — единая точка доступа
+           к дереву: nodesPresent() для фильтра, name() для отображения
+           (страница публикации, чипсы). Дерево обрезается до жанров
+           каталога: CatalogFacetValues фоном кэширует /search/filters
+           (languages limit=100, genres limit=1000 — бэкенд
+           MaxFilterValueLimit=1000). Язык — nz-select с поиском: список
+           кодов с фасетки, человеческие названия через language-names
+           (Intl.DisplayNames + компактный фолбэк-карт для редких кодов,
+           локальный словарь языков не тащим). Чипсы жанра/языка показывают
+           локализованные названия, а не коды
 ```
 
 Новые блоки (читалка, админка) — новая папка в `modules/` со своим `<name>.routes.ts`,

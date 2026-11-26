@@ -16,6 +16,7 @@ import { PublicationsService } from '@app/api/generated/services/PublicationsSer
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { downloadUrl, formatBytes } from '@app/services/format';
 import { Cover } from '@app/ui/cover/cover';
+import { GenreDictionary } from '../../genre-dictionary';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,10 +39,14 @@ import { Cover } from '@app/ui/cover/cover';
 export class PublicationPage {
   private readonly route = inject(ActivatedRoute);
   private readonly publicationsService = inject(PublicationsService);
+  private readonly genreDictionary = inject(GenreDictionary);
 
   protected readonly publication = signal<catalog_Publication | null>(null);
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
+
+  /** Локализованное название жанра; код вне словаря показываем как есть. */
+  protected readonly genreName = (code: string): string => this.genreDictionary.name(code);
 
   protected readonly download = computed(() => {
     const file = this.publication()?.file;

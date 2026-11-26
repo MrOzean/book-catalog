@@ -74,7 +74,9 @@
     "filters": {
       "authorPlaceholder": "Author…",
       "seriesPlaceholder": "Series…",
-      "genrePlaceholder": "Genre…"
+      "keywordPlaceholder": "Keyword…",
+      "isbnPlaceholder": "ISBN…",
+      "yearPlaceholder": "Year"
     },
     "filtersAria": "Active filters",
     "removeFilter": "Remove filter {{label}}",
@@ -83,13 +85,28 @@
     "empty": "Nothing found. Try changing the query or filters.",
     "paginationAria": "Catalog pages",
     "prev": "← Back",
-    "next": "Next →"
+    "next": "Next →",
+    "rating": {
+      "aria": "Minimum rating",
+      "any": "Any rating",
+      "from": "{{value}} and up"
+    },
+    "genre": {
+      "placeholder": "Genre…"
+    },
+    "language": {
+      "all": "All languages"
+    }
   },
   "filter": {
     "author": "Author",
     "series": "Series",
     "genre": "Genre",
-    "language": "Language"
+    "language": "Language",
+    "keyword": "Keyword",
+    "isbn": "ISBN",
+    "year": "Year",
+    "ratingMin": "Rating"
   },
   "facet": {
     "alphabetAria": "Alphabet navigation",
@@ -284,5 +301,1251 @@
     "errorCredentials": "Invalid login or password.",
     "errorRateLimit": "Too many login attempts. Wait a moment and try again.",
     "errorGeneric": "Sign-in failed. Check that the server is reachable."
-  }
+  },
+  "genreTree": [
+    {
+      "code": "business",
+      "name": "Business & Economics",
+      "genres": [
+        {
+          "code": "economics_ref",
+          "name": "Business literature"
+        },
+        {
+          "code": "popular_business",
+          "name": "Careers, HR"
+        },
+        {
+          "code": "org_behavior",
+          "name": "Marketing, PR"
+        },
+        {
+          "code": "banking",
+          "name": "Finance"
+        },
+        {
+          "code": "economics",
+          "name": "Economics"
+        }
+      ]
+    },
+    {
+      "code": "detective",
+      "name": "Mystery & Thrillers",
+      "genres": [
+        {
+          "code": "det_artifact",
+          "name": "Artifact mysteries"
+        },
+        {
+          "code": "det_action",
+          "name": "Action"
+        },
+        {
+          "code": "det_lady",
+          "name": "Cozy mystery"
+        },
+        {
+          "code": "detective",
+          "name": "Mystery"
+        },
+        {
+          "code": "det_other",
+          "name": "Mystery & thrillers: other"
+        },
+        {
+          "code": "det_irony",
+          "name": "Humorous mystery"
+        },
+        {
+          "code": "det_history",
+          "name": "Historical mystery"
+        },
+        {
+          "code": "det_classic",
+          "name": "Classic mystery"
+        },
+        {
+          "code": "det_crime",
+          "name": "Crime"
+        },
+        {
+          "code": "det_hard",
+          "name": "Hard-boiled"
+        },
+        {
+          "code": "det_political",
+          "name": "Political mystery"
+        },
+        {
+          "code": "det_police",
+          "name": "Police procedural"
+        },
+        {
+          "code": "det_maniac",
+          "name": "Serial killers"
+        },
+        {
+          "code": "det_su",
+          "name": "Soviet mystery"
+        },
+        {
+          "code": "thriller",
+          "name": "Thriller"
+        },
+        {
+          "code": "det_espionage",
+          "name": "Spy fiction"
+        }
+      ]
+    },
+    {
+      "code": "children_misc",
+      "name": "Children's: other",
+      "genres": [
+        {
+          "code": "children",
+          "name": "Children's literature: other"
+        },
+        {
+          "code": "child_education",
+          "name": "Children's educational"
+        },
+        {
+          "code": "prose_game",
+          "name": "Children's activities"
+        },
+        {
+          "code": "child_folklore",
+          "name": "Children's folklore"
+        },
+        {
+          "code": "foreign_children",
+          "name": "Foreign children's literature"
+        },
+        {
+          "code": "child_classical",
+          "name": "Classic children's literature"
+        },
+        {
+          "code": "child_psychology",
+          "name": "Psychology for teens"
+        }
+      ]
+    },
+    {
+      "code": "children_tales",
+      "name": "Children's: fairy tales",
+      "genres": [
+        {
+          "code": "child_tale",
+          "name": "Literary & folk tales: other"
+        },
+        {
+          "code": "folk_tale",
+          "name": "Folk tales"
+        },
+        {
+          "code": "child_tale_rus",
+          "name": "Russian tales"
+        },
+        {
+          "code": "child_tale_foreign_writers",
+          "name": "Tales by foreign writers"
+        },
+        {
+          "code": "child_tale_russian_writers",
+          "name": "Tales by Russian writers"
+        }
+      ]
+    },
+    {
+      "code": "children_fiction",
+      "name": "Children's fiction",
+      "genres": [
+        {
+          "code": "child_prose_history",
+          "name": "Children's fiction: war & historical"
+        },
+        {
+          "code": "child_adv_animal",
+          "name": "Children's fiction: animals & nature"
+        },
+        {
+          "code": "child_adv",
+          "name": "Children's fiction: adventure"
+        },
+        {
+          "code": "child_prose",
+          "name": "Children's fiction: other"
+        },
+        {
+          "code": "child_prose_romantic",
+          "name": "Children's fiction: romance"
+        },
+        {
+          "code": "child_prose_humor",
+          "name": "Children's fiction: humorous, school"
+        },
+        {
+          "code": "child_sf_space",
+          "name": "Children's SF: space, aliens"
+        },
+        {
+          "code": "child_sf",
+          "name": "Children's SF: other"
+        },
+        {
+          "code": "child_sf_hronoopera",
+          "name": "Children's SF: time travel"
+        },
+        {
+          "code": "child_sf_horror",
+          "name": "Children's SF: horror & mystery"
+        },
+        {
+          "code": "child_sf_fantasy",
+          "name": "Children's fantasy"
+        },
+        {
+          "code": "child_det_children_detectives",
+          "name": "Children's mysteries: kid detectives"
+        },
+        {
+          "code": "child_det_animal_detectives",
+          "name": "Children's mysteries: animal detectives"
+        },
+        {
+          "code": "child_det_other",
+          "name": "Children's mysteries: other"
+        },
+        {
+          "code": "child_det",
+          "name": "Children's suspense: other"
+        },
+        {
+          "code": "child_dramaturgy",
+          "name": "Drama for children & teens"
+        },
+        {
+          "code": "child_verse",
+          "name": "Poetry for children & teens"
+        }
+      ]
+    },
+    {
+      "code": "nonfiction",
+      "name": "Nonfiction",
+      "genres": [
+        {
+          "code": "auto_biography",
+          "name": "Autobiographies"
+        },
+        {
+          "code": "nonf_biography_celebrities",
+          "name": "Biographies: movie, theatre, ballet stars"
+        },
+        {
+          "code": "nonf_biography_historical",
+          "name": "Biographies: historical figures"
+        },
+        {
+          "code": "about_musicians",
+          "name": "Biographies: musicians, composers, artists"
+        },
+        {
+          "code": "nonf_biography_writers",
+          "name": "Biographies: writers, poets, playwrights"
+        },
+        {
+          "code": "nonf_biography",
+          "name": "Biographies & memoirs: other"
+        },
+        {
+          "code": "nonf_military",
+          "name": "Military nonfiction & analysis"
+        },
+        {
+          "code": "military_special",
+          "name": "Military science"
+        },
+        {
+          "code": "nonf_biography_military_figures",
+          "name": "Military biographies & memoirs"
+        },
+        {
+          "code": "travel_notes",
+          "name": "Geography, travel notes"
+        },
+        {
+          "code": "nonfiction",
+          "name": "Nonfiction"
+        },
+        {
+          "code": "nonf_publicism",
+          "name": "Journalism, publicism"
+        }
+      ]
+    },
+    {
+      "code": "home",
+      "name": "Home & Family",
+      "genres": [
+        {
+          "code": "auto_regulations",
+          "name": "Cars & traffic rules"
+        },
+        {
+          "code": "home_sport",
+          "name": "Martial arts, sports"
+        },
+        {
+          "code": "home_pets",
+          "name": "Pets"
+        },
+        {
+          "code": "home",
+          "name": "Housekeeping"
+        },
+        {
+          "code": "home_health",
+          "name": "Health"
+        },
+        {
+          "code": "home_collecting",
+          "name": "Collecting"
+        },
+        {
+          "code": "home_cooking",
+          "name": "Cooking"
+        },
+        {
+          "code": "sci_pedagogy",
+          "name": "Pedagogy, parenting"
+        },
+        {
+          "code": "sci_psychology_popular",
+          "name": "Popular psychology"
+        },
+        {
+          "code": "home_entertain",
+          "name": "Entertainment"
+        },
+        {
+          "code": "home_garden",
+          "name": "Gardening"
+        },
+        {
+          "code": "home_diy",
+          "name": "DIY"
+        },
+        {
+          "code": "family",
+          "name": "Family relationships"
+        },
+        {
+          "code": "home_sex",
+          "name": "Relationships, sex"
+        },
+        {
+          "code": "home_crafts",
+          "name": "Hobbies & crafts"
+        }
+      ]
+    },
+    {
+      "code": "drama",
+      "name": "Drama",
+      "genres": [
+        {
+          "code": "drama_antique",
+          "name": "Ancient drama"
+        },
+        {
+          "code": "drama",
+          "name": "Drama"
+        },
+        {
+          "code": "dramaturgy",
+          "name": "Plays"
+        },
+        {
+          "code": "comedy",
+          "name": "Comedy"
+        },
+        {
+          "code": "vaudeville",
+          "name": "Mystery play, buffoonery, vaudeville"
+        },
+        {
+          "code": "screenplays",
+          "name": "Screenplays"
+        },
+        {
+          "code": "tragedy",
+          "name": "Tragedy"
+        }
+      ]
+    },
+    {
+      "code": "art",
+      "name": "Art & Design",
+      "genres": [
+        {
+          "code": "painting",
+          "name": "Painting, albums, illustrated catalogs"
+        },
+        {
+          "code": "design",
+          "name": "Art & design"
+        },
+        {
+          "code": "art_criticism",
+          "name": "Art history & criticism"
+        },
+        {
+          "code": "cine",
+          "name": "Cinema"
+        },
+        {
+          "code": "nonf_criticism",
+          "name": "Criticism"
+        },
+        {
+          "code": "sci_culture",
+          "name": "Cultural studies"
+        },
+        {
+          "code": "art_world_culture",
+          "name": "World artistic culture"
+        },
+        {
+          "code": "music",
+          "name": "Music"
+        },
+        {
+          "code": "notes",
+          "name": "Sheet music"
+        },
+        {
+          "code": "architecture_book",
+          "name": "Sculpture & architecture"
+        },
+        {
+          "code": "theatre",
+          "name": "Theatre"
+        }
+      ]
+    },
+    {
+      "code": "computers",
+      "name": "Computers & Internet",
+      "genres": [
+        {
+          "code": "computers",
+          "name": "Computer literature"
+        },
+        {
+          "code": "comp_hard",
+          "name": "Computer hardware, DSP"
+        },
+        {
+          "code": "comp_www",
+          "name": "OS, networks, internet"
+        },
+        {
+          "code": "comp_db",
+          "name": "Programming, software, databases"
+        },
+        {
+          "code": "tbg_computers",
+          "name": "Tutorials, self-study"
+        }
+      ]
+    },
+    {
+      "code": "romance",
+      "name": "Romance",
+      "genres": [
+        {
+          "code": "love_history",
+          "name": "Historical romance"
+        },
+        {
+          "code": "love_short",
+          "name": "Short romance"
+        },
+        {
+          "code": "love_sf",
+          "name": "Fantasy romance, sci-fi romance"
+        },
+        {
+          "code": "love",
+          "name": "Romance"
+        },
+        {
+          "code": "love_detective",
+          "name": "Romantic suspense"
+        },
+        {
+          "code": "love_hard",
+          "name": "Porn"
+        },
+        {
+          "code": "love_contemporary",
+          "name": "Contemporary romance"
+        },
+        {
+          "code": "love_erotica",
+          "name": "Erotica"
+        }
+      ]
+    },
+    {
+      "code": "science",
+      "name": "Science & Education",
+      "genres": [
+        {
+          "code": "sci_medicine_alternative",
+          "name": "Alternative medicine"
+        },
+        {
+          "code": "sci_theories",
+          "name": "Alternative science & theories"
+        },
+        {
+          "code": "sci_cosmos",
+          "name": "Astronomy & space"
+        },
+        {
+          "code": "sci_biology",
+          "name": "Biology, biophysics, biochemistry"
+        },
+        {
+          "code": "sci_botany",
+          "name": "Botany"
+        },
+        {
+          "code": "sci_veterinary",
+          "name": "Veterinary medicine"
+        },
+        {
+          "code": "military_history",
+          "name": "Military history"
+        },
+        {
+          "code": "sci_oriental",
+          "name": "Oriental studies"
+        },
+        {
+          "code": "sci_geo",
+          "name": "Geology & geography"
+        },
+        {
+          "code": "sci_state",
+          "name": "Government & law"
+        },
+        {
+          "code": "sci_zoo",
+          "name": "Zoology"
+        },
+        {
+          "code": "sci_history",
+          "name": "History"
+        },
+        {
+          "code": "sci_philology",
+          "name": "Literary studies"
+        },
+        {
+          "code": "sci_math",
+          "name": "Mathematics"
+        },
+        {
+          "code": "sci_medicine",
+          "name": "Medicine"
+        },
+        {
+          "code": "science",
+          "name": "Science"
+        },
+        {
+          "code": "sci_popular",
+          "name": "Educational, applied, popular science"
+        },
+        {
+          "code": "sci_social_studies",
+          "name": "Social studies, sociology"
+        },
+        {
+          "code": "sci_politics",
+          "name": "Politics"
+        },
+        {
+          "code": "sci_psychology",
+          "name": "Psychology & psychotherapy"
+        },
+        {
+          "code": "sci_phys",
+          "name": "Physics"
+        },
+        {
+          "code": "sci_philosophy",
+          "name": "Philosophy"
+        },
+        {
+          "code": "sci_chem",
+          "name": "Chemistry"
+        },
+        {
+          "code": "sci_ecology",
+          "name": "Ecology"
+        },
+        {
+          "code": "sci_economy",
+          "name": "Economics (academic)"
+        },
+        {
+          "code": "sci_juris",
+          "name": "Jurisprudence, law"
+        },
+        {
+          "code": "sci_linguistic",
+          "name": "Linguistics, foreign languages"
+        }
+      ]
+    },
+    {
+      "code": "poetry",
+      "name": "Poetry",
+      "genres": [
+        {
+          "code": "palindromes",
+          "name": "Visual & experimental poetry, palindromes"
+        },
+        {
+          "code": "poetry_for_classical",
+          "name": "Classic foreign poetry"
+        },
+        {
+          "code": "poetry_classical",
+          "name": "Classic poetry"
+        },
+        {
+          "code": "poetry_rus_classical",
+          "name": "Classic Russian poetry"
+        },
+        {
+          "code": "lyrics",
+          "name": "Lyrics"
+        },
+        {
+          "code": "song_poetry",
+          "name": "Song poetry"
+        },
+        {
+          "code": "poetry",
+          "name": "Poetry"
+        },
+        {
+          "code": "poetry_east",
+          "name": "Eastern poetry"
+        },
+        {
+          "code": "poem",
+          "name": "Poem, epic poetry"
+        },
+        {
+          "code": "poetry_for_modern",
+          "name": "Modern foreign poetry"
+        },
+        {
+          "code": "poetry_modern",
+          "name": "Modern poetry"
+        },
+        {
+          "code": "poetry_rus_modern",
+          "name": "Modern Russian poetry"
+        },
+        {
+          "code": "humor_verse",
+          "name": "Humorous verse, fables"
+        }
+      ]
+    },
+    {
+      "code": "adventure",
+      "name": "Adventure",
+      "genres": [
+        {
+          "code": "adv_story",
+          "name": "Adventure novel"
+        },
+        {
+          "code": "adv_indian",
+          "name": "Western, Native Americans"
+        },
+        {
+          "code": "adv_history",
+          "name": "Historical adventure"
+        },
+        {
+          "code": "adv_maritime",
+          "name": "Maritime adventure"
+        },
+        {
+          "code": "adventure",
+          "name": "Adventure"
+        },
+        {
+          "code": "adv_modern",
+          "name": "Modern adventure"
+        },
+        {
+          "code": "adv_animal",
+          "name": "Nature & animals"
+        },
+        {
+          "code": "adv_geo",
+          "name": "Travel & geography"
+        },
+        {
+          "code": "tale_chivalry",
+          "name": "Chivalric romance"
+        }
+      ]
+    },
+    {
+      "code": "prose",
+      "name": "Prose",
+      "genres": [
+        {
+          "code": "aphorisms",
+          "name": "Aphorisms, quotes"
+        },
+        {
+          "code": "gothic_novel",
+          "name": "Gothic novel"
+        },
+        {
+          "code": "foreign_prose",
+          "name": "Foreign classic prose"
+        },
+        {
+          "code": "prose_history",
+          "name": "Historical fiction"
+        },
+        {
+          "code": "prose_classic",
+          "name": "Classic prose"
+        },
+        {
+          "code": "literature_18",
+          "name": "Classic prose of the 17th–18th centuries"
+        },
+        {
+          "code": "literature_19",
+          "name": "Classic prose of the 19th century"
+        },
+        {
+          "code": "literature_20",
+          "name": "Classic prose of the 20th century"
+        },
+        {
+          "code": "prose_counter",
+          "name": "Counterculture"
+        },
+        {
+          "code": "prose_magic",
+          "name": "Magic realism"
+        },
+        {
+          "code": "story",
+          "name": "Short forms: stories, essays, novellas"
+        },
+        {
+          "code": "prose",
+          "name": "Prose"
+        },
+        {
+          "code": "prose_military",
+          "name": "War prose"
+        },
+        {
+          "code": "great_story",
+          "name": "Novel, novella"
+        },
+        {
+          "code": "prose_rus_classic",
+          "name": "Russian classic prose"
+        },
+        {
+          "code": "prose_su_classics",
+          "name": "Soviet classic prose"
+        },
+        {
+          "code": "prose_contemporary",
+          "name": "Contemporary Russian & foreign prose"
+        },
+        {
+          "code": "foreign_antique",
+          "name": "Medieval classic prose"
+        },
+        {
+          "code": "prose_abs",
+          "name": "Phantasmagoria, absurdist prose"
+        },
+        {
+          "code": "prose_neformatny",
+          "name": "Experimental prose"
+        },
+        {
+          "code": "epistolary_fiction",
+          "name": "Epistolary fiction"
+        }
+      ]
+    },
+    {
+      "code": "other",
+      "name": "Other",
+      "genres": [
+        {
+          "code": "periodic",
+          "name": "Magazines, newspapers"
+        },
+        {
+          "code": "comics",
+          "name": "Comics"
+        },
+        {
+          "code": "fan_translation",
+          "name": "Fan translation"
+        },
+        {
+          "code": "computer_translation",
+          "name": "Machine translation"
+        },
+        {
+          "code": "unfinished",
+          "name": "Unfinished"
+        },
+        {
+          "code": "other",
+          "name": "Unsorted"
+        },
+        {
+          "code": "network_literature",
+          "name": "Samizdat, network literature"
+        },
+        {
+          "code": "llm_art",
+          "name": "AI-generated fiction"
+        },
+        {
+          "code": "fanfiction",
+          "name": "Fan fiction"
+        }
+      ]
+    },
+    {
+      "code": "religion",
+      "name": "Religion & Esoterics",
+      "genres": [
+        {
+          "code": "astrology",
+          "name": "Astrology & palmistry"
+        },
+        {
+          "code": "religion_budda",
+          "name": "Buddhism"
+        },
+        {
+          "code": "religion_hinduism",
+          "name": "Hinduism"
+        },
+        {
+          "code": "religion_islam",
+          "name": "Islam"
+        },
+        {
+          "code": "religion_judaism",
+          "name": "Judaism"
+        },
+        {
+          "code": "religion_catholicism",
+          "name": "Catholicism"
+        },
+        {
+          "code": "religion_orthodoxy",
+          "name": "Orthodoxy"
+        },
+        {
+          "code": "religion_protestantism",
+          "name": "Protestantism"
+        },
+        {
+          "code": "sci_religion",
+          "name": "Religious studies"
+        },
+        {
+          "code": "religion",
+          "name": "Religion"
+        },
+        {
+          "code": "religion_self",
+          "name": "Self-improvement"
+        },
+        {
+          "code": "religion_christianity",
+          "name": "Christianity"
+        },
+        {
+          "code": "religion_esoterics",
+          "name": "Esoterics"
+        },
+        {
+          "code": "religion_paganism",
+          "name": "Paganism"
+        }
+      ]
+    },
+    {
+      "code": "reference",
+      "name": "Reference",
+      "genres": [
+        {
+          "code": "geo_guides",
+          "name": "Guidebooks, maps, atlases"
+        },
+        {
+          "code": "ref_guide",
+          "name": "Guides & manuals"
+        },
+        {
+          "code": "ref_dict",
+          "name": "Dictionaries"
+        },
+        {
+          "code": "reference",
+          "name": "Reference literature"
+        },
+        {
+          "code": "ref_ref",
+          "name": "Reference books"
+        },
+        {
+          "code": "ref_encyc",
+          "name": "Encyclopedias"
+        }
+      ]
+    },
+    {
+      "code": "antique",
+      "name": "Antique & Classics",
+      "genres": [
+        {
+          "code": "antique",
+          "name": "Antique literature"
+        },
+        {
+          "code": "antique_ant",
+          "name": "Ancient literature"
+        },
+        {
+          "code": "antique_east",
+          "name": "Ancient Eastern literature"
+        },
+        {
+          "code": "antique_russian",
+          "name": "Old Russian literature"
+        },
+        {
+          "code": "antique_european",
+          "name": "Early European literature"
+        }
+      ]
+    },
+    {
+      "code": "tech",
+      "name": "Technology",
+      "genres": [
+        {
+          "code": "auto_business",
+          "name": "Automotive"
+        },
+        {
+          "code": "military_weapon",
+          "name": "Military equipment & weapons"
+        },
+        {
+          "code": "equ_history",
+          "name": "History of technology"
+        },
+        {
+          "code": "sci_metal",
+          "name": "Metallurgy"
+        },
+        {
+          "code": "sci_radio",
+          "name": "Radio electronics"
+        },
+        {
+          "code": "sci_build",
+          "name": "Construction & structural mechanics"
+        },
+        {
+          "code": "sci_tech",
+          "name": "Engineering & technology"
+        },
+        {
+          "code": "sci_transport",
+          "name": "Transport & aviation"
+        }
+      ]
+    },
+    {
+      "code": "textbooks",
+      "name": "Textbooks & Study guides",
+      "genres": [
+        {
+          "code": "sci_textbook",
+          "name": "Textbooks & study guides"
+        },
+        {
+          "code": "tbg_higher",
+          "name": "University textbooks"
+        },
+        {
+          "code": "tbg_secondary",
+          "name": "Secondary & vocational textbooks"
+        },
+        {
+          "code": "tbg_school",
+          "name": "School textbooks"
+        }
+      ]
+    },
+    {
+      "code": "sf",
+      "name": "Science Fiction & Fantasy",
+      "genres": [
+        {
+          "code": "asian_fantasy",
+          "name": "Asian fantasy (wuxia, xianxia, cultivation)"
+        },
+        {
+          "code": "sf_history",
+          "name": "Alternate history"
+        },
+        {
+          "code": "dystopian",
+          "name": "Dystopia"
+        },
+        {
+          "code": "sf_action",
+          "name": "Action SF & fantasy"
+        },
+        {
+          "code": "boyar_anime",
+          "name": "Boyar anime"
+        },
+        {
+          "code": "everyday_fantasy",
+          "name": "Everyday fantasy"
+        },
+        {
+          "code": "sf_heroic",
+          "name": "Heroic SF & fantasy"
+        },
+        {
+          "code": "sf_fantasy_city",
+          "name": "Urban fantasy"
+        },
+        {
+          "code": "sf_detective",
+          "name": "SF mystery"
+        },
+        {
+          "code": "dorama",
+          "name": "Dorama"
+        },
+        {
+          "code": "foreign_sf",
+          "name": "Foreign SF & fantasy"
+        },
+        {
+          "code": "historical_fantasy",
+          "name": "Historical fantasy"
+        },
+        {
+          "code": "sf_cyberpunk",
+          "name": "Cyberpunk"
+        },
+        {
+          "code": "sf_space",
+          "name": "Space opera"
+        },
+        {
+          "code": "sf_litrpg",
+          "name": "LitRPG"
+        },
+        {
+          "code": "magic_school",
+          "name": "Magic academy"
+        },
+        {
+          "code": "sf_mystic",
+          "name": "Mystic fiction"
+        },
+        {
+          "code": "fairy_fantasy",
+          "name": "Mythological fantasy"
+        },
+        {
+          "code": "sf",
+          "name": "Science fiction"
+        },
+        {
+          "code": "nsf",
+          "name": "Unscientific fiction"
+        },
+        {
+          "code": "popadancy",
+          "name": "Dimension travelers"
+        },
+        {
+          "code": "sf_postapocalyptic",
+          "name": "Post-apocalyptic"
+        },
+        {
+          "code": "adventure_fantasy",
+          "name": "Adventure fantasy"
+        },
+        {
+          "code": "sf_industrial_magic",
+          "name": "Industrial magic"
+        },
+        {
+          "code": "sf_realrpg",
+          "name": "RealRPG"
+        },
+        {
+          "code": "russian_fantasy",
+          "name": "Russian fantasy"
+        },
+        {
+          "code": "slavic_fantasy",
+          "name": "Slavic fantasy"
+        },
+        {
+          "code": "sf_su",
+          "name": "Soviet SF"
+        },
+        {
+          "code": "modern_tale",
+          "name": "Modern fairy tale"
+        },
+        {
+          "code": "sf_social",
+          "name": "Social & psychological SF"
+        },
+        {
+          "code": "sf_stimpank",
+          "name": "Steampunk"
+        },
+        {
+          "code": "dark_fantasy",
+          "name": "Dark fantasy"
+        },
+        {
+          "code": "sf_technofantasy",
+          "name": "Technofantasy"
+        },
+        {
+          "code": "sf_horror",
+          "name": "Horror"
+        },
+        {
+          "code": "utopia",
+          "name": "Utopia"
+        },
+        {
+          "code": "sf_etc",
+          "name": "Science fiction (general)"
+        },
+        {
+          "code": "fantasy_det",
+          "name": "Fantasy detective"
+        },
+        {
+          "code": "sf_fantasy",
+          "name": "Fantasy"
+        },
+        {
+          "code": "hronoopera",
+          "name": "Chrono-opera"
+        },
+        {
+          "code": "sf_epic",
+          "name": "Epic SF & fantasy"
+        },
+        {
+          "code": "sf_humor",
+          "name": "Humorous SF & fantasy"
+        }
+      ]
+    },
+    {
+      "code": "folklore",
+      "name": "Folklore",
+      "genres": [
+        {
+          "code": "epic",
+          "name": "Bylinas, epic"
+        },
+        {
+          "code": "antique_myths",
+          "name": "Myths. Legends. Epics"
+        },
+        {
+          "code": "folk_songs",
+          "name": "Folk songs"
+        },
+        {
+          "code": "proverbs",
+          "name": "Proverbs & sayings"
+        },
+        {
+          "code": "folklore",
+          "name": "Folklore, riddles"
+        },
+        {
+          "code": "limerick",
+          "name": "Rhymes, ditties"
+        }
+      ]
+    },
+    {
+      "code": "humor",
+      "name": "Humor",
+      "genres": [
+        {
+          "code": "humor_anecdote",
+          "name": "Jokes & anecdotes"
+        },
+        {
+          "code": "humor_satire",
+          "name": "Satire"
+        },
+        {
+          "code": "humor",
+          "name": "Humor"
+        },
+        {
+          "code": "humor_prose",
+          "name": "Humorous prose"
+        }
+      ]
+    }
+  ]
 }

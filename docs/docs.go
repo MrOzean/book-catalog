@@ -1540,7 +1540,7 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "maximum": 100,
+                        "maximum": 1000,
                         "minimum": 1,
                         "type": "integer",
                         "description": "Максимум значений",
@@ -1637,12 +1637,8 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "enum": [
-                            "ru",
-                            "en"
-                        ],
                         "type": "string",
-                        "description": "Фильтр языка",
+                        "description": "Фильтр языка (ISO 639-1, например ru, en, uk)",
                         "name": "language",
                         "in": "query"
                     },

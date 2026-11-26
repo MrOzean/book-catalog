@@ -1768,7 +1768,7 @@ paths:
         type: string
       - description: Максимум значений
         in: query
-        maximum: 100
+        maximum: 1000
         minimum: 1
         name: limit
         type: integer
@@ -1837,10 +1837,7 @@ paths:
         in: query
         name: availability
         type: string
-      - description: Фильтр языка
-        enum:
-        - ru
-        - en
+      - description: Фильтр языка (ISO 639-1, например ru, en, uk)
         in: query
         name: language
         type: string

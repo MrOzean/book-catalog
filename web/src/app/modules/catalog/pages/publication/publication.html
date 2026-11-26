@@ -92,7 +92,7 @@
               <h2>{{ 'publication.genres' | transloco }}</h2>
               @for (genre of book.genres; track genre) {
                 <a [routerLink]="['/catalog']" [queryParams]="{ genre }">
-                  <nz-tag>{{ genre }}</nz-tag>
+                  <nz-tag>{{ genreName(genre) }}</nz-tag>
                 </a>
               }
             </div>

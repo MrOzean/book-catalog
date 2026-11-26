@@ -48,6 +48,14 @@ describe('CatalogPage cursor pagination', () => {
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
 
+    // Фоновые фасетки выпадающих списков (языки, жанры) — один раз на старте.
+    await tick();
+    const languages = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'));
+    languages.flush({ items: ['ru', 'en'] });
+    const genres = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'));
+    genres.flush({ items: ['sf_action'] });
+    await tick();
+
     // Страница 1 — по номеру, backend возвращает курсор продолжения.
     const first = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
     expect(first.request.url).toContain('page=1');

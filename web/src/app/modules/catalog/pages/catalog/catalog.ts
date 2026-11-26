@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -8,17 +8,23 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
+import { NzInputNumberComponent } from 'ng-zorro-antd/input-number';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
+import { NzTreeSelectComponent } from 'ng-zorro-antd/tree-select';
 
 import { SearchService } from '@app/api/generated/services/SearchService';import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
+import { LanguageService } from '@app/services/i18n/language.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { SearchInput } from '@app/ui/search-input/search-input';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
-import { activeFilterChips, parseCatalogQuery, CatalogQuery } from '../../catalog-query';
+import { CatalogFacetValues } from '../../catalog-facet-values';
+import { activeFilterChips, parseCatalogQuery, CatalogQuery, FilterChipKey } from '../../catalog-query';
+import { GenreDictionary } from '../../genre-dictionary';
+import { languageName } from '../../language-names';
 
 const PAGE_SIZE = 24;
 
@@ -41,6 +47,7 @@ type CatalogError = 'search' | 'load' | '';
     NzAlertComponent,
     NzCheckboxComponent,
     NzEmptyComponent,
+    NzInputNumberComponent,
     NzPaginationComponent,
     NzSelectComponent,
     NzOptionComponent,
@@ -48,7 +55,8 @@ type CatalogError = 'search' | 'load' | '';
     FilterChips,
     PublicationCard,
     SearchInput,
-    SuggestInput
+    SuggestInput,
+    NzTreeSelectComponent
   ],
   templateUrl: './catalog.html',
   styleUrl: './catalog.scss'
@@ -58,6 +66,9 @@ export class CatalogPage {
   private readonly router = inject(Router);
   private readonly searchService = inject(SearchService);
   private readonly coverLoader = inject(CoverLoader);
+  private readonly language = inject(LanguageService);
+  private readonly facetValues = inject(CatalogFacetValues);
+  private readonly genres = inject(GenreDictionary);
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
   protected readonly page = signal<catalog_PublicationPage | null>(null);
@@ -65,14 +76,48 @@ export class CatalogPage {
   protected readonly error = signal<CatalogError>('');
   protected readonly sortOptions = SORT_OPTIONS;
 
+  protected readonly genreNodes = computed(() => this.genres.nodesPresent(this.genreCodes()));
+
+  /** Коды языков, присутствующих в каталоге (маленький запрос к фасеткам). */
+  protected readonly languageCodes = signal<string[]>([]);
+
+  /**
+   * Коды жанров каталога: null — список ещё грузится (дерево показываем
+   * целиком), Set — дерево обрезается до существующих жанров.
+   */
+  protected readonly genreCodes = signal<Set<string> | null>(null);
+
+  // Человеческие названия языков из Intl.DisplayNames — локальный массив
+  // кодов (~800 языков) в UI не тащим, браузер это умеет сам.
+  private readonly languageDisplay = computed<Intl.DisplayNames | null>(() => {
+    try {
+      return new Intl.DisplayNames([this.language.current()], { type: 'language' });
+    } catch {
+      return null;
+    }
+  });
+
+  protected readonly languageOptions = computed(() => {
+    const names = this.languageDisplay();
+    const locale = this.language.current();
+    return this.languageCodes()
+      .map((code) => ({ code, label: languageName(names, code, locale) }))
+      .sort((a, b) => a.label.localeCompare(b.label, locale));
+  });
+
   protected readonly chips = computed<FilterChipItem[]>(() =>
     activeFilterChips(this.query()).map((chip) => ({
       id: chip.key,
       labelKey: `filter.${chip.key}`,
-      value: chip.value
+      value: this.chipValue(chip.key, chip.value)
     }))
   );
   protected readonly sortValue = computed(() => `${this.query().sort}:${this.query().order}`);
+  // nz-select «Рейтинг от» держит '' для «любого», в модели — 0.
+  protected readonly anyRating = '';
+  protected readonly ratingMinValue = computed(() => this.query().ratingMin || this.anyRating);
+  protected readonly ratingMinOptions: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  protected readonly yearValue = computed(() => this.query().year || null);
   protected readonly pageSize = PAGE_SIZE;
 
   // API не возвращает общее число записей, только hasMore — имитируем total
@@ -109,6 +154,25 @@ export class CatalogPage {
       this.query.set(query);
       this.load(query);
     });
+
+    // Фасетки каталога (языки, жанры) грузим один раз на библиотеку —
+    // запросы мелкие, кэш — в CatalogFacetValues.
+    effect(() => {
+      const libraryId = this.query().libraryId;
+      void this.facetValues.languages(libraryId).then((codes) => this.languageCodes.set(codes));
+      void this.facetValues.genreCodes(libraryId).then((codes) => this.genreCodes.set(new Set(codes)));
+    });
+  }
+
+  /** Подпись чипса фильтра: коды языков и жанров показываем по-человечески. */
+  private chipValue(key: FilterChipKey, value: string): string {
+    if (key === 'genre') {
+      return this.genres.name(value);
+    }
+    if (key === 'language') {
+      return languageName(this.languageDisplay(), value, this.language.current());
+    }
+    return value;
   }
 
   protected updateParams(patch: Record<string, string | number | boolean | null>): void {
@@ -150,9 +214,43 @@ export class CatalogPage {
     }
   }
 
-  protected onGenreChange(value: string): void {
-    if (value !== this.query().genre) {
-      this.updateParams({ genre: value || null, page: null });
+  protected onLanguageChange(value: string): void {
+    if (value !== this.query().language) {
+      this.updateParams({ language: value || null, page: null });
+    }
+  }
+
+  protected onKeywordChange(value: string): void {
+    if (value !== this.query().keyword) {
+      this.updateParams({ keyword: value || null, page: null });
+    }
+  }
+
+  protected onIsbnChange(value: string): void {
+    const isbn = value.trim();
+    if (isbn !== this.query().isbn) {
+      this.updateParams({ isbn: isbn || null, page: null });
+    }
+  }
+
+  protected onYearChange(value: number | null): void {
+    const year = value ?? 0;
+    if (year !== this.query().year) {
+      this.updateParams({ year: year > 0 ? year : null, page: null });
+    }
+  }
+
+  protected onRatingMinChange(value: number | ''): void {
+    const ratingMin = value === '' ? 0 : value;
+    if (ratingMin !== this.query().ratingMin) {
+      this.updateParams({ ratingMin: ratingMin > 0 ? ratingMin : null, page: null });
+    }
+  }
+
+  protected onGenreChange(value: string | null): void {
+    const genre = value ?? '';
+    if (genre !== this.query().genre) {
+      this.updateParams({ genre: genre || null, page: null });
     }
   }
 
@@ -184,11 +282,14 @@ export class CatalogPage {
       pageSize: PAGE_SIZE,
       format: (query.format || undefined) as 'fb2' | 'epub' | undefined,
       availability: (query.availability || undefined) as 'available' | 'missing' | undefined,
-      // API поиска типизирует язык как 'ru' | 'en', листинг принимает любую строку.
-      language: (query.language || undefined) as 'ru' | 'en' | undefined,
+      language: query.language || undefined,
       author: query.author || undefined,
       series: query.series || undefined,
       genre: query.genre || undefined,
+      keyword: query.keyword || undefined,
+      isbn: query.isbn || undefined,
+      year: query.year > 0 ? query.year : undefined,
+      ratingMin: query.ratingMin > 0 ? query.ratingMin : undefined,
       sort: query.sort,
       order: query.order
     };

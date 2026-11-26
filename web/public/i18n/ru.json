@@ -74,7 +74,9 @@
     "filters": {
       "authorPlaceholder": "Автор…",
       "seriesPlaceholder": "Серия…",
-      "genrePlaceholder": "Жанр…"
+      "keywordPlaceholder": "Ключевое слово…",
+      "isbnPlaceholder": "ISBN…",
+      "yearPlaceholder": "Год"
     },
     "filtersAria": "Активные фильтры",
     "removeFilter": "Убрать фильтр {{label}}",
@@ -83,13 +85,28 @@
     "empty": "Ничего не найдено. Попробуйте изменить запрос или фильтры.",
     "paginationAria": "Страницы каталога",
     "prev": "← Назад",
-    "next": "Вперёд →"
+    "next": "Вперёд →",
+    "rating": {
+      "aria": "Минимальный рейтинг",
+      "any": "Любой рейтинг",
+      "from": "От {{value}} и выше"
+    },
+    "genre": {
+      "placeholder": "Жанр…"
+    },
+    "language": {
+      "all": "Все языки"
+    }
   },
   "filter": {
     "author": "Автор",
     "series": "Серия",
     "genre": "Жанр",
-    "language": "Язык"
+    "language": "Язык",
+    "keyword": "Ключевое слово",
+    "isbn": "ISBN",
+    "year": "Год",
+    "ratingMin": "Рейтинг"
   },
   "facet": {
     "alphabetAria": "Алфавитная навигация",
@@ -285,5 +302,1251 @@
     "errorCredentials": "Неверный логин или пароль.",
     "errorRateLimit": "Слишком много попыток входа. Подождите и попробуйте снова.",
     "errorGeneric": "Не удалось выполнить вход. Проверьте, что сервер доступен."
-  }
+  },
+  "genreTree": [
+    {
+      "code": "business",
+      "name": "Деловая литература",
+      "genres": [
+        {
+          "code": "economics_ref",
+          "name": "Деловая литература"
+        },
+        {
+          "code": "popular_business",
+          "name": "Карьера, кадры"
+        },
+        {
+          "code": "org_behavior",
+          "name": "Маркетинг, PR"
+        },
+        {
+          "code": "banking",
+          "name": "Финансы"
+        },
+        {
+          "code": "economics",
+          "name": "Экономика"
+        }
+      ]
+    },
+    {
+      "code": "detective",
+      "name": "Детективы и триллеры",
+      "genres": [
+        {
+          "code": "det_artifact",
+          "name": "Артефакт-детективы"
+        },
+        {
+          "code": "det_action",
+          "name": "Боевик"
+        },
+        {
+          "code": "det_lady",
+          "name": "Дамский детективный роман"
+        },
+        {
+          "code": "detective",
+          "name": "Детективы"
+        },
+        {
+          "code": "det_other",
+          "name": "Детективы и триллеры: прочее"
+        },
+        {
+          "code": "det_irony",
+          "name": "Иронический детектив"
+        },
+        {
+          "code": "det_history",
+          "name": "Исторический детектив"
+        },
+        {
+          "code": "det_classic",
+          "name": "Классический детектив"
+        },
+        {
+          "code": "det_crime",
+          "name": "Криминальный детектив"
+        },
+        {
+          "code": "det_hard",
+          "name": "Крутой детектив"
+        },
+        {
+          "code": "det_political",
+          "name": "Политический детектив"
+        },
+        {
+          "code": "det_police",
+          "name": "Полицейский детектив"
+        },
+        {
+          "code": "det_maniac",
+          "name": "Про маньяков"
+        },
+        {
+          "code": "det_su",
+          "name": "Советский детектив"
+        },
+        {
+          "code": "thriller",
+          "name": "Триллер"
+        },
+        {
+          "code": "det_espionage",
+          "name": "Шпионский детектив"
+        }
+      ]
+    },
+    {
+      "code": "children_misc",
+      "name": "Детская литература: прочее",
+      "genres": [
+        {
+          "code": "children",
+          "name": "Детская литература: прочее"
+        },
+        {
+          "code": "child_education",
+          "name": "Детская образовательная литература"
+        },
+        {
+          "code": "prose_game",
+          "name": "Детский досуг"
+        },
+        {
+          "code": "child_folklore",
+          "name": "Детский фольклор"
+        },
+        {
+          "code": "foreign_children",
+          "name": "Зарубежная литература для детей"
+        },
+        {
+          "code": "child_classical",
+          "name": "Классическая детская литература"
+        },
+        {
+          "code": "child_psychology",
+          "name": "Психология для подростков"
+        }
+      ]
+    },
+    {
+      "code": "children_tales",
+      "name": "Детская литература: сказки",
+      "genres": [
+        {
+          "code": "child_tale",
+          "name": "Литературные и народные сказки: прочее"
+        },
+        {
+          "code": "folk_tale",
+          "name": "Народные сказки"
+        },
+        {
+          "code": "child_tale_rus",
+          "name": "Русские сказки"
+        },
+        {
+          "code": "child_tale_foreign_writers",
+          "name": "Сказки зарубежных писателей"
+        },
+        {
+          "code": "child_tale_russian_writers",
+          "name": "Сказки отечественных писателей"
+        }
+      ]
+    },
+    {
+      "code": "children_fiction",
+      "name": "Детская художественная литература",
+      "genres": [
+        {
+          "code": "child_prose_history",
+          "name": "Детская проза: военная и историческая"
+        },
+        {
+          "code": "child_adv_animal",
+          "name": "Детская проза: о животных и природе"
+        },
+        {
+          "code": "child_adv",
+          "name": "Детская проза: приключения"
+        },
+        {
+          "code": "child_prose",
+          "name": "Детская проза: прочее"
+        },
+        {
+          "code": "child_prose_romantic",
+          "name": "Детская проза: романтическая"
+        },
+        {
+          "code": "child_prose_humor",
+          "name": "Детская проза: юмористическая, о школе"
+        },
+        {
+          "code": "child_sf_space",
+          "name": "Детская фантастика: космос, пришельцы"
+        },
+        {
+          "code": "child_sf",
+          "name": "Детская фантастика: прочее"
+        },
+        {
+          "code": "child_sf_hronoopera",
+          "name": "Детская фантастика: темпоральная, попаданцы"
+        },
+        {
+          "code": "child_sf_horror",
+          "name": "Детская фантастика: ужасы и мистика"
+        },
+        {
+          "code": "child_sf_fantasy",
+          "name": "Детская фантастика: фэнтези"
+        },
+        {
+          "code": "child_det_children_detectives",
+          "name": "Детские детективы: дети-сыщики"
+        },
+        {
+          "code": "child_det_animal_detectives",
+          "name": "Детские детективы: животные-сыщики"
+        },
+        {
+          "code": "child_det_other",
+          "name": "Детские детективы: прочее"
+        },
+        {
+          "code": "child_det",
+          "name": "Детские остросюжетные: прочее"
+        },
+        {
+          "code": "child_dramaturgy",
+          "name": "Драматургия для детей и подростков"
+        },
+        {
+          "code": "child_verse",
+          "name": "Стихи для детей и подростков"
+        }
+      ]
+    },
+    {
+      "code": "nonfiction",
+      "name": "Документальная литература",
+      "genres": [
+        {
+          "code": "auto_biography",
+          "name": "Автобиографии"
+        },
+        {
+          "code": "nonf_biography_celebrities",
+          "name": "Биографии: звёзды кино, театра, балета"
+        },
+        {
+          "code": "nonf_biography_historical",
+          "name": "Биографии: исторические персоны"
+        },
+        {
+          "code": "about_musicians",
+          "name": "Биографии: музыканты, композиторы, художники"
+        },
+        {
+          "code": "nonf_biography_writers",
+          "name": "Биографии: писатели, поэты, драматурги"
+        },
+        {
+          "code": "nonf_biography",
+          "name": "Биографии и мемуары: прочее"
+        },
+        {
+          "code": "nonf_military",
+          "name": "Военная документалистика и аналитика"
+        },
+        {
+          "code": "military_special",
+          "name": "Военное дело"
+        },
+        {
+          "code": "nonf_biography_military_figures",
+          "name": "Военные биографии и мемуары"
+        },
+        {
+          "code": "travel_notes",
+          "name": "География, путевые заметки"
+        },
+        {
+          "code": "nonfiction",
+          "name": "Документальная литература"
+        },
+        {
+          "code": "nonf_publicism",
+          "name": "Публицистика"
+        }
+      ]
+    },
+    {
+      "code": "home",
+      "name": "Дом и семья",
+      "genres": [
+        {
+          "code": "auto_regulations",
+          "name": "Автомобили и ПДД"
+        },
+        {
+          "code": "home_sport",
+          "name": "Боевые искусства, спорт"
+        },
+        {
+          "code": "home_pets",
+          "name": "Домашние животные"
+        },
+        {
+          "code": "home",
+          "name": "Домоводство"
+        },
+        {
+          "code": "home_health",
+          "name": "Здоровье"
+        },
+        {
+          "code": "home_collecting",
+          "name": "Коллекционирование"
+        },
+        {
+          "code": "home_cooking",
+          "name": "Кулинария"
+        },
+        {
+          "code": "sci_pedagogy",
+          "name": "Педагогика, воспитание детей"
+        },
+        {
+          "code": "sci_psychology_popular",
+          "name": "Популярная психология"
+        },
+        {
+          "code": "home_entertain",
+          "name": "Развлечения"
+        },
+        {
+          "code": "home_garden",
+          "name": "Сад и огород"
+        },
+        {
+          "code": "home_diy",
+          "name": "Сделай сам"
+        },
+        {
+          "code": "family",
+          "name": "Семейные отношения"
+        },
+        {
+          "code": "home_sex",
+          "name": "Семейные отношения, секс"
+        },
+        {
+          "code": "home_crafts",
+          "name": "Хобби и ремёсла"
+        }
+      ]
+    },
+    {
+      "code": "drama",
+      "name": "Драматургия",
+      "genres": [
+        {
+          "code": "drama_antique",
+          "name": "Античная драма"
+        },
+        {
+          "code": "drama",
+          "name": "Драма"
+        },
+        {
+          "code": "dramaturgy",
+          "name": "Драматургия"
+        },
+        {
+          "code": "comedy",
+          "name": "Комедия"
+        },
+        {
+          "code": "vaudeville",
+          "name": "Мистерия, буффонада, водевиль"
+        },
+        {
+          "code": "screenplays",
+          "name": "Сценарий"
+        },
+        {
+          "code": "tragedy",
+          "name": "Трагедия"
+        }
+      ]
+    },
+    {
+      "code": "art",
+      "name": "Искусство, дизайн",
+      "genres": [
+        {
+          "code": "painting",
+          "name": "Живопись, альбомы, иллюстрированные каталоги"
+        },
+        {
+          "code": "design",
+          "name": "Искусство и дизайн"
+        },
+        {
+          "code": "art_criticism",
+          "name": "Искусствоведение"
+        },
+        {
+          "code": "cine",
+          "name": "Кино"
+        },
+        {
+          "code": "nonf_criticism",
+          "name": "Критика"
+        },
+        {
+          "code": "sci_culture",
+          "name": "Культурология"
+        },
+        {
+          "code": "art_world_culture",
+          "name": "Мировая художественная культура"
+        },
+        {
+          "code": "music",
+          "name": "Музыка"
+        },
+        {
+          "code": "notes",
+          "name": "Партитуры"
+        },
+        {
+          "code": "architecture_book",
+          "name": "Скульптура и архитектура"
+        },
+        {
+          "code": "theatre",
+          "name": "Театр"
+        }
+      ]
+    },
+    {
+      "code": "computers",
+      "name": "Компьютеры и Интернет",
+      "genres": [
+        {
+          "code": "computers",
+          "name": "Компьютерная, околокомпьютерная литература"
+        },
+        {
+          "code": "comp_hard",
+          "name": "Компьютерное «железо», цифровая обработка сигналов"
+        },
+        {
+          "code": "comp_www",
+          "name": "ОС и сети, интернет"
+        },
+        {
+          "code": "comp_db",
+          "name": "Программирование, программы, базы данных"
+        },
+        {
+          "code": "tbg_computers",
+          "name": "Учебные пособия, самоучители"
+        }
+      ]
+    },
+    {
+      "code": "romance",
+      "name": "Любовные романы",
+      "genres": [
+        {
+          "code": "love_history",
+          "name": "Исторические любовные романы"
+        },
+        {
+          "code": "love_short",
+          "name": "Короткие любовные романы"
+        },
+        {
+          "code": "love_sf",
+          "name": "Любовное фэнтези, любовно-фантастические романы"
+        },
+        {
+          "code": "love",
+          "name": "Любовные романы"
+        },
+        {
+          "code": "love_detective",
+          "name": "Остросюжетные любовные романы"
+        },
+        {
+          "code": "love_hard",
+          "name": "Порно"
+        },
+        {
+          "code": "love_contemporary",
+          "name": "Современные любовные романы"
+        },
+        {
+          "code": "love_erotica",
+          "name": "Эротическая литература"
+        }
+      ]
+    },
+    {
+      "code": "science",
+      "name": "Наука, Образование",
+      "genres": [
+        {
+          "code": "sci_medicine_alternative",
+          "name": "Альтернативная медицина"
+        },
+        {
+          "code": "sci_theories",
+          "name": "Альтернативные науки и научные теории"
+        },
+        {
+          "code": "sci_cosmos",
+          "name": "Астрономия и космос"
+        },
+        {
+          "code": "sci_biology",
+          "name": "Биология, биофизика, биохимия"
+        },
+        {
+          "code": "sci_botany",
+          "name": "Ботаника"
+        },
+        {
+          "code": "sci_veterinary",
+          "name": "Ветеринария"
+        },
+        {
+          "code": "military_history",
+          "name": "Военная история"
+        },
+        {
+          "code": "sci_oriental",
+          "name": "Востоковедение"
+        },
+        {
+          "code": "sci_geo",
+          "name": "Геология и география"
+        },
+        {
+          "code": "sci_state",
+          "name": "Государство и право"
+        },
+        {
+          "code": "sci_zoo",
+          "name": "Зоология"
+        },
+        {
+          "code": "sci_history",
+          "name": "История"
+        },
+        {
+          "code": "sci_philology",
+          "name": "Литературоведение"
+        },
+        {
+          "code": "sci_math",
+          "name": "Математика"
+        },
+        {
+          "code": "sci_medicine",
+          "name": "Медицина"
+        },
+        {
+          "code": "science",
+          "name": "Научная литература"
+        },
+        {
+          "code": "sci_popular",
+          "name": "Образовательная, прикладная, научно-популярная"
+        },
+        {
+          "code": "sci_social_studies",
+          "name": "Обществознание, социология"
+        },
+        {
+          "code": "sci_politics",
+          "name": "Политика"
+        },
+        {
+          "code": "sci_psychology",
+          "name": "Психология и психотерапия"
+        },
+        {
+          "code": "sci_phys",
+          "name": "Физика"
+        },
+        {
+          "code": "sci_philosophy",
+          "name": "Философия"
+        },
+        {
+          "code": "sci_chem",
+          "name": "Химия"
+        },
+        {
+          "code": "sci_ecology",
+          "name": "Экология"
+        },
+        {
+          "code": "sci_economy",
+          "name": "Экономика (научная)"
+        },
+        {
+          "code": "sci_juris",
+          "name": "Юриспруденция"
+        },
+        {
+          "code": "sci_linguistic",
+          "name": "Языкознание, иностранные языки"
+        }
+      ]
+    },
+    {
+      "code": "poetry",
+      "name": "Поэзия",
+      "genres": [
+        {
+          "code": "palindromes",
+          "name": "Визуальная и экспериментальная поэзия, верлибры"
+        },
+        {
+          "code": "poetry_for_classical",
+          "name": "Классическая зарубежная поэзия"
+        },
+        {
+          "code": "poetry_classical",
+          "name": "Классическая поэзия"
+        },
+        {
+          "code": "poetry_rus_classical",
+          "name": "Классическая русская поэзия"
+        },
+        {
+          "code": "lyrics",
+          "name": "Лирика"
+        },
+        {
+          "code": "song_poetry",
+          "name": "Песенная поэзия"
+        },
+        {
+          "code": "poetry",
+          "name": "Поэзия"
+        },
+        {
+          "code": "poetry_east",
+          "name": "Поэзия Востока"
+        },
+        {
+          "code": "poem",
+          "name": "Поэма, эпическая поэзия"
+        },
+        {
+          "code": "poetry_for_modern",
+          "name": "Современная зарубежная поэзия"
+        },
+        {
+          "code": "poetry_modern",
+          "name": "Современная поэзия"
+        },
+        {
+          "code": "poetry_rus_modern",
+          "name": "Современная русская поэзия"
+        },
+        {
+          "code": "humor_verse",
+          "name": "Юмористические стихи, басни"
+        }
+      ]
+    },
+    {
+      "code": "adventure",
+      "name": "Приключения",
+      "genres": [
+        {
+          "code": "adv_story",
+          "name": "Авантюрный роман"
+        },
+        {
+          "code": "adv_indian",
+          "name": "Вестерн, про индейцев"
+        },
+        {
+          "code": "adv_history",
+          "name": "Исторические приключения"
+        },
+        {
+          "code": "adv_maritime",
+          "name": "Морские приключения"
+        },
+        {
+          "code": "adventure",
+          "name": "Приключения"
+        },
+        {
+          "code": "adv_modern",
+          "name": "Приключения в современном мире"
+        },
+        {
+          "code": "adv_animal",
+          "name": "Природа и животные"
+        },
+        {
+          "code": "adv_geo",
+          "name": "Путешествия и география"
+        },
+        {
+          "code": "tale_chivalry",
+          "name": "Рыцарский роман"
+        }
+      ]
+    },
+    {
+      "code": "prose",
+      "name": "Проза",
+      "genres": [
+        {
+          "code": "aphorisms",
+          "name": "Афоризмы, цитаты"
+        },
+        {
+          "code": "gothic_novel",
+          "name": "Готический роман"
+        },
+        {
+          "code": "foreign_prose",
+          "name": "Зарубежная классическая проза"
+        },
+        {
+          "code": "prose_history",
+          "name": "Историческая проза"
+        },
+        {
+          "code": "prose_classic",
+          "name": "Классическая проза"
+        },
+        {
+          "code": "literature_18",
+          "name": "Классическая проза XVII–XVIII веков"
+        },
+        {
+          "code": "literature_19",
+          "name": "Классическая проза XIX века"
+        },
+        {
+          "code": "literature_20",
+          "name": "Классическая проза XX века"
+        },
+        {
+          "code": "prose_counter",
+          "name": "Контркультура"
+        },
+        {
+          "code": "prose_magic",
+          "name": "Магический реализм"
+        },
+        {
+          "code": "story",
+          "name": "Малые литературные формы прозы"
+        },
+        {
+          "code": "prose",
+          "name": "Проза"
+        },
+        {
+          "code": "prose_military",
+          "name": "Проза о войне"
+        },
+        {
+          "code": "great_story",
+          "name": "Роман, повесть"
+        },
+        {
+          "code": "prose_rus_classic",
+          "name": "Русская классическая проза"
+        },
+        {
+          "code": "prose_su_classics",
+          "name": "Советская классическая проза"
+        },
+        {
+          "code": "prose_contemporary",
+          "name": "Современная русская и зарубежная проза"
+        },
+        {
+          "code": "foreign_antique",
+          "name": "Средневековая классическая проза"
+        },
+        {
+          "code": "prose_abs",
+          "name": "Фантасмагория, абсурдистская проза"
+        },
+        {
+          "code": "prose_neformatny",
+          "name": "Экспериментальная, неформатная проза"
+        },
+        {
+          "code": "epistolary_fiction",
+          "name": "Эпистолярная проза"
+        }
+      ]
+    },
+    {
+      "code": "other",
+      "name": "Прочее",
+      "genres": [
+        {
+          "code": "periodic",
+          "name": "Журналы, газеты"
+        },
+        {
+          "code": "comics",
+          "name": "Комиксы"
+        },
+        {
+          "code": "fan_translation",
+          "name": "Любительский перевод"
+        },
+        {
+          "code": "computer_translation",
+          "name": "Машинный перевод"
+        },
+        {
+          "code": "unfinished",
+          "name": "Незавершённое"
+        },
+        {
+          "code": "other",
+          "name": "Неотсортированное"
+        },
+        {
+          "code": "network_literature",
+          "name": "Самиздат, сетевая литература"
+        },
+        {
+          "code": "llm_art",
+          "name": "Творчество нейросети"
+        },
+        {
+          "code": "fanfiction",
+          "name": "Фанфик"
+        }
+      ]
+    },
+    {
+      "code": "religion",
+      "name": "Религия, духовность, эзотерика",
+      "genres": [
+        {
+          "code": "astrology",
+          "name": "Астрология и хиромантия"
+        },
+        {
+          "code": "religion_budda",
+          "name": "Буддизм"
+        },
+        {
+          "code": "religion_hinduism",
+          "name": "Индуизм"
+        },
+        {
+          "code": "religion_islam",
+          "name": "Ислам"
+        },
+        {
+          "code": "religion_judaism",
+          "name": "Иудаизм"
+        },
+        {
+          "code": "religion_catholicism",
+          "name": "Католицизм"
+        },
+        {
+          "code": "religion_orthodoxy",
+          "name": "Православие"
+        },
+        {
+          "code": "religion_protestantism",
+          "name": "Протестантизм"
+        },
+        {
+          "code": "sci_religion",
+          "name": "Религиоведение"
+        },
+        {
+          "code": "religion",
+          "name": "Религия, религиозная литература"
+        },
+        {
+          "code": "religion_self",
+          "name": "Самосовершенствование"
+        },
+        {
+          "code": "religion_christianity",
+          "name": "Христианство"
+        },
+        {
+          "code": "religion_esoterics",
+          "name": "Эзотерика"
+        },
+        {
+          "code": "religion_paganism",
+          "name": "Язычество"
+        }
+      ]
+    },
+    {
+      "code": "reference",
+      "name": "Справочная литература",
+      "genres": [
+        {
+          "code": "geo_guides",
+          "name": "Путеводители, карты, атласы"
+        },
+        {
+          "code": "ref_guide",
+          "name": "Руководства"
+        },
+        {
+          "code": "ref_dict",
+          "name": "Словари"
+        },
+        {
+          "code": "reference",
+          "name": "Справочная литература"
+        },
+        {
+          "code": "ref_ref",
+          "name": "Справочники"
+        },
+        {
+          "code": "ref_encyc",
+          "name": "Энциклопедии"
+        }
+      ]
+    },
+    {
+      "code": "antique",
+      "name": "Старинная литература",
+      "genres": [
+        {
+          "code": "antique",
+          "name": "Старинная литература"
+        },
+        {
+          "code": "antique_ant",
+          "name": "Античная литература"
+        },
+        {
+          "code": "antique_east",
+          "name": "Древневосточная литература"
+        },
+        {
+          "code": "antique_russian",
+          "name": "Древнерусская литература"
+        },
+        {
+          "code": "antique_european",
+          "name": "Европейская старинная литература"
+        }
+      ]
+    },
+    {
+      "code": "tech",
+      "name": "Техника",
+      "genres": [
+        {
+          "code": "auto_business",
+          "name": "Автодело"
+        },
+        {
+          "code": "military_weapon",
+          "name": "Военная техника и вооружение"
+        },
+        {
+          "code": "equ_history",
+          "name": "История техники"
+        },
+        {
+          "code": "sci_metal",
+          "name": "Металлургия"
+        },
+        {
+          "code": "sci_radio",
+          "name": "Радиоэлектроника"
+        },
+        {
+          "code": "sci_build",
+          "name": "Строительство и сопромат"
+        },
+        {
+          "code": "sci_tech",
+          "name": "Технические науки"
+        },
+        {
+          "code": "sci_transport",
+          "name": "Транспорт и авиация"
+        }
+      ]
+    },
+    {
+      "code": "textbooks",
+      "name": "Учебники и пособия",
+      "genres": [
+        {
+          "code": "sci_textbook",
+          "name": "Учебники и пособия"
+        },
+        {
+          "code": "tbg_higher",
+          "name": "Учебники ВУЗов"
+        },
+        {
+          "code": "tbg_secondary",
+          "name": "Учебники среднего и специального образования"
+        },
+        {
+          "code": "tbg_school",
+          "name": "Школьные учебники и пособия"
+        }
+      ]
+    },
+    {
+      "code": "sf",
+      "name": "Фантастика",
+      "genres": [
+        {
+          "code": "asian_fantasy",
+          "name": "Азиатское фэнтези (уся, сянься, культивация)"
+        },
+        {
+          "code": "sf_history",
+          "name": "Альтернативная история"
+        },
+        {
+          "code": "dystopian",
+          "name": "Антиутопия"
+        },
+        {
+          "code": "sf_action",
+          "name": "Боевая фантастика и фэнтези"
+        },
+        {
+          "code": "boyar_anime",
+          "name": "Бояръ-аниме"
+        },
+        {
+          "code": "everyday_fantasy",
+          "name": "Бытовое фэнтези"
+        },
+        {
+          "code": "sf_heroic",
+          "name": "Героическая фантастика и фэнтези"
+        },
+        {
+          "code": "sf_fantasy_city",
+          "name": "Городское фэнтези"
+        },
+        {
+          "code": "sf_detective",
+          "name": "Детективная фантастика"
+        },
+        {
+          "code": "dorama",
+          "name": "Дорама"
+        },
+        {
+          "code": "foreign_sf",
+          "name": "Зарубежная фантастика и фэнтези"
+        },
+        {
+          "code": "historical_fantasy",
+          "name": "Историческое фэнтези"
+        },
+        {
+          "code": "sf_cyberpunk",
+          "name": "Киберпанк"
+        },
+        {
+          "code": "sf_space",
+          "name": "Космическая фантастика"
+        },
+        {
+          "code": "sf_litrpg",
+          "name": "ЛитРПГ"
+        },
+        {
+          "code": "magic_school",
+          "name": "Магическая академия"
+        },
+        {
+          "code": "sf_mystic",
+          "name": "Мистика"
+        },
+        {
+          "code": "fairy_fantasy",
+          "name": "Мифологическое фэнтези"
+        },
+        {
+          "code": "sf",
+          "name": "Научная фантастика"
+        },
+        {
+          "code": "nsf",
+          "name": "Ненаучная фантастика"
+        },
+        {
+          "code": "popadancy",
+          "name": "Попаданцы"
+        },
+        {
+          "code": "sf_postapocalyptic",
+          "name": "Постапокалипсис"
+        },
+        {
+          "code": "adventure_fantasy",
+          "name": "Приключенческое фэнтези"
+        },
+        {
+          "code": "sf_industrial_magic",
+          "name": "Производственная магия"
+        },
+        {
+          "code": "sf_realrpg",
+          "name": "РеалРПГ"
+        },
+        {
+          "code": "russian_fantasy",
+          "name": "Российское фэнтези"
+        },
+        {
+          "code": "slavic_fantasy",
+          "name": "Славянское фэнтези"
+        },
+        {
+          "code": "sf_su",
+          "name": "Советская фантастика"
+        },
+        {
+          "code": "modern_tale",
+          "name": "Современная сказка"
+        },
+        {
+          "code": "sf_social",
+          "name": "Социально-психологическая фантастика"
+        },
+        {
+          "code": "sf_stimpank",
+          "name": "Стимпанк"
+        },
+        {
+          "code": "dark_fantasy",
+          "name": "Тёмное фэнтези"
+        },
+        {
+          "code": "sf_technofantasy",
+          "name": "Технофэнтези"
+        },
+        {
+          "code": "sf_horror",
+          "name": "Ужасы"
+        },
+        {
+          "code": "utopia",
+          "name": "Утопия"
+        },
+        {
+          "code": "sf_etc",
+          "name": "Фантастика"
+        },
+        {
+          "code": "fantasy_det",
+          "name": "Фантастический детектив"
+        },
+        {
+          "code": "sf_fantasy",
+          "name": "Фэнтези"
+        },
+        {
+          "code": "hronoopera",
+          "name": "Хроноопера"
+        },
+        {
+          "code": "sf_epic",
+          "name": "Эпическая фантастика и фэнтези"
+        },
+        {
+          "code": "sf_humor",
+          "name": "Юмористическая фантастика и фэнтези"
+        }
+      ]
+    },
+    {
+      "code": "folklore",
+      "name": "Фольклор",
+      "genres": [
+        {
+          "code": "epic",
+          "name": "Былины, эпопея"
+        },
+        {
+          "code": "antique_myths",
+          "name": "Мифы. Легенды. Эпос"
+        },
+        {
+          "code": "folk_songs",
+          "name": "Народные песни"
+        },
+        {
+          "code": "proverbs",
+          "name": "Пословицы, поговорки"
+        },
+        {
+          "code": "folklore",
+          "name": "Фольклор, загадки"
+        },
+        {
+          "code": "limerick",
+          "name": "Частушки, прибаутки, потешки"
+        }
+      ]
+    },
+    {
+      "code": "humor",
+      "name": "Юмор",
+      "genres": [
+        {
+          "code": "humor_anecdote",
+          "name": "Анекдоты"
+        },
+        {
+          "code": "humor_satire",
+          "name": "Сатира"
+        },
+        {
+          "code": "humor",
+          "name": "Юмор"
+        },
+        {
+          "code": "humor_prose",
+          "name": "Юмористическая проза"
+        }
+      ]
+    }
+  ]
 }

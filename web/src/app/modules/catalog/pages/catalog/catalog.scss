@@ -44,8 +44,35 @@
   gap: 10px;
 
   bc-suggest-input {
-    flex: 1 1 200px;
+    flex: 1 1 180px;
+    max-width: 280px;
+  }
+
+  .catalog__isbn {
+    flex: 1 1 160px;
+    max-width: 240px;
+  }
+
+  .catalog__genre {
+    flex: 1 1 220px;
     max-width: 320px;
+  }
+
+  // Некликабельные группы в выпадающем дереве жанров — серым, как заголовки.
+  .catalog__genre-group {
+    color: var(--color-muted);
+  }
+
+  .catalog__language {
+    min-width: 170px;
+  }
+
+  .catalog__year {
+    width: 120px;
+  }
+
+  .catalog__rating {
+    min-width: 150px;
   }
 }
 

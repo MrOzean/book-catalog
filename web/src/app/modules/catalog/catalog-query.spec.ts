@@ -18,6 +18,10 @@ describe('parseCatalogQuery', () => {
         author: 'Стругацкий Борис',
         series: 'Мир Полудня',
         genre: 'sci_fi',
+        keyword: 'киберпанк',
+        isbn: '978-5-17-000000-0',
+        year: '1996',
+        ratingMin: '7',
         sort: 'createdAt',
         order: 'desc',
         page: '3',
@@ -34,6 +38,10 @@ describe('parseCatalogQuery', () => {
       author: 'Стругацкий Борис',
       series: 'Мир Полудня',
       genre: 'sci_fi',
+      keyword: 'киберпанк',
+      isbn: '978-5-17-000000-0',
+      year: 1996,
+      ratingMin: 7,
       sort: 'createdAt',
       order: 'desc',
       page: 3,
@@ -50,6 +58,13 @@ describe('parseCatalogQuery', () => {
     expect(query.availability).toBe('');
     expect(query.sort).toBe('title');
     expect(query.page).toBe(1);
+  });
+
+  it('drops invalid year and ratingMin', () => {
+    const query = parseCatalogQuery(convertToParamMap({ year: '-5', ratingMin: '15' }));
+
+    expect(query.year).toBe(0);
+    expect(query.ratingMin).toBe(0);
   });
 
   it('defaults to relevance sort for a text search without explicit sort', () => {
@@ -79,12 +94,18 @@ describe('activeFilterChips', () => {
     const chips = activeFilterChips({
       ...DEFAULT_CATALOG_QUERY,
       author: 'Лем Станислав',
-      genre: 'sci_fi'
+      genre: 'sci_fi',
+      isbn: '978-5-17-000000-0',
+      year: 1996,
+      ratingMin: 7
     });
 
     expect(chips).toEqual([
       { key: 'author', value: 'Лем Станислав' },
-      { key: 'genre', value: 'sci_fi' }
+      { key: 'genre', value: 'sci_fi' },
+      { key: 'isbn', value: '978-5-17-000000-0' },
+      { key: 'year', value: '1996' },
+      { key: 'ratingMin', value: '7' }
     ]);
   });
 });
