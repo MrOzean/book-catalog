@@ -82,9 +82,10 @@ modules/                     — смысловые блоки = lazy chunks
            sort=relevance, order всегда desc)
            facets — общая страница авторов/серий (route data facet), алфавитная
            навигация: буква = match=prefix, строка поиска = match=contains
-           расширенные фильтры каталога: ключевые слова — suggest-input,
-           ISBN — debounce-строка, год — nz-input-number, рейтинг — nz-select
-           «от N и выше» (ratingMin); все — в URL + чипсы.
+           расширенные фильтры каталога: библиотека — nz-select (список из
+           /api/v1/libraries, кэш в CatalogFacetValues), ключевые слова —
+           suggest-input, ISBN — debounce-строка, год — nz-input-number,
+           рейтинг — nz-select «от N и выше» (ratingMin); все — в URL + чипсы.
            Жанр — nz-tree-select по справочному дереву genreTree из i18n
            (24 группы/275 жанров FB2-Флибусты, ru/en в одной структуре);
            группы раскрываются и ищутся, но не выбираются (genre= — один

@@ -58,6 +58,11 @@
     max-width: 320px;
   }
 
+  .catalog__library {
+    min-width: 190px;
+    max-width: 260px;
+  }
+
   // Некликабельные группы в выпадающем дереве жанров — серым, как заголовки.
   .catalog__genre-group {
     color: var(--color-muted);

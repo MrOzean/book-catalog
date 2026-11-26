@@ -1,17 +1,29 @@
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 
 /**
- * Значения фасеток каталога для выпадающих списков (не автоподсказок):
- * маленькие запросы к /search/filters, результат кэшируется по библиотеке —
+ * Значения подстановки каталога для выпадающих списков (не автоподсказок):
+ * маленькие запросы к /search/filters и /libraries, результат кэшируется —
  * списки не меняются между переключениями фильтров.
  */
 @Injectable({ providedIn: 'root' })
 export class CatalogFacetValues {
   private readonly searchService = inject(SearchService);
+  private readonly librariesService = inject(LibrariesService);
   private readonly cache = new Map<string, Promise<string[]>>();
+  private librariesPending?: Promise<catalog_Library[]>;
+
+  /** Библиотеки для фильтра каталога; список стабилен в рамках сессии. */
+  libraries(): Promise<catalog_Library[]> {
+    this.librariesPending ??= firstValueFrom(this.librariesService.getApiV1Libraries())
+      .then((response) => response.items ?? [])
+      .catch(() => [] as catalog_Library[]);
+    return this.librariesPending;
+  }
 
   /** Коды языков, реально присутствующих в каталоге (сортировка — на UI). */
   languages(libraryId: string): Promise<string[]> {
@@ -19,7 +31,7 @@ export class CatalogFacetValues {
   }
 
   /**
-   * Все коды жанров каталога. UI фоном выкачивает полный список и отсекает
+   * Коды жанров каталога. UI фоном выкачивает полный список и отсекает
    * из справочного дерева жанры, которых в библиотеке нет.
    */
   genreCodes(libraryId: string): Promise<string[]> {

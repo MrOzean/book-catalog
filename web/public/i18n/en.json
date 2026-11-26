@@ -96,6 +96,10 @@
     },
     "language": {
       "all": "All languages"
+    },
+    "library": {
+      "aria": "Library",
+      "all": "All libraries"
     }
   },
   "filter": {

@@ -15,6 +15,7 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTreeSelectComponent } from 'ng-zorro-antd/tree-select';
 
 import { SearchService } from '@app/api/generated/services/SearchService';import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
+import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
@@ -77,6 +78,9 @@ export class CatalogPage {
   protected readonly sortOptions = SORT_OPTIONS;
 
   protected readonly genreNodes = computed(() => this.genres.nodesPresent(this.genreCodes()));
+
+  /** Библиотеки для фильтра (первый пункт — все библиотеки). */
+  protected readonly libraries = signal<catalog_Library[]>([]);
 
   /** Коды языков, присутствующих в каталоге (маленький запрос к фасеткам). */
   protected readonly languageCodes = signal<string[]>([]);
@@ -162,6 +166,9 @@ export class CatalogPage {
       void this.facetValues.languages(libraryId).then((codes) => this.languageCodes.set(codes));
       void this.facetValues.genreCodes(libraryId).then((codes) => this.genreCodes.set(new Set(codes)));
     });
+
+    // Список библиотек для фильтра — один раз на страницу.
+    void this.facetValues.libraries().then((libraries) => this.libraries.set(libraries));
   }
 
   /** Подпись чипса фильтра: коды языков и жанров показываем по-человечески. */
@@ -181,6 +188,12 @@ export class CatalogPage {
       queryParams: patch,
       queryParamsHandling: 'merge'
     });
+  }
+
+  protected onLibraryChange(value: string): void {
+    if (value !== this.query().libraryId) {
+      this.updateParams({ libraryId: value || null, page: null });
+    }
   }
 
   protected onSearch(value: string): void {

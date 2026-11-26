@@ -57,6 +57,18 @@
   </div>
 
   <div class="catalog__facet-filters">
+    <nz-select
+      class="catalog__library"
+      [ngModel]="query().libraryId"
+      [attr.aria-label]="'catalog.library.aria' | transloco"
+      (ngModelChange)="onLibraryChange($event)"
+    >
+      <nz-option nzValue="" [nzLabel]="'catalog.library.all' | transloco" />
+      @for (library of libraries(); track library.id) {
+        <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
+      }
+    </nz-select>
+
     <bc-suggest-input
       field="authors"
       [value]="query().author"

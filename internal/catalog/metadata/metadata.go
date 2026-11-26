@@ -28,7 +28,9 @@ type Metadata struct {
 // (без учёта регистра) из списков.
 func (metadata *Metadata) normalize() {
 	metadata.Title = strings.TrimSpace(metadata.Title)
-	metadata.Language = strings.TrimSpace(metadata.Language)
+	// Код языка хранится в нижнем регистре: в файлах встречается "RU"/"En",
+	// а фильтры каталога регистрозависимы.
+	metadata.Language = strings.ToLower(strings.TrimSpace(metadata.Language))
 	metadata.ISBN = strings.TrimSpace(metadata.ISBN)
 	metadata.SeriesName = strings.TrimSpace(metadata.SeriesName)
 	metadata.SeriesNumber = strings.TrimSpace(metadata.SeriesNumber)

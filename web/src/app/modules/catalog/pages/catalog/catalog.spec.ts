@@ -48,8 +48,12 @@ describe('CatalogPage cursor pagination', () => {
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
 
-    // Фоновые фасетки выпадающих списков (языки, жанры) — один раз на старте.
+    // Фоновые подстановки фильтров: список библиотек — один раз на старте.
     await tick();
+    const libraries = http.expectOne((r) => r.url.startsWith('/api/v1/libraries'));
+    libraries.flush({ items: [] });
+
+    // Фасетки выпадающих списков (языки, жанры) — один раз на старте.
     const languages = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'));
     languages.flush({ items: ['ru', 'en'] });
     const genres = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'));
