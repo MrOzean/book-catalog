@@ -185,7 +185,7 @@ func (service *Service) loadDocumentDetails(
 	// Раскрываем вложенную упаковку (epub-дерево в 7z и т.п.), иначе
 	// сведения EPUB не соберутся из записи-контейнера. Sidecar-картинки
 	// для деталей не нужны (парсится только OPF), coversPath не передаём.
-	opened, err = normalizeBookFile(opened, mediaFile.Format, bookLocation{
+	opened, err = normalizeBookFile(ctx, opened, mediaFile.Format, bookLocation{
 		rootPath:    info.Library.RootPath,
 		archivePath: mediaFile.ArchivePath,
 		innerPath:   mediaFile.InnerPath,
@@ -269,7 +269,7 @@ func (service *Service) OpenFile(
 		if err != nil {
 			return File{}, err
 		}
-		return normalizeBookFile(opened, mediaFile.Format, bookLocation{
+		return normalizeBookFile(ctx, opened, mediaFile.Format, bookLocation{
 			rootPath:    library.RootPath,
 			coversPath:  library.CoversPath,
 			archivePath: mediaFile.ArchivePath,
@@ -280,7 +280,7 @@ func (service *Service) OpenFile(
 	if err != nil {
 		return File{}, err
 	}
-	return normalizeBookFile(opened, mediaFile.Format, bookLocation{
+	return normalizeBookFile(ctx, opened, mediaFile.Format, bookLocation{
 		rootPath:    library.RootPath,
 		coversPath:  library.CoversPath,
 		archivePath: mediaFile.ArchivePath,

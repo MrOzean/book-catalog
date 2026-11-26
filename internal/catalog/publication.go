@@ -24,6 +24,10 @@ const (
 	PublicationSortID        PublicationSort = "id"
 	PublicationSortTitle     PublicationSort = "title"
 	PublicationSortCreatedAt PublicationSort = "createdAt"
+	// PublicationSortRelevance — ранжирование по скору полнотекстового
+	// совпадения (только поисковый endpoint; без поискового текста
+	// деградирует в сортировку по id).
+	PublicationSortRelevance PublicationSort = "relevance"
 )
 
 // SortOrder — направление сортировки.
@@ -224,15 +228,25 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError("rating must be greater than or equal to ratingMin")
 	}
 
+	// Sort/Order тоже чистим от пробелов: значения приходят из query-string,
+	// где случайный %20 не должен превращать валидный запрос в 400-ю.
+	// Lowercase не применяем: createdAt — camelCase.
+	query.Sort = PublicationSort(strings.TrimSpace(string(query.Sort)))
 	if query.Sort == "" {
+		// Текстовый поиск без явной сортировки ранжируется по релевантности:
+		// иначе точное совпадение тонет в выдаче, отсортированной по id.
 		query.Sort = PublicationSortID
+		if query.Search != "" {
+			query.Sort = PublicationSortRelevance
+		}
 	}
 	switch query.Sort {
-	case PublicationSortID, PublicationSortTitle, PublicationSortCreatedAt:
+	case PublicationSortID, PublicationSortTitle, PublicationSortCreatedAt, PublicationSortRelevance:
 	default:
-		return ValidationError("sort must be \"id\", \"title\" or \"createdAt\"")
+		return ValidationError("sort must be \"id\", \"title\", \"createdAt\" or \"relevance\"")
 	}
 
+	query.Order = SortOrder(strings.TrimSpace(string(query.Order)))
 	if query.Order == "" {
 		query.Order = SortOrderAscending
 	}
@@ -242,6 +256,8 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError("order must be \"asc\" or \"desc\"")
 	}
 
+	// Пробелы в base64url не встречаются, поэтому трим курсора безопасен.
+	query.Cursor = strings.TrimSpace(query.Cursor)
 	if query.Cursor != "" {
 		// Cursor mode используется для бесконечного скролла. Offset и номер страницы
 		// в нём не применяются: следующая позиция полностью определяется cursor.

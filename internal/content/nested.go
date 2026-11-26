@@ -3,6 +3,7 @@ package content
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +60,11 @@ type bookLocation struct {
 }
 
 // normalizeBookFile раскрывает вложенную упаковку книги. format — формат
-// media-файла из каталога ("fb2"/"epub"); иные форматы не трогаем.
-func normalizeBookFile(opened File, format string, loc bookLocation) (File, error) {
+// media-файла из каталога ("fb2"/"epub"); иные форматы не трогаем. Долгие
+// операции (распаковка по сети, перепаковка, транскодинг) привязаны к
+// контексту запроса: при обрыве соединения работа прекращается, чтобы
+// быстрая навигация по каталогу не копила фоновую распаковку.
+func normalizeBookFile(ctx context.Context, opened File, format string, loc bookLocation) (File, error) {
 	if format != "fb2" && format != "epub" {
 		return opened, nil
 	}
@@ -98,7 +102,7 @@ func normalizeBookFile(opened File, format string, loc bookLocation) (File, erro
 	logger().Debug("nested book container detected, unpacking",
 		"name", opened.Name, "format", format, "container", string(kind))
 
-	spool, err := spoolBook(opened, head, fromStream)
+	spool, err := spoolBook(ctx, opened, head, fromStream)
 	if err != nil {
 		return File{}, err
 	}
@@ -113,19 +117,19 @@ func normalizeBookFile(opened File, format string, loc bookLocation) (File, erro
 
 	// 1) Обёртка с единственной книжной записью подходящего формата.
 	if entry, ok := singleBookEntry(nestedArchive.Entries(), format); ok {
-		return extractNestedEntry(opened, nestedArchive, entry, temps)
+		return extractNestedEntry(ctx, opened, nestedArchive, entry, temps)
 	}
 
 	// 2) Дерево EPUB внутри 7z/rar — перепаковка в валидный EPUB-zip.
 	if format == "epub" && (kind == archives.FormatSevenZIP || kind == archives.FormatRAR) {
-		return repackEPUBTree(opened, nestedArchive, temps, loc)
+		return repackEPUBTree(ctx, opened, nestedArchive, temps, loc)
 	}
 
 	// 3) Потоковое сжатие (gzip/bzip2/xz) — единственная запись-распаковка.
 	if kind == archives.FormatGzip || kind == archives.FormatBzip2 || kind == archives.FormatXZ {
 		entries := nestedArchive.Entries()
 		if len(entries) == 1 {
-			return extractNestedEntry(opened, nestedArchive, entries[0], temps)
+			return extractNestedEntry(ctx, opened, nestedArchive, entries[0], temps)
 		}
 	}
 
@@ -161,8 +165,9 @@ func peekHead(opened File) (head []byte, fromStream bool, err error) {
 }
 
 // spoolBook сбрасывает поток книги во временный файл (вложенный контейнер
-// требует произвольного доступа). Исходный поток закрывается.
-func spoolBook(opened File, head []byte, fromStream bool) (*os.File, error) {
+// требует произвольного доступа). Исходный поток закрывается. Чтение
+// привязано к контексту: обрыв соединения останавливает распаковку.
+func spoolBook(ctx context.Context, opened File, head []byte, fromStream bool) (*os.File, error) {
 	temp, err := os.CreateTemp("", "bookcatalog-nested-*")
 	if err != nil {
 		return nil, err
@@ -171,7 +176,7 @@ func spoolBook(opened File, head []byte, fromStream bool) (*os.File, error) {
 	if fromStream {
 		source = io.MultiReader(bytes.NewReader(head), opened.Reader)
 	}
-	if _, err := io.Copy(temp, source); err != nil {
+	if _, err := io.Copy(temp, &ctxReader{ctx: ctx, reader: source}); err != nil {
 		_ = temp.Close()
 		_ = os.Remove(temp.Name())
 		_ = opened.Reader.Close()
@@ -184,6 +189,20 @@ func spoolBook(opened File, head []byte, fromStream bool) (*os.File, error) {
 		return nil, err
 	}
 	return temp, nil
+}
+
+// ctxReader обрывает чтение, когда контекст запроса отменён.
+type ctxReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+// Read читает из исходного потока, пока контекст жив.
+func (reader *ctxReader) Read(buffer []byte) (int, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return reader.reader.Read(buffer)
 }
 
 // singleBookEntry ищет ровно одну файловую запись с расширением формата
@@ -206,6 +225,7 @@ func singleBookEntry(entries []archives.Entry, format string) (archives.Entry, b
 // extractNestedEntry копирует запись вложенного контейнера во временный
 // файл и возвращает его как поток книги.
 func extractNestedEntry(
+	ctx context.Context,
 	opened File,
 	nestedArchive archives.Archive,
 	entry archives.Entry,
@@ -222,7 +242,7 @@ func extractNestedEntry(
 		cleanupTemps(temps)
 		return File{}, err
 	}
-	if _, err := io.Copy(result, reader); err != nil {
+	if _, err := io.Copy(result, &ctxReader{ctx: ctx, reader: reader}); err != nil {
 		_ = reader.Close()
 		_ = result.Close()
 		cleanupTemps(temps)
@@ -250,12 +270,17 @@ const epubMediaType = "application/epub+zip"
 // в дереве, но перечисленные в FLibraryImageIndex.json, подтягиваются
 // из sidecar-архивов библиотеки (см. sidecarSource).
 func repackEPUBTree(
+	ctx context.Context,
 	opened File,
 	nestedArchive archives.Archive,
 	temps []string,
 	loc bookLocation,
 ) (File, error) {
 	entries := nestedArchive.Entries()
+	if err := ctx.Err(); err != nil {
+		cleanupTemps(temps)
+		return File{}, err
+	}
 	epubRoot := detectEPUBRoot(entries)
 
 	result, err := os.CreateTemp("", "bookcatalog-epub-*")
@@ -315,6 +340,11 @@ func repackEPUBTree(
 		if entry.IsDir {
 			continue
 		}
+		// Быстрая навигация: клиент ушёл — не тащим остаток дерева
+		// по сети и не перекодируем впустую.
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		relative := entry.Name
 		if epubRoot != "" {
 			if !strings.HasPrefix(entry.Name, epubRoot+"/") {
@@ -329,7 +359,7 @@ func repackEPUBTree(
 		if err != nil {
 			return fail(fmt.Errorf("open nested entry %q of %q: %w", entry.Name, opened.Name, err))
 		}
-		err = copyTreeEntry(zipWriter, relative, entry.ModTime, reader)
+		err = copyTreeEntry(ctx, zipWriter, relative, entry.ModTime, reader)
 		_ = reader.Close()
 		if err != nil {
 			return fail(fmt.Errorf("repack nested entry %q of %q: %w", relative, opened.Name, err))
@@ -339,7 +369,7 @@ func repackEPUBTree(
 
 	// Картинки из sidecar-архивов (covers/images) — то, что выдрано
 	// из дерева коллекцией и лежит отдельно.
-	if err := attachSidecarImages(zipWriter, nestedArchive, written, loc, opened.Name); err != nil {
+	if err := attachSidecarImages(ctx, zipWriter, nestedArchive, written, loc, opened.Name); err != nil {
 		return fail(err)
 	}
 
@@ -427,14 +457,18 @@ var imageLikeExtensions = map[string]bool{
 }
 
 // copyTreeEntry копирует запись дерева в перепаковываемый EPUB. Изображения
-// читаются целиком: JPEG XL транскодируется в JPEG (под именами .jpg он
-// лежит и внутри дерева), иные форматы проходят без изменений. Неизображения
-// и записи крупнее лимита копируются потоково как есть.
-func copyTreeEntry(zipWriter *zip.Writer, name string, modified time.Time, reader io.Reader) error {
-	if !imageLikeExtensions[strings.ToLower(path.Ext(name))] {
-		return copyZipEntry(zipWriter, name, modified, reader)
+// читаются целиком: JPEG XL/HEIC транскодируются в JPEG (под именами .jpg
+// они лежат и внутри дерева), иные форматы проходят без изменений.
+// Неизображения и записи крупнее лимита копируются потоково как есть.
+// Чтение привязано к контексту запроса.
+func copyTreeEntry(ctx context.Context, zipWriter *zip.Writer, name string, modified time.Time, reader io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, maxSidecarImageBytes+1))
+	if !imageLikeExtensions[strings.ToLower(path.Ext(name))] {
+		return copyZipEntry(zipWriter, name, modified, &ctxReader{ctx: ctx, reader: reader})
+	}
+	data, err := io.ReadAll(io.LimitReader(&ctxReader{ctx: ctx, reader: reader}, maxSidecarImageBytes+1))
 	if err != nil {
 		return err
 	}
@@ -557,6 +591,7 @@ type imageIndexRef struct {
 // чтения sidecar-архивов не прерывают перепаковку: книга остаётся читаемой,
 // проблема уходит в лог.
 func attachSidecarImages(
+	ctx context.Context,
 	zipWriter *zip.Writer,
 	nestedArchive archives.Archive,
 	written map[string]bool,
@@ -580,6 +615,9 @@ func attachSidecarImages(
 	source := &sidecarSource{loc: loc}
 	defer source.Close()
 	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		relative, ok := cleanSidecarID(ref.ID)
 		if !ok || written[relative] {
 			continue

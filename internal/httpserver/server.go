@@ -577,7 +577,7 @@ func (s *Server) handleLibraryStats(w http.ResponseWriter, r *http.Request) {
 //	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
 //	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
 //	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
-//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
+//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
 //	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
@@ -619,7 +619,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
 //	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
 //	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
-//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt)
+//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
 //	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
 //	@Success		200			{object}	catalog.PublicationPage
@@ -681,6 +681,9 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	file, err := s.deps.Content.OpenFile(r.Context(), fileID, r.URL.Query().Get("format"))
 	if err != nil {
 		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			// Клиент ушёл в середине распаковки книги: ответ не нужен.
+			return
 		case errors.Is(err, catalog.ErrMediaFileNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
 		case errors.Is(err, content.ErrFileUnavailable):
@@ -757,6 +760,10 @@ func (s *Server) handleDownloadCover(w http.ResponseWriter, r *http.Request) {
 	cover, err := s.deps.Covers.Cover(r.Context(), fileID)
 	if err != nil {
 		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			// Клиент оборвал соединение (быстрая навигация по каталогу):
+			// ответ некому читать, шум в логе и 500 не нужны — тихо выходим.
+			return
 		case errors.Is(err, catalog.ErrMediaFileNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
 		case errors.Is(err, content.ErrFileUnavailable):

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/analysis/lang/cjk"
@@ -764,13 +765,13 @@ func (engine *Engine) Search(
 	}
 	request := bleve.NewSearchRequestOptions(root, publicationQuery.PageSize+1, offset, false)
 	request.SortBy(sortOrder(publicationQuery))
-	// Скор не участвует в ранжировании (сортировка всегда по полю, см.
-	// sortOrder), поэтому отключаем его: searchers перестают читать norms
-	// на каждый документ, а конъюнкция/дизъюнкция переходят на
-	// оптимизированный путь без скоринга. Замерено на 500 тыс. документов:
-	// пустая выдача 2.7 мс -> 0.3 мс, плотные фильтры ~4%. Если появится
-	// сортировка по релевантности — для неё скоринг нужно вернуть.
-	request.Score = bleve.ScoreNone
+	// Скоринг отключаем везде, кроме сортировки по релевантности: searchers
+	// перестают читать norms на каждый документ, а конъюнкция/дизъюнкция
+	// переходят на оптимизированный путь без скоринга. Замерено на 500 тыс.
+	// документов: пустая выдача 2.7 мс -> 0.3 мс, плотные фильтры ~4%.
+	if publicationQuery.Sort != catalog.PublicationSortRelevance {
+		request.Score = bleve.ScoreNone
+	}
 	if cursor != nil {
 		request.SearchAfter = cursor.After
 	}
@@ -796,7 +797,8 @@ func (engine *Engine) Search(
 	hasMore := len(result.Hits) > publicationQuery.PageSize
 	nextCursor := ""
 	if hasMore {
-		nextCursor = encodeSearchCursor(publicationQuery, result.Hits[publicationQuery.PageSize-1].Sort)
+		nextCursor = encodeSearchCursor(publicationQuery,
+			searchAfterValues(publicationQuery.Sort, result.Hits[publicationQuery.PageSize-1]))
 	}
 	ids := make([]uuid.UUID, 0, min(len(result.Hits), publicationQuery.PageSize))
 	for _, hit := range result.Hits {
@@ -812,12 +814,28 @@ func (engine *Engine) Search(
 	return ids, nextCursor, nil
 }
 
+// searchAfterValues возвращает значения сортировки хита для позиции
+// продолжения (SearchAfter). Для сортировки по релевантности Bleve кладёт в
+// Sort служебный литерал "_score" вместо значения (SortScore.Value), а
+// SearchAfter ожидает скор строкой float — поэтому подставляем его вручную.
+func searchAfterValues(sort catalog.PublicationSort, hit *search.DocumentMatch) []string {
+	if sort != catalog.PublicationSortRelevance || len(hit.Sort) == 0 {
+		return hit.Sort
+	}
+	values := slices.Clone(hit.Sort)
+	values[0] = strconv.FormatFloat(hit.Score, 'g', -1, 64)
+	return values
+}
+
 // duplicateGroup — группа копий с одинаковым duplicateKey. Порядок группы в
 // выдаче определяется первым совпадением; representative заменяется на первую
 // доступную копию, но группа при этом не перемещается.
 type duplicateGroup struct {
 	firstID     uuid.UUID // первая найденная копия (fallback-представитель)
 	availableID uuid.UUID // первая доступная копия; uuid.Nil, если пока не найдена
+	// resumeAfter — SearchAfter-позиция непосредственно перед первой копией
+	// группы; из неё строится курсор продолжения на границе страницы.
+	resumeAfter []string
 }
 
 // SearchDeduplicated выполняет поиск с группировкой дубликатов до пагинации.
@@ -836,12 +854,14 @@ type duplicateGroup struct {
 // В худшем случае (нет доступных копий) просматриваются все совпадения;
 // весь результат в память не загружается — только уникальные группы.
 //
-// Продолжение по курсору начинается с позиции после последнего хита
-// предыдущей страницы. Теоретический крайний случай: копии одной группы,
-// разнесённые дальше размера порции сканирования за границу страницы,
-// приведут к повторной группе на следующей странице. На практике копии
-// сортировочно смежны (одинаковый нормализованный заголовок), поэтому
-// порция в 1000 хитов перекрывает группу с огромным запасом.
+// Продолжение по курсору начинается с позиции непосредственно перед первой
+// копией первой группы за границей страницы (resumeAfter), поэтому группы,
+// целиком попавшие в «перелёт» последней порции сканирования, не теряются.
+// Теоретический крайний случай: копии одной группы, разнесённые дальше
+// размера порции сканирования за границу страницы, приведут к повторной
+// группе на следующей странице. На практике копии сортировочно смежны
+// (одинаковый нормализованный заголовок), поэтому порция в 1000 хитов
+// перекрывает группу с огромным запасом.
 func (engine *Engine) SearchDeduplicated(
 	ctx context.Context,
 	publicationQuery catalog.PublicationQuery,
@@ -885,8 +905,10 @@ func (engine *Engine) SearchDeduplicated(
 		request.SortBy(sorting)
 		request.Fields = []string{duplicateKeyField, availabilityField}
 		request.SearchAfter = searchAfter
-		// Скор не используется (сортировка по полю) — см. Engine.Search.
-		request.Score = bleve.ScoreNone
+		// Скоринг — только для сортировки по релевантности, см. Engine.Search.
+		if publicationQuery.Sort != catalog.PublicationSortRelevance {
+			request.Score = bleve.ScoreNone
+		}
 
 		result, err := engine.index.SearchInContext(ctx, request)
 		if err != nil {
@@ -899,10 +921,12 @@ func (engine *Engine) SearchDeduplicated(
 		if len(result.Hits) == 0 {
 			break
 		}
-		searchAfter = result.Hits[len(result.Hits)-1].Sort
 		scanned += len(result.Hits)
 
 		for _, hit := range result.Hits {
+			// Позиция до текущего хита: с неё продолжится сканирование,
+			// если текущий хит окажется первой копией новой группы.
+			hitPosition := searchAfterValues(publicationQuery.Sort, hit)
 			availability, _ := hit.Fields[availabilityField].(string)
 			if index, ok := groupIndex[storedFieldString(hit, duplicateKeyField)]; ok {
 				group := &groups[index]
@@ -913,6 +937,7 @@ func (engine *Engine) SearchDeduplicated(
 					}
 					group.availableID = id
 				}
+				searchAfter = hitPosition
 				continue
 			}
 
@@ -920,12 +945,13 @@ func (engine *Engine) SearchDeduplicated(
 			if err != nil {
 				return nil, false, "", fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
 			}
-			group := duplicateGroup{firstID: id}
+			group := duplicateGroup{firstID: id, resumeAfter: searchAfter}
 			if availability == availabilityValue {
 				group.availableID = id
 			}
 			groupIndex[storedFieldString(hit, duplicateKeyField)] = len(groups)
 			groups = append(groups, group)
+			searchAfter = hitPosition
 		}
 
 		if len(groups) >= need && pageResolved(groups, offset+pageSize, exhausted) {
@@ -946,7 +972,11 @@ func (engine *Engine) SearchDeduplicated(
 	}
 	nextCursor := ""
 	if hasMore {
-		nextCursor = encodeSearchCursor(publicationQuery, searchAfter)
+		// Курсор — позиция НЕПОСРЕДСТВЕННО ПЕРЕД первой копией первой
+		// группы за границей страницы: продолжение заново увидит её с
+		// первой копии. Курсор после последнего просканированного хита
+		// терял бы группы, целиком попавшие в «перелёт» последней порции.
+		nextCursor = encodeSearchCursor(publicationQuery, groups[offset+pageSize].resumeAfter)
 	}
 	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
 		log.DebugContext(ctx, "deduplicated search executed",
@@ -1220,6 +1250,9 @@ func sanitizeWildcardValue(value string) string {
 // buildSearchQuery собирает Bleve-запрос из условий публикации: термы и диапазоны
 // точных фильтров (libraryId, format, availability, language, isbn, year,
 // rating) плюс disjunction полнотекстового поиска по всем языковым полям.
+// Полнотекстовая часть для каждого поля — дизъюнкция полного match всей
+// строки и prefix-match последнего слова, чтобы поиск работал по мере ввода
+// («wizar» находит «wizard», «волшеб» — «волшебник»).
 func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	must := make([]query.Query, 0, 3)
 	if publicationQuery.LibraryID != uuid.Nil {
@@ -1267,16 +1300,57 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	if strings.TrimSpace(publicationQuery.Search) == "" {
 		textQuery = bleve.NewMatchAllQuery()
 	} else {
-		disjuncts := make([]query.Query, 0, len(searchTextFields))
+		head, prefix := splitSearchHeadAndPrefix(publicationQuery.Search)
+		disjuncts := make([]query.Query, 0, len(searchTextFields)*2)
 		for _, field := range searchTextFields {
 			matchQuery := bleve.NewMatchQuery(publicationQuery.Search)
 			matchQuery.SetField(field)
 			disjuncts = append(disjuncts, matchQuery)
+			if prefix == "" {
+				continue
+			}
+			prefixQuery := bleve.NewPrefixQuery(prefix)
+			prefixQuery.SetField(field)
+			if head == "" {
+				disjuncts = append(disjuncts, prefixQuery)
+				continue
+			}
+			// Многсловный запрос: префикс последнего слова работает только
+			// вместе с совпадением «головы» («harry pot» — «harry» + «pot*»),
+			// иначе префикс последнего слова сам по себе дал бы шум.
+			headQuery := bleve.NewMatchQuery(head)
+			headQuery.SetField(field)
+			disjuncts = append(disjuncts, query.NewBooleanQuery([]query.Query{headQuery, prefixQuery}, nil, nil))
 		}
 		textQuery = query.NewDisjunctionQuery(disjuncts)
 	}
 	must = append(must, textQuery)
 	return query.NewBooleanQuery(must, nil, nil)
+}
+
+// searchPrefixMinLength — минимальная длина последнего слова запроса, при
+// которой включается prefix-match: однобуквенный префикс матчит слишком
+// много термов словаря и превращает запрос в обход индекса.
+const searchPrefixMinLength = 2
+
+// splitSearchHeadAndPrefix разбивает поисковую строку на «голову» (все слова,
+// кроме последнего) и последнее слово для prefix-match. Возвращает пустой
+// префикс, если последнее слово короче searchPrefixMinLength. Префикс
+// приводится к нижнему регистру и очищается от краевой пунктуации:
+// PrefixQuery сравнивает терм как есть, без анализатора, а анализаторы
+// индекса термы lowercase'ят.
+func splitSearchHeadAndPrefix(search string) (head string, prefix string) {
+	words := strings.Fields(strings.ToLower(search))
+	if len(words) == 0 {
+		return "", ""
+	}
+	last := strings.TrimFunc(words[len(words)-1], func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	if len([]rune(last)) < searchPrefixMinLength {
+		return "", ""
+	}
+	return strings.Join(words[:len(words)-1], " "), last
 }
 
 // termFilter создаёт точный term-запрос по полю (keyword-поля индекса).
@@ -1332,6 +1406,8 @@ func maximumInclusive(maximum *float64, inclusive bool) *bool {
 // (ORDER BY ... , id DESC для desc) и в снимке browseSnapshot (desc = обход
 // массива с конца); только так выдача всех трёх путей совпадает на записях
 // с равными ключами сортировки, а курсоры остаются взаимозаменяемыми.
+// Сортировка по релевантности — исключение: скор всегда по убыванию,
+// направление order задаёт лишь тай-брейк.
 func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 	field := "id"
 	tiebreak := "id"
@@ -1343,6 +1419,8 @@ func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 		field = "sortTitle"
 	case catalog.PublicationSortCreatedAt:
 		field = "createdAt"
+	case catalog.PublicationSortRelevance:
+		return []string{"-_score", tiebreak}
 	}
 	if publicationQuery.Order == catalog.SortOrderDescending {
 		field = "-" + field

@@ -629,6 +629,152 @@ func TestEngineRejectsMismatchedCursor(t *testing.T) {
 	}
 }
 
+func TestEngineSearchMatchesWordPrefix(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "prefix.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	english := testPublication(libraryID, "Wizards of Odd", "Isaac Asimov", "en", "epub", now)
+	russian := testPublication(libraryID, "Волшебник страны Оз", "Лаймен Фрэнк Баум", "ru", "fb2", now.Add(time.Second))
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, publication := range []catalog.Publication{english, russian} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	queries := []struct {
+		name    string
+		search  string
+		wantIDs []uuid.UUID
+	}{
+		// Недопечатанное слово добирается prefix-match'ем последнего терма.
+		{name: "english word prefix", search: "wizar", wantIDs: []uuid.UUID{english.ID}},
+		{name: "russian word prefix", search: "волшеб", wantIDs: []uuid.UUID{russian.ID}},
+		{name: "uppercase prefix", search: "WIZAR", wantIDs: []uuid.UUID{english.ID}},
+		// Многсловный запрос: голова матчится полностью, префикс — последнее слово.
+		{name: "multi-word with last prefix", search: "wizards of od", wantIDs: []uuid.UUID{english.ID}},
+		// Полное слово продолжает работать через обычный match.
+		{name: "full word", search: "wizards", wantIDs: []uuid.UUID{english.ID}},
+		// Однобуквенный префикс не включается: совпадений нет.
+		{name: "single letter is not a prefix", search: "w", wantIDs: nil},
+		// Префикс последнего слова без совпадения головы не матчит.
+		{name: "prefix without head match", search: "поттер wiz", wantIDs: nil},
+	}
+
+	for _, test := range queries {
+		t.Run(test.name, func(t *testing.T) {
+			query := catalog.PublicationQuery{
+				LibraryID: libraryID,
+				Search:    test.search,
+				Sort:      catalog.PublicationSortID,
+				PageSize:  10,
+			}
+			if err := catalog.NormalizePublicationQuery(&query); err != nil {
+				t.Fatalf("NormalizePublicationQuery() error = %v", err)
+			}
+			ids, _, err := engine.Search(ctx, query)
+			if err != nil {
+				t.Fatalf("Search() error = %v", err)
+			}
+			assertUUIDSet(t, ids, test.wantIDs)
+		})
+	}
+}
+
+func TestEngineSearchRelevanceSort(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "relevance.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	// Все три документа матчатся по «wizard», но с разной «плотностью»
+	// совпадения: у короткого названия скор выше (field norms BM25).
+	exact := testPublication(libraryID, "Wizard", "Автор Один", "en", "epub", now)
+	longer := testPublication(libraryID, "The Wizard Dilemma Chronicles", "Автор Два", "en", "epub", now.Add(time.Second))
+	keywordOnly := testPublication(libraryID, "Совершенно другая книга", "Автор Три", "ru", "fb2", now.Add(2*time.Second))
+	keywordOnly.Keywords = []string{"wizard"}
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, publication := range []catalog.Publication{exact, longer, keywordOnly} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	base := catalog.PublicationQuery{
+		LibraryID: libraryID,
+		Search:    "wizard",
+		Sort:      catalog.PublicationSortRelevance,
+		PageSize:  10,
+	}
+	if err := catalog.NormalizePublicationQuery(&base); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	ids, _, err := engine.Search(ctx, base)
+	if err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
+	assertUUIDSet(t, ids, []uuid.UUID{exact.ID, longer.ID, keywordOnly.ID})
+	// Оба названия матчатся в одном поле, поэтому короткое (плотнее
+	// совпадение) ранжируется выше длинного. Позицию keywordOnly не
+	// фиксируем: IDF терма в его поле отличается, и это честный BM25.
+	position := func(id uuid.UUID) int {
+		for index, got := range ids {
+			if got == id {
+				return index
+			}
+		}
+		return -1
+	}
+	if position(exact.ID) > position(longer.ID) {
+		t.Errorf("ids = %v, want %s раньше %s", ids, exact.ID, longer.ID)
+	}
+
+	// Курсорная пагинация по скору: постраничный обход собирает все
+	// документы без потерь и повторов.
+	collected := make([]uuid.UUID, 0, 3)
+	paged := base
+	paged.PageSize = 1
+	paged.Cursor = ""
+	for {
+		ids, nextCursor, err := engine.Search(ctx, paged)
+		if err != nil {
+			t.Fatalf("Search() page error = %v", err)
+		}
+		collected = append(collected, ids...)
+		if nextCursor == "" {
+			break
+		}
+		paged.Cursor = nextCursor
+	}
+	assertUUIDSet(t, collected, []uuid.UUID{exact.ID, longer.ID, keywordOnly.ID})
+}
+
 func testPublication(
 	libraryID uuid.UUID,
 	title string,

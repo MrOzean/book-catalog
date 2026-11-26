@@ -5,6 +5,8 @@
         [src]="url"
         [alt]="'card.coverAlt' | transloco: { title: publication().title ?? '' }"
         loading="lazy"
+        decoding="async"
+        fetchpriority="low"
         (error)="coverFailed.set(true)"
         (load)="onCoverLoad($event)"
       />

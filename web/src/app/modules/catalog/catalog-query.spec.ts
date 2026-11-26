@@ -51,6 +51,27 @@ describe('parseCatalogQuery', () => {
     expect(query.sort).toBe('title');
     expect(query.page).toBe(1);
   });
+
+  it('defaults to relevance sort for a text search without explicit sort', () => {
+    const query = parseCatalogQuery(convertToParamMap({ q: 'wizard' }));
+
+    expect(query.sort).toBe('relevance');
+    expect(query.order).toBe('desc');
+  });
+
+  it('respects an explicit sort over the relevance default', () => {
+    const query = parseCatalogQuery(convertToParamMap({ q: 'wizard', sort: 'title', order: 'asc' }));
+
+    expect(query.sort).toBe('title');
+    expect(query.order).toBe('asc');
+  });
+
+  it('forces descending order for relevance sort', () => {
+    const query = parseCatalogQuery(convertToParamMap({ sort: 'relevance', order: 'asc' }));
+
+    expect(query.sort).toBe('relevance');
+    expect(query.order).toBe('desc');
+  });
 });
 
 describe('activeFilterChips', () => {

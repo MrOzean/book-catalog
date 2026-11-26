@@ -1427,6 +1427,7 @@ paths:
         - id
         - title
         - createdAt
+        - relevance
         in: query
         name: sort
         type: string
@@ -1885,6 +1886,7 @@ paths:
         - id
         - title
         - createdAt
+        - relevance
         in: query
         name: sort
         type: string

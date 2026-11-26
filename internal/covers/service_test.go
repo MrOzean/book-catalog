@@ -246,11 +246,23 @@ func TestServiceReturnsNotFoundWithoutCover(t *testing.T) {
 	source := &fakeSourceStore{source: catalog.CoverSource{
 		Format: "fb2", Availability: "available",
 	}}
-	service := newTestService(t, source, &fakeFileOpener{file: plainFB2})
+	opener := &fakeFileOpener{file: plainFB2}
+	service := newTestService(t, source, opener)
 
-	_, err := service.Cover(context.Background(), uuid.Must(uuid.NewV7()))
+	fileID := uuid.Must(uuid.NewV7())
+	_, err := service.Cover(context.Background(), fileID)
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("Cover() error = %v, want %v", err, ErrNotFound)
+	}
+
+	// Повторный запрос обслуживается негативным кэшем: книга не открывается
+	// заново (браузер перезапрашивает 204 волнами — каждая должна быть дешёвой).
+	_, err = service.Cover(context.Background(), fileID)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("second Cover() error = %v, want %v", err, ErrNotFound)
+	}
+	if opener.openCalls.Load() != 1 {
+		t.Errorf("OpenFile calls = %d, want 1 (negative cache hit)", opener.openCalls.Load())
 	}
 }
 

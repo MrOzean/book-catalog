@@ -54,6 +54,7 @@
     "searchAria": "Search the catalog",
     "sort": {
       "aria": "Sort",
+      "relevance": "By relevance",
       "titleAsc": "Title: A–Z",
       "titleDesc": "Title: Z–A",
       "newest": "Newest first",

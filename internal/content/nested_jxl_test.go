@@ -3,6 +3,7 @@ package content
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"image"
 	"io"
 	"os"
@@ -84,7 +85,7 @@ func TestRepackTranscodesSidecarJXL(t *testing.T) {
 		"FLibraryImageIndex.json": []byte(`[{"id":"cover.jpg","num":-1}]`),
 	}}
 	opened := File{Name: "7.epub", Format: "epub"}
-	result, err := repackEPUBTree(opened, nested, nil, bookLocation{
+	result, err := repackEPUBTree(context.Background(), opened, nested, nil, bookLocation{
 		rootPath:    root,
 		archivePath: "book-archive.7z",
 		innerPath:   "7.epub",

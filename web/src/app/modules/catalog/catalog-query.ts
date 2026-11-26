@@ -10,7 +10,7 @@ export interface CatalogQuery {
   author: string;
   series: string;
   genre: string;
-  sort: 'title' | 'createdAt';
+  sort: 'title' | 'createdAt' | 'relevance';
   order: 'asc' | 'desc';
   page: number;
   hideDuplicates: boolean;
@@ -32,14 +32,20 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
 };
 
 export function parseCatalogQuery(params: ParamMap): CatalogQuery {
+  const q = params.get('q')?.trim() ?? '';
   const format = params.get('format');
   const availability = params.get('availability');
   const sort = params.get('sort');
   const order = params.get('order');
   const page = Number(params.get('page'));
 
+  // Без явного sort текстовый поиск ранжируется по релевантности, пустой
+  // каталог — по названию. Явный выбор пользователя (sort в URL) важнее.
+  const effectiveSort =
+    sort === 'title' || sort === 'createdAt' || sort === 'relevance' ? sort : q ? 'relevance' : 'title';
+
   return {
-    q: params.get('q')?.trim() ?? '',
+    q,
     libraryId: params.get('libraryId') ?? '',
     format: format === 'fb2' || format === 'epub' ? format : '',
     availability: availability === 'available' || availability === 'missing' ? availability : '',
@@ -47,8 +53,9 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
     author: params.get('author') ?? '',
     series: params.get('series') ?? '',
     genre: params.get('genre') ?? '',
-    sort: sort === 'createdAt' ? 'createdAt' : 'title',
-    order: order === 'desc' ? 'desc' : 'asc',
+    sort: effectiveSort,
+    // Релевантность всегда по убыванию скора — другого направления у неё нет.
+    order: effectiveSort === 'relevance' ? 'desc' : order === 'desc' ? 'desc' : 'asc',
     page: Number.isInteger(page) && page > 1 ? page : 1,
     hideDuplicates: params.get('hideDuplicates') === 'true'
   };

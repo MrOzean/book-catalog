@@ -64,6 +64,8 @@ modules/                     — смысловые блоки = lazy chunks
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            catalog-query.ts — модель состояния каталога из query-параметров URL
+           (текстовый поиск без явного sort ранжируется по релевантности:
+           sort=relevance, order всегда desc)
            facets — общая страница авторов/серий (route data facet), алфавитная
            навигация: буква = match=prefix, строка поиска = match=contains
 ```

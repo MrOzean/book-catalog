@@ -1054,7 +1054,8 @@ const docTemplate = `{
                         "enum": [
                             "id",
                             "title",
-                            "createdAt"
+                            "createdAt",
+                            "relevance"
                         ],
                         "type": "string",
                         "description": "Поле сортировки",
@@ -1702,7 +1703,8 @@ const docTemplate = `{
                         "enum": [
                             "id",
                             "title",
-                            "createdAt"
+                            "createdAt",
+                            "relevance"
                         ],
                         "type": "string",
                         "description": "Поле сортировки",

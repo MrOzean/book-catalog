@@ -1048,7 +1048,8 @@
                         "enum": [
                             "id",
                             "title",
-                            "createdAt"
+                            "createdAt",
+                            "relevance"
                         ],
                         "type": "string",
                         "description": "Поле сортировки",
@@ -1696,7 +1697,8 @@
                         "enum": [
                             "id",
                             "title",
-                            "createdAt"
+                            "createdAt",
+                            "relevance"
                         ],
                         "type": "string",
                         "description": "Поле сортировки",

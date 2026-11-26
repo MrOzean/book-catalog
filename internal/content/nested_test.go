@@ -183,7 +183,7 @@ func TestRepackEPUBTreeDetectsRootByContainerXML(t *testing.T) {
 		},
 	}
 
-	result, err := repackEPUBTree(File{Name: "137877.epub", Format: "epub"}, stub, nil, bookLocation{})
+	result, err := repackEPUBTree(context.Background(), File{Name: "137877.epub", Format: "epub"}, stub, nil, bookLocation{})
 	if err != nil {
 		t.Fatalf("repackEPUBTree() error = %v", err)
 	}

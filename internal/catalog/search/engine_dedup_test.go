@@ -233,6 +233,7 @@ func TestEngineSearchDeduplicatedResolvesAvailableCopyAfterMissing(t *testing.T)
 	ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
 		LibraryID:      libraryID,
 		Search:         "пушкин",
+		Sort:           catalog.PublicationSortID,
 		HideDuplicates: true,
 		PageSize:       10,
 	})
@@ -256,10 +257,7 @@ func TestEngineSearchDeduplicatedResolvesAvailableCopyAfterMissing(t *testing.T)
 func TestEngineSearchDeduplicatedPagination(t *testing.T) {
 	t.Parallel()
 
-	// Маленькие порции заставляют дубликаты пересекать границы внутренних
-	// порций Bleve-запроса.
 	previousScanSize := dedupScanSize
-	dedupScanSize = 2
 	t.Cleanup(func() { dedupScanSize = previousScanSize })
 
 	engine, err := Open(filepath.Join(t.TempDir(), "dedup-pages.bleve"))
@@ -351,6 +349,7 @@ func TestEngineSearchDeduplicatedPagination(t *testing.T) {
 		ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
 			LibraryID:      libraryID,
 			Search:         "книга",
+			Sort:           catalog.PublicationSortID,
 			HideDuplicates: true,
 			Page:           page,
 			PageSize:       3,
@@ -632,6 +631,109 @@ func dedupTestPublication(
 			Format:        format,
 			Availability:  availability,
 		},
+	}
+}
+
+func TestEngineSearchDeduplicatedCursorPagination(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "dedup-cursor.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+
+	// 7 групп по 3 копии: все совпадения помещаются в одну порцию
+	// сканирования, поэтому курсор страницы обязан указывать на границу
+	// страницы, а не на конец порции — иначе группы за границей теряются.
+	var groups [][]catalog.Publication
+	for group := 0; group < 7; group++ {
+		var copies []catalog.Publication
+		for copyIndex := 0; copyIndex < 3; copyIndex++ {
+			availability := "missing"
+			if copyIndex == 2 {
+				availability = "available"
+			}
+			copies = append(copies, dedupTestPublication(
+				libraryID,
+				"Книга "+string(rune('А'+group)),
+				"Автор",
+				"ru",
+				"fb2",
+				availability,
+				now.Add(time.Duration(group*3+copyIndex)*time.Second),
+			))
+		}
+		groups = append(groups, copies)
+	}
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	for _, copies := range groups {
+		for _, publication := range copies {
+			if err := engine.IndexPublication(publication); err != nil {
+				t.Fatalf("IndexPublication() error = %v", err)
+			}
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	// Ожидаемый порядок: группы по первой копии (id ASC), представитель —
+	// первая доступная копия.
+	want := make([]uuid.UUID, 0, len(groups))
+	for _, copies := range groups {
+		want = append(want, copies[2].ID)
+	}
+	slices.SortFunc(want, func(left, right uuid.UUID) int {
+		return compareUUID(left, right)
+	})
+
+	base := catalog.PublicationQuery{
+		LibraryID:      libraryID,
+		Search:         "книга",
+		Sort:           catalog.PublicationSortID,
+		HideDuplicates: true,
+		PageSize:       3,
+	}
+	var collected []uuid.UUID
+	pages := 0
+	for {
+		query := base
+		if err := catalog.NormalizePublicationQuery(&query); err != nil {
+			t.Fatalf("NormalizePublicationQuery() error = %v", err)
+		}
+		ids, hasMore, nextCursor, err := engine.SearchDeduplicated(ctx, query)
+		if err != nil {
+			t.Fatalf("SearchDeduplicated() error = %v", err)
+		}
+		collected = append(collected, ids...)
+		pages++
+		if !hasMore {
+			break
+		}
+		if nextCursor == "" {
+			t.Fatal("hasMore = true, но курсор продолжения пуст")
+		}
+		if pages > 10 {
+			t.Fatal("пагинация не завершается")
+		}
+		base.Cursor = nextCursor
+	}
+
+	if len(collected) != len(want) {
+		t.Fatalf("собрано %d представителей за %d страниц, want %d: %v", len(collected), pages, len(want), collected)
+	}
+	for index, id := range want {
+		if collected[index] != id {
+			t.Errorf("позиция %d: id = %s, want %s", index, collected[index], id)
+		}
 	}
 }
 

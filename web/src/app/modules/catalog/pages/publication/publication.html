@@ -11,6 +11,7 @@
             <img
               [src]="url"
               [alt]="'publication.coverAlt' | transloco: { title: book.title ?? '' }"
+              decoding="async"
               (error)="coverFailed.set(true)"
               (load)="onCoverLoad($event)"
             />

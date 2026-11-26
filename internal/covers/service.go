@@ -58,25 +58,40 @@ func NewService(
 
 // Cover возвращает обложку media-файла. Горячий путь — дисковый кэш;
 // промахи объединяются singleflight'ом, чтобы один файл не распаковывался
-// параллельно несколько раз.
+// параллельно несколько раз. Ожидание результата привязано к контексту
+// запроса: при быстрой навигации по каталогу клиент уходит раньше, чем
+// книга распакуется, — HTTP-горутина освобождается сразу, а рабочий поток
+// singleflight дорабатывает и публикует кэш для следующих запросов.
 func (service *Service) Cover(ctx context.Context, fileID uuid.UUID) (content.Cover, error) {
 	if cached, ok := service.readCache(fileID); ok {
+		if cached.Data == nil {
+			// Негативный маркер: обложки нет, распаковку не повторяем.
+			return content.Cover{}, ErrNotFound
+		}
 		return cached, nil
 	}
 	// Промах кэша: логгируем на Debug с причиной извлечения. Повторная
 	// проверка внутри singleflight закрывает гонку «кэш появился, пока
 	// ждали своей очереди».
 	service.logger.Debug("cover cache miss, extracting", "file_id", fileID)
-	value, err, _ := service.group.Do(fileID.String(), func() (any, error) {
+	result := service.group.DoChan(fileID.String(), func() (any, error) {
 		if cached, ok := service.readCache(fileID); ok {
+			if cached.Data == nil {
+				return nil, ErrNotFound
+			}
 			return cached, nil
 		}
 		return service.extractAndCache(ctx, fileID)
 	})
-	if err != nil {
-		return content.Cover{}, err
+	select {
+	case value := <-result:
+		if value.Err != nil {
+			return content.Cover{}, value.Err
+		}
+		return value.Val.(content.Cover), nil
+	case <-ctx.Done():
+		return content.Cover{}, ctx.Err()
 	}
-	return value.(content.Cover), nil
 }
 
 // extractAndCache — тело промаха кэша: внешняя обложка (covers/<архив>.zip)
@@ -109,6 +124,10 @@ func (service *Service) extractAndCache(ctx context.Context, fileID uuid.UUID) (
 				// Обложки нет ни внешней, ни встроенной: 404 уйдёт
 				// вызывающему, здесь оставляем диагностический след.
 				service.logger.Warn("cover not found", "file_id", fileID, "format", source.Format)
+				// Негативный кэш: браузер перезапрашивает 204-ответы
+				// волнами (keep-alive, SPA-навигация не рвёт соединение),
+				// и без маркера каждая волна заново распаковывает книгу.
+				service.writeNegativeCache(fileID, source.Mtime)
 			}
 			return content.Cover{}, err
 		}
@@ -293,10 +312,19 @@ func (reader *cleanupReaderAt) Close() error {
 	return err
 }
 
+// negativeCacheExt — расширение маркера «обложки нет» в кэше.
+const negativeCacheExt = ".none"
+
+// negativeCacheTTL — срок жизни негативного маркера: по истечении обложка
+// переизвлекается (вдруг sidecar или сама книга появились позже).
+const negativeCacheTTL = 24 * time.Hour
+
 // readCache ищет готовую обложку: <cacheDir>/<fileId>.<mtime>.<ext>.
 // «Свежая» версия выбирается лексикографическим сравнением имён: Unix-время
 // в имени фиксированной ширины, поэтому большему mtime соответствует большее
-// имя. Нечитаемый файл кэша — промах с причиной (Debug).
+// имя. Маркер с расширением .none означает «обложки нет» (ok=true, Data=nil).
+// Нечитаемый файл кэша и просроченный негативный маркер — промах с причиной
+// (Debug).
 func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 	matches, err := filepath.Glob(filepath.Join(service.cacheDir, fileID.String()+".*"))
 	if err != nil || len(matches) == 0 {
@@ -307,6 +335,14 @@ func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 		if filepath.Base(match) > filepath.Base(latest) {
 			latest = match
 		}
+	}
+	if filepath.Ext(latest) == negativeCacheExt {
+		info, err := os.Stat(latest)
+		if err != nil || time.Since(info.ModTime()) > negativeCacheTTL {
+			service.logger.Debug("negative cover cache stale, re-extracting", "file_id", fileID, "path", latest)
+			return content.Cover{}, false
+		}
+		return content.Cover{}, true
 	}
 	data, err := os.ReadFile(latest)
 	if err != nil {
@@ -332,15 +368,29 @@ func (service *Service) readCache(fileID uuid.UUID) (content.Cover, bool) {
 // никогда не видели частично записанный файл: полный файл появляется
 // в кэше одним rename.
 func (service *Service) writeCache(fileID uuid.UUID, mtime time.Time, cover content.Cover) error {
+	return service.writeCacheEntry(fileID, mtime, extensionByContentType(cover.ContentType), cover.Data)
+}
+
+// writeNegativeCache публикует пустой маркер «обложки нет»: повторные
+// запросы (браузер перезапрашивает 204 волнами) обслуживаются мгновенно,
+// без повторной распаковки книги. Срок жизни маркера — negativeCacheTTL.
+func (service *Service) writeNegativeCache(fileID uuid.UUID, mtime time.Time) {
+	if err := service.writeCacheEntry(fileID, mtime, negativeCacheExt, nil); err != nil {
+		service.logger.Debug("write negative cover cache failed", "file_id", fileID, "error", err)
+	}
+}
+
+// writeCacheEntry атомарно публикует запись кэша с заданным расширением
+// и удаляет устаревшие версии того же файла.
+func (service *Service) writeCacheEntry(fileID uuid.UUID, mtime time.Time, extension string, data []byte) error {
 	if err := os.MkdirAll(service.cacheDir, 0o755); err != nil {
 		return err
 	}
-	extension := extensionByContentType(cover.ContentType)
 	target := filepath.Join(service.cacheDir,
 		fmt.Sprintf("%s.%d%s", fileID.String(), mtime.Unix(), extension))
 
 	temporary := target + ".part"
-	if err := os.WriteFile(temporary, cover.Data, 0o644); err != nil {
+	if err := os.WriteFile(temporary, data, 0o644); err != nil {
 		return err
 	}
 	if err := os.Rename(temporary, target); err != nil {

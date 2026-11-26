@@ -22,6 +22,7 @@ import { activeFilterChips, parseCatalogQuery, CatalogQuery } from '../../catalo
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS = [
+  { value: 'relevance:desc', labelKey: 'catalog.sort.relevance' },
   { value: 'title:asc', labelKey: 'catalog.sort.titleAsc' },
   { value: 'title:desc', labelKey: 'catalog.sort.titleDesc' },
   { value: 'createdAt:desc', labelKey: 'catalog.sort.newest' },
