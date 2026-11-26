@@ -1255,39 +1255,66 @@ func sanitizeWildcardValue(value string) string {
 // («wizar» находит «wizard», «волшеб» — «волшебник»).
 func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	must := make([]query.Query, 0, 3)
-	if publicationQuery.LibraryID != uuid.Nil {
-		libraryQuery := bleve.NewTermQuery(publicationQuery.LibraryID.String())
-		libraryQuery.SetField("libraryId")
-		must = append(must, libraryQuery)
+	if len(publicationQuery.LibraryIDs) != 0 {
+		libraryQueries := make([]query.Query, 0, len(publicationQuery.LibraryIDs))
+		for _, libraryID := range publicationQuery.LibraryIDs {
+			libraryQuery := bleve.NewTermQuery(libraryID.String())
+			libraryQuery.SetField("libraryId")
+			libraryQueries = append(libraryQueries, libraryQuery)
+		}
+		must = append(must, orFilters(libraryQueries))
 	}
-	if publicationQuery.Format != "" {
-		formatQuery := bleve.NewTermQuery(publicationQuery.Format)
-		formatQuery.SetField("format")
-		must = append(must, formatQuery)
+	if len(publicationQuery.Formats) != 0 {
+		formatQueries := make([]query.Query, 0, len(publicationQuery.Formats))
+		for _, format := range publicationQuery.Formats {
+			formatQueries = append(formatQueries, termFilter("format", format))
+		}
+		must = append(must, orFilters(formatQueries))
 	}
 	if publicationQuery.Availability != "" {
 		must = append(must, termFilter("availability", publicationQuery.Availability))
 	}
-	if publicationQuery.Language != "" {
-		must = append(must, termFilter("language", strings.ToLower(publicationQuery.Language)))
+	if len(publicationQuery.Languages) != 0 {
+		languageQueries := make([]query.Query, 0, len(publicationQuery.Languages))
+		for _, language := range publicationQuery.Languages {
+			languageQueries = append(languageQueries, termFilter("language", strings.ToLower(language)))
+		}
+		must = append(must, orFilters(languageQueries))
 	}
-	if publicationQuery.Author != "" {
-		must = append(must, containsFilter("authors_raw", publicationQuery.Author))
+	// Фильтры-списки: значения группы объединяются её операцией (OR по
+	// умолчанию, AND — публикация обязана совпадать со всеми значениями).
+	if len(publicationQuery.Authors) != 0 {
+		must = append(must, combineFilters(publicationQuery.AuthorOperation, containsFilters("authors_raw", publicationQuery.Authors)))
 	}
-	if publicationQuery.Series != "" {
-		must = append(must, containsFilter("series_raw", publicationQuery.Series))
+	if len(publicationQuery.Series) != 0 {
+		must = append(must, combineFilters(publicationQuery.SeriesOperation, containsFilters("series_raw", publicationQuery.Series)))
 	}
-	if publicationQuery.Genre != "" {
-		must = append(must, containsFilter("genres_raw", publicationQuery.Genre))
+	if len(publicationQuery.Genres) != 0 {
+		must = append(must, combineFilters(publicationQuery.GenreOperation, containsFilters("genres_raw", publicationQuery.Genres)))
 	}
-	if publicationQuery.Keyword != "" {
-		must = append(must, containsFilter("keywords_raw", publicationQuery.Keyword))
+	if len(publicationQuery.Keywords) != 0 {
+		must = append(must, combineFilters(publicationQuery.KeywordOperation, containsFilters("keywords_raw", publicationQuery.Keywords)))
 	}
-	if publicationQuery.ISBN != "" {
-		must = append(must, termFilter("isbn", publicationQuery.ISBN))
+	if len(publicationQuery.ISBNs) != 0 {
+		isbnQueries := make([]query.Query, 0, len(publicationQuery.ISBNs))
+		for _, isbn := range publicationQuery.ISBNs {
+			isbnQueries = append(isbnQueries, termFilter("isbn", isbn))
+		}
+		must = append(must, orFilters(isbnQueries))
 	}
 	if publicationQuery.Year != 0 {
 		must = append(must, numericFilter("year", publicationQuery.Year, publicationQuery.Year))
+	}
+	if publicationQuery.YearMin != 0 || publicationQuery.YearMax != 0 {
+		// Диапазон подразумевает известный год: в SQLite незаданный год —
+		// NULL и выпадает из сравнений, поэтому в Bleve нижняя граница
+		// поднимается до 1, отсекая проиндексированные нули. numericFilter
+		// с max=0 трактует верхнюю границу как открытую.
+		yearMin := publicationQuery.YearMin
+		if yearMin == 0 {
+			yearMin = 1
+		}
+		must = append(must, numericFilter("year", yearMin, publicationQuery.YearMax))
 	}
 	if publicationQuery.Rating != 0 {
 		must = append(must, numericFilter("rating", publicationQuery.Rating, publicationQuery.Rating))
@@ -1371,6 +1398,33 @@ func containsFilter(field string, value string) query.Query {
 	return wildcard
 }
 
+// containsFilters строит containsFilter для каждого значения фильтра-списка.
+func containsFilters(field string, values []string) []query.Query {
+	filters := make([]query.Query, 0, len(values))
+	for _, value := range values {
+		filters = append(filters, containsFilter(field, value))
+	}
+	return filters
+}
+
+// orFilters объединяет условия группы через OR. Единственное условие
+// возвращается как есть — лишняя обёртка дизъюнкции только удорожает запрос.
+func orFilters(filters []query.Query) query.Query {
+	if len(filters) == 1 {
+		return filters[0]
+	}
+	return query.NewDisjunctionQuery(filters)
+}
+
+// combineFilters объединяет условия группы операцией фильтра: AND — все
+// условия обязаны совпасть, иначе (OR по умолчанию) — достаточно одного.
+func combineFilters(operation catalog.FilterOperation, filters []query.Query) query.Query {
+	if operation == catalog.FilterOperationAnd && len(filters) > 1 {
+		return query.NewBooleanQuery(filters, nil, nil)
+	}
+	return orFilters(filters)
+}
+
 // numericFilter создаёт диапазонный запрос. max == 0 означает «только нижняя
 // граница» (для RatingMin): верхняя граница не передаётся, и максимум
 // считается эксклюзивным, чтобы диапазон оставался открытым.
@@ -1432,24 +1486,35 @@ func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 // сортировки последнего отданного хита ([sortValue, id]) и передаётся
 // Bleve как SearchAfter: следующая страница читается без глубокого OFFSET.
 type searchCursor struct {
-	Version        int                     `json:"v"`
-	Sort           catalog.PublicationSort `json:"sort"`
-	Order          catalog.SortOrder       `json:"order"`
-	Search         string                  `json:"search,omitempty"`
-	Format         string                  `json:"format,omitempty"`
-	Availability   string                  `json:"availability,omitempty"`
-	Language       string                  `json:"language,omitempty"`
-	Author         string                  `json:"author,omitempty"`
-	Series         string                  `json:"series,omitempty"`
-	Genre          string                  `json:"genre,omitempty"`
-	Keyword        string                  `json:"keyword,omitempty"`
-	ISBN           string                  `json:"isbn,omitempty"`
-	Year           int                     `json:"year,omitempty"`
-	Rating         int                     `json:"rating,omitempty"`
-	RatingMin      int                     `json:"ratingMin,omitempty"`
-	HideDuplicates bool                    `json:"hideDup,omitempty"`
-	After          []string                `json:"after"`
+	Version          int                     `json:"v"`
+	Sort             catalog.PublicationSort `json:"sort"`
+	Order            catalog.SortOrder       `json:"order"`
+	Search           string                  `json:"search,omitempty"`
+	LibraryIDs       []string                `json:"libraryIds,omitempty"`
+	Formats          []string                `json:"formats,omitempty"`
+	Availability     string                  `json:"availability,omitempty"`
+	Languages        []string                `json:"languages,omitempty"`
+	Authors          []string                `json:"authors,omitempty"`
+	Series           []string                `json:"series,omitempty"`
+	Genres           []string                `json:"genres,omitempty"`
+	Keywords         []string                `json:"keywords,omitempty"`
+	ISBNs            []string                `json:"isbns,omitempty"`
+	AuthorOperation  catalog.FilterOperation `json:"authorOp,omitempty"`
+	SeriesOperation  catalog.FilterOperation `json:"seriesOp,omitempty"`
+	GenreOperation   catalog.FilterOperation `json:"genreOp,omitempty"`
+	KeywordOperation catalog.FilterOperation `json:"keywordOp,omitempty"`
+	Year             int                     `json:"year,omitempty"`
+	YearMin          int                     `json:"yearMin,omitempty"`
+	YearMax          int                     `json:"yearMax,omitempty"`
+	Rating           int                     `json:"rating,omitempty"`
+	RatingMin        int                     `json:"ratingMin,omitempty"`
+	HideDuplicates   bool                    `json:"hideDup,omitempty"`
+	After            []string                `json:"after"`
 }
+
+// searchCursorVersion — версия протокола поискового курсора. Версия 2:
+// фильтры-списки и операции групп.
+const searchCursorVersion = 2
 
 // decodeSearchCursor декодирует base64url(JSON) курсор пагинации и проверяет
 // его версию, непустоту позиции и соответствие текущему набору условий.
@@ -1462,7 +1527,7 @@ func decodeSearchCursor(query catalog.PublicationQuery) (*searchCursor, error) {
 		return nil, catalog.ValidationError("cursor is invalid")
 	}
 	var cursor searchCursor
-	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.Version != 1 || len(cursor.After) == 0 {
+	if err := json.Unmarshal(decoded, &cursor); err != nil || cursor.Version != searchCursorVersion || len(cursor.After) == 0 {
 		return nil, catalog.ValidationError("cursor is invalid")
 	}
 	if err := cursor.matches(query); err != nil {
@@ -1475,16 +1540,39 @@ func decodeSearchCursor(query catalog.PublicationQuery) (*searchCursor, error) {
 // выдачу можно только с теми же фильтрами и сортировкой.
 func (cursor *searchCursor) matches(query catalog.PublicationQuery) error {
 	if cursor.Sort != query.Sort || cursor.Order != query.Order ||
-		cursor.Search != query.Search || cursor.Format != query.Format ||
-		cursor.Availability != query.Availability || cursor.Language != query.Language ||
-		cursor.Author != query.Author || cursor.Series != query.Series ||
-		cursor.Genre != query.Genre || cursor.Keyword != query.Keyword ||
-		cursor.ISBN != query.ISBN || cursor.Year != query.Year ||
+		cursor.Search != query.Search ||
+		!slices.Equal(cursor.LibraryIDs, libraryIDStrings(query.LibraryIDs)) ||
+		!slices.Equal(cursor.Formats, query.Formats) ||
+		cursor.Availability != query.Availability ||
+		!slices.Equal(cursor.Languages, query.Languages) ||
+		!slices.Equal(cursor.Authors, query.Authors) ||
+		!slices.Equal(cursor.Series, query.Series) ||
+		!slices.Equal(cursor.Genres, query.Genres) ||
+		!slices.Equal(cursor.Keywords, query.Keywords) ||
+		!slices.Equal(cursor.ISBNs, query.ISBNs) ||
+		cursor.AuthorOperation != query.AuthorOperation ||
+		cursor.SeriesOperation != query.SeriesOperation ||
+		cursor.GenreOperation != query.GenreOperation ||
+		cursor.KeywordOperation != query.KeywordOperation ||
+		cursor.Year != query.Year || cursor.YearMin != query.YearMin || cursor.YearMax != query.YearMax ||
 		cursor.Rating != query.Rating || cursor.RatingMin != query.RatingMin ||
 		cursor.HideDuplicates != query.HideDuplicates {
 		return catalog.ValidationError("cursor does not match the current query")
 	}
 	return nil
+}
+
+// libraryIDStrings переводит список библиотек фильтра в строковый вид
+// для сравнения и сериализации курсора.
+func libraryIDStrings(libraryIDs []uuid.UUID) []string {
+	if len(libraryIDs) == 0 {
+		return nil
+	}
+	values := make([]string, 0, len(libraryIDs))
+	for _, libraryID := range libraryIDs {
+		values = append(values, libraryID.String())
+	}
+	return values
 }
 
 // encodeSearchCursor кодирует позицию продолжения (значения сортировки
@@ -1496,23 +1584,30 @@ func encodeSearchCursor(query catalog.PublicationQuery, after []string) string {
 		return ""
 	}
 	cursor := searchCursor{
-		Version:        1,
-		Sort:           query.Sort,
-		Order:          query.Order,
-		Search:         query.Search,
-		Format:         query.Format,
-		Availability:   query.Availability,
-		Language:       query.Language,
-		Author:         query.Author,
-		Series:         query.Series,
-		Genre:          query.Genre,
-		Keyword:        query.Keyword,
-		ISBN:           query.ISBN,
-		Year:           query.Year,
-		Rating:         query.Rating,
-		RatingMin:      query.RatingMin,
-		HideDuplicates: query.HideDuplicates,
-		After:          after,
+		Version:          searchCursorVersion,
+		Sort:             query.Sort,
+		Order:            query.Order,
+		Search:           query.Search,
+		LibraryIDs:       libraryIDStrings(query.LibraryIDs),
+		Formats:          query.Formats,
+		Availability:     query.Availability,
+		Languages:        query.Languages,
+		Authors:          query.Authors,
+		Series:           query.Series,
+		Genres:           query.Genres,
+		Keywords:         query.Keywords,
+		ISBNs:            query.ISBNs,
+		AuthorOperation:  query.AuthorOperation,
+		SeriesOperation:  query.SeriesOperation,
+		GenreOperation:   query.GenreOperation,
+		KeywordOperation: query.KeywordOperation,
+		Year:             query.Year,
+		YearMin:          query.YearMin,
+		YearMax:          query.YearMax,
+		Rating:           query.Rating,
+		RatingMin:        query.RatingMin,
+		HideDuplicates:   query.HideDuplicates,
+		After:            after,
 	}
 	encoded, err := json.Marshal(cursor)
 	if err != nil {

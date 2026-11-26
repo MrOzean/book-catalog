@@ -1,15 +1,10 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { of, timer } from 'rxjs';
-import { catchError, debounce, distinctUntilChanged, switchMap, tap } from 'rxjs/operators';
+import { FormsModule } from '@angular/forms';
+import { Subject, of, timer } from 'rxjs';
+import { catchError, debounce, switchMap } from 'rxjs/operators';
 
-import {
-  NzAutocompleteComponent,
-  NzAutocompleteOptionComponent,
-  NzAutocompleteTriggerDirective
-} from 'ng-zorro-antd/auto-complete';
-import { NzInputDirective } from 'ng-zorro-antd/input';
+import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { SearchService } from '@app/api/generated/services/SearchService';
 
@@ -17,65 +12,73 @@ import { SearchService } from '@app/api/generated/services/SearchService';
 export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'languages';
 
 /**
- * Поле фильтра с серверными автоподсказками (/api/v1/search/filters).
- * Подсказки грузятся с debounce, устаревшие запросы отменяются через switchMap;
- * клавиатурная навигация (стрелки/Enter/Esc) — встроенная в nz-autocomplete.
- * Событие commit — выбор подсказки либо Enter со свободным текстом.
+ * Мультизначное поле фильтра (nz-select в режиме tags) с серверными
+ * автоподсказками (/api/v1/search/filters): топ значений грузится сразу
+ * (пустой запрос), дальше подсказки обновляются по вводу с debounce,
+ * устаревшие запросы отменяются через switchMap; Enter со свободным текстом
+ * добавляет значение без подсказки — поведение tags-режима nz-select.
+ * Значения нормализуются (трим, без пустых и дубликатов) и эмитятся целым
+ * списком через valuesChange. Без field — просто tags-ввод (например, ISBN).
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-suggest-input',
-  imports: [
-    ReactiveFormsModule,
-    NzAutocompleteComponent,
-    NzAutocompleteOptionComponent,
-    NzAutocompleteTriggerDirective,
-    NzInputDirective
-  ],
+  imports: [FormsModule, NzSelectComponent, NzOptionComponent],
   templateUrl: './suggest-input.html',
   styleUrl: './suggest-input.scss'
 })
 export class SuggestInput {
-  readonly field = input.required<SuggestField>();
-  readonly value = input('');
+  /** Поле подсказок; пустое — без автоподсказок (свободный ввод тегов). */
+  readonly field = input<SuggestField | ''>('');
+  readonly values = input<string[]>([]);
   readonly placeholder = input('');
   readonly ariaLabel = input('');
   readonly libraryId = input('');
   readonly limit = input(20);
   readonly debounceMs = input(300);
+  readonly maxTagCount = input(2);
 
-  readonly commit = output<string>();
+  readonly valuesChange = output<string[]>();
 
-  protected readonly control = new FormControl('', { nonNullable: true });
   protected readonly options = signal<string[]>([]);
 
+  /** Индикатор загрузки подсказок: true, пока в полёте запрос к /search/filters. */
+  protected readonly loading = signal(false);
+
   private readonly searchService = inject(SearchService);
-  private readonly autocomplete = viewChild.required(NzAutocompleteComponent);
+  private readonly search$ = new Subject<string>();
+  private lastQuery = '';
 
   constructor() {
+    // Первичная загрузка топ-значений и перезагрузка при смене поля или
+    // библиотеки: открыв дропдаун, пользователь должен видеть хотя бы топ,
+    // а не пустую панель. Эффект срабатывает и на инициализации инпутов.
     effect(() => {
-      const external = this.value();
-      if (this.control.value !== external) {
-        this.control.setValue(external, { emitEvent: false });
-      }
+      this.field();
+      this.libraryId();
+      this.search$.next(this.lastQuery);
     });
 
-    this.control.valueChanges
+    this.search$
       .pipe(
-        debounce(() => timer(this.debounceMs())),
-        distinctUntilChanged(),
+        // Debounce — только для набора текста; initial-загрузка топ-значений
+        // (пустой запрос) стартует сразу.
+        debounce((value) => timer(value.trim() ? this.debounceMs() : 0)),
         // switchMap отписывается от предыдущего запроса: устаревший ответ
-        // не может перезаписать подсказки более свежего ввода.
+        // не может перезаписать подсказки более свежего ввода. Индикатор
+        // при отмене не гасим — его погасит ответ актуального запроса.
         switchMap((value) => {
-          const query = value.trim();
-          if (!query) {
+          if (!this.field()) {
             this.options.set([]);
             return of(null);
           }
+          this.loading.set(true);
+          // Пустой запрос — топ значений фасетки (initial-наполнение дропдауна).
+          const query = value.trim();
           return this.searchService
             .getApiV1SearchFilters({
-              field: this.field(),
-              query,
+              field: this.field() as SuggestField,
+              query: query || undefined,
               libraryId: this.libraryId() || undefined,
               limit: this.limit()
             })
@@ -83,18 +86,25 @@ export class SuggestInput {
         }),
         takeUntilDestroyed()
       )
-      .subscribe((page) => this.options.set(page?.items ?? []));
+      .subscribe((page) => {
+        this.loading.set(false);
+        this.options.set(page?.items ?? []);
+      });
   }
 
-  protected onSelectionChange(option: NzAutocompleteOptionComponent): void {
-    this.commit.emit(String(option.nzValue));
+  protected onSearch(value: string): void {
+    this.lastQuery = value;
+    this.search$.next(value);
   }
 
-  protected onKeydown(event: KeyboardEvent): void {
-    // Enter при открытой панели обрабатывает сам nz-autocomplete (выбор активной
-    // опции); при закрытой — фиксируем свободный текст как значение фильтра.
-    if (event.key === 'Enter' && !this.autocomplete().isOpen) {
-      this.commit.emit(this.control.value.trim());
+  protected onModelChange(raw: string[]): void {
+    const normalized: string[] = [];
+    for (const item of raw) {
+      const value = item.trim();
+      if (value !== '' && !normalized.includes(value)) {
+        normalized.push(value);
+      }
     }
+    this.valuesChange.emit(normalized);
   }
 }

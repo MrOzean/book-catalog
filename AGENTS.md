@@ -35,4 +35,5 @@ npx ng test --watch=false          # в web/: тесты UI
 - `internal/webui/dist` перезаписывается сборкой UI — после неё Go-бинарник пересобирать, а запущенный инстанс перезапускать: встроенный UI меняется только при компиляции.
 - **`go run` плодит дерево процессов** и переживает убийство родителя: перед проверкой в браузере убеждаться, что порт 8080 не держит старый инстанс (`Get-NetTCPConnection -LocalPort 8080 -State Listen` → Stop-Process по OwningProcess), иначе проверяешь старый код.
 - API-модели с пагинацией отдают `items/page/pageSize/hasMore/total`; `total` — COUNT-запрос, для дорогих случаев (Bleve-поиск) только `hasMore`.
+- Фильтры выдачи публикаций (`/api/v1/search/publications`, `/api/v1/libraries/publications`) — списки: параметр повторяется (`format=fb2&format=epub`), значения группы объединяются OR по умолчанию; для author/series/genre/keyword есть `<name>Operation=and|or`. Годы: точный `year` несовместим с диапазоном `yearMin`/`yearMax` (400). Лимит — 20 значений на фильтр (`MaxPublicationFilterValues`).
 - Логи и комментарии в коде — на русском, это норма проекта.

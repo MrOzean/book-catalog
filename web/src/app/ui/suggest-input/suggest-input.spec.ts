@@ -2,8 +2,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
-import { NzAutocompleteOptionComponent } from 'ng-zorro-antd/auto-complete';
-
 import { OpenAPI } from '@app/api/generated';
 import { SuggestInput } from './suggest-input';
 
@@ -18,21 +16,40 @@ describe('SuggestInput', () => {
     }).compileComponents();
   });
 
-  async function typeValue(fixture: { nativeElement: HTMLElement }, value: string): Promise<void> {
-    const input = fixture.nativeElement.querySelector('input')!;
-    input.value = value;
-    input.dispatchEvent(new Event('input'));
-    await tick();
+  /** Создаёт компонент и обрабатывает initial-запрос топ-значений (пустой query). */
+  async function createAndFlush(field: string, initialItems: string[] = []) {
+    const fixture = TestBed.createComponent(SuggestInput);
+    if (field) {
+      fixture.componentRef.setInput('field', field);
+    }
+    fixture.componentRef.setInput('debounceMs', 0);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    if (field) {
+      await tick();
+      const initial = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
+      expect(initial.request.url).not.toContain('query=');
+      initial.flush({ items: initialItems });
+      await fixture.whenStable();
+    } else {
+      await fixture.whenStable();
+    }
+    return fixture;
   }
 
+  it('loads top suggestions on init so the opened dropdown is not empty', async () => {
+    const fixture = await createAndFlush('authors', ['Пушкин Александр Сергеевич']);
+
+    expect(fixture.componentInstance['options']()).toEqual(['Пушкин Александр Сергеевич']);
+    TestBed.inject(HttpTestingController).verify();
+  });
+
   it('fetches suggestions for the typed value', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'authors');
-    fixture.componentRef.setInput('debounceMs', 0);
-    await fixture.whenStable();
+    const fixture = await createAndFlush('authors');
     const http = TestBed.inject(HttpTestingController);
 
-    await typeValue(fixture, 'пуш');
+    fixture.componentInstance['onSearch']('пуш');
+    await tick();
     const request = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
     expect(request.request.url).toContain('field=authors');
     expect(request.request.url).toContain('query=%D0%BF%D1%83%D1%88');
@@ -44,15 +61,14 @@ describe('SuggestInput', () => {
   });
 
   it('cancels the stale request when the value changes quickly', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'series');
-    fixture.componentRef.setInput('debounceMs', 0);
-    await fixture.whenStable();
+    const fixture = await createAndFlush('series');
     const http = TestBed.inject(HttpTestingController);
 
-    await typeValue(fixture, 'hor');
+    fixture.componentInstance['onSearch']('hor');
+    await tick();
     const stale = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
-    await typeValue(fixture, 'horus');
+    fixture.componentInstance['onSearch']('horus');
+    await tick();
     const fresh = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
 
     expect(stale.cancelled).toBe(true);
@@ -64,68 +80,83 @@ describe('SuggestInput', () => {
     http.verify();
   });
 
-  it('does not request suggestions for an empty value', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'genres');
-    fixture.componentRef.setInput('debounceMs', 0);
-    await fixture.whenStable();
+  it('reloads top suggestions when the library scope changes', async () => {
+    const fixture = await createAndFlush('authors', ['Общий Автор']);
     const http = TestBed.inject(HttpTestingController);
 
-    await typeValue(fixture, '   ');
+    fixture.componentRef.setInput('libraryId', 'lib-1');
+    fixture.detectChanges();
+    await tick();
+    const scoped = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
+    expect(scoped.request.url).toContain('libraryId=lib-1');
+    expect(scoped.request.url).not.toContain('query=');
+    scoped.flush({ items: ['Библиотечный Автор'] });
+    await fixture.whenStable();
+
+    expect(fixture.componentInstance['options']()).toEqual(['Библиотечный Автор']);
+    http.verify();
+  });
+
+  it('reports loading while suggestions are in flight and clears it on response or error', async () => {
+    const fixture = TestBed.createComponent(SuggestInput);
+    fixture.componentRef.setInput('field', 'authors');
+    fixture.componentRef.setInput('debounceMs', 0);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const loading = fixture.componentInstance['loading'];
+
+    // Initial-запрос топ-значений.
+    await tick();
+    const initial = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters'));
+    expect(loading()).toBe(true);
+    initial.flush({ items: [] });
+    await fixture.whenStable();
+    expect(loading()).toBe(false);
+
+    // Ошибка сети тоже гасит индикатор (подсказки просто пустеют).
+    fixture.componentInstance['onSearch']('гого');
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters'))
+      .flush('boom', { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    expect(loading()).toBe(false);
+    expect(fixture.componentInstance['options']()).toEqual([]);
+    http.verify();
+  });
+
+  it('does not request suggestions without a field', async () => {
+    const fixture = await createAndFlush('');
+    const http = TestBed.inject(HttpTestingController);
+
+    fixture.componentInstance['onSearch']('текст');
+    await tick();
 
     http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
     expect(fixture.componentInstance['options']()).toEqual([]);
     http.verify();
   });
 
-  // Регрессия: nz-auto-option рендерит только ng-content, nzLabel в списке не
-  // отображается — текст опции должен быть спроецирован явно.
-  it('renders suggestion text inside the dropdown options', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'authors');
-    fixture.componentRef.setInput('debounceMs', 0);
-    await fixture.whenStable();
-    const http = TestBed.inject(HttpTestingController);
+  it('emits normalized values on model change (trim, no empties or duplicates)', async () => {
+    const fixture = await createAndFlush('authors');
+    const emitted: string[][] = [];
+    fixture.componentInstance.valuesChange.subscribe((values: string[]) => emitted.push(values));
 
-    const input = (fixture.nativeElement as HTMLElement).querySelector('input')!;
-    input.dispatchEvent(new Event('focusin'));
-    await typeValue(fixture, 'пуш');
-    http.expectOne((r) => r.url.startsWith('/api/v1/search/filters')).flush({ items: ['Пушкин А.'] });
+    fixture.componentInstance['onModelChange']([' Пушкин ', '', 'Пушкин', 'Гоголь']);
+
+    expect(emitted).toEqual([['Пушкин', 'Гоголь']]);
+  });
+
+  it('passes external values into the select', async () => {
+    const fixture = await createAndFlush('authors');
+    fixture.componentRef.setInput('values', ['Пушкин', 'Гоголь']);
     await fixture.whenStable();
     fixture.detectChanges();
-    await tick();
 
-    const contents = [...document.querySelectorAll('.ant-select-item-option-content')].map((el) =>
-      el.textContent?.trim()
+    const tags = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.ant-select-selection-item')].map(
+      (el) => el.textContent?.trim()
     );
-    expect(contents).toContain('Пушкин А.');
-    http.verify();
-  });
-
-  it('emits commit on option selection', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'authors');
-    await fixture.whenStable();
-    const emitted: string[] = [];
-    fixture.componentInstance.commit.subscribe((value: string) => emitted.push(value));
-
-    const option = { nzValue: 'Пушкин Александр Сергеевич' } as NzAutocompleteOptionComponent;
-    fixture.componentInstance['onSelectionChange'](option);
-
-    expect(emitted).toEqual(['Пушкин Александр Сергеевич']);
-  });
-
-  it('emits commit with free text on Enter when the panel is closed', async () => {
-    const fixture = TestBed.createComponent(SuggestInput);
-    fixture.componentRef.setInput('field', 'authors');
-    await fixture.whenStable();
-    const emitted: string[] = [];
-    fixture.componentInstance.commit.subscribe((value: string) => emitted.push(value));
-
-    const input = (fixture.nativeElement as HTMLElement).querySelector('input')!;
-    fixture.componentInstance['control'].setValue('струг');
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-
-    expect(emitted).toEqual(['струг']);
+    expect(tags.join(' ')).toContain('Пушкин');
+    expect(tags.join(' ')).toContain('Гоголь');
   });
 });

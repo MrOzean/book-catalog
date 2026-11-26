@@ -1,7 +1,10 @@
 package catalog
 
 import (
+	"fmt"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestNormalizePublicationQueryTrimsEnumParams(t *testing.T) {
@@ -64,5 +67,83 @@ func TestNormalizePublicationQueryTrimsEnumParams(t *testing.T) {
 	invalid := PublicationQuery{Sort: " size "}
 	if err := NormalizePublicationQuery(&invalid); err == nil {
 		t.Error("NormalizePublicationQuery() error = nil, want validation error")
+	}
+}
+
+func TestNormalizePublicationQueryFilterLists(t *testing.T) {
+	t.Parallel()
+
+	firstLibrary := uuid.Must(uuid.NewV7())
+	secondLibrary := uuid.Must(uuid.NewV7())
+	query := PublicationQuery{
+		LibraryIDs: []uuid.UUID{firstLibrary, uuid.Nil, firstLibrary, secondLibrary},
+		Formats:    []string{" FB2 ", ".epub", "fb2", ""},
+		Languages:  []string{" RU ", "en"},
+		Authors:    []string{" Пушкин ", "пушкин", "Гоголь"},
+		ISBNs:      []string{"978-5-17-012345-6", "9785170123456"},
+	}
+	if err := NormalizePublicationQuery(&query); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	if len(query.LibraryIDs) != 2 || query.LibraryIDs[0] != firstLibrary || query.LibraryIDs[1] != secondLibrary {
+		t.Errorf("LibraryIDs = %v, want [first second] без Nil и дубликатов", query.LibraryIDs)
+	}
+	if len(query.Formats) != 2 || query.Formats[0] != "fb2" || query.Formats[1] != "epub" {
+		t.Errorf("Formats = %v, want [fb2 epub]", query.Formats)
+	}
+	if len(query.Languages) != 2 || query.Languages[0] != "ru" {
+		t.Errorf("Languages = %v, want [ru en]", query.Languages)
+	}
+	if len(query.Authors) != 2 || query.Authors[0] != "пушкин" || query.Authors[1] != "гоголь" {
+		t.Errorf("Authors = %v, want [пушкин гоголь]", query.Authors)
+	}
+	// ISBN с дефисами и без — одно нормализованное значение.
+	if len(query.ISBNs) != 1 || query.ISBNs[0] != "9785170123456" {
+		t.Errorf("ISBNs = %v, want [9785170123456]", query.ISBNs)
+	}
+	// Операции по умолчанию — OR.
+	if query.AuthorOperation != FilterOperationOr || query.GenreOperation != FilterOperationOr {
+		t.Errorf("operations = %q/%q, want or", query.AuthorOperation, query.GenreOperation)
+	}
+}
+
+func TestNormalizePublicationQueryFilterValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		query PublicationQuery
+	}{
+		{name: "invalid operation", query: PublicationQuery{GenreOperation: "xor"}},
+		{name: "year with yearMin", query: PublicationQuery{Year: 2000, YearMin: 1990}},
+		{name: "year with yearMax", query: PublicationQuery{Year: 2000, YearMax: 2010}},
+		{name: "negative yearMin", query: PublicationQuery{YearMin: -1}},
+		{name: "inverted range", query: PublicationQuery{YearMin: 2010, YearMax: 2000}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if err := NormalizePublicationQuery(&test.query); err == nil {
+				t.Error("NormalizePublicationQuery() error = nil, want validation error")
+			}
+		})
+	}
+
+	// Лимит значений одного фильтра.
+	tooMany := PublicationQuery{Genres: make([]string, MaxPublicationFilterValues+1)}
+	for index := range tooMany.Genres {
+		tooMany.Genres[index] = fmt.Sprintf("genre-%d", index)
+	}
+	if err := NormalizePublicationQuery(&tooMany); err == nil {
+		t.Error("NormalizePublicationQuery() error = nil, want limit error")
+	}
+
+	// Валидный диапазон и AND-операция проходят.
+	valid := PublicationQuery{YearMin: 1990, YearMax: 2000, AuthorOperation: " AND "}
+	if err := NormalizePublicationQuery(&valid); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	if valid.AuthorOperation != FilterOperationAnd {
+		t.Errorf("AuthorOperation = %q, want and", valid.AuthorOperation)
 	}
 }

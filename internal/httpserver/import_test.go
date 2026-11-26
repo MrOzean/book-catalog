@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -218,7 +219,8 @@ func TestListPublicationsParsesQuery(t *testing.T) {
 	}
 
 	query := importer.publicationQuery
-	if query.LibraryID != libraryID || query.Search != "one" || query.Format != "fb2" ||
+	if !slices.Equal(query.LibraryIDs, []uuid.UUID{libraryID}) || query.Search != "one" ||
+		!slices.Equal(query.Formats, []string{"fb2"}) ||
 		query.Sort != catalog.PublicationSortTitle || query.Order != catalog.SortOrderDescending ||
 		query.Page != 2 || query.PageSize != 25 {
 		t.Errorf("query = %+v", query)
@@ -294,8 +296,8 @@ func TestListPublicationsWithoutLibraryIDReturnsAllLibraries(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
 	}
-	if importer.publicationQuery.LibraryID != uuid.Nil {
-		t.Errorf("LibraryID = %s, want zero UUID for all libraries", importer.publicationQuery.LibraryID)
+	if len(importer.publicationQuery.LibraryIDs) != 0 {
+		t.Errorf("LibraryIDs = %v, want empty for all libraries", importer.publicationQuery.LibraryIDs)
 	}
 }
 

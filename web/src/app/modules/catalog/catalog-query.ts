@@ -3,17 +3,26 @@ import { ParamMap } from '@angular/router';
 /** Состояние каталога, полностью описанное query-параметрами URL (постоянные ссылки). */
 export interface CatalogQuery {
   q: string;
-  libraryId: string;
-  format: '' | 'fb2' | 'epub';
+  /** Библиотеки фильтра (OR); пустой список — все библиотеки. */
+  libraryIds: string[];
+  /** Форматы файлов (OR): fb2/epub. */
+  formats: string[];
   availability: '' | 'available' | 'missing';
-  language: string;
-  author: string;
-  series: string;
-  genre: string;
-  keyword: string;
-  isbn: string;
-  /** Год издания, 0 — без фильтра. */
-  year: number;
+  /** Языки (OR). */
+  languages: string[];
+  /** Авторы (OR). */
+  authors: string[];
+  /** Серии (OR). */
+  series: string[];
+  /** Жанры (OR). */
+  genres: string[];
+  /** Ключевые слова (OR). */
+  keywords: string[];
+  /** ISBN (OR). */
+  isbns: string[];
+  /** Диапазон годов издания (включительно), 0 — граница не задана. */
+  yearMin: number;
+  yearMax: number;
   /** Минимальный рейтинг (0–10), 0 — без фильтра. */
   ratingMin: number;
   sort: 'title' | 'createdAt' | 'relevance';
@@ -24,16 +33,17 @@ export interface CatalogQuery {
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   q: '',
-  libraryId: '',
-  format: '',
+  libraryIds: [],
+  formats: [],
   availability: '',
-  language: '',
-  author: '',
-  series: '',
-  genre: '',
-  keyword: '',
-  isbn: '',
-  year: 0,
+  languages: [],
+  authors: [],
+  series: [],
+  genres: [],
+  keywords: [],
+  isbns: [],
+  yearMin: 0,
+  yearMax: 0,
   ratingMin: 0,
   sort: 'title',
   order: 'asc',
@@ -41,9 +51,16 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   hideDuplicates: false
 };
 
+/** Повторяемый query-параметр → список непустых значений (API принимает OR-списки). */
+function parseList(params: ParamMap, key: string): string[] {
+  return params
+    .getAll(key)
+    .map((value) => value.trim())
+    .filter((value) => value !== '');
+}
+
 export function parseCatalogQuery(params: ParamMap): CatalogQuery {
   const q = params.get('q')?.trim() ?? '';
-  const format = params.get('format');
   const availability = params.get('availability');
   const sort = params.get('sort');
   const order = params.get('order');
@@ -54,18 +71,33 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
   const effectiveSort =
     sort === 'title' || sort === 'createdAt' || sort === 'relevance' ? sort : q ? 'relevance' : 'title';
 
+  // Точный год из старых ссылок (year=2006) — частный случай диапазона.
+  let yearMin = parseNonNegativeInt(params.get('yearMin'));
+  let yearMax = parseNonNegativeInt(params.get('yearMax'));
+  const exactYear = parseNonNegativeInt(params.get('year'));
+  if (yearMin === 0 && yearMax === 0 && exactYear > 0) {
+    yearMin = exactYear;
+    yearMax = exactYear;
+  }
+  // Инвертированный диапазон из ручного URL меняем местами: backend
+  // отклоняет yearMin > yearMax с 400.
+  if (yearMin > 0 && yearMax > 0 && yearMin > yearMax) {
+    [yearMin, yearMax] = [yearMax, yearMin];
+  }
+
   return {
     q,
-    libraryId: params.get('libraryId') ?? '',
-    format: format === 'fb2' || format === 'epub' ? format : '',
+    libraryIds: parseList(params, 'libraryId'),
+    formats: parseList(params, 'format').filter((format) => format === 'fb2' || format === 'epub'),
     availability: availability === 'available' || availability === 'missing' ? availability : '',
-    language: params.get('language') ?? '',
-    author: params.get('author') ?? '',
-    series: params.get('series') ?? '',
-    genre: params.get('genre') ?? '',
-    keyword: params.get('keyword') ?? '',
-    isbn: params.get('isbn') ?? '',
-    year: parseNonNegativeInt(params.get('year')),
+    languages: parseList(params, 'language'),
+    authors: parseList(params, 'author'),
+    series: parseList(params, 'series'),
+    genres: parseList(params, 'genre'),
+    keywords: parseList(params, 'keyword'),
+    isbns: parseList(params, 'isbn'),
+    yearMin,
+    yearMax,
     ratingMin: parseRatingMin(params.get('ratingMin')),
     sort: effectiveSort,
     // Релевантность всегда по убыванию скора — другого направления у неё нет.
@@ -90,39 +122,49 @@ function parseRatingMin(raw: string | null): number {
   return value >= 1 && value <= 10 ? value : 0;
 }
 
-export type FilterChipKey = 'author' | 'series' | 'genre' | 'language' | 'keyword' | 'isbn' | 'year' | 'ratingMin';
+export type FilterChipKey =
+  | 'author'
+  | 'series'
+  | 'genre'
+  | 'language'
+  | 'keyword'
+  | 'isbn'
+  | 'yearMin'
+  | 'yearMax'
+  | 'ratingMin';
 
 export interface FilterChip {
+  /** Уникальный id чипса: для значений списочных фильтров — «ключ:значение». */
+  id: string;
   key: FilterChipKey;
   value: string;
 }
 
-/** Активные строковые фильтры, отображаемые чипсами над результатами. Подписи — ключи `filter.<key>`. */
+/**
+ * Активные фильтры, отображаемые чипсами над результатами. Подписи — ключи
+ * `filter.<key>`; каждый списочный фильтр даёт чипс на каждое значение.
+ */
 export function activeFilterChips(query: CatalogQuery): FilterChip[] {
   const chips: FilterChip[] = [];
-  if (query.author) {
-    chips.push({ key: 'author', value: query.author });
+  const list = (key: FilterChipKey, values: string[]): void => {
+    for (const value of values) {
+      chips.push({ id: `${key}:${value}`, key, value });
+    }
+  };
+  list('author', query.authors);
+  list('series', query.series);
+  list('genre', query.genres);
+  list('language', query.languages);
+  list('keyword', query.keywords);
+  list('isbn', query.isbns);
+  if (query.yearMin > 0) {
+    chips.push({ id: 'yearMin', key: 'yearMin', value: String(query.yearMin) });
   }
-  if (query.series) {
-    chips.push({ key: 'series', value: query.series });
-  }
-  if (query.genre) {
-    chips.push({ key: 'genre', value: query.genre });
-  }
-  if (query.language) {
-    chips.push({ key: 'language', value: query.language });
-  }
-  if (query.keyword) {
-    chips.push({ key: 'keyword', value: query.keyword });
-  }
-  if (query.isbn) {
-    chips.push({ key: 'isbn', value: query.isbn });
-  }
-  if (query.year > 0) {
-    chips.push({ key: 'year', value: String(query.year) });
+  if (query.yearMax > 0) {
+    chips.push({ id: 'yearMax', key: 'yearMax', value: String(query.yearMax) });
   }
   if (query.ratingMin > 0) {
-    chips.push({ key: 'ratingMin', value: String(query.ratingMin) });
+    chips.push({ id: 'ratingMin', key: 'ratingMin', value: String(query.ratingMin) });
   }
   return chips;
 }

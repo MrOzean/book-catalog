@@ -131,8 +131,12 @@ ISBN/языка/авторов), поэтому семантика фильтр�
   активное поколение, а выборка и так фильтрует `deleted = 0`.
 
 Маршрутизация в `Service.Search`: `isDefaultBrowseQuery`
-(`availability=available`, опционально `format`, без других фильтров и
-libraryId, любая сортировка и направление, без hideDuplicates) →
+(`availability=available`, опционально `format` и скоуп одной библиотеки
+(`libraryId`; миграция 00007 добавила частичные индексы с ведущей колонкой
+`library_id` — сначала `(library_id, сортировка, id)`, для комбинации
+с форматом `(library_id, available_format, сортировка, id)`; несколько
+библиотек не поддерживаются — IN-список ломает порядок keyset-скана),
+без других фильтров, любая сортировка и направление, без hideDuplicates) →
 `searchAvailableBrowse` → `ListAvailableBrowseIDs`: keyset-скан частичного
 индекса (курсор — сравнение `(колонка, id)` с позицией, номерной режим —
 OFFSET по индексу) + гидратация карточек через `ListPublicationsByIDs`.

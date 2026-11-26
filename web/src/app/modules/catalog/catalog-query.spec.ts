@@ -31,16 +31,18 @@ describe('parseCatalogQuery', () => {
 
     expect(query).toEqual({
       q: 'стругацкие',
-      libraryId: 'lib-1',
-      format: 'fb2',
+      libraryIds: ['lib-1'],
+      formats: ['fb2'],
       availability: 'missing',
-      language: 'ru',
-      author: 'Стругацкий Борис',
-      series: 'Мир Полудня',
-      genre: 'sci_fi',
-      keyword: 'киберпанк',
-      isbn: '978-5-17-000000-0',
-      year: 1996,
+      languages: ['ru'],
+      authors: ['Стругацкий Борис'],
+      series: ['Мир Полудня'],
+      genres: ['sci_fi'],
+      keywords: ['киберпанк'],
+      isbns: ['978-5-17-000000-0'],
+      // Точный год из старых ссылок — частный случай диапазона.
+      yearMin: 1996,
+      yearMax: 1996,
       ratingMin: 7,
       sort: 'createdAt',
       order: 'desc',
@@ -49,22 +51,59 @@ describe('parseCatalogQuery', () => {
     });
   });
 
+  it('parses repeated filter params as lists', () => {
+    const query = parseCatalogQuery(
+      convertToParamMap({
+        libraryId: ['lib-1', 'lib-2'],
+        format: ['fb2', 'epub'],
+        language: ['ru', 'en'],
+        author: ['Лем', 'Стругацкие'],
+        genre: ['sf_action', 'fantasy'],
+        keyword: ['киберпанк', 'утопия'],
+        isbn: ['978-5-17-000000-0', '978-5-17-000000-1']
+      })
+    );
+
+    expect(query.libraryIds).toEqual(['lib-1', 'lib-2']);
+    expect(query.formats).toEqual(['fb2', 'epub']);
+    expect(query.languages).toEqual(['ru', 'en']);
+    expect(query.authors).toEqual(['Лем', 'Стругацкие']);
+    expect(query.genres).toEqual(['sf_action', 'fantasy']);
+    expect(query.keywords).toEqual(['киберпанк', 'утопия']);
+    expect(query.isbns).toEqual(['978-5-17-000000-0', '978-5-17-000000-1']);
+  });
+
   it('ignores invalid values', () => {
     const query = parseCatalogQuery(
       convertToParamMap({ format: 'pdf', availability: 'unknown', sort: 'size', page: '-2' })
     );
 
-    expect(query.format).toBe('');
+    expect(query.formats).toEqual([]);
     expect(query.availability).toBe('');
     expect(query.sort).toBe('title');
     expect(query.page).toBe(1);
   });
 
-  it('drops invalid year and ratingMin', () => {
-    const query = parseCatalogQuery(convertToParamMap({ year: '-5', ratingMin: '15' }));
+  it('drops invalid year bounds and ratingMin', () => {
+    const query = parseCatalogQuery(convertToParamMap({ yearMin: '-5', ratingMin: '15' }));
 
-    expect(query.year).toBe(0);
+    expect(query.yearMin).toBe(0);
+    expect(query.yearMax).toBe(0);
     expect(query.ratingMin).toBe(0);
+  });
+
+  it('parses the year range', () => {
+    const query = parseCatalogQuery(convertToParamMap({ yearMin: '1990', yearMax: '2000' }));
+
+    expect(query.yearMin).toBe(1990);
+    expect(query.yearMax).toBe(2000);
+  });
+
+  it('swaps an inverted year range from a hand-made URL', () => {
+    const query = parseCatalogQuery(convertToParamMap({ yearMin: '2010', yearMax: '2000' }));
+
+    expect(query.yearMin).toBe(2000);
+    expect(query.yearMax).toBe(2010);
   });
 
   it('defaults to relevance sort for a text search without explicit sort', () => {
@@ -93,19 +132,38 @@ describe('activeFilterChips', () => {
   it('lists only filled filters', () => {
     const chips = activeFilterChips({
       ...DEFAULT_CATALOG_QUERY,
-      author: 'Лем Станислав',
-      genre: 'sci_fi',
-      isbn: '978-5-17-000000-0',
-      year: 1996,
+      authors: ['Лем Станислав'],
+      genres: ['sci_fi'],
+      isbns: ['978-5-17-000000-0'],
+      yearMin: 1996,
       ratingMin: 7
     });
 
     expect(chips).toEqual([
-      { key: 'author', value: 'Лем Станислав' },
-      { key: 'genre', value: 'sci_fi' },
-      { key: 'isbn', value: '978-5-17-000000-0' },
-      { key: 'year', value: '1996' },
-      { key: 'ratingMin', value: '7' }
+      { id: 'author:Лем Станислав', key: 'author', value: 'Лем Станислав' },
+      { id: 'genre:sci_fi', key: 'genre', value: 'sci_fi' },
+      { id: 'isbn:978-5-17-000000-0', key: 'isbn', value: '978-5-17-000000-0' },
+      { id: 'yearMin', key: 'yearMin', value: '1996' },
+      { id: 'ratingMin', key: 'ratingMin', value: '7' }
+    ]);
+  });
+
+  it('emits a chip per list value and per year bound', () => {
+    const query = parseCatalogQuery(
+      convertToParamMap({
+        genre: ['sf_action', 'fantasy'],
+        language: 'ru',
+        yearMin: '1990',
+        yearMax: '2000'
+      })
+    );
+
+    expect(activeFilterChips(query)).toEqual([
+      { id: 'genre:sf_action', key: 'genre', value: 'sf_action' },
+      { id: 'genre:fantasy', key: 'genre', value: 'fantasy' },
+      { id: 'language:ru', key: 'language', value: 'ru' },
+      { id: 'yearMin', key: 'yearMin', value: '1990' },
+      { id: 'yearMax', key: 'yearMax', value: '2000' }
     ]);
   });
 });

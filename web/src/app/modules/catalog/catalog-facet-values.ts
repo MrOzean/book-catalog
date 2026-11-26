@@ -25,7 +25,7 @@ export class CatalogFacetValues {
     return this.librariesPending;
   }
 
-  /** Коды языков, реально присутствующих в каталоге (сортировка — на UI). */
+  /** Коды языков каталога в порядке популярности (backend сортирует по числу книг). */
   languages(libraryId: string): Promise<string[]> {
     return this.values('languages', libraryId, 100);
   }

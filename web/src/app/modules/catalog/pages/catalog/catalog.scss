@@ -72,8 +72,14 @@
     min-width: 170px;
   }
 
+  // Диапазон годов: пара компактных инпутов «от/до».
+  .catalog__years {
+    display: flex;
+    gap: 6px;
+  }
+
   .catalog__year {
-    width: 120px;
+    width: 100px;
   }
 
   .catalog__rating {

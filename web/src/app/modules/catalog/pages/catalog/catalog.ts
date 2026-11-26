@@ -79,8 +79,16 @@ export class CatalogPage {
 
   protected readonly genreNodes = computed(() => this.genres.nodesPresent(this.genreCodes()));
 
-  /** Библиотеки для фильтра (первый пункт — все библиотеки). */
+  /** Библиотеки для фильтра. */
   protected readonly libraries = signal<catalog_Library[]>([]);
+
+  /**
+   * Библиотека для скоупа подсказок и фасеток: API фильтров принимает один
+   * libraryId, поэтому скоупим только при выборе ровно одной библиотеки.
+   */
+  protected readonly facetLibraryId = computed(() =>
+    this.query().libraryIds.length === 1 ? this.query().libraryIds[0] : ''
+  );
 
   /** Коды языков, присутствующих в каталоге (маленький запрос к фасеткам). */
   protected readonly languageCodes = signal<string[]>([]);
@@ -101,17 +109,17 @@ export class CatalogPage {
     }
   });
 
+  // Порядок — по популярности из фасетки (backend сортирует по числу книг):
+  // основные языки библиотеки сверху, алфавитная пересортировка их хоронила.
   protected readonly languageOptions = computed(() => {
     const names = this.languageDisplay();
     const locale = this.language.current();
-    return this.languageCodes()
-      .map((code) => ({ code, label: languageName(names, code, locale) }))
-      .sort((a, b) => a.label.localeCompare(b.label, locale));
+    return this.languageCodes().map((code) => ({ code, label: languageName(names, code, locale) }));
   });
 
   protected readonly chips = computed<FilterChipItem[]>(() =>
     activeFilterChips(this.query()).map((chip) => ({
-      id: chip.key,
+      id: chip.id,
       labelKey: `filter.${chip.key}`,
       value: this.chipValue(chip.key, chip.value)
     }))
@@ -121,7 +129,8 @@ export class CatalogPage {
   protected readonly anyRating = '';
   protected readonly ratingMinValue = computed(() => this.query().ratingMin || this.anyRating);
   protected readonly ratingMinOptions: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  protected readonly yearValue = computed(() => this.query().year || null);
+  protected readonly yearMinValue = computed(() => this.query().yearMin || null);
+  protected readonly yearMaxValue = computed(() => this.query().yearMax || null);
   protected readonly pageSize = PAGE_SIZE;
 
   // API не возвращает общее число записей, только hasMore — имитируем total
@@ -162,7 +171,7 @@ export class CatalogPage {
     // Фасетки каталога (языки, жанры) грузим один раз на библиотеку —
     // запросы мелкие, кэш — в CatalogFacetValues.
     effect(() => {
-      const libraryId = this.query().libraryId;
+      const libraryId = this.facetLibraryId();
       void this.facetValues.languages(libraryId).then((codes) => this.languageCodes.set(codes));
       void this.facetValues.genreCodes(libraryId).then((codes) => this.genreCodes.set(new Set(codes)));
     });
@@ -182,7 +191,7 @@ export class CatalogPage {
     return value;
   }
 
-  protected updateParams(patch: Record<string, string | number | boolean | null>): void {
+  protected updateParams(patch: Record<string, string | number | boolean | string[] | null>): void {
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: patch,
@@ -190,10 +199,16 @@ export class CatalogPage {
     });
   }
 
-  protected onLibraryChange(value: string): void {
-    if (value !== this.query().libraryId) {
-      this.updateParams({ libraryId: value || null, page: null });
+  /** Обновляет списочный query-параметр: пустой список удаляет параметр. */
+  private updateListParam(key: string, values: string[], current: string[]): void {
+    if (values.length === current.length && values.every((value, index) => value === current[index])) {
+      return;
     }
+    this.updateParams({ [key]: values.length ? values : null, page: null });
+  }
+
+  protected onLibraryChange(values: string[]): void {
+    this.updateListParam('libraryId', values, this.query().libraryIds);
   }
 
   protected onSearch(value: string): void {
@@ -207,50 +222,58 @@ export class CatalogPage {
     this.updateParams({ sort, order, page: null });
   }
 
-  protected onFormatChange(value: string): void {
-    this.updateParams({ format: value || null, page: null });
+  protected onFormatChange(values: string[]): void {
+    this.updateListParam('format', values, this.query().formats);
   }
 
   protected onAvailabilityChange(value: string): void {
     this.updateParams({ availability: value || null, page: null });
   }
 
-  protected onAuthorChange(value: string): void {
-    if (value !== this.query().author) {
-      this.updateParams({ author: value || null, page: null });
-    }
+  protected onAuthorChange(values: string[]): void {
+    this.updateListParam('author', values, this.query().authors);
   }
 
-  protected onSeriesChange(value: string): void {
-    if (value !== this.query().series) {
-      this.updateParams({ series: value || null, page: null });
-    }
+  protected onSeriesChange(values: string[]): void {
+    this.updateListParam('series', values, this.query().series);
   }
 
-  protected onLanguageChange(value: string): void {
-    if (value !== this.query().language) {
-      this.updateParams({ language: value || null, page: null });
-    }
+  protected onLanguageChange(values: string[]): void {
+    this.updateListParam('language', values, this.query().languages);
   }
 
-  protected onKeywordChange(value: string): void {
-    if (value !== this.query().keyword) {
-      this.updateParams({ keyword: value || null, page: null });
-    }
+  protected onKeywordChange(values: string[]): void {
+    this.updateListParam('keyword', values, this.query().keywords);
   }
 
-  protected onIsbnChange(value: string): void {
-    const isbn = value.trim();
-    if (isbn !== this.query().isbn) {
-      this.updateParams({ isbn: isbn || null, page: null });
-    }
+  protected onIsbnChange(values: string[]): void {
+    this.updateListParam('isbn', values, this.query().isbns);
   }
 
-  protected onYearChange(value: number | null): void {
-    const year = value ?? 0;
-    if (year !== this.query().year) {
-      this.updateParams({ year: year > 0 ? year : null, page: null });
+  // Границы диапазона лет не должны инвертироваться: backend отклоняет
+  // yearMin > yearMax с 400, поэтому сдвиг одной границы подтягивает другую.
+  protected onYearMinChange(value: number | null): void {
+    const yearMin = value ?? 0;
+    if (yearMin === this.query().yearMin) {
+      return;
     }
+    const patch: Record<string, number | null> = { yearMin: yearMin > 0 ? yearMin : null, page: null };
+    if (yearMin > 0 && this.query().yearMax > 0 && yearMin > this.query().yearMax) {
+      patch['yearMax'] = yearMin;
+    }
+    this.updateParams(patch);
+  }
+
+  protected onYearMaxChange(value: number | null): void {
+    const yearMax = value ?? 0;
+    if (yearMax === this.query().yearMax) {
+      return;
+    }
+    const patch: Record<string, number | null> = { yearMax: yearMax > 0 ? yearMax : null, page: null };
+    if (yearMax > 0 && this.query().yearMin > 0 && yearMax < this.query().yearMin) {
+      patch['yearMin'] = yearMax;
+    }
+    this.updateParams(patch);
   }
 
   protected onRatingMinChange(value: number | ''): void {
@@ -260,11 +283,8 @@ export class CatalogPage {
     }
   }
 
-  protected onGenreChange(value: string | null): void {
-    const genre = value ?? '';
-    if (genre !== this.query().genre) {
-      this.updateParams({ genre: genre || null, page: null });
-    }
+  protected onGenreChange(values: string[] | null): void {
+    this.updateListParam('genre', values ?? [], this.query().genres);
   }
 
   protected onHideDuplicatesChange(checked: boolean): void {
@@ -272,7 +292,25 @@ export class CatalogPage {
   }
 
   protected removeChip(id: string): void {
-    this.updateParams({ [id]: null, page: null });
+    // Чипсы значений списочных фильтров имеют id «ключ:значение» — снимаем
+    // одно значение из списка; остальные чипсы очищают свой параметр целиком.
+    const separator = id.indexOf(':');
+    if (separator < 0) {
+      this.updateParams({ [id]: null, page: null });
+      return;
+    }
+    const key = id.slice(0, separator);
+    const value = id.slice(separator + 1);
+    const lists: Record<string, string[]> = {
+      author: this.query().authors,
+      series: this.query().series,
+      genre: this.query().genres,
+      language: this.query().languages,
+      keyword: this.query().keywords,
+      isbn: this.query().isbns
+    };
+    const next = (lists[key] ?? []).filter((item) => item !== value);
+    this.updateParams({ [key]: next.length ? next : null, page: null });
   }
 
   protected goToPage(page: number): void {
@@ -290,18 +328,21 @@ export class CatalogPage {
     this.loading.set(true);
     this.error.set('');
 
+    // API принимает фильтры-списки (повтор параметра, OR внутри группы).
+    const list = (values: string[]): string[] | undefined => (values.length ? values : undefined);
     const filters = {
-      libraryId: query.libraryId || undefined,
+      libraryId: list(query.libraryIds),
       pageSize: PAGE_SIZE,
-      format: (query.format || undefined) as 'fb2' | 'epub' | undefined,
+      format: list(query.formats),
       availability: (query.availability || undefined) as 'available' | 'missing' | undefined,
-      language: query.language || undefined,
-      author: query.author || undefined,
-      series: query.series || undefined,
-      genre: query.genre || undefined,
-      keyword: query.keyword || undefined,
-      isbn: query.isbn || undefined,
-      year: query.year > 0 ? query.year : undefined,
+      language: list(query.languages),
+      author: list(query.authors),
+      series: list(query.series),
+      genre: list(query.genres),
+      keyword: list(query.keywords),
+      isbn: list(query.isbns),
+      yearMin: query.yearMin > 0 ? query.yearMin : undefined,
+      yearMax: query.yearMax > 0 ? query.yearMax : undefined,
       ratingMin: query.ratingMin > 0 ? query.ratingMin : undefined,
       sort: query.sort,
       order: query.order

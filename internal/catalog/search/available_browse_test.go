@@ -20,13 +20,15 @@ func TestIsDefaultBrowseQuery(t *testing.T) {
 	}{
 		{name: "available only", query: catalog.PublicationQuery{Availability: "available"}, want: true},
 		{name: "available with sort", query: catalog.PublicationQuery{Availability: "available", Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderDescending}, want: true},
-		{name: "available with format", query: catalog.PublicationQuery{Availability: "available", Format: "fb2"}, want: true},
+		{name: "available with format", query: catalog.PublicationQuery{Availability: "available", Formats: []string{"fb2"}}, want: true},
 		{name: "no availability filter", query: catalog.PublicationQuery{}, want: false},
-		{name: "format without availability", query: catalog.PublicationQuery{Format: "fb2"}, want: false},
+		{name: "format without availability", query: catalog.PublicationQuery{Formats: []string{"fb2"}}, want: false},
+		{name: "multiple formats", query: catalog.PublicationQuery{Availability: "available", Formats: []string{"fb2", "epub"}}, want: false},
 		{name: "missing availability", query: catalog.PublicationQuery{Availability: "missing"}, want: false},
-		{name: "library scope", query: catalog.PublicationQuery{Availability: "available", LibraryID: uuid.Must(uuid.NewV7())}, want: false},
+		{name: "single library scope", query: catalog.PublicationQuery{Availability: "available", LibraryIDs: []uuid.UUID{uuid.Must(uuid.NewV7())}}, want: true},
+		{name: "multiple libraries", query: catalog.PublicationQuery{Availability: "available", LibraryIDs: []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}}, want: false},
 		{name: "search text", query: catalog.PublicationQuery{Availability: "available", Search: "хорус"}, want: false},
-		{name: "extra language filter", query: catalog.PublicationQuery{Availability: "available", Language: "ru"}, want: false},
+		{name: "extra language filter", query: catalog.PublicationQuery{Availability: "available", Languages: []string{"ru"}}, want: false},
 		{name: "hide duplicates", query: catalog.PublicationQuery{Availability: "available", HideDuplicates: true}, want: false},
 	}
 	for _, test := range tests {
@@ -84,13 +86,18 @@ func TestSearchServesDefaultBrowseFromAvailabilityIndex(t *testing.T) {
 		t.Fatalf("page = hasMore %v cursor %q, want true and non-empty", page.HasMore, page.NextCursor)
 	}
 
-	// Курсор — в формате Bleve-пути: [sortTitle, id].
-	cursor, err := decodeSearchCursor(catalog.PublicationQuery{
+	// Курсор — в формате Bleve-пути: [sortTitle, id]. Запрос нормализуется,
+	// как на боевом пути: курсор сверяется с нормализованными условиями.
+	decodeQuery := catalog.PublicationQuery{
 		Availability: availabilityValue,
 		Sort:         catalog.PublicationSortTitle,
 		Order:        catalog.SortOrderAscending,
 		Cursor:       page.NextCursor,
-	})
+	}
+	if err := catalog.NormalizePublicationQuery(&decodeQuery); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	cursor, err := decodeSearchCursor(decodeQuery)
 	if err != nil {
 		t.Fatalf("decodeSearchCursor() error = %v", err)
 	}
@@ -128,13 +135,18 @@ func TestAvailableBrowseCreatedAtCursorConversion(t *testing.T) {
 		t.Fatalf("Search() error = %v", err)
 	}
 
-	// В курсоре — prefix-coded наносекунды, как у Bleve.
-	cursor, err := decodeSearchCursor(catalog.PublicationQuery{
+	// В курсоре — prefix-coded наносекунды, как у Bleve. Запрос нормализуется,
+	// как на боевом пути: курсор сверяется с нормализованными условиями.
+	decodeQuery := catalog.PublicationQuery{
 		Availability: availabilityValue,
 		Sort:         catalog.PublicationSortCreatedAt,
 		Order:        catalog.SortOrderAscending,
 		Cursor:       page.NextCursor,
-	})
+	}
+	if err := catalog.NormalizePublicationQuery(&decodeQuery); err != nil {
+		t.Fatalf("NormalizePublicationQuery() error = %v", err)
+	}
+	cursor, err := decodeSearchCursor(decodeQuery)
 	if err != nil {
 		t.Fatalf("decodeSearchCursor() error = %v", err)
 	}
@@ -162,11 +174,12 @@ func TestAvailableBrowseCreatedAtCursorConversion(t *testing.T) {
 	}
 }
 
-// TestSearchAvailableBrowsePassesFormatThrough проверяет, что фильтр format
-// дефолтного режима доезжает до листинга SQLite.
+// TestSearchAvailableBrowsePassesFormatThrough проверяет, что фильтры format
+// и libraryId дефолтного режима доезжают до листинга SQLite.
 func TestSearchAvailableBrowsePassesFormatThrough(t *testing.T) {
 	t.Parallel()
 
+	libraryID := uuid.Must(uuid.NewV7())
 	id := uuid.Must(uuid.NewV7())
 	repository := &fakePublicationRepository{
 		byIDs: map[uuid.UUID]catalog.Publication{id: {ID: id, Title: "Книга"}},
@@ -177,8 +190,9 @@ func TestSearchAvailableBrowsePassesFormatThrough(t *testing.T) {
 	service := NewService(nil, repository, nil)
 
 	page, err := service.Search(context.Background(), catalog.PublicationQuery{
+		LibraryIDs:   []uuid.UUID{libraryID},
 		Availability: availabilityValue,
-		Format:       "fb2",
+		Formats:      []string{"fb2"},
 		Sort:         catalog.PublicationSortTitle,
 		PageSize:     10,
 	})
@@ -186,10 +200,13 @@ func TestSearchAvailableBrowsePassesFormatThrough(t *testing.T) {
 		t.Fatalf("Search() error = %v", err)
 	}
 	if repository.browseCalls != 1 {
-		t.Fatalf("ListAvailableBrowseIDs calls = %d, want 1 (format-фильтр обслуживается SQLite)", repository.browseCalls)
+		t.Fatalf("ListAvailableBrowseIDs calls = %d, want 1 (format+library обслуживаются SQLite)", repository.browseCalls)
 	}
 	if repository.lastBrowseQuery.Format != "fb2" {
 		t.Errorf("browse query Format = %q, want fb2", repository.lastBrowseQuery.Format)
+	}
+	if repository.lastBrowseQuery.LibraryID != libraryID {
+		t.Errorf("browse query LibraryID = %s, want %s", repository.lastBrowseQuery.LibraryID, libraryID)
 	}
 	if len(page.Items) != 1 || page.Items[0].ID != id {
 		t.Errorf("page.Items = %+v, want [%s]", page.Items, id)

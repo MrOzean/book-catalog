@@ -14,6 +14,21 @@ const (
 	DefaultPublicationLimit = 50
 	MaxPublicationLimit     = 200
 	MaxPublicationSearch    = 500
+	// MaxPublicationFilterValues — лимит значений одного фильтра-списка
+	// (форматы, авторы, жанры и т.д.): защищает SQL/Bleve-запрос от
+	// раздувания сотнями OR-условий.
+	MaxPublicationFilterValues = 20
+)
+
+// FilterOperation — режим объединения нескольких значений одного фильтра:
+// or — публикация совпадает хотя бы с одним значением (по умолчанию),
+// and — со всеми сразу.
+type FilterOperation string
+
+// Допустимые режимы объединения значений фильтра.
+const (
+	FilterOperationOr  FilterOperation = "or"
+	FilterOperationAnd FilterOperation = "and"
 )
 
 // PublicationSort — поле сортировки списка публикаций.
@@ -165,30 +180,44 @@ type Publication struct {
 // обязан пропустить значение через NormalizePublicationQuery перед
 // передачей в хранилище.
 type PublicationQuery struct {
-	LibraryID uuid.UUID
-	Search    string
-	Format    string
-	Language  string
-	Author    string
-	Series    string
-	Genre     string
-	Keyword   string
-	ISBN      string
+	// LibraryIDs — фильтр по библиотекам (OR): пустой список — все библиотеки.
+	LibraryIDs []uuid.UUID
+	Search     string
+	// Фильтры-списки: несколько значений одного фильтра объединяются
+	// операцией группы (по умолчанию OR). Между разными фильтрами всегда AND.
+	Formats   []string
+	Languages []string
+	Authors   []string
+	Series    []string
+	Genres    []string
+	Keywords  []string
+	ISBNs     []string
+	// Операции объединения значений внутри групп author/series/genre/keyword.
+	// У форматов, языков и ISBN значение у публикации одно, поэтому AND
+	// внутри них бессмысленен — они всегда OR.
+	AuthorOperation  FilterOperation
+	SeriesOperation  FilterOperation
+	GenreOperation   FilterOperation
+	KeywordOperation FilterOperation
 	// Availability фильтрует по доступности файла: "available" или "missing"
 	// (записи INPX-источников, ссылающиеся на отсутствующий архив).
 	Availability string
 	// HideDuplicates включает дедупликацию результатов поиска по ключу
 	// «название + язык + полный состав авторов». Только поисковый endpoint.
 	HideDuplicates bool
-	Year           int
-	Rating         int
-	RatingMin      int
-	Sort           PublicationSort
-	Order          SortOrder
-	Page           int
-	PageSize       int
-	Cursor         string
-	Offset         int
+	// Year — точный год издания; несовместим с диапазоном YearMin/YearMax.
+	Year    int
+	YearMin int
+	YearMax int
+	Rating  int
+	// RatingMin — нижняя граница оценки («N и выше»).
+	RatingMin int
+	Sort      PublicationSort
+	Order     SortOrder
+	Page      int
+	PageSize  int
+	Cursor    string
+	Offset    int
 }
 
 // NormalizePublicationQuery нормализует и валидирует параметры запроса
@@ -200,13 +229,48 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	if len(query.Search) > MaxPublicationSearch {
 		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
 	}
-	query.Format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(query.Format)), ".")
-	query.Language = strings.ToLower(strings.TrimSpace(query.Language))
-	query.Author = strings.ToLower(strings.TrimSpace(query.Author))
-	query.Series = strings.ToLower(strings.TrimSpace(query.Series))
-	query.Genre = strings.ToLower(strings.TrimSpace(query.Genre))
-	query.Keyword = strings.ToLower(strings.TrimSpace(query.Keyword))
-	query.ISBN = normalizePublicationISBN(query.ISBN)
+
+	var err error
+	if query.LibraryIDs, err = normalizeLibraryIDs(query.LibraryIDs); err != nil {
+		return err
+	}
+	lowerValue := func(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+	if query.Formats, err = normalizeFilterValues("format", query.Formats, func(value string) string {
+		return strings.TrimPrefix(lowerValue(value), ".")
+	}); err != nil {
+		return err
+	}
+	if query.Languages, err = normalizeFilterValues("language", query.Languages, lowerValue); err != nil {
+		return err
+	}
+	if query.Authors, err = normalizeFilterValues("author", query.Authors, lowerValue); err != nil {
+		return err
+	}
+	if query.Series, err = normalizeFilterValues("series", query.Series, lowerValue); err != nil {
+		return err
+	}
+	if query.Genres, err = normalizeFilterValues("genre", query.Genres, lowerValue); err != nil {
+		return err
+	}
+	if query.Keywords, err = normalizeFilterValues("keyword", query.Keywords, lowerValue); err != nil {
+		return err
+	}
+	if query.ISBNs, err = normalizeFilterValues("isbn", query.ISBNs, normalizePublicationISBN); err != nil {
+		return err
+	}
+	if query.AuthorOperation, err = normalizeFilterOperation("authorOperation", query.AuthorOperation); err != nil {
+		return err
+	}
+	if query.SeriesOperation, err = normalizeFilterOperation("seriesOperation", query.SeriesOperation); err != nil {
+		return err
+	}
+	if query.GenreOperation, err = normalizeFilterOperation("genreOperation", query.GenreOperation); err != nil {
+		return err
+	}
+	if query.KeywordOperation, err = normalizeFilterOperation("keywordOperation", query.KeywordOperation); err != nil {
+		return err
+	}
+
 	query.Availability = strings.ToLower(strings.TrimSpace(query.Availability))
 	switch query.Availability {
 	case "", "available", "missing":
@@ -215,6 +279,15 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	}
 	if query.Year < 0 {
 		return ValidationError("year must be greater than or equal to 0")
+	}
+	if query.YearMin < 0 || query.YearMax < 0 {
+		return ValidationError("year range must be greater than or equal to 0")
+	}
+	if query.Year != 0 && (query.YearMin != 0 || query.YearMax != 0) {
+		return ValidationError("year cannot be combined with yearMin/yearMax")
+	}
+	if query.YearMin != 0 && query.YearMax != 0 && query.YearMin > query.YearMax {
+		return ValidationError("yearMin must be less than or equal to yearMax")
 	}
 	if query.Rating < 0 || query.Rating > 10 {
 		return ValidationError("rating must be between 0 and 10")
@@ -280,6 +353,70 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError(fmt.Sprintf("pageSize must be between 1 and %d", MaxPublicationLimit))
 	}
 	return nil
+}
+
+// normalizeFilterValues чистит значения фильтра-списка: применяет normalize
+// к каждому элементу, отбрасывает пустые значения и дубликаты (порядок
+// первых вхождений сохраняется) и проверяет лимит MaxPublicationFilterValues.
+func normalizeFilterValues(name string, values []string, normalize func(string) string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	normalized := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		value = normalize(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		normalized = append(normalized, value)
+	}
+	if len(normalized) > MaxPublicationFilterValues {
+		return nil, ValidationError(fmt.Sprintf("%s accepts at most %d values", name, MaxPublicationFilterValues))
+	}
+	return normalized, nil
+}
+
+// normalizeLibraryIDs чистит список библиотек фильтра: отбрасывает пустые
+// UUID и дубликаты, проверяет лимит MaxPublicationFilterValues.
+func normalizeLibraryIDs(libraryIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(libraryIDs) == 0 {
+		return nil, nil
+	}
+	normalized := make([]uuid.UUID, 0, len(libraryIDs))
+	seen := make(map[uuid.UUID]struct{}, len(libraryIDs))
+	for _, libraryID := range libraryIDs {
+		if libraryID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[libraryID]; ok {
+			continue
+		}
+		seen[libraryID] = struct{}{}
+		normalized = append(normalized, libraryID)
+	}
+	if len(normalized) > MaxPublicationFilterValues {
+		return nil, ValidationError(fmt.Sprintf("libraryId accepts at most %d values", MaxPublicationFilterValues))
+	}
+	return normalized, nil
+}
+
+// normalizeFilterOperation валидирует режим объединения значений фильтра:
+// пустое значение — OR по умолчанию.
+func normalizeFilterOperation(name string, operation FilterOperation) (FilterOperation, error) {
+	operation = FilterOperation(strings.ToLower(strings.TrimSpace(string(operation))))
+	switch operation {
+	case "", FilterOperationOr:
+		return FilterOperationOr, nil
+	case FilterOperationAnd:
+		return FilterOperationAnd, nil
+	default:
+		return "", ValidationError(fmt.Sprintf("%s must be \"or\" or \"and\"", name))
+	}
 }
 
 // normalizePublicationISBN приводит ISBN к каноническому виду: оставляет
@@ -375,13 +512,15 @@ type FilterValuePage struct {
 // AvailableBrowseQuery — параметры keyset-листинга дефолтного browse-режима
 // (неудалённые публикации с доступным файлом активного поколения) по
 // материализованной колонке available_format и частичным индексам
-// сортировки. Format — опциональный фильтр по формату доступного файла.
+// сортировки. Format — опциональный фильтр по формату доступного файла,
+// LibraryID — опциональный скоуп одной библиотеки (uuid.Nil — все).
 // Позиция курсора — значение колонки сортировки и id последней отданной
 // записи; HasCursor=false включает номерной режим (Offset).
 type AvailableBrowseQuery struct {
 	Sort      PublicationSort
 	Order     SortOrder
 	Format    string
+	LibraryID uuid.UUID
 	PageSize  int
 	Offset    int
 	HasCursor bool

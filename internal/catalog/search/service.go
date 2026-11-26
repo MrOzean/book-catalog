@@ -111,10 +111,10 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 	}
 
 	query := catalog.PublicationQuery{
-		LibraryID: libraryID,
-		Sort:      catalog.PublicationSortID,
-		Order:     catalog.SortOrderAscending,
-		PageSize:  catalog.MaxPublicationLimit,
+		LibraryIDs: []uuid.UUID{libraryID},
+		Sort:       catalog.PublicationSortID,
+		Order:      catalog.SortOrderAscending,
+		PageSize:   catalog.MaxPublicationLimit,
 	}
 	indexed := 0
 	for {
@@ -180,14 +180,15 @@ func (service *Service) Search(
 	// SQLite недоступен: дедупликация обязана пройти через Bleve.
 	if isBrowseQuery(query) && !query.HideDuplicates {
 		logger().DebugContext(ctx, "browse query served from catalog storage",
-			"library_id", query.LibraryID, "page_size", query.PageSize)
+			"library_ids", query.LibraryIDs, "page_size", query.PageSize)
 		return service.publications.ListPublications(ctx, query)
 	}
 
-	// Дефолтный режим UI (без фильтров вовсе, availability=available, опционально format, без
-	// других фильтров) идёт в SQLite: keyset-листинг по частичным индексам
-	// материализованного available_format — миллисекунды на любой странице
-	// вместо ~секунды полного обхода совпадений в Bleve.
+	// Дефолтный режим UI (availability=available, опционально format и скоуп
+	// одной библиотеки, без других фильтров) идёт в SQLite: keyset-листинг
+	// по частичным индексам материализованного available_format —
+	// миллисекунды на любой странице вместо ~секунды полного обхода
+	// совпадений в Bleve.
 	if isDefaultBrowseQuery(query) {
 		return service.searchAvailableBrowse(ctx, query)
 	}
@@ -309,15 +310,17 @@ func (service *Service) ListFilterValues(
 //     постингов обрабатывает оба случая за время до ~секунды.
 func isBrowseQuery(query catalog.PublicationQuery) bool {
 	return query.Search == "" &&
-		query.Format == "" &&
+		len(query.Formats) == 0 &&
 		query.Availability == "" &&
-		query.Language == "" &&
-		query.Author == "" &&
-		query.Series == "" &&
-		query.Genre == "" &&
-		query.Keyword == "" &&
-		query.ISBN == "" &&
+		len(query.Languages) == 0 &&
+		len(query.Authors) == 0 &&
+		len(query.Series) == 0 &&
+		len(query.Genres) == 0 &&
+		len(query.Keywords) == 0 &&
+		len(query.ISBNs) == 0 &&
 		query.Year == 0 &&
+		query.YearMin == 0 &&
+		query.YearMax == 0 &&
 		query.Rating == 0 &&
 		query.RatingMin == 0
 }

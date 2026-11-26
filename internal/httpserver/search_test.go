@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +51,8 @@ func TestSearchPublicationsEndpoint(t *testing.T) {
 		t.Errorf("response = %+v", body)
 	}
 	query := searcher.query
-	if query.LibraryID != libraryID || query.Search != "horus" || query.Format != "epub" || query.Language != "en" ||
+	if !slices.Equal(query.LibraryIDs, []uuid.UUID{libraryID}) || query.Search != "horus" ||
+		!slices.Equal(query.Formats, []string{"epub"}) || !slices.Equal(query.Languages, []string{"en"}) ||
 		query.Sort != catalog.PublicationSortTitle || query.Order != catalog.SortOrderDescending ||
 		query.Page != 1 || query.PageSize != 25 {
 		t.Errorf("query = %+v", query)
@@ -80,10 +82,85 @@ func TestSearchPublicationsParsesMetadataFilters(t *testing.T) {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
 	}
 	query := searcher.query
-	if query.Author != "dan abnett" || query.Series != "horus heresy" || query.Genre != "sf_action" ||
-		query.Keyword != "imperium" || query.ISBN != "9781234567890" ||
+	if !slices.Equal(query.Authors, []string{"dan abnett"}) ||
+		!slices.Equal(query.Series, []string{"horus heresy"}) ||
+		!slices.Equal(query.Genres, []string{"sf_action"}) ||
+		!slices.Equal(query.Keywords, []string{"imperium"}) ||
+		!slices.Equal(query.ISBNs, []string{"9781234567890"}) ||
 		query.Year != 2006 || query.Rating != 8 || query.RatingMin != 4 {
 		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestSearchPublicationsParsesRepeatedFilters(t *testing.T) {
+	t.Parallel()
+
+	firstLibrary := uuid.Must(uuid.NewV7())
+	secondLibrary := uuid.Must(uuid.NewV7())
+	searcher := &fakePublicationSearcher{}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+	target := "/api/v1/search/publications" +
+		"?libraryId=" + firstLibrary.String() +
+		"&libraryId=" + secondLibrary.String() +
+		"&format=fb2&format=epub" +
+		"&language=ru&language=en" +
+		"&author=abnett&author=mcneill&authorOperation=and" +
+		"&genre=sf&genre=fantasy&genreOperation=or" +
+		"&keyword=imperium&keywordOperation=and" +
+		"&yearMin=1990&yearMax=2000"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	query := searcher.query
+	if !slices.Equal(query.LibraryIDs, []uuid.UUID{firstLibrary, secondLibrary}) {
+		t.Errorf("LibraryIDs = %v", query.LibraryIDs)
+	}
+	if !slices.Equal(query.Formats, []string{"fb2", "epub"}) ||
+		!slices.Equal(query.Languages, []string{"ru", "en"}) ||
+		!slices.Equal(query.Authors, []string{"abnett", "mcneill"}) ||
+		!slices.Equal(query.Genres, []string{"sf", "fantasy"}) {
+		t.Errorf("filter lists = %+v", query)
+	}
+	if query.AuthorOperation != catalog.FilterOperationAnd ||
+		query.GenreOperation != catalog.FilterOperationOr ||
+		query.KeywordOperation != catalog.FilterOperationAnd {
+		t.Errorf("operations = %q/%q/%q", query.AuthorOperation, query.GenreOperation, query.KeywordOperation)
+	}
+	if query.YearMin != 1990 || query.YearMax != 2000 {
+		t.Errorf("year range = %d..%d, want 1990..2000", query.YearMin, query.YearMax)
+	}
+}
+
+func TestSearchPublicationsRejectsInvalidFilterParams(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "invalid operation", target: "/api/v1/search/publications?genre=sf&genreOperation=xor"},
+		{name: "year with range", target: "/api/v1/search/publications?year=2000&yearMin=1990"},
+		{name: "invalid yearMin", target: "/api/v1/search/publications?yearMin=abc"},
+		{name: "invalid libraryId in list", target: "/api/v1/search/publications?libraryId=not-a-uuid"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			handler := New(testLogger(), Dependencies{Search: &fakePublicationSearcher{}}).Handler()
+			request := httptest.NewRequest(http.MethodGet, test.target, nil)
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+			}
+		})
 	}
 }
 

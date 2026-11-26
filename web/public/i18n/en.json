@@ -76,7 +76,8 @@
       "seriesPlaceholder": "Series…",
       "keywordPlaceholder": "Keyword…",
       "isbnPlaceholder": "ISBN…",
-      "yearPlaceholder": "Year"
+      "yearFromPlaceholder": "Year from",
+      "yearToPlaceholder": "Year to"
     },
     "filtersAria": "Active filters",
     "removeFilter": "Remove filter {{label}}",
@@ -109,7 +110,8 @@
     "language": "Language",
     "keyword": "Keyword",
     "isbn": "ISBN",
-    "year": "Year",
+    "yearMin": "Year from",
+    "yearMax": "Year to",
     "ratingMin": "Rating"
   },
   "facet": {

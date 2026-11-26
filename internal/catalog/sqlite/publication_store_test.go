@@ -194,7 +194,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}
 
-	page, err := importer.ListPublications(ctx, catalog.PublicationQuery{LibraryID: library.ID})
+	page, err := importer.ListPublications(ctx, catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}})
 	if err != nil {
 		t.Fatalf("ListPublications() error = %v", err)
 	}
@@ -219,7 +219,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 	}
 
 	authorSearch, err := importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		Search:    "Иван Петров",
 	})
 	if err != nil {
@@ -233,12 +233,12 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 		name  string
 		query catalog.PublicationQuery
 	}{
-		{name: "author", query: catalog.PublicationQuery{LibraryID: library.ID, Author: "Иван Петров"}},
-		{name: "series", query: catalog.PublicationQuery{LibraryID: library.ID, Series: "Серия метаданных"}},
-		{name: "genre", query: catalog.PublicationQuery{LibraryID: library.ID, Genre: "sf_action"}},
-		{name: "keyword", query: catalog.PublicationQuery{LibraryID: library.ID, Keyword: "metadata"}},
-		{name: "isbn", query: catalog.PublicationQuery{LibraryID: library.ID, ISBN: "9785171234567"}},
-		{name: "year", query: catalog.PublicationQuery{LibraryID: library.ID, Year: 2020}},
+		{name: "author", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, Authors: []string{"Иван Петров"}}},
+		{name: "series", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, Series: []string{"Серия метаданных"}}},
+		{name: "genre", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, Genres: []string{"sf_action"}}},
+		{name: "keyword", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, Keywords: []string{"metadata"}}},
+		{name: "isbn", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, ISBNs: []string{"9785171234567"}}},
+		{name: "year", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, Year: 2020}},
 	}
 	for _, filterTest := range filterTests {
 		filtered, err := importer.ListPublications(ctx, filterTest.query)
@@ -251,19 +251,48 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 	}
 
 	filtered, err := importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
-		Author:    "Иван Петров",
-		Series:    "Серия метаданных",
-		Genre:     "sf_action",
-		Keyword:   "metadata",
-		ISBN:      "9785171234567",
-		Year:      2020,
+		LibraryIDs: []uuid.UUID{library.ID},
+		Authors:    []string{"Иван Петров"},
+		Series:     []string{"Серия метаданных"},
+		Genres:     []string{"sf_action"},
+		Keywords:   []string{"metadata"},
+		ISBNs:      []string{"9785171234567"},
+		Year:       2020,
 	})
 	if err != nil {
 		t.Fatalf("filtered ListPublications() error = %v", err)
 	}
 	if len(filtered.Items) != 1 || filtered.Items[0].ID != publication.ID {
 		t.Errorf("filtered items = %+v", filtered.Items)
+	}
+
+	// Фильтры-списки: OR по умолчанию, AND — совпадение со всеми значениями,
+	// диапазон годов — включительные границы.
+	listTests := []struct {
+		name    string
+		query   catalog.PublicationQuery
+		wantLen int
+	}{
+		{name: "authors OR", query: catalog.PublicationQuery{Authors: []string{"Иван Петров", "Никто Неизвестный"}}, wantLen: 1},
+		{name: "authors AND without match", query: catalog.PublicationQuery{Authors: []string{"Иван Петров", "Никто Неизвестный"}, AuthorOperation: catalog.FilterOperationAnd}, wantLen: 0},
+		{name: "keywords AND with match", query: catalog.PublicationQuery{Keywords: []string{"тест", "metadata"}, KeywordOperation: catalog.FilterOperationAnd}, wantLen: 1},
+		{name: "genres AND without match", query: catalog.PublicationQuery{Genres: []string{"sf_action", "detective"}, GenreOperation: catalog.FilterOperationAnd}, wantLen: 0},
+		{name: "languages OR", query: catalog.PublicationQuery{Languages: []string{"en", "ru"}}, wantLen: 1},
+		{name: "isbns OR", query: catalog.PublicationQuery{ISBNs: []string{"9785171234567", "9780000000000"}}, wantLen: 1},
+		{name: "year range with match", query: catalog.PublicationQuery{YearMin: 2000, YearMax: 2025}, wantLen: 1},
+		{name: "year range without match", query: catalog.PublicationQuery{YearMin: 2021, YearMax: 2025}, wantLen: 0},
+		{name: "yearMax only", query: catalog.PublicationQuery{YearMax: 2020}, wantLen: 1},
+		{name: "yearMin only", query: catalog.PublicationQuery{YearMin: 2021}, wantLen: 0},
+	}
+	for _, listTest := range listTests {
+		listTest.query.LibraryIDs = []uuid.UUID{library.ID}
+		listed, err := importer.ListPublications(ctx, listTest.query)
+		if err != nil {
+			t.Fatalf("%s error = %v", listTest.name, err)
+		}
+		if len(listed.Items) != listTest.wantLen {
+			t.Errorf("%s items = %+v, want %d", listTest.name, listed.Items, listTest.wantLen)
+		}
 	}
 }
 
@@ -446,7 +475,7 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	}
 
 	firstPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		Page:      1,
 		PageSize:  2,
 	})
@@ -458,7 +487,7 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	}
 
 	secondPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		Page:      2,
 		PageSize:  2,
 	})
@@ -473,7 +502,7 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	}
 
 	cursorPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		PageSize:  3,
 		Cursor:    firstPage.NextCursor,
 	})
@@ -488,7 +517,7 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 	}
 
 	_, err = importer.ListPublications(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		PageSize:  3,
 		Sort:      catalog.PublicationSortTitle,
 		Cursor:    firstPage.NextCursor,
@@ -626,8 +655,8 @@ func listAllPublications(
 ) []catalog.Publication {
 	t.Helper()
 	page, err := importer.ListPublications(context.Background(), catalog.PublicationQuery{
-		LibraryID: libraryID,
-		PageSize:  catalog.MaxPublicationLimit,
+		LibraryIDs: []uuid.UUID{libraryID},
+		PageSize:   catalog.MaxPublicationLimit,
 	})
 	if err != nil {
 		t.Fatalf("ListPublications() error = %v", err)

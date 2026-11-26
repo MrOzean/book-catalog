@@ -102,7 +102,7 @@ func TestINPXImportFiltersByAvailability(t *testing.T) {
 		}
 	}
 
-	base := catalog.PublicationQuery{LibraryID: library.ID, PageSize: 50}
+	base := catalog.PublicationQuery{LibraryIDs: []uuid.UUID{library.ID}, PageSize: 50}
 	base.Sort = catalog.PublicationSortTitle
 	available := base
 	available.Availability = "available"

@@ -164,6 +164,38 @@ func TestListAvailableBrowseIDs(t *testing.T) {
 	if len(emptyPage.IDs) != 0 || emptyPage.HasMore {
 		t.Errorf("other format page = %v hasMore=%v, want empty false", emptyPage.IDs, emptyPage.HasMore)
 	}
+
+	// Скоуп библиотеки: своя — обе книги (с форматом тоже), чужая — пусто.
+	libraryPage, err := publicationStore.ListAvailableBrowseIDs(ctx, catalog.AvailableBrowseQuery{
+		Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderAscending, PageSize: 10,
+		LibraryID: library.ID,
+	})
+	if err != nil {
+		t.Fatalf("ListAvailableBrowseIDs(library) error = %v", err)
+	}
+	if len(libraryPage.IDs) != 2 || libraryPage.IDs[0] != alpha.ID {
+		t.Errorf("library page = %v, want [Alpha Beta]", libraryPage.IDs)
+	}
+	libraryFormatPage, err := publicationStore.ListAvailableBrowseIDs(ctx, catalog.AvailableBrowseQuery{
+		Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderAscending, PageSize: 10,
+		LibraryID: library.ID, Format: "fb2",
+	})
+	if err != nil {
+		t.Fatalf("ListAvailableBrowseIDs(library+format) error = %v", err)
+	}
+	if len(libraryFormatPage.IDs) != 2 {
+		t.Errorf("library+format page = %v, want 2 ids", libraryFormatPage.IDs)
+	}
+	foreignPage, err := publicationStore.ListAvailableBrowseIDs(ctx, catalog.AvailableBrowseQuery{
+		Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderAscending, PageSize: 10,
+		LibraryID: uuid.Must(uuid.NewV7()),
+	})
+	if err != nil {
+		t.Fatalf("ListAvailableBrowseIDs(foreign library) error = %v", err)
+	}
+	if len(foreignPage.IDs) != 0 || foreignPage.HasMore {
+		t.Errorf("foreign library page = %v hasMore=%v, want empty false", foreignPage.IDs, foreignPage.HasMore)
+	}
 }
 
 // TestUpdateAvailabilityByArchivesRecomputesFlag проверяет, что пересчёт

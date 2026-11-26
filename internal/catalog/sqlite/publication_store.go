@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1108,13 +1109,13 @@ func (store *PublicationStore) ListPublications(
 	query catalog.PublicationQuery,
 ) (catalog.PublicationPage, error) {
 	logger().Debug("list publications",
-		"library_id", query.LibraryID,
+		"library_ids", query.LibraryIDs,
 		"search", query.Search,
-		"format", query.Format,
-		"language", query.Language,
-		"author", query.Author,
+		"formats", query.Formats,
+		"languages", query.Languages,
+		"authors", query.Authors,
 		"series", query.Series,
-		"genre", query.Genre,
+		"genres", query.Genres,
 		"availability", query.Availability,
 		"sort", query.Sort,
 		"order", query.Order,
@@ -1125,9 +1126,11 @@ func (store *PublicationStore) ListPublications(
 	where := strings.Builder{}
 	where.WriteString("WHERE p.deleted = 0")
 	args := make([]any, 0, 8)
-	if query.LibraryID != uuid.Nil {
-		where.WriteString(" AND p.library_id = ?")
-		args = append(args, encodeUUID(query.LibraryID))
+	if len(query.LibraryIDs) != 0 {
+		where.WriteString(" AND p.library_id IN (" + sqlPlaceholders(len(query.LibraryIDs)) + ")")
+		for _, libraryID := range query.LibraryIDs {
+			args = append(args, encodeUUID(libraryID))
+		}
 	}
 
 	if query.Search != "" {
@@ -1148,49 +1151,91 @@ func (store *PublicationStore) ListPublications(
 		`)
 		args = append(args, pattern, pattern, pattern, pattern)
 	}
-	if query.Format != "" {
-		where.WriteString(" AND f.format = ?")
-		args = append(args, query.Format)
+	if len(query.Formats) != 0 {
+		where.WriteString(" AND f.format IN (" + sqlPlaceholders(len(query.Formats)) + ")")
+		args = appendStringArgs(args, query.Formats)
 	}
 	if query.Availability != "" {
 		where.WriteString(" AND f.availability = ?")
 		args = append(args, query.Availability)
 	}
-	if query.Language != "" {
-		where.WriteString(" AND p.language = ?")
-		args = append(args, query.Language)
+	if len(query.Languages) != 0 {
+		where.WriteString(" AND p.language IN (" + sqlPlaceholders(len(query.Languages)) + ")")
+		args = appendStringArgs(args, query.Languages)
 	}
-	if query.Author != "" {
-		where.WriteString(`
-			AND EXISTS (
+	// Фильтры-списки: OR-группа — одно условие с IN/набором значений,
+	// AND-группа — отдельное условие на каждое значение (публикация обязана
+	// совпадать со всеми). Семантика сравнения одного значения (точное
+	// sort_name/sort_series_name, lower(value) в json_each) не менялась.
+	if len(query.Authors) != 0 {
+		authorCondition := `
+			EXISTS (
 				SELECT 1
 				FROM publication_contributors pc
 				JOIN contributors c ON c.id = pc.contributor_id
 				WHERE pc.publication_id = p.id
-				AND c.sort_name = ?
-			)
-		`)
-		args = append(args, query.Author)
+				AND c.sort_name IN (%s)
+			)`
+		if query.AuthorOperation == catalog.FilterOperationAnd {
+			for _, author := range query.Authors {
+				where.WriteString(" AND " + fmt.Sprintf(authorCondition, "?"))
+				args = append(args, author)
+			}
+		} else {
+			where.WriteString(" AND " + fmt.Sprintf(authorCondition, sqlPlaceholders(len(query.Authors))))
+			args = appendStringArgs(args, query.Authors)
+		}
 	}
-	if query.Series != "" {
-		where.WriteString(" AND p.sort_series_name = ?")
-		args = append(args, query.Series)
+	if len(query.Series) != 0 {
+		if query.SeriesOperation == catalog.FilterOperationAnd {
+			for _, series := range query.Series {
+				where.WriteString(" AND p.sort_series_name = ?")
+				args = append(args, series)
+			}
+		} else {
+			where.WriteString(" AND p.sort_series_name IN (" + sqlPlaceholders(len(query.Series)) + ")")
+			args = appendStringArgs(args, query.Series)
+		}
 	}
-	if query.Genre != "" {
-		where.WriteString(" AND EXISTS (SELECT 1 FROM json_each(p.genres) WHERE lower(value) = ?)")
-		args = append(args, query.Genre)
+	if len(query.Genres) != 0 {
+		genreCondition := "EXISTS (SELECT 1 FROM json_each(p.genres) WHERE lower(value) IN (%s))"
+		if query.GenreOperation == catalog.FilterOperationAnd {
+			for _, genre := range query.Genres {
+				where.WriteString(" AND " + fmt.Sprintf(genreCondition, "?"))
+				args = append(args, genre)
+			}
+		} else {
+			where.WriteString(" AND " + fmt.Sprintf(genreCondition, sqlPlaceholders(len(query.Genres))))
+			args = appendStringArgs(args, query.Genres)
+		}
 	}
-	if query.Keyword != "" {
-		where.WriteString(" AND EXISTS (SELECT 1 FROM json_each(p.keywords) WHERE lower(value) = ?)")
-		args = append(args, query.Keyword)
+	if len(query.Keywords) != 0 {
+		keywordCondition := "EXISTS (SELECT 1 FROM json_each(p.keywords) WHERE lower(value) IN (%s))"
+		if query.KeywordOperation == catalog.FilterOperationAnd {
+			for _, keyword := range query.Keywords {
+				where.WriteString(" AND " + fmt.Sprintf(keywordCondition, "?"))
+				args = append(args, keyword)
+			}
+		} else {
+			where.WriteString(" AND " + fmt.Sprintf(keywordCondition, sqlPlaceholders(len(query.Keywords))))
+			args = appendStringArgs(args, query.Keywords)
+		}
 	}
-	if query.ISBN != "" {
-		where.WriteString(" AND p.isbn = ?")
-		args = append(args, query.ISBN)
+	if len(query.ISBNs) != 0 {
+		where.WriteString(" AND p.isbn IN (" + sqlPlaceholders(len(query.ISBNs)) + ")")
+		args = appendStringArgs(args, query.ISBNs)
 	}
 	if query.Year != 0 {
 		where.WriteString(" AND p.year = ?")
 		args = append(args, query.Year)
+	}
+	if query.YearMin != 0 {
+		where.WriteString(" AND p.year >= ?")
+		args = append(args, query.YearMin)
+	}
+	if query.YearMax != 0 {
+		where.WriteString(" AND p.year <= ?")
+		args = append(args, query.YearMax)
 	}
 	if query.Rating != 0 {
 		where.WriteString(" AND p.rating = ?")
@@ -1261,7 +1306,7 @@ func (store *PublicationStore) ListPublications(
 		`+limitClause+`
 	`, args...)
 	if err != nil {
-		logger().Error("query publications failed", "library_id", query.LibraryID, "error", err)
+		logger().Error("query publications failed", "library_ids", query.LibraryIDs, "error", err)
 		return catalog.PublicationPage{}, fmt.Errorf("query publications: %w", err)
 	}
 	defer rows.Close()
@@ -1275,7 +1320,7 @@ func (store *PublicationStore) ListPublications(
 		publications = append(publications, publication)
 	}
 	if err := rows.Err(); err != nil {
-		logger().Error("iterate publications failed", "library_id", query.LibraryID, "error", err)
+		logger().Error("iterate publications failed", "library_ids", query.LibraryIDs, "error", err)
 		return catalog.PublicationPage{}, fmt.Errorf("iterate publications: %w", err)
 	}
 	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
@@ -1296,7 +1341,7 @@ func (store *PublicationStore) ListPublications(
 		page = 0
 	}
 	logger().Debug("publications page loaded",
-		"library_id", query.LibraryID,
+		"library_ids", query.LibraryIDs,
 		"count", len(publications),
 		"has_more", hasMore,
 	)
@@ -1310,14 +1355,16 @@ func (store *PublicationStore) ListPublications(
 }
 
 // ListAvailableBrowseIDs возвращает страницу идентификаторов дефолтного
-// browse-режима (availability=available, опционально format, без других
-// фильтров) по частичным индексам материализованного available_format.
-// Выборка — keyset-скан индекса сортировки (для format — индекса с ведущей
-// колонкой available_format): миллисекунды на любой странице, включая
-// глубокие и номерные (OFFSET по доступным записям тоже идёт по индексу).
-// Колонка эквивалентна условию join файла в ListPublications («доступный
-// файл активного поколения», его формат), поэтому множество записей совпадает
-// с выдачей Bleve по фильтрам availability=available[&format=...].
+// browse-режима (availability=available, опционально format и скоуп одной
+// библиотеки, без других фильтров) по частичным индексам материализованного
+// available_format. Выборка — keyset-скан индекса сортировки (для format —
+// индекса с ведущей колонкой available_format, для libraryId — индекса
+// с ведущей колонкой library_id, миграция 00007): миллисекунды на любой
+// странице, включая глубокие и номерные (OFFSET по доступным записям тоже
+// идёт по индексу). Колонка эквивалентна условию join файла в
+// ListPublications («доступный файл активного поколения», его формат),
+// поэтому множество записей совпадает с выдачей Bleve по фильтрам
+// availability=available[&format=...][&libraryId=...].
 func (store *PublicationStore) ListAvailableBrowseIDs(
 	ctx context.Context,
 	query catalog.AvailableBrowseQuery,
@@ -1345,10 +1392,17 @@ func (store *PublicationStore) ListAvailableBrowseIDs(
 
 	where := strings.Builder{}
 	where.WriteString("WHERE p.deleted = 0 AND p.available_format != ''")
-	args := make([]any, 0, 7)
+	args := make([]any, 0, 8)
+	if query.LibraryID != uuid.Nil {
+		// Частичные индексы с ведущей колонкой library_id (00007) сужают
+		// скан до одной библиотеки, дальше — порядок сортировки.
+		where.WriteString(" AND p.library_id = ?")
+		args = append(args, encodeUUID(query.LibraryID))
+	}
 	if query.Format != "" {
-		// Частичные индексы с ведущей колонкой available_format сужают скан
-		// до одного формата, дальше — порядок сортировки.
+		// Частичные индексы с ведущими колонками available_format (00006)
+		// и library_id+available_format (00007) сужают скан до одного
+		// формата, дальше — порядок сортировки.
 		where.WriteString(" AND p.available_format = ?")
 		args = append(args, query.Format)
 	}
@@ -2095,22 +2149,26 @@ type publicationCursor struct {
 	Sort      catalog.PublicationSort `json:"sort"`
 	Order     catalog.SortOrder       `json:"order"`
 	Search    string                  `json:"search,omitempty"`
-	Format    string                  `json:"format,omitempty"`
+	Formats   []string                `json:"formats,omitempty"`
 	ID        string                  `json:"id"`
 	Title     string                  `json:"title,omitempty"`
 	CreatedAt string                  `json:"createdAt,omitempty"`
 }
+
+// publicationCursorVersion — версия протокола курсора листинга. Версия 2:
+// фильтры-списки (format → formats).
+const publicationCursorVersion = 2
 
 // encodePublicationCursor сериализует позицию последней записи страницы
 // в base64url(JSON). Ошибка сериализации даёт пустую строку — клиент
 // просто не получит nextCursor.
 func encodePublicationCursor(query catalog.PublicationQuery, last catalog.Publication) string {
 	cursor := publicationCursor{
-		Version:   1,
+		Version:   publicationCursorVersion,
 		Sort:      query.Sort,
 		Order:     query.Order,
 		Search:    query.Search,
-		Format:    query.Format,
+		Formats:   query.Formats,
 		ID:        last.ID.String(),
 		Title:     last.SortTitle,
 		CreatedAt: formatTime(last.CreatedAt),
@@ -2123,7 +2181,7 @@ func encodePublicationCursor(query catalog.PublicationQuery, last catalog.Public
 }
 
 // decodePublicationCursor разбирает cursor, проверяя формат, версию
-// протокола (поддерживается только 1) и валидность UUID записи.
+// протокола и валидность UUID записи.
 func decodePublicationCursor(value string) (*publicationCursor, error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil {
@@ -2133,7 +2191,7 @@ func decodePublicationCursor(value string) (*publicationCursor, error) {
 	if err := json.Unmarshal(decoded, &cursor); err != nil {
 		return nil, catalog.ValidationError("cursor is invalid")
 	}
-	if cursor.Version != 1 {
+	if cursor.Version != publicationCursorVersion {
 		return nil, catalog.ValidationError("cursor version is not supported")
 	}
 	if _, err := uuid.Parse(cursor.ID); err != nil {
@@ -2146,7 +2204,7 @@ func decodePublicationCursor(value string) (*publicationCursor, error) {
 // и ключевые фильтры должны совпадать, иначе позиция бессмысленна.
 func (cursor *publicationCursor) matches(query catalog.PublicationQuery) error {
 	if cursor.Sort != query.Sort || cursor.Order != query.Order ||
-		cursor.Search != query.Search || cursor.Format != query.Format {
+		cursor.Search != query.Search || !slices.Equal(cursor.Formats, query.Formats) {
 		return catalog.ValidationError("cursor does not match the current query")
 	}
 	return nil
@@ -2197,6 +2255,19 @@ func (cursor *publicationCursor) value() string {
 		return cursor.CreatedAt
 	}
 	return cursor.Title
+}
+
+// sqlPlaceholders возвращает список плейсхолдеров «?,?,...» для IN-условий.
+func sqlPlaceholders(count int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
+}
+
+// appendStringArgs добавляет строковые значения в список аргументов запроса.
+func appendStringArgs(args []any, values []string) []any {
+	for _, value := range values {
+		args = append(args, value)
+	}
+	return args
 }
 
 // escapeLikePattern экранирует служебные символы LIKE (\, %, _), чтобы

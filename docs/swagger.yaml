@@ -1342,10 +1342,14 @@ paths:
       description: Возвращает публикации всех библиотек или одной библиотеки. Поддерживает
         нумерованные страницы через page/pageSize и бесконечный скролл через cursor.
       parameters:
-      - description: UUID библиотеки; без параметра возвращаются все библиотеки
+      - collectionFormat: multi
+        description: UUID библиотеки; параметр повторяется для нескольких библиотек
+          (OR); без параметра возвращаются все библиотеки
         in: query
+        items:
+          type: string
         name: libraryId
-        type: string
+        type: array
       - description: Номер страницы, начиная с 1; нельзя сочетать с cursor
         in: query
         minimum: 1
@@ -1367,13 +1371,16 @@ paths:
         maxLength: 500
         name: query
         type: string
-      - description: Фильтр формата
-        enum:
-        - fb2
-        - epub
+      - collectionFormat: multi
+        description: Фильтр формата; параметр повторяется (OR)
         in: query
+        items:
+          enum:
+          - fb2
+          - epub
+          type: string
         name: format
-        type: string
+        type: array
       - description: Фильтр доступности файла
         enum:
         - available
@@ -1381,34 +1388,90 @@ paths:
         in: query
         name: availability
         type: string
-      - description: Фильтр языка, например ru или en
+      - collectionFormat: multi
+        description: Фильтр языка, например ru или en; параметр повторяется (OR)
         in: query
+        items:
+          type: string
         name: language
-        type: string
-      - description: Фильтр автора
+        type: array
+      - collectionFormat: multi
+        description: Фильтр автора; параметр повторяется, объединение — authorOperation
         in: query
+        items:
+          type: string
         name: author
-        type: string
-      - description: Фильтр серии
+        type: array
+      - description: Объединение значений author
+        enum:
+        - or
+        - and
         in: query
+        name: authorOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр серии; параметр повторяется, объединение — seriesOperation
+        in: query
+        items:
+          type: string
         name: series
-        type: string
-      - description: Фильтр жанра
+        type: array
+      - description: Объединение значений series
+        enum:
+        - or
+        - and
         in: query
+        name: seriesOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр жанра; параметр повторяется, объединение — genreOperation
+        in: query
+        items:
+          type: string
         name: genre
-        type: string
-      - description: Фильтр ключевого слова
+        type: array
+      - description: Объединение значений genre
+        enum:
+        - or
+        - and
         in: query
+        name: genreOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр ключевого слова; параметр повторяется, объединение — keywordOperation
+        in: query
+        items:
+          type: string
         name: keyword
-        type: string
-      - description: Фильтр ISBN
+        type: array
+      - description: Объединение значений keyword
+        enum:
+        - or
+        - and
         in: query
-        name: isbn
+        name: keywordOperation
         type: string
-      - description: Фильтр года издания
+      - collectionFormat: multi
+        description: Фильтр ISBN; параметр повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: isbn
+        type: array
+      - description: Фильтр точного года издания; несовместим с yearMin/yearMax
         in: query
         minimum: 0
         name: year
+        type: integer
+      - description: Минимальный год издания
+        in: query
+        minimum: 0
+        name: yearMin
+        type: integer
+      - description: Максимальный год издания
+        in: query
+        minimum: 0
+        name: yearMax
         type: integer
       - description: Фильтр точной оценки
         in: query
@@ -1768,7 +1831,7 @@ paths:
         type: string
       - description: Максимум значений
         in: query
-        maximum: 1000
+        maximum: 2000
         minimum: 1
         name: limit
         type: integer
@@ -1795,10 +1858,14 @@ paths:
       description: Выполняет полнотекстовый поиск по названию, авторам, серии, жанрам
         и ключевым словам. Bleve возвращает ID, карточки загружаются из SQLite.
       parameters:
-      - description: UUID библиотеки
+      - collectionFormat: multi
+        description: UUID библиотеки; параметр повторяется для нескольких библиотек
+          (OR)
         in: query
+        items:
+          type: string
         name: libraryId
-        type: string
+        type: array
       - description: Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует
           линейно с номером страницы — для последовательного листания используйте
           cursor
@@ -1823,13 +1890,16 @@ paths:
         maxLength: 500
         name: query
         type: string
-      - description: Фильтр формата
-        enum:
-        - fb2
-        - epub
+      - collectionFormat: multi
+        description: Фильтр формата; параметр повторяется (OR)
         in: query
+        items:
+          enum:
+          - fb2
+          - epub
+          type: string
         name: format
-        type: string
+        type: array
       - description: Фильтр доступности файла
         enum:
         - available
@@ -1837,34 +1907,95 @@ paths:
         in: query
         name: availability
         type: string
-      - description: Фильтр языка (ISO 639-1, например ru, en, uk)
+      - collectionFormat: multi
+        description: Фильтр языка (ISO 639-1, например ru, en, uk); параметр повторяется
+          (OR)
         in: query
+        items:
+          type: string
         name: language
-        type: string
-      - description: Фильтр автора (по префиксу)
+        type: array
+      - collectionFormat: multi
+        description: Фильтр автора (по подстроке); параметр повторяется, объединение
+          — authorOperation
         in: query
+        items:
+          type: string
         name: author
-        type: string
-      - description: Фильтр серии (по префиксу)
+        type: array
+      - description: Объединение значений author
+        enum:
+        - or
+        - and
         in: query
+        name: authorOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр серии (по подстроке); параметр повторяется, объединение
+          — seriesOperation
+        in: query
+        items:
+          type: string
         name: series
-        type: string
-      - description: Фильтр жанра (по префиксу)
+        type: array
+      - description: Объединение значений series
+        enum:
+        - or
+        - and
         in: query
+        name: seriesOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр жанра (по подстроке); параметр повторяется, объединение
+          — genreOperation
+        in: query
+        items:
+          type: string
         name: genre
-        type: string
-      - description: Фильтр ключевого слова (по префиксу)
+        type: array
+      - description: Объединение значений genre
+        enum:
+        - or
+        - and
         in: query
+        name: genreOperation
+        type: string
+      - collectionFormat: multi
+        description: Фильтр ключевого слова (по подстроке); параметр повторяется,
+          объединение — keywordOperation
+        in: query
+        items:
+          type: string
         name: keyword
-        type: string
-      - description: Фильтр ISBN
+        type: array
+      - description: Объединение значений keyword
+        enum:
+        - or
+        - and
         in: query
-        name: isbn
+        name: keywordOperation
         type: string
-      - description: Фильтр года издания
+      - collectionFormat: multi
+        description: Фильтр ISBN; параметр повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: isbn
+        type: array
+      - description: Фильтр точного года издания; несовместим с yearMin/yearMax
         in: query
         minimum: 0
         name: year
+        type: integer
+      - description: Минимальный год издания
+        in: query
+        minimum: 0
+        name: yearMin
+        type: integer
+      - description: Максимальный год издания
+        in: query
+        minimum: 0
+        name: yearMax
         type: integer
       - description: Фильтр точной оценки
         in: query

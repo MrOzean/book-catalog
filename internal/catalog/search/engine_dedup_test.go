@@ -135,7 +135,7 @@ func TestEngineSearchDeduplicatedPicksRepresentative(t *testing.T) {
 	t.Run("one record instead of five copies", func(t *testing.T) {
 		ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
 			Search:         "Анджело",
-			Author:         "пушкин",
+			Authors:        []string{"пушкин"},
 			HideDuplicates: true,
 			PageSize:       50,
 		})
@@ -187,7 +187,7 @@ func TestEngineSearchDeduplicatedPicksRepresentative(t *testing.T) {
 		// до группировки, группа не появляется вообще.
 		ids, _, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
 			Search:         "Анджело",
-			Format:         "pdf",
+			Formats:        []string{"pdf"},
 			HideDuplicates: true,
 			PageSize:       50,
 		})
@@ -231,7 +231,7 @@ func TestEngineSearchDeduplicatedResolvesAvailableCopyAfterMissing(t *testing.T)
 	}
 
 	ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
-		LibraryID:      libraryID,
+		LibraryIDs:     []uuid.UUID{libraryID},
 		Search:         "пушкин",
 		Sort:           catalog.PublicationSortID,
 		HideDuplicates: true,
@@ -347,7 +347,7 @@ func TestEngineSearchDeduplicatedPagination(t *testing.T) {
 	seen := make(map[uuid.UUID]struct{})
 	for page := 1; page <= 4; page++ {
 		ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
-			LibraryID:      libraryID,
+			LibraryIDs:     []uuid.UUID{libraryID},
 			Search:         "книга",
 			Sort:           catalog.PublicationSortID,
 			HideDuplicates: true,
@@ -447,7 +447,7 @@ func TestEngineSearchDeduplicatedSortOrders(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ids, hasMore, err := searchDeduplicatedIDs(engine, catalog.PublicationQuery{
-				LibraryID:      libraryID,
+				LibraryIDs:     []uuid.UUID{libraryID},
 				Search:         "автор",
 				HideDuplicates: true,
 				Sort:           test.sort,
@@ -537,7 +537,7 @@ func TestEngineSearchDeduplicatedRejectsLegacySchema(t *testing.T) {
 		t.Fatalf("EndLibrarySync() error = %v", err)
 	}
 	ids, _, err = searchDeduplicatedIDs(engine, catalog.PublicationQuery{
-		LibraryID:      libraryID,
+		LibraryIDs:     []uuid.UUID{libraryID},
 		Search:         "анджело",
 		HideDuplicates: true,
 		PageSize:       10,
@@ -576,7 +576,7 @@ func TestEngineRecreateWipesDocuments(t *testing.T) {
 		t.Fatalf("Recreate() error = %v", err)
 	}
 
-	query := catalog.PublicationQuery{LibraryID: libraryID, Search: "анджело", PageSize: 10}
+	query := catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "анджело", PageSize: 10}
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		t.Fatalf("NormalizePublicationQuery() error = %v", err)
 	}
@@ -696,7 +696,7 @@ func TestEngineSearchDeduplicatedCursorPagination(t *testing.T) {
 	})
 
 	base := catalog.PublicationQuery{
-		LibraryID:      libraryID,
+		LibraryIDs:     []uuid.UUID{libraryID},
 		Search:         "книга",
 		Sort:           catalog.PublicationSortID,
 		HideDuplicates: true,

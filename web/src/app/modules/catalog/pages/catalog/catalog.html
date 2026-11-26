@@ -28,11 +28,14 @@
     </nz-select>
 
     <nz-select
-      [ngModel]="query().format"
+      nzMode="multiple"
+      [nzMaxTagCount]="1"
+      nzAllowClear
+      [ngModel]="query().formats"
+      [nzPlaceHolder]="'catalog.format.all' | transloco"
       [attr.aria-label]="'catalog.format.aria' | transloco"
       (ngModelChange)="onFormatChange($event)"
     >
-      <nz-option nzValue="" [nzLabel]="'catalog.format.all' | transloco" />
       <nz-option nzValue="fb2" nzLabel="FB2" />
       <nz-option nzValue="epub" nzLabel="EPUB" />
     </nz-select>
@@ -59,11 +62,14 @@
   <div class="catalog__facet-filters">
     <nz-select
       class="catalog__library"
-      [ngModel]="query().libraryId"
+      nzMode="multiple"
+      [nzMaxTagCount]="1"
+      nzAllowClear
+      [ngModel]="query().libraryIds"
+      [nzPlaceHolder]="'catalog.library.all' | transloco"
       [attr.aria-label]="'catalog.library.aria' | transloco"
       (ngModelChange)="onLibraryChange($event)"
     >
-      <nz-option nzValue="" [nzLabel]="'catalog.library.all' | transloco" />
       @for (library of libraries(); track library.id) {
         <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
       }
@@ -71,24 +77,30 @@
 
     <bc-suggest-input
       field="authors"
-      [value]="query().author"
-      [libraryId]="query().libraryId"
+      [values]="query().authors"
+      [libraryId]="facetLibraryId()"
       [placeholder]="'catalog.filters.authorPlaceholder' | transloco"
       [ariaLabel]="'filter.author' | transloco"
-      (commit)="onAuthorChange($event)"
+      (valuesChange)="onAuthorChange($event)"
     />
     <bc-suggest-input
       field="series"
-      [value]="query().series"
-      [libraryId]="query().libraryId"
+      [values]="query().series"
+      [libraryId]="facetLibraryId()"
       [placeholder]="'catalog.filters.seriesPlaceholder' | transloco"
       [ariaLabel]="'filter.series' | transloco"
-      (commit)="onSeriesChange($event)"
+      (valuesChange)="onSeriesChange($event)"
     />
+    <!-- Дерево жанров с чекбоксами: чекбокс группы выбирает всех её детей,
+         в модель (nzCheckStrategy="child") попадают только коды жанров. -->
     <nz-tree-select
       class="catalog__genre"
       [nzNodes]="genreNodes()"
-      [ngModel]="query().genre"
+      [ngModel]="query().genres"
+      nzMultiple
+      nzCheckable
+      nzCheckStrategy="child"
+      [nzMaxTagCount]="1"
       [nzShowSearch]="true"
       [nzAllowClear]="true"
       [nzPlaceHolder]="'catalog.genre.placeholder' | transloco"
@@ -102,12 +114,15 @@
 
     <nz-select
       class="catalog__language"
+      nzMode="multiple"
       nzShowSearch
-      [ngModel]="query().language"
+      [nzMaxTagCount]="1"
+      nzAllowClear
+      [ngModel]="query().languages"
+      [nzPlaceHolder]="'catalog.language.all' | transloco"
       [attr.aria-label]="'filter.language' | transloco"
       (ngModelChange)="onLanguageChange($event)"
     >
-      <nz-option nzValue="" [nzLabel]="'catalog.language.all' | transloco" />
       @for (option of languageOptions(); track option.code) {
         <nz-option [nzValue]="option.code" [nzLabel]="option.label" />
       }
@@ -115,32 +130,44 @@
 
     <bc-suggest-input
       field="keywords"
-      [value]="query().keyword"
-      [libraryId]="query().libraryId"
+      [values]="query().keywords"
+      [libraryId]="facetLibraryId()"
       [placeholder]="'catalog.filters.keywordPlaceholder' | transloco"
       [ariaLabel]="'filter.keyword' | transloco"
-      (commit)="onKeywordChange($event)"
+      (valuesChange)="onKeywordChange($event)"
     />
 
-    <bc-search-input
+    <!-- ISBN — tags-ввод без серверных подсказок (фасетки isbn нет). -->
+    <bc-suggest-input
       class="catalog__isbn"
-      [value]="query().isbn"
-      [debounceMs]="600"
+      [values]="query().isbns"
       [placeholder]="'catalog.filters.isbnPlaceholder' | transloco"
       [ariaLabel]="'filter.isbn' | transloco"
-      (valueChange)="onIsbnChange($event)"
+      (valuesChange)="onIsbnChange($event)"
     />
 
-    <nz-input-number
-      class="catalog__year"
-      [ngModel]="yearValue()"
-      [nzMin]="0"
-      [nzMax]="2100"
-      [nzPrecision]="0"
-      [nzPlaceHolder]="'catalog.filters.yearPlaceholder' | transloco"
-      [attr.aria-label]="'filter.year' | transloco"
-      (ngModelChange)="onYearChange($event)"
-    />
+    <div class="catalog__years">
+      <nz-input-number
+        class="catalog__year"
+        [ngModel]="yearMinValue()"
+        [nzMin]="0"
+        [nzMax]="2100"
+        [nzPrecision]="0"
+        [nzPlaceHolder]="'catalog.filters.yearFromPlaceholder' | transloco"
+        [attr.aria-label]="'filter.yearMin' | transloco"
+        (ngModelChange)="onYearMinChange($event)"
+      />
+      <nz-input-number
+        class="catalog__year"
+        [ngModel]="yearMaxValue()"
+        [nzMin]="0"
+        [nzMax]="2100"
+        [nzPrecision]="0"
+        [nzPlaceHolder]="'catalog.filters.yearToPlaceholder' | transloco"
+        [attr.aria-label]="'filter.yearMax' | transloco"
+        (ngModelChange)="onYearMaxChange($event)"
+      />
+    </div>
 
     <nz-select
       class="catalog__rating"

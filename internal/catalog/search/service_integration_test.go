@@ -74,7 +74,7 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 	}
 
 	page, err := searchService.Search(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		Search:    "Хоруса",
 		PageSize:  10,
 	})
@@ -116,7 +116,7 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 		t.Errorf("ReindexResult = %+v", reindex)
 	}
 	afterReindex, err := searchService.Search(ctx, catalog.PublicationQuery{
-		LibraryID: library.ID,
+		LibraryIDs: []uuid.UUID{library.ID},
 		Search:    "Абнетт",
 		PageSize:  10,
 	})

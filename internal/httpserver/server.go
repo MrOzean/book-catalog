@@ -561,24 +561,30 @@ func (s *Server) handleLibraryStats(w http.ResponseWriter, r *http.Request) {
 //	@Description	Возвращает публикации всех библиотек или одной библиотеки. Поддерживает нумерованные страницы через page/pageSize и бесконечный скролл через cursor.
 //	@Tags			publications
 //	@Produce		json
-//	@Param			libraryId	query		string	false	"UUID библиотеки; без параметра возвращаются все библиотеки"
-//	@Param			page		query		int		false	"Номер страницы, начиная с 1; нельзя сочетать с cursor"	minimum(1)
-//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
-//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
-//	@Param			query		query		string	false	"Поиск по названию и исходному пути"	maxlength(500)
-//	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			libraryId	query		[]string	false	"UUID библиотеки; параметр повторяется для нескольких библиотек (OR); без параметра возвращаются все библиотеки"	collectionFormat(multi)
+//	@Param			page		query		int			false	"Номер страницы, начиная с 1; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int			false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string		false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Param			query		query		string		false	"Поиск по названию и исходному пути"	maxlength(500)
+//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
-//	@Param			language	query		string	false	"Фильтр языка, например ru или en"
-//	@Param			author		query		string	false	"Фильтр автора"
-//	@Param			series		query		string	false	"Фильтр серии"
-//	@Param			genre		query		string	false	"Фильтр жанра"
-//	@Param			keyword		query		string	false	"Фильтр ключевого слова"
-//	@Param			isbn		query		string	false	"Фильтр ISBN"
-//	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
-//	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
-//	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
-//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
-//	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
+//	@Param			language	query		[]string	false	"Фильтр языка, например ru или en; параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			author		query		[]string	false	"Фильтр автора; параметр повторяется, объединение — authorOperation"	collectionFormat(multi)
+//	@Param			authorOperation	query	string	false	"Объединение значений author"	Enums(or,and)
+//	@Param			series		query		[]string	false	"Фильтр серии; параметр повторяется, объединение — seriesOperation"	collectionFormat(multi)
+//	@Param			seriesOperation	query	string	false	"Объединение значений series"	Enums(or,and)
+//	@Param			genre		query		[]string	false	"Фильтр жанра; параметр повторяется, объединение — genreOperation"	collectionFormat(multi)
+//	@Param			genreOperation	query	string	false	"Объединение значений genre"	Enums(or,and)
+//	@Param			keyword		query		[]string	false	"Фильтр ключевого слова; параметр повторяется, объединение — keywordOperation"	collectionFormat(multi)
+//	@Param			keywordOperation	query	string	false	"Объединение значений keyword"	Enums(or,and)
+//	@Param			isbn		query		[]string	false	"Фильтр ISBN; параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			year		query		int			false	"Фильтр точного года издания; несовместим с yearMin/yearMax"	minimum(0)
+//	@Param			yearMin		query		int			false	"Минимальный год издания"	minimum(0)
+//	@Param			yearMax		query		int			false	"Максимальный год издания"	minimum(0)
+//	@Param			rating		query		int			false	"Фильтр точной оценки"	minimum(0)	maximum(10)
+//	@Param			ratingMin	query		int			false	"Минимальная оценка"	minimum(0)	maximum(10)
+//	@Param			sort		query		string		false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
+//	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
 //	@Failure		404			{object}	ErrorResponse
@@ -603,24 +609,30 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Description	Выполняет полнотекстовый поиск по названию, авторам, серии, жанрам и ключевым словам. Bleve возвращает ID, карточки загружаются из SQLite.
 //	@Tags			search
 //	@Produce		json
-//	@Param			libraryId	query		string	false	"UUID библиотеки"
-//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует линейно с номером страницы — для последовательного листания используйте cursor"	minimum(1)
-//	@Param			cursor		query		string	false	"Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах"
-//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
-//	@Param			query		query		string	false	"Поисковый запрос"	maxlength(500)
-//	@Param			format		query		string	false	"Фильтр формата"	Enums(fb2,epub)
+//	@Param			libraryId	query		[]string	false	"UUID библиотеки; параметр повторяется для нескольких библиотек (OR)"	collectionFormat(multi)
+//	@Param			page		query		int			false	"Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует линейно с номером страницы — для последовательного листания используйте cursor"	minimum(1)
+//	@Param			cursor		query		string		false	"Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах"
+//	@Param			pageSize	query		int			false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			query		query		string		false	"Поисковый запрос"	maxlength(500)
+//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
-//	@Param			language	query		string	false	"Фильтр языка (ISO 639-1, например ru, en, uk)"
-//	@Param			author		query		string	false	"Фильтр автора (по префиксу)"
-//	@Param			series		query		string	false	"Фильтр серии (по префиксу)"
-//	@Param			genre		query		string	false	"Фильтр жанра (по префиксу)"
-//	@Param			keyword		query		string	false	"Фильтр ключевого слова (по префиксу)"
-//	@Param			isbn		query		string	false	"Фильтр ISBN"
-//	@Param			year		query		int		false	"Фильтр года издания"	minimum(0)
-//	@Param			rating		query		int		false	"Фильтр точной оценки"	minimum(0)	maximum(10)
-//	@Param			ratingMin	query		int		false	"Минимальная оценка"	minimum(0)	maximum(10)
-//	@Param			sort		query		string	false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
-//	@Param			order		query		string	false	"Направление сортировки"	Enums(asc,desc)
+//	@Param			language	query		[]string	false	"Фильтр языка (ISO 639-1, например ru, en, uk); параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			author		query		[]string	false	"Фильтр автора (по подстроке); параметр повторяется, объединение — authorOperation"	collectionFormat(multi)
+//	@Param			authorOperation	query	string	false	"Объединение значений author"	Enums(or,and)
+//	@Param			series		query		[]string	false	"Фильтр серии (по подстроке); параметр повторяется, объединение — seriesOperation"	collectionFormat(multi)
+//	@Param			seriesOperation	query	string	false	"Объединение значений series"	Enums(or,and)
+//	@Param			genre		query		[]string	false	"Фильтр жанра (по подстроке); параметр повторяется, объединение — genreOperation"	collectionFormat(multi)
+//	@Param			genreOperation	query	string	false	"Объединение значений genre"	Enums(or,and)
+//	@Param			keyword		query		[]string	false	"Фильтр ключевого слова (по подстроке); параметр повторяется, объединение — keywordOperation"	collectionFormat(multi)
+//	@Param			keywordOperation	query	string	false	"Объединение значений keyword"	Enums(or,and)
+//	@Param			isbn		query		[]string	false	"Фильтр ISBN; параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			year		query		int			false	"Фильтр точного года издания; несовместим с yearMin/yearMax"	minimum(0)
+//	@Param			yearMin		query		int			false	"Минимальный год издания"	minimum(0)
+//	@Param			yearMax		query		int			false	"Максимальный год издания"	minimum(0)
+//	@Param			rating		query		int			false	"Фильтр точной оценки"	minimum(0)	maximum(10)
+//	@Param			ratingMin	query		int			false	"Минимальная оценка"	minimum(0)	maximum(10)
+//	@Param			sort		query		string		false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
+//	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
@@ -926,14 +938,19 @@ func (s *Server) handleReindexSearch(w http.ResponseWriter, r *http.Request) {
 func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.PublicationQuery, bool) {
 	queryValues := r.URL.Query()
 
-	libraryID := uuid.Nil
-	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+	// Фильтры-списки передаются повторением параметра (format=fb2&format=epub):
+	// старые одиночные запросы остаются валидными частным случаем.
+	var libraryIDs []uuid.UUID
+	for _, rawLibraryID := range queryValues["libraryId"] {
+		if rawLibraryID == "" {
+			continue
+		}
 		parsedLibraryID, err := uuid.Parse(rawLibraryID)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId must be a valid UUID"})
 			return catalog.PublicationQuery{}, false
 		}
-		libraryID = parsedLibraryID
+		libraryIDs = append(libraryIDs, parsedLibraryID)
 	}
 
 	rawPage := queryValues.Get("page")
@@ -958,6 +975,16 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "year must be a non-negative integer"})
 		return catalog.PublicationQuery{}, false
 	}
+	yearMin, err := parseNonNegativeQueryInt(queryValues.Get("yearMin"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "yearMin must be a non-negative integer"})
+		return catalog.PublicationQuery{}, false
+	}
+	yearMax, err := parseNonNegativeQueryInt(queryValues.Get("yearMax"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "yearMax must be a non-negative integer"})
+		return catalog.PublicationQuery{}, false
+	}
 	rating, err := parseNonNegativeQueryInt(queryValues.Get("rating"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rating must be a non-negative integer"})
@@ -970,24 +997,30 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 	}
 
 	query := catalog.PublicationQuery{
-		LibraryID:    libraryID,
-		Search:       queryValues.Get("query"),
-		Format:       queryValues.Get("format"),
-		Language:     queryValues.Get("language"),
-		Author:       queryValues.Get("author"),
-		Series:       queryValues.Get("series"),
-		Genre:        queryValues.Get("genre"),
-		Keyword:      queryValues.Get("keyword"),
-		ISBN:         queryValues.Get("isbn"),
-		Availability: queryValues.Get("availability"),
-		Year:         year,
-		Rating:       rating,
-		RatingMin:    ratingMin,
-		Sort:         catalog.PublicationSort(queryValues.Get("sort")),
-		Order:        catalog.SortOrder(queryValues.Get("order")),
-		Page:         page,
-		PageSize:     pageSize,
-		Cursor:       cursor,
+		LibraryIDs:       libraryIDs,
+		Search:           queryValues.Get("query"),
+		Formats:          queryValues["format"],
+		Languages:        queryValues["language"],
+		Authors:          queryValues["author"],
+		Series:           queryValues["series"],
+		Genres:           queryValues["genre"],
+		Keywords:         queryValues["keyword"],
+		ISBNs:            queryValues["isbn"],
+		AuthorOperation:  catalog.FilterOperation(queryValues.Get("authorOperation")),
+		SeriesOperation:  catalog.FilterOperation(queryValues.Get("seriesOperation")),
+		GenreOperation:   catalog.FilterOperation(queryValues.Get("genreOperation")),
+		KeywordOperation: catalog.FilterOperation(queryValues.Get("keywordOperation")),
+		Availability:     queryValues.Get("availability"),
+		Year:             year,
+		YearMin:          yearMin,
+		YearMax:          yearMax,
+		Rating:           rating,
+		RatingMin:        ratingMin,
+		Sort:             catalog.PublicationSort(queryValues.Get("sort")),
+		Order:            catalog.SortOrder(queryValues.Get("order")),
+		Page:             page,
+		PageSize:         pageSize,
+		Cursor:           cursor,
 	}
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		var validationErr catalog.ValidationError

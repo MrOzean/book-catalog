@@ -295,12 +295,12 @@ func (service *Service) ListPublications(ctx context.Context, query catalog.Publ
 		return catalog.PublicationPage{}, err
 	}
 
-	if query.LibraryID != uuid.Nil {
-		library, err := service.libraries.Get(ctx, query.LibraryID)
-		if err != nil {
+	// Каждая запрошенная библиотека обязана существовать: 404 на любую
+	// неизвестную, как и раньше для одиночного libraryId.
+	for _, libraryID := range query.LibraryIDs {
+		if _, err := service.libraries.Get(ctx, libraryID); err != nil {
 			return catalog.PublicationPage{}, err
 		}
-		query.LibraryID = library.ID
 	}
 	return service.publications.ListPublications(ctx, query)
 }

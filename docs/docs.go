@@ -937,8 +937,12 @@ const docTemplate = `{
                 "summary": "Список публикаций",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "UUID библиотеки; без параметра возвращаются все библиотеки",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "UUID библиотеки; параметр повторяется для нескольких библиотек (OR); без параметра возвращаются все библиотеки",
                         "name": "libraryId",
                         "in": "query"
                     },
@@ -972,12 +976,16 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "enum": [
-                            "fb2",
-                            "epub"
-                        ],
-                        "type": "string",
-                        "description": "Фильтр формата",
+                        "type": "array",
+                        "items": {
+                            "enum": [
+                                "fb2",
+                                "epub"
+                            ],
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр формата; параметр повторяется (OR)",
                         "name": "format",
                         "in": "query"
                     },
@@ -992,46 +1000,124 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "string",
-                        "description": "Фильтр языка, например ru или en",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр языка, например ru или en; параметр повторяется (OR)",
                         "name": "language",
                         "in": "query"
                     },
                     {
-                        "type": "string",
-                        "description": "Фильтр автора",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр автора; параметр повторяется, объединение — authorOperation",
                         "name": "author",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр серии",
+                        "description": "Объединение значений author",
+                        "name": "authorOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр серии; параметр повторяется, объединение — seriesOperation",
                         "name": "series",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр жанра",
+                        "description": "Объединение значений series",
+                        "name": "seriesOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр жанра; параметр повторяется, объединение — genreOperation",
                         "name": "genre",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр ключевого слова",
+                        "description": "Объединение значений genre",
+                        "name": "genreOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр ключевого слова; параметр повторяется, объединение — keywordOperation",
                         "name": "keyword",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр ISBN",
+                        "description": "Объединение значений keyword",
+                        "name": "keywordOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр ISBN; параметр повторяется (OR)",
                         "name": "isbn",
                         "in": "query"
                     },
                     {
                         "minimum": 0,
                         "type": "integer",
-                        "description": "Фильтр года издания",
+                        "description": "Фильтр точного года издания; несовместим с yearMin/yearMax",
                         "name": "year",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Минимальный год издания",
+                        "name": "yearMin",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Максимальный год издания",
+                        "name": "yearMax",
                         "in": "query"
                     },
                     {
@@ -1540,7 +1626,7 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "maximum": 1000,
+                        "maximum": 2000,
                         "minimum": 1,
                         "type": "integer",
                         "description": "Максимум значений",
@@ -1582,8 +1668,12 @@ const docTemplate = `{
                 "summary": "Поиск публикаций",
                 "parameters": [
                     {
-                        "type": "string",
-                        "description": "UUID библиотеки",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "UUID библиотеки; параметр повторяется для нескольких библиотек (OR)",
                         "name": "libraryId",
                         "in": "query"
                     },
@@ -1617,12 +1707,16 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "enum": [
-                            "fb2",
-                            "epub"
-                        ],
-                        "type": "string",
-                        "description": "Фильтр формата",
+                        "type": "array",
+                        "items": {
+                            "enum": [
+                                "fb2",
+                                "epub"
+                            ],
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр формата; параметр повторяется (OR)",
                         "name": "format",
                         "in": "query"
                     },
@@ -1637,46 +1731,124 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "string",
-                        "description": "Фильтр языка (ISO 639-1, например ru, en, uk)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр языка (ISO 639-1, например ru, en, uk); параметр повторяется (OR)",
                         "name": "language",
                         "in": "query"
                     },
                     {
-                        "type": "string",
-                        "description": "Фильтр автора (по префиксу)",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр автора (по подстроке); параметр повторяется, объединение — authorOperation",
                         "name": "author",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр серии (по префиксу)",
+                        "description": "Объединение значений author",
+                        "name": "authorOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр серии (по подстроке); параметр повторяется, объединение — seriesOperation",
                         "name": "series",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр жанра (по префиксу)",
+                        "description": "Объединение значений series",
+                        "name": "seriesOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр жанра (по подстроке); параметр повторяется, объединение — genreOperation",
                         "name": "genre",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр ключевого слова (по префиксу)",
+                        "description": "Объединение значений genre",
+                        "name": "genreOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр ключевого слова (по подстроке); параметр повторяется, объединение — keywordOperation",
                         "name": "keyword",
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "or",
+                            "and"
+                        ],
                         "type": "string",
-                        "description": "Фильтр ISBN",
+                        "description": "Объединение значений keyword",
+                        "name": "keywordOperation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр ISBN; параметр повторяется (OR)",
                         "name": "isbn",
                         "in": "query"
                     },
                     {
                         "minimum": 0,
                         "type": "integer",
-                        "description": "Фильтр года издания",
+                        "description": "Фильтр точного года издания; несовместим с yearMin/yearMax",
                         "name": "year",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Минимальный год издания",
+                        "name": "yearMin",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Максимальный год издания",
+                        "name": "yearMax",
                         "in": "query"
                     },
                     {

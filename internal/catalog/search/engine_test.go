@@ -48,32 +48,32 @@ func TestEngineIndexesAndSearchesByMetadataLanguage(t *testing.T) {
 	}{
 		{
 			name:    "Russian title",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Search: "Хоруса", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Хоруса", Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{russianPublication.ID},
 		},
 		{
 			name:    "Russian author",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Search: "Абнетт", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Абнетт", Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{russianPublication.ID},
 		},
 		{
 			name:    "English title",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Search: "Horus", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Horus", Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{englishPublication.ID},
 		},
 		{
 			name:    "unknown language uses generic fields",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Search: "noir", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "noir", Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{unknownLanguagePublication.ID},
 		},
 		{
 			name:    "format filter",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Format: "fb2", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Formats: []string{"fb2"}, Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{russianPublication.ID, unknownLanguagePublication.ID},
 		},
 		{
 			name:    "language filter",
-			query:   catalog.PublicationQuery{LibraryID: libraryID, Language: "en", Sort: catalog.PublicationSortID, PageSize: 10},
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Languages: []string{"en"}, Sort: catalog.PublicationSortID, PageSize: 10},
 			wantIDs: []uuid.UUID{englishPublication.ID},
 		},
 	}
@@ -152,23 +152,23 @@ func TestEngineAppliesPublicationMetadataFilters(t *testing.T) {
 		query   catalog.PublicationQuery
 		wantIDs []uuid.UUID
 	}{
-		{name: "author", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "Дэн Абнетт", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "author lower", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "dan abnett", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
-		{name: "author prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "дэн", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "author single letter", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "д", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "author surname substring", query: catalog.PublicationQuery{LibraryID: libraryID, Author: "abnett", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
-		{name: "series", query: catalog.PublicationQuery{LibraryID: libraryID, Series: "ересь хоруса", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "series prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Series: "ересь", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "genre", query: catalog.PublicationQuery{LibraryID: libraryID, Genre: "sf_action", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
-		{name: "genre prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Genre: "sf", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
-		{name: "keyword", query: catalog.PublicationQuery{LibraryID: libraryID, Keyword: "heresy", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "keyword prefix", query: catalog.PublicationQuery{LibraryID: libraryID, Keyword: "her", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "isbn", query: catalog.PublicationQuery{LibraryID: libraryID, ISBN: "978-5-17-012345-6", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "year", query: catalog.PublicationQuery{LibraryID: libraryID, Year: 2006, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
-		{name: "rating", query: catalog.PublicationQuery{LibraryID: libraryID, Rating: 8, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "ratingMin", query: catalog.PublicationQuery{LibraryID: libraryID, RatingMin: 4, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
-		{name: "availability available", query: catalog.PublicationQuery{LibraryID: libraryID, Availability: "available", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
-		{name: "availability missing", query: catalog.PublicationQuery{LibraryID: libraryID, Availability: "missing", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
+		{name: "author", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Authors: []string{"Дэн Абнетт"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "author lower", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Authors: []string{"dan abnett"}, PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
+		{name: "author prefix", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Authors: []string{"дэн"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "author single letter", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Authors: []string{"д"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "author surname substring", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Authors: []string{"abnett"}, PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
+		{name: "series", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Series: []string{"ересь хоруса"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "series prefix", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Series: []string{"ересь"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "genre", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Genres: []string{"sf_action"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "genre prefix", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Genres: []string{"sf"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "keyword", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Keywords: []string{"heresy"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "keyword prefix", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Keywords: []string{"her"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "isbn", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, ISBNs: []string{"978-5-17-012345-6"}, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "year", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Year: 2006, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "rating", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Rating: 8, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "ratingMin", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, RatingMin: 4, PageSize: 10}, wantIDs: []uuid.UUID{russian.ID, english.ID}},
+		{name: "availability available", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Availability: "available", PageSize: 10}, wantIDs: []uuid.UUID{russian.ID}},
+		{name: "availability missing", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Availability: "missing", PageSize: 10}, wantIDs: []uuid.UUID{english.ID}},
 	}
 
 	for _, test := range queries {
@@ -297,16 +297,16 @@ func TestEngineSupportsRequestedLanguages(t *testing.T) {
 		query   catalog.PublicationQuery
 		wantIDs []uuid.UUID
 	}{
-		{name: "Ukrainian", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "забутих", PageSize: 10}, wantIDs: []uuid.UUID{ukrainian.ID}},
-		{name: "Belarusian", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "Каласы", PageSize: 10}, wantIDs: []uuid.UUID{belarusian.ID}},
-		{name: "Kazakh", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "Абай", PageSize: 10}, wantIDs: []uuid.UUID{kazakh.ID}},
-		{name: "German", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "Zauberberg", PageSize: 10}, wantIDs: []uuid.UUID{german.ID}},
-		{name: "Spanish", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "viento", PageSize: 10}, wantIDs: []uuid.UUID{spanish.ID}},
-		{name: "Chinese", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "三体", PageSize: 10}, wantIDs: []uuid.UUID{chinese.ID}},
-		{name: "Korean", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "채식주의자", PageSize: 10}, wantIDs: []uuid.UUID{korean.ID}},
-		{name: "Japanese", query: catalog.PublicationQuery{LibraryID: libraryID, Search: "コンビニ", PageSize: 10}, wantIDs: []uuid.UUID{japanese.ID}},
-		{name: "Ukrainian language filter", query: catalog.PublicationQuery{LibraryID: libraryID, Language: "uk", PageSize: 10}, wantIDs: []uuid.UUID{ukrainian.ID}},
-		{name: "Chinese language filter", query: catalog.PublicationQuery{LibraryID: libraryID, Language: "zh", PageSize: 10}, wantIDs: []uuid.UUID{chinese.ID}},
+		{name: "Ukrainian", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "забутих", PageSize: 10}, wantIDs: []uuid.UUID{ukrainian.ID}},
+		{name: "Belarusian", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Каласы", PageSize: 10}, wantIDs: []uuid.UUID{belarusian.ID}},
+		{name: "Kazakh", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Абай", PageSize: 10}, wantIDs: []uuid.UUID{kazakh.ID}},
+		{name: "German", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "Zauberberg", PageSize: 10}, wantIDs: []uuid.UUID{german.ID}},
+		{name: "Spanish", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "viento", PageSize: 10}, wantIDs: []uuid.UUID{spanish.ID}},
+		{name: "Chinese", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "三体", PageSize: 10}, wantIDs: []uuid.UUID{chinese.ID}},
+		{name: "Korean", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "채식주의자", PageSize: 10}, wantIDs: []uuid.UUID{korean.ID}},
+		{name: "Japanese", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Search: "コンビニ", PageSize: 10}, wantIDs: []uuid.UUID{japanese.ID}},
+		{name: "Ukrainian language filter", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Languages: []string{"uk"}, PageSize: 10}, wantIDs: []uuid.UUID{ukrainian.ID}},
+		{name: "Chinese language filter", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Languages: []string{"zh"}, PageSize: 10}, wantIDs: []uuid.UUID{chinese.ID}},
 	}
 
 	for _, test := range queries {
@@ -441,6 +441,132 @@ func TestEngineFilterValuesPrefixAndCoAuthors(t *testing.T) {
 	}
 }
 
+func TestEngineAppliesListFilters(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "list-filters.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	otherLibraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	newBook := func(library uuid.UUID, title string, authors []string, genres []string, keywords []string, language string, format string, year int) catalog.Publication {
+		contributors := make([]catalog.Contributor, 0, len(authors))
+		for _, author := range authors {
+			contributors = append(contributors, catalog.Contributor{Name: author, Role: "author"})
+		}
+		return catalog.Publication{
+			ID:        uuid.Must(uuid.NewV7()),
+			LibraryID: library,
+			Title:     title,
+			SortTitle: title,
+			Language:  language,
+			Year:      year,
+			Genres:    genres,
+			Keywords:  keywords,
+			CreatedAt: now,
+			UpdatedAt: now,
+			Authors:   contributors,
+			File:      &catalog.MediaFile{ID: uuid.Must(uuid.NewV7()), Format: format, Availability: "available"},
+		}
+	}
+	first := newBook(libraryID, "Книга первая", []string{"Дэн Абнетт"}, []string{"sf_action"}, []string{"heresy"}, "ru", "fb2", 2006)
+	second := newBook(libraryID, "Книга вторая", []string{"Грэм Макнилл"}, []string{"sf_action", "fantasy"}, []string{"imperium"}, "en", "epub", 2015)
+	third := newBook(otherLibraryID, "Книга третья", []string{"Дэн Абнетт", "Грэм Макнилл"}, []string{"detective"}, nil, "ru", "fb2", 0)
+
+	ctx := context.Background()
+	for _, library := range []uuid.UUID{libraryID, otherLibraryID} {
+		if err := engine.BeginLibrarySync(ctx, library); err != nil {
+			t.Fatalf("BeginLibrarySync() error = %v", err)
+		}
+	}
+	for _, publication := range []catalog.Publication{first, second, third} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	queries := []struct {
+		name    string
+		query   catalog.PublicationQuery
+		wantIDs []uuid.UUID
+	}{
+		{
+			name:    "formats OR",
+			query:   catalog.PublicationQuery{Formats: []string{"fb2", "epub"}, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID, second.ID, third.ID},
+		},
+		{
+			name:    "languages OR",
+			query:   catalog.PublicationQuery{Languages: []string{"ru", "en"}, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID, second.ID, third.ID},
+		},
+		{
+			name:    "libraries OR",
+			query:   catalog.PublicationQuery{LibraryIDs: []uuid.UUID{libraryID}, Formats: []string{"epub"}, PageSize: 10},
+			wantIDs: []uuid.UUID{second.ID},
+		},
+		{
+			name:    "authors OR",
+			query:   catalog.PublicationQuery{Authors: []string{"абнетт", "макнилл"}, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID, second.ID, third.ID},
+		},
+		{
+			name:    "authors AND",
+			query:   catalog.PublicationQuery{Authors: []string{"абнетт", "макнилл"}, AuthorOperation: catalog.FilterOperationAnd, PageSize: 10},
+			wantIDs: []uuid.UUID{third.ID},
+		},
+		{
+			name:    "genres AND",
+			query:   catalog.PublicationQuery{Genres: []string{"sf", "fantasy"}, GenreOperation: catalog.FilterOperationAnd, PageSize: 10},
+			wantIDs: []uuid.UUID{second.ID},
+		},
+		{
+			name:    "keywords OR",
+			query:   catalog.PublicationQuery{Keywords: []string{"heresy", "imperium"}, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID, second.ID},
+		},
+		{
+			name:    "year range",
+			query:   catalog.PublicationQuery{YearMin: 2000, YearMax: 2010, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID},
+		},
+		{
+			name:    "yearMin only",
+			query:   catalog.PublicationQuery{YearMin: 2010, PageSize: 10},
+			wantIDs: []uuid.UUID{second.ID},
+		},
+		{
+			// Диапазон подразумевает известный год: книга без года (0)
+			// не должна попадать в выдачу с одним yearMax.
+			name:    "yearMax excludes unknown year",
+			query:   catalog.PublicationQuery{YearMax: 2020, PageSize: 10},
+			wantIDs: []uuid.UUID{first.ID, second.ID},
+		},
+	}
+	for _, test := range queries {
+		t.Run(test.name, func(t *testing.T) {
+			query := test.query
+			query.Sort = catalog.PublicationSortID
+			query.Order = catalog.SortOrderAscending
+			if err := catalog.NormalizePublicationQuery(&query); err != nil {
+				t.Fatalf("NormalizePublicationQuery() error = %v", err)
+			}
+			ids, _, err := engine.Search(ctx, query)
+			if err != nil {
+				t.Fatalf("Search() error = %v", err)
+			}
+			assertUUIDSet(t, ids, test.wantIDs)
+		})
+	}
+}
+
 func assertStringSet(t *testing.T, got []string, want []string) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -508,7 +634,7 @@ func TestEngineCursorPaginationMatchesOffsetPages(t *testing.T) {
 	}
 
 	base := catalog.PublicationQuery{
-		LibraryID: libraryID,
+		LibraryIDs: []uuid.UUID{libraryID},
 		Search:    "Книга",
 		Sort:      catalog.PublicationSortTitle,
 		Order:     catalog.SortOrderAscending,
@@ -606,7 +732,7 @@ func TestEngineRejectsMismatchedCursor(t *testing.T) {
 	}
 
 	query := catalog.PublicationQuery{
-		LibraryID: libraryID, Search: "книга", Sort: catalog.PublicationSortID,
+		LibraryIDs: []uuid.UUID{libraryID}, Search: "книга", Sort: catalog.PublicationSortID,
 		Order: catalog.SortOrderAscending, PageSize: 1, Page: 1,
 	}
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
@@ -678,7 +804,7 @@ func TestEngineSearchMatchesWordPrefix(t *testing.T) {
 	for _, test := range queries {
 		t.Run(test.name, func(t *testing.T) {
 			query := catalog.PublicationQuery{
-				LibraryID: libraryID,
+				LibraryIDs: []uuid.UUID{libraryID},
 				Search:    test.search,
 				Sort:      catalog.PublicationSortID,
 				PageSize:  10,
@@ -727,7 +853,7 @@ func TestEngineSearchRelevanceSort(t *testing.T) {
 	}
 
 	base := catalog.PublicationQuery{
-		LibraryID: libraryID,
+		LibraryIDs: []uuid.UUID{libraryID},
 		Search:    "wizard",
 		Sort:      catalog.PublicationSortRelevance,
 		PageSize:  10,

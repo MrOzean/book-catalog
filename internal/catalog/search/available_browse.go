@@ -12,13 +12,14 @@ import (
 )
 
 // available_browse.go — обслуживание дефолтного browse-режима
-// (availability=available, опционально format, без других фильтров, ~99%
-// трафика UI) через SQLite: keyset-листинг идентификаторов по частичным
-// индексам материализованной колонки available_format (миграции 00005-00006)
-// и гидратация карточек. Фильтрованный browse через Bleve стоил ~секунду на
-// страницу (полный обход совпадений ради sort-ключей docvalues), листинг по
-// частичному индексу — миллисекунды на любой странице; замеры и история
-// решения: docs/bleve-browse-performance.md.
+// (availability=available, опционально format и скоуп одной библиотеки,
+// без других фильтров, ~99% трафика UI) через SQLite: keyset-листинг
+// идентификаторов по частичным индексам материализованной колонки
+// available_format (миграции 00005-00007) и гидратация карточек.
+// Фильтрованный browse через Bleve стоил ~секунду на страницу (полный
+// обход совпадений ради sort-ключей docvalues), листинг по частичному
+// индексу — миллисекунды на любой странице; замеры и история решения:
+// docs/bleve-browse-performance.md.
 //
 // Курсоры этого пути побайтово совместимы с курсорами Bleve-пути (те же
 // значения сортировки: сырая строка sort_title, prefix-coded наносекунды
@@ -64,24 +65,29 @@ func (service *Service) searchAvailableBrowse(
 }
 
 // isDefaultBrowseQuery определяет режим «каталог с доступными файлами» —
-// дефолтный режим UI: фильтр availability=available, опционально format и
-// никаких других условий. Только такие запросы обслуживаются листингом по
-// материализованному available_format: его частичные индексы построены ровно
-// под это множество документов. Формат хранится в SQLite и индексируется в
-// Bleve одной и той же строкой (без нормализации), поэтому семантика
-// фильтра на обоих путях совпадает — в отличие от ISBN/языка/авторов,
-// см. isBrowseQuery.
+// дефолтный режим UI: фильтр availability=available, опционально format,
+// скоуп не больше чем одной библиотеки и никаких других условий. Только
+// такие запросы обслуживаются листингом по материализованному
+// available_format: его частичные индексы (00006 — глобальный режим,
+// 00007 — скоуп библиотеки) построены ровно под это множество документов.
+// Несколько библиотек не поддерживаются: IN-список ломает порядок keyset-
+// скана индекса. Формат хранится в SQLite и индексируется в Bleve одной и
+// той же строкой (без нормализации), поэтому семантика фильтра на обоих
+// путях совпадает — в отличие от ISBN/языка/авторов, см. isBrowseQuery.
 func isDefaultBrowseQuery(query catalog.PublicationQuery) bool {
-	return query.LibraryID == uuid.Nil &&
+	return len(query.LibraryIDs) <= 1 &&
 		query.Search == "" &&
 		query.Availability == availabilityValue &&
-		query.Language == "" &&
-		query.Author == "" &&
-		query.Series == "" &&
-		query.Genre == "" &&
-		query.Keyword == "" &&
-		query.ISBN == "" &&
+		len(query.Formats) <= 1 &&
+		len(query.Languages) == 0 &&
+		len(query.Authors) == 0 &&
+		len(query.Series) == 0 &&
+		len(query.Genres) == 0 &&
+		len(query.Keywords) == 0 &&
+		len(query.ISBNs) == 0 &&
 		query.Year == 0 &&
+		query.YearMin == 0 &&
+		query.YearMax == 0 &&
 		query.Rating == 0 &&
 		query.RatingMin == 0 &&
 		!query.HideDuplicates
@@ -95,9 +101,16 @@ func availableBrowseQuery(query catalog.PublicationQuery) (catalog.AvailableBrow
 	browseQuery := catalog.AvailableBrowseQuery{
 		Sort:     query.Sort,
 		Order:    query.Order,
-		Format:   query.Format,
 		PageSize: query.PageSize,
 		Offset:   query.Offset,
+	}
+	// isDefaultBrowseQuery допускает не больше одного формата и одной
+	// библиотеки: частичные индексы построены под скалярные фильтры.
+	if len(query.Formats) == 1 {
+		browseQuery.Format = query.Formats[0]
+	}
+	if len(query.LibraryIDs) == 1 {
+		browseQuery.LibraryID = query.LibraryIDs[0]
 	}
 	cursor, err := decodeSearchCursor(query)
 	if err != nil {

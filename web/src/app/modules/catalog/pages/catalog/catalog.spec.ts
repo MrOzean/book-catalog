@@ -13,6 +13,15 @@ import { CatalogPage } from './catalog';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
+/** Initial-загрузка топ-подсказок полей автора/серии/ключевого слова. */
+function flushInitialSuggestions(http: HttpTestingController): void {
+  for (const field of ['authors', 'series', 'keywords']) {
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes(`field=${field}`))
+      .flush({ items: [] });
+  }
+}
+
 describe('CatalogPage cursor pagination', () => {
   let params$: BehaviorSubject<ParamMap>;
 
@@ -58,6 +67,7 @@ describe('CatalogPage cursor pagination', () => {
     languages.flush({ items: ['ru', 'en'] });
     const genres = http.expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'));
     genres.flush({ items: ['sf_action'] });
+    flushInitialSuggestions(http);
     await tick();
 
     // Страница 1 — по номеру, backend возвращает курсор продолжения.
@@ -83,6 +93,56 @@ describe('CatalogPage cursor pagination', () => {
     expect(filtered.request.url).toContain('page=2');
     expect(filtered.request.url).not.toContain('cursor=');
     filtered.flush({ items: [], page: 2, pageSize: 24, hasMore: false });
+    await tick();
+
+    http.verify();
+  });
+
+  it('sends list filters as repeated params and the year range as yearMin/yearMax', async () => {
+    params$.next(
+      convertToParamMap({
+        genre: ['sf_action', 'fantasy'],
+        format: ['fb2', 'epub'],
+        language: 'ru',
+        author: ['Абнетт', 'Макнилл'],
+        keyword: 'imperium',
+        isbn: ['978-5-17-000000-0', '978-5-17-000000-1'],
+        yearMin: '1990',
+        yearMax: '2000'
+      })
+    );
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    // API принимает списки повторением параметра (OR внутри группы).
+    const request = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(request.request.url).toContain('genre=sf_action');
+    expect(request.request.url).toContain('genre=fantasy');
+    expect(request.request.url).toContain('format=fb2');
+    expect(request.request.url).toContain('format=epub');
+    expect(request.request.url).toContain('language=ru');
+    expect(request.request.url).toContain('author=%D0%90%D0%B1%D0%BD%D0%B5%D1%82%D1%82');
+    expect(request.request.url).toContain('author=%D0%9C%D0%B0%D0%BA%D0%BD%D0%B8%D0%BB%D0%BB');
+    expect(request.request.url).toContain('keyword=imperium');
+    expect(request.request.url).toContain('isbn=978-5-17-000000-0');
+    expect(request.request.url).toContain('isbn=978-5-17-000000-1');
+    expect(request.request.url).toContain('yearMin=1990');
+    expect(request.request.url).toContain('yearMax=2000');
+    expect(request.request.url).not.toContain('year=');
+    request.flush({ items: [], page: 1, pageSize: 24, hasMore: false });
     await tick();
 
     http.verify();

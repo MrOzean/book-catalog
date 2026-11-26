@@ -32,7 +32,7 @@ func (fake *fakePublicationRepository) ListPublications(
 		return catalog.PublicationPage{}, fake.err
 	}
 	if fake.byLibrary != nil {
-		return fake.byLibrary[query.LibraryID], nil
+		return fake.byLibrary[query.LibraryIDs[0]], nil
 	}
 	return fake.page, nil
 }
@@ -81,7 +81,7 @@ func TestSearchBrowseQueryUsesCatalogRepository(t *testing.T) {
 
 	queries := []catalog.PublicationQuery{
 		{PageSize: 50},
-		{LibraryID: uuid.Must(uuid.NewV7()), PageSize: 50},
+		{LibraryIDs: []uuid.UUID{uuid.Must(uuid.NewV7())}, PageSize: 50},
 		{Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderDescending, PageSize: 50},
 	}
 	for _, query := range queries {
@@ -110,23 +110,23 @@ func TestIsBrowseQuery(t *testing.T) {
 		want  bool
 	}{
 		{name: "pure browse", query: catalog.PublicationQuery{}, want: true},
-		{name: "library scope", query: catalog.PublicationQuery{LibraryID: uuid.Must(uuid.NewV7())}, want: true},
+		{name: "library scope", query: catalog.PublicationQuery{LibraryIDs: []uuid.UUID{uuid.Must(uuid.NewV7())}}, want: true},
 		{name: "sort stays browse", query: catalog.PublicationQuery{Sort: catalog.PublicationSortTitle, Order: catalog.SortOrderDescending}, want: true},
 		{name: "search text uses Bleve", query: catalog.PublicationQuery{Search: "хорус"}, want: false},
 		// Любой фильтр уходит в Bleve: семантика значений отличается от
 		// колонок SQLite (нормализация ISBN/языка, canonical name), а план
 		// SQLite для фильтра по файлу неустойчив к селективности.
-		{name: "format uses Bleve", query: catalog.PublicationQuery{Format: "fb2"}, want: false},
+		{name: "format uses Bleve", query: catalog.PublicationQuery{Formats: []string{"fb2"}}, want: false},
 		{name: "availability uses Bleve", query: catalog.PublicationQuery{Availability: "available"}, want: false},
 		{name: "year uses Bleve", query: catalog.PublicationQuery{Year: 2006}, want: false},
 		{name: "rating uses Bleve", query: catalog.PublicationQuery{Rating: 8}, want: false},
 		{name: "ratingMin uses Bleve", query: catalog.PublicationQuery{RatingMin: 4}, want: false},
-		{name: "isbn uses Bleve", query: catalog.PublicationQuery{ISBN: "9785170123456"}, want: false},
-		{name: "author uses Bleve", query: catalog.PublicationQuery{Author: "Абнетт"}, want: false},
-		{name: "series uses Bleve", query: catalog.PublicationQuery{Series: "Хорус"}, want: false},
-		{name: "genre uses Bleve", query: catalog.PublicationQuery{Genre: "sf"}, want: false},
-		{name: "keyword uses Bleve", query: catalog.PublicationQuery{Keyword: "heresy"}, want: false},
-		{name: "language uses Bleve", query: catalog.PublicationQuery{Language: "ru"}, want: false},
+		{name: "isbn uses Bleve", query: catalog.PublicationQuery{ISBNs: []string{"9785170123456"}}, want: false},
+		{name: "author uses Bleve", query: catalog.PublicationQuery{Authors: []string{"Абнетт"}}, want: false},
+		{name: "series uses Bleve", query: catalog.PublicationQuery{Series: []string{"Хорус"}}, want: false},
+		{name: "genre uses Bleve", query: catalog.PublicationQuery{Genres: []string{"sf"}}, want: false},
+		{name: "keyword uses Bleve", query: catalog.PublicationQuery{Keywords: []string{"heresy"}}, want: false},
+		{name: "language uses Bleve", query: catalog.PublicationQuery{Languages: []string{"ru"}}, want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestReindexWithoutLibraryRecreatesIndex(t *testing.T) {
 	countGroups := func() int {
 		page, err := service.Search(ctx, catalog.PublicationQuery{
 			Search:         "пушкин",
-			Author:         "пушкин",
+			Authors:        []string{"пушкин"},
 			HideDuplicates: true,
 			PageSize:       50,
 		})

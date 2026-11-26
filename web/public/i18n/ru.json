@@ -76,7 +76,8 @@
       "seriesPlaceholder": "Серия…",
       "keywordPlaceholder": "Ключевое слово…",
       "isbnPlaceholder": "ISBN…",
-      "yearPlaceholder": "Год"
+      "yearFromPlaceholder": "Год от",
+      "yearToPlaceholder": "Год до"
     },
     "filtersAria": "Активные фильтры",
     "removeFilter": "Убрать фильтр {{label}}",
@@ -109,7 +110,8 @@
     "language": "Язык",
     "keyword": "Ключевое слово",
     "isbn": "ISBN",
-    "year": "Год",
+    "yearMin": "Год от",
+    "yearMax": "Год до",
     "ratingMin": "Рейтинг"
   },
   "facet": {
