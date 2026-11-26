@@ -1,4 +1,4 @@
-import { Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzBadgeComponent } from 'ng-zorro-antd/badge';
@@ -18,6 +18,7 @@ import { FilterChipItem, FilterChips } from '../filter-chips/filter-chips';
  * Страница по событию opened копирует применённые значения в черновик.
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-filter-drawer',
   imports: [TranslocoPipe, NzBadgeComponent, NzButtonComponent, NzDrawerModule, NzIconDirective, FilterChips],
   templateUrl: './filter-drawer.html',

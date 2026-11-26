@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -55,6 +55,7 @@ export function parseFacetQuery(params: ParamMap): FacetQuery {
  * ведёт в каталог с применённым фильтром.
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-facets',
   imports: [RouterLink, TranslocoPipe, NzAlertComponent, NzEmptyComponent, NzSpinComponent, SearchInput],
   templateUrl: './facets.html',

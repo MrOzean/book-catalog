@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, TemplateRef, computed, contentChild, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, inject, input, output } from '@angular/core';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
@@ -30,6 +30,7 @@ import { DensityService } from '@app/services/density.service';
  *   </bc-data-table>
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-data-table',
   imports: [
     NgTemplateOutlet,

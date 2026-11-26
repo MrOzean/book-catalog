@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
@@ -26,6 +26,7 @@ import { AdminIssuesSection } from './issues/issues';
 
 /** Детальная страница библиотеки: статистика, действия, поколения импорта и ошибки сканирования. */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-library',
   imports: [
     FormsModule,

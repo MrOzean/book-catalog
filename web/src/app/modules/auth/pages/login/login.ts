@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 
@@ -15,6 +15,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 type LoginError = 'login.errorCredentials' | 'login.errorRateLimit' | 'login.errorGeneric';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-login',
   imports: [
     FormsModule,

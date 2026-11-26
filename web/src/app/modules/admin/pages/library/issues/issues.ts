@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
@@ -16,6 +16,7 @@ const PAGE_SIZE = 10;
 
 /** Ошибки сканирования библиотеки; generationId — необязательный фильтр по поколению импорта. */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-issues',
   imports: [
     DatePipe,

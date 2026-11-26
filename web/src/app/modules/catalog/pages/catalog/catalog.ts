@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -33,6 +33,7 @@ const SORT_OPTIONS = [
 type CatalogError = 'search' | 'load' | '';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-catalog',
   imports: [
     FormsModule,

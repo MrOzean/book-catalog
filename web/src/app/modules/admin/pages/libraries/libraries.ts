@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -31,6 +31,7 @@ import {
 } from './library-form';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-libraries',
   imports: [
     FormsModule,

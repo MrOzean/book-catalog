@@ -1,5 +1,5 @@
 import { UpperCasePipe } from '@angular/common';
-import { Component, computed, effect, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -8,6 +8,7 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import { Cover } from '@app/ui/cover/cover';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-publication-card',
   imports: [RouterLink, UpperCasePipe, TranslocoPipe, Cover],
   templateUrl: './publication-card.html',

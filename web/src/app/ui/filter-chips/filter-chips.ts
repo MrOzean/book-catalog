@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -14,6 +14,7 @@ export interface FilterChipItem {
 
 /** Активные фильтры чипсами с кнопкой снятия; эмитит id снятого фильтра. */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-filter-chips',
   imports: [TranslocoPipe, NzTagComponent],
   templateUrl: './filter-chips.html',

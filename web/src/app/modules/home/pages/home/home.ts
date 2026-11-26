@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -13,6 +13,7 @@ import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-home',
   imports: [
     RouterLink,

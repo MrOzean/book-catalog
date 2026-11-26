@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
+  ChangeDetectionStrategy,
   booleanAttribute,
   Component,
   DestroyRef,
@@ -32,6 +33,7 @@ import { CoverLoader } from './cover-loader';
  * или компонент ещё вне viewport — проецируется плейсхолдер из ng-content.
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-cover',
   imports: [NzSpinComponent],
   templateUrl: './cover.html',

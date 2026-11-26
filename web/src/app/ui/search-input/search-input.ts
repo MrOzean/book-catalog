@@ -1,4 +1,4 @@
-import { Component, effect, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, input, output } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { timer } from 'rxjs';
@@ -12,6 +12,7 @@ import { NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent } fro
  * и синхронизируется с внешним значением (например, из query-параметров URL).
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-search-input',
   imports: [ReactiveFormsModule, NzIconDirective, NzInputDirective, NzInputPrefixDirective, NzInputWrapperComponent],
   templateUrl: './search-input.html',

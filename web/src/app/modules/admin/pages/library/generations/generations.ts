@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
@@ -23,6 +23,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 /** История поколений импорта библиотеки с пагинацией и очисткой архивных. */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-generations',
   imports: [
     DatePipe,

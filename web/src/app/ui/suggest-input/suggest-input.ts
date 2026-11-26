@@ -1,4 +1,4 @@
-import { Component, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { of, timer } from 'rxjs';
@@ -23,6 +23,7 @@ export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'langu
  * Событие commit — выбор подсказки либо Enter со свободным текстом.
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-suggest-input',
   imports: [
     ReactiveFormsModule,
