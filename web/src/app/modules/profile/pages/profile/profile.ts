@@ -1,20 +1,25 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCardComponent } from 'ng-zorro-antd/card';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
+import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
+import type { users_Identity } from '@app/api/generated/models/users_Identity';
+import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { Input } from '@app/ui/input/input';
 
-/** Личный профиль: просмотр учётной записи, смена отображаемого имени и пароля. */
+/** Личный профиль: учётная запись, способы входа (пароль и OIDC-привязки). */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-profile',
@@ -24,7 +29,9 @@ import { Input } from '@app/ui/input/input';
     NzAlertComponent,
     NzButtonComponent,
     NzCardComponent,
+    NzIconDirective,
     NzInputDirective,
+    NzPopconfirmDirective,
     NzTagComponent,
     Input
   ],
@@ -36,6 +43,7 @@ export class ProfilePage {
   private readonly authStore = inject(AuthStore);
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  private readonly route = inject(ActivatedRoute);
 
   protected readonly user = this.authStore.user;
   protected readonly isOpenMode = this.authStore.isOpenMode;
@@ -50,8 +58,28 @@ export class ProfilePage {
   protected readonly passwordSaving = signal(false);
   protected readonly passwordError = signal('');
 
+  /** Кнопку привязки показываем, только когда OIDC настроен на сервере. */
+  protected readonly oidcEnabled = signal(false);
+  /** Маркер результата link-flow (?linked=1 / ?error=oidc_link*). */
+  protected readonly linkNotice = signal<'linked' | 'error' | 'taken' | ''>('');
+
   constructor() {
     this.displayName = this.user()?.displayName ?? '';
+    this.authService.getApiV1AuthMethods().subscribe({
+      next: (methods) => this.oidcEnabled.set(methods.oidc === true),
+      error: () => {
+        // Не узнали — кнопку привязки оставляем скрытой.
+      }
+    });
+    // OIDC link-flow возвращает браузер сюда с маркером результата.
+    const params = this.route.snapshot.queryParamMap;
+    if (params.get('linked') === '1') {
+      this.linkNotice.set('linked');
+    } else if (params.get('error') === 'oidc_link_taken') {
+      this.linkNotice.set('taken');
+    } else if (params.get('error') === 'oidc_link') {
+      this.linkNotice.set('error');
+    }
   }
 
   protected saveName(): void {
@@ -76,18 +104,58 @@ export class ProfilePage {
       });
   }
 
+  /** Имя провайдера для тега — hostname issuer'а (https://idp.local → idp.local). */
+  protected issuerName(issuer: string): string {
+    try {
+      return new URL(issuer).hostname || issuer;
+    } catch {
+      return issuer;
+    }
+  }
+
+  /** Последний способ входа отвязать нельзя: нужен пароль или вторая привязка. */
+  protected canUnlink(current: users_User): boolean {
+    return current.hasPassword === true || (current.identities?.length ?? 0) > 1;
+  }
+
+  /** Привязка OIDC — серверный редирект-флоу, уходим полной навигацией. */
+  protected linkOidc(): void {
+    window.location.href = '/api/v1/auth/oidc/link';
+  }
+
+  protected unlink(identity: users_Identity): void {
+    if (!identity.issuer || !identity.subject) {
+      return;
+    }
+    this.authService
+      .postApiV1ProfileOidcUnlink({
+        request: { issuer: identity.issuer, subject: identity.subject }
+      })
+      .subscribe({
+        next: async () => {
+          this.message.success(this.transloco.translate('profile.unlinked'));
+          await this.authStore.load();
+        },
+        error: () => {
+          this.message.error(this.transloco.translate('profile.unlinkFailed'));
+        }
+      });
+  }
+
   protected passwordsMatch(): boolean {
     return this.newPassword === this.confirmPassword;
   }
 
-  protected canChangePassword(): boolean {
-    return (
-      this.currentPassword.length > 0 && this.newPassword.length >= 8 && this.passwordsMatch()
-    );
+  protected canChangePassword(current: users_User): boolean {
+    // Первый пароль (OIDC-only) задаётся без текущего: сессия уже
+    // подтвердила личность.
+    const currentOk = current.hasPassword === true ? this.currentPassword.length > 0 : true;
+    return currentOk && this.newPassword.length >= 8 && this.passwordsMatch();
   }
 
   protected changePassword(): void {
-    if (!this.canChangePassword() || this.passwordSaving()) {
+    const current = this.user();
+    if (!current || !this.canChangePassword(current) || this.passwordSaving()) {
       return;
     }
     this.passwordSaving.set(true);
@@ -97,12 +165,14 @@ export class ProfilePage {
         request: { currentPassword: this.currentPassword, newPassword: this.newPassword }
       })
       .subscribe({
-        next: () => {
+        next: async () => {
           this.passwordSaving.set(false);
           this.currentPassword = '';
           this.newPassword = '';
           this.confirmPassword = '';
           this.message.success(this.transloco.translate('profile.passwordChanged'));
+          // hasPassword изменился — обновляем профиль в store.
+          await this.authStore.load();
         },
         error: (err: unknown) => {
           this.passwordSaving.set(false);
@@ -117,9 +187,6 @@ export class ProfilePage {
       const message = (err.body as { error?: string } | undefined)?.error ?? '';
       if (message.includes('current password')) {
         return this.transloco.translate('profile.errorCurrentPassword');
-      }
-      if (message.includes('no local password')) {
-        return this.transloco.translate('profile.errorNoLocalPassword');
       }
       if (message.includes('at least 8')) {
         return this.transloco.translate('profile.errorWeakPassword');

@@ -54,8 +54,8 @@ func (store *Store) Create(ctx context.Context, user users.User, passwordHash st
 	_, err := store.db.Writer().ExecContext(ctx, `
 		INSERT INTO users (
 			id, login, display_name, password_hash, role,
-			oidc_issuer, oidc_subject, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, '', '', ?, ?)
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
 	`,
 		sqlite.EncodeUUID(user.ID),
 		user.Login,
@@ -78,7 +78,7 @@ func (store *Store) Create(ctx context.Context, user users.User, passwordHash st
 // List возвращает всех пользователей по логину без учёта регистра.
 func (store *Store) List(ctx context.Context) ([]users.User, error) {
 	rows, err := store.db.Reader().QueryContext(ctx, `
-		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, login, display_name, role, created_at, updated_at
 		FROM users
 		ORDER BY login COLLATE NOCASE, id
 	`)
@@ -104,7 +104,7 @@ func (store *Store) List(ctx context.Context) ([]users.User, error) {
 // GetByID находит пользователя по UUID; ErrUserNotFound при отсутствии.
 func (store *Store) GetByID(ctx context.Context, id uuid.UUID) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
-		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, login, display_name, role, created_at, updated_at
 		FROM users WHERE id = ?
 	`, sqlite.EncodeUUID(id)))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -120,7 +120,7 @@ func (store *Store) GetByID(ctx context.Context, id uuid.UUID) (users.User, erro
 // отсутствии.
 func (store *Store) FindByLogin(ctx context.Context, login string) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
-		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
+		SELECT id, login, display_name, role, created_at, updated_at
 		FROM users WHERE login = ?
 	`, login))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -132,12 +132,14 @@ func (store *Store) FindByLogin(ctx context.Context, login string) (users.User, 
 	return user, nil
 }
 
-// FindByOIDCIdentity находит пользователя по паре issuer/subject внешней
-// идентичности; ErrUserNotFound при отсутствии.
-func (store *Store) FindByOIDCIdentity(ctx context.Context, issuer, subject string) (users.User, error) {
+// FindUserByIdentity находит пользователя по паре issuer/subject внешней
+// идентичности; ErrUserNotFound при отсутствии привязки.
+func (store *Store) FindUserByIdentity(ctx context.Context, issuer, subject string) (users.User, error) {
 	user, err := scanUser(store.db.Reader().QueryRowContext(ctx, `
-		SELECT id, login, display_name, role, oidc_issuer, oidc_subject, created_at, updated_at
-		FROM users WHERE oidc_issuer = ? AND oidc_subject = ?
+		SELECT u.id, u.login, u.display_name, u.role, u.created_at, u.updated_at
+		FROM user_identities i
+		JOIN users u ON u.id = i.user_id
+		WHERE i.issuer = ? AND i.subject = ?
 	`, issuer, subject))
 	if errors.Is(err, sql.ErrNoRows) {
 		return users.User{}, fmt.Errorf("%w: %s/%s", users.ErrUserNotFound, issuer, subject)
@@ -206,37 +208,130 @@ func (store *Store) Delete(ctx context.Context, id uuid.UUID) error {
 	return ensureUserAffected(result, id)
 }
 
-// CreateOIDCUser вставляет пользователя с внешней идентичностью. Коллизия
-// логина мапится на users.ErrLoginTaken — сервис подбирает другой логин.
-func (store *Store) CreateOIDCUser(ctx context.Context, user users.User) (uuid.UUID, error) {
-	_, err := store.db.Writer().ExecContext(ctx, `
+// CreateWithIdentity атомарно создаёт пользователя и его первую внешнюю
+// идентичность. Коллизия логина мапится на users.ErrLoginTaken.
+func (store *Store) CreateWithIdentity(ctx context.Context, user users.User, identity users.Identity) error {
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create OIDC user: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO users (
 			id, login, display_name, password_hash, role,
-			oidc_issuer, oidc_subject, created_at, updated_at
-		) VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)
+			created_at, updated_at
+		) VALUES (?, ?, ?, '', ?, ?, ?)
 	`,
 		sqlite.EncodeUUID(user.ID),
 		user.Login,
 		user.DisplayName,
 		string(user.Role),
-		user.OIDCIssuer,
-		user.OIDCSubject,
 		sqlite.FormatTime(user.CreatedAt),
 		sqlite.FormatTime(user.UpdatedAt),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
 			logger().Warn("OIDC user login collision", "login", user.Login)
-			return uuid.Nil, users.ErrLoginTaken
+			return users.ErrLoginTaken
 		}
-		return uuid.Nil, fmt.Errorf("insert OIDC user: %w", err)
+		return fmt.Errorf("insert OIDC user: %w", err)
 	}
-	return user.ID, nil
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO user_identities (user_id, issuer, subject, created_at)
+		VALUES (?, ?, ?, ?)
+	`, sqlite.EncodeUUID(user.ID), identity.Issuer, identity.Subject,
+		sqlite.FormatTime(identity.CreatedAt)); err != nil {
+		return fmt.Errorf("insert OIDC identity: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create OIDC user: %w", err)
+	}
+	return nil
 }
 
-// UpdateOIDCProfile обновляет локальный профиль, связанный с OIDC-идентичностью.
+// AddIdentity привязывает внешнюю идентичность к пользователю. Занятая
+// пара (issuer, subject) мапится на users.ErrIdentityInUse.
+func (store *Store) AddIdentity(ctx context.Context, userID uuid.UUID, identity users.Identity) error {
+	_, err := store.db.Writer().ExecContext(ctx, `
+		INSERT INTO user_identities (user_id, issuer, subject, created_at)
+		VALUES (?, ?, ?, ?)
+	`, sqlite.EncodeUUID(userID), identity.Issuer, identity.Subject,
+		sqlite.FormatTime(identity.CreatedAt))
+	if err != nil {
+		if isUniqueViolation(err) {
+			logger().Warn("OIDC identity already linked", "issuer", identity.Issuer)
+			return users.ErrIdentityInUse
+		}
+		return fmt.Errorf("insert OIDC identity: %w", err)
+	}
+	return nil
+}
+
+// RemoveIdentity отвязывает внешнюю идентичность от пользователя.
+func (store *Store) RemoveIdentity(ctx context.Context, userID uuid.UUID, issuer, subject string) error {
+	result, err := store.db.Writer().ExecContext(ctx, `
+		DELETE FROM user_identities WHERE user_id = ? AND issuer = ? AND subject = ?
+	`, sqlite.EncodeUUID(userID), issuer, subject)
+	if err != nil {
+		return fmt.Errorf("delete OIDC identity: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return users.ErrIdentityNotFound
+	}
+	return nil
+}
+
+// ReassignIdentity переносит внешнюю идентичность к другому пользователю.
+func (store *Store) ReassignIdentity(ctx context.Context, issuer, subject string, toUserID uuid.UUID) error {
+	result, err := store.db.Writer().ExecContext(ctx, `
+		UPDATE user_identities SET user_id = ? WHERE issuer = ? AND subject = ?
+	`, sqlite.EncodeUUID(toUserID), issuer, subject)
+	if err != nil {
+		return fmt.Errorf("reassign OIDC identity: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return users.ErrIdentityNotFound
+	}
+	return nil
+}
+
+// ListIdentities возвращает привязки пользователя по времени привязки.
+func (store *Store) ListIdentities(ctx context.Context, userID uuid.UUID) ([]users.Identity, error) {
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT issuer, subject, created_at
+		FROM user_identities
+		WHERE user_id = ?
+		ORDER BY created_at, issuer, subject
+	`, sqlite.EncodeUUID(userID))
+	if err != nil {
+		return nil, fmt.Errorf("query OIDC identities: %w", err)
+	}
+	defer rows.Close()
+
+	identities := make([]users.Identity, 0)
+	for rows.Next() {
+		var (
+			identity  users.Identity
+			createdAt string
+		)
+		if err := rows.Scan(&identity.Issuer, &identity.Subject, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan OIDC identity: %w", err)
+		}
+		if identity.CreatedAt, err = sqlite.ParseTime(createdAt); err != nil {
+			return nil, fmt.Errorf("parse OIDC identity created_at: %w", err)
+		}
+		identities = append(identities, identity)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate OIDC identities: %w", err)
+	}
+	return identities, nil
+}
+
+// UpdateProfileFields обновляет локальный профиль, связанный с OIDC-идентичностью.
 // Пустые значения не перезаписывают существующие.
-func (store *Store) UpdateOIDCProfile(ctx context.Context, id uuid.UUID, login, displayName string) error {
+func (store *Store) UpdateProfileFields(ctx context.Context, id uuid.UUID, login, displayName string) error {
 	result, err := store.db.Writer().ExecContext(ctx, `
 		UPDATE users SET
 			login = CASE WHEN ? != '' THEN ? ELSE login END,
@@ -288,7 +383,7 @@ func (store *Store) FindSessionUser(
 		lastSeenRaw string
 	)
 	err := store.db.Reader().QueryRowContext(ctx, `
-		SELECT u.id, u.login, u.display_name, u.role, u.oidc_issuer, u.oidc_subject,
+		SELECT u.id, u.login, u.display_name, u.role,
 		       u.created_at, u.updated_at, s.last_seen_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
@@ -298,8 +393,6 @@ func (store *Store) FindSessionUser(
 		&user.Login,
 		&user.DisplayName,
 		&user.Role,
-		&user.OIDCIssuer,
-		&user.OIDCSubject,
 		&createdAt,
 		&updatedAt,
 		&lastSeenRaw,
@@ -416,8 +509,6 @@ func scanUser(scanner userScanner) (users.User, error) {
 		&user.Login,
 		&user.DisplayName,
 		&user.Role,
-		&user.OIDCIssuer,
-		&user.OIDCSubject,
 		&createdAt,
 		&updatedAt,
 	)

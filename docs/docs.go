@@ -189,6 +189,38 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/auth/oidc/link": {
+            "get": {
+                "description": "Перенаправляет на OIDC-провайдера для привязки внешней идентичности к текущему пользователю. После callback браузер возвращается в профиль (/profile?linked=1 либо /profile?error=...).",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Привязать OIDC",
+                "responses": {
+                    "302": {
+                        "description": "Redirect на провайдера",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/oidc/login": {
             "get": {
                 "description": "Перенаправляет на внешнего провайдера (Authelia, Keycloak, Authentik, PocketID). Требуется конфигурация BOOKCATALOG_OIDC_ISSUER.",
@@ -1392,9 +1424,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/profile/oidc/unlink": {
+            "post": {
+                "description": "Удаляет внешнюю идентичность (issuer+subject) у текущего пользователя. Последний способ входа отвязать нельзя — сначала задайте локальный пароль.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Отвязать OIDC",
+                "parameters": [
+                    {
+                        "description": "Привязка",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.UnlinkOwnOIDCRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/profile/password": {
             "post": {
-                "description": "Меняет пароль текущего пользователя после проверки текущего пароля. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.",
+                "description": "Меняет пароль текущего пользователя после проверки текущего пароля. Если локальный пароль ещё не задан (OIDC-only), первый пароль устанавливается без текущего — активная сессия уже подтвердила личность. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2268,6 +2361,122 @@ const docTemplate = `{
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/httpserver.DeleteUserRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/oidc/relink": {
+            "post": {
+                "description": "Переносит внешнюю идентичность (issuer+subject) к указанному пользователю. Только для admin.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Перенести OIDC-привязку",
+                "parameters": [
+                    {
+                        "description": "Привязка и целевой пользователь",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.RelinkOIDCRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/oidc/unlink": {
+            "post": {
+                "description": "Удаляет внешнюю идентичность (issuer+subject) у указанного пользователя. Последний способ входа отвязать нельзя (409). Только для admin.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Отвязать OIDC у пользователя",
+                "parameters": [
+                    {
+                        "description": "Пользователь и привязка",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.AdminUnlinkOIDCRequest"
                         }
                     }
                 ],
@@ -3270,6 +3479,20 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.AdminUnlinkOIDCRequest": {
+            "type": "object",
+            "properties": {
+                "issuer": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "userId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.AuthMethodsResponse": {
             "type": "object",
             "properties": {
@@ -3369,6 +3592,20 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.RelinkOIDCRequest": {
+            "type": "object",
+            "properties": {
+                "issuer": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "userId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.SetUserPasswordRequest": {
             "type": "object",
             "properties": {
@@ -3387,6 +3624,17 @@ const docTemplate = `{
                     "$ref": "#/definitions/users.Role"
                 },
                 "userId": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.UnlinkOwnOIDCRequest": {
+            "type": "object",
+            "properties": {
+                "issuer": {
+                    "type": "string"
+                },
+                "subject": {
                     "type": "string"
                 }
             }
@@ -3515,6 +3763,20 @@ const docTemplate = `{
                 }
             }
         },
+        "users.Identity": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "issuer": {
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                }
+            }
+        },
         "users.Role": {
             "type": "string",
             "enum": [
@@ -3535,16 +3797,21 @@ const docTemplate = `{
                 "displayName": {
                     "type": "string"
                 },
+                "hasPassword": {
+                    "description": "HasPassword — задан ли локальный пароль. Заполняется вместе с\nIdentities; нужен UI, чтобы предлагать установку первого пароля\nOIDC-only пользователю.",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string"
                 },
+                "identities": {
+                    "description": "Identities — привязанные внешние идентичности (OIDC). Заполняется\nсервисом только в профильных выборках (GetProfile, List), в горячих\nпутях вроде ValidateToken остаётся пустым.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/users.Identity"
+                    }
+                },
                 "login": {
-                    "type": "string"
-                },
-                "oidcIssuer": {
-                    "type": "string"
-                },
-                "oidcSubject": {
                     "type": "string"
                 },
                 "role": {

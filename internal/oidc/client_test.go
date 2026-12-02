@@ -166,9 +166,12 @@ func TestLoginURLAndCallback(t *testing.T) {
 	// Подписываем id_token с nonce из flow клиента.
 	provider.nextNonce = client.peekNonce(t, state)
 
-	identity, err := client.HandleCallback(context.Background(), state, "auth-code")
+	identity, link, err := client.HandleCallback(context.Background(), state, "auth-code")
 	if err != nil {
 		t.Fatalf("HandleCallback() error = %v", err)
+	}
+	if link {
+		t.Error("link = true for LoginURL flow, want false")
 	}
 	if identity.Subject != "subject-42" || identity.Login != "glen" {
 		t.Errorf("identity = %+v", identity)
@@ -205,7 +208,7 @@ func TestHandleCallbackRejectsTamperedToken(t *testing.T) {
 	provider.nextNonce = client.peekNonce(t, state)
 	provider.tamperSignature = true
 
-	if _, err := client.HandleCallback(context.Background(), state, "code"); err == nil {
+	if _, _, err := client.HandleCallback(context.Background(), state, "code"); err == nil {
 		t.Error("HandleCallback() with tampered signature error = nil, want failure")
 	}
 }
@@ -215,8 +218,33 @@ func TestHandleCallbackRejectsUnknownState(t *testing.T) {
 
 	provider := newFakeProvider(t)
 	client := newTestClient(provider)
-	if _, err := client.HandleCallback(context.Background(), "unknown-state", "code"); !errors.Is(err, ErrUnknownState) {
+	if _, _, err := client.HandleCallback(context.Background(), "unknown-state", "code"); !errors.Is(err, ErrUnknownState) {
 		t.Errorf("HandleCallback() error = %v, want %v", err, ErrUnknownState)
+	}
+}
+
+func TestLinkURLMarksFlowAsLink(t *testing.T) {
+	t.Parallel()
+
+	provider := newFakeProvider(t)
+	client := newTestClient(provider)
+
+	linkURL, err := client.LinkURL(context.Background())
+	if err != nil {
+		t.Fatalf("LinkURL() error = %v", err)
+	}
+	state := mustQueryValue(t, linkURL, "state")
+	provider.nextNonce = client.peekNonce(t, state)
+
+	identity, link, err := client.HandleCallback(context.Background(), state, "auth-code")
+	if err != nil {
+		t.Fatalf("HandleCallback() error = %v", err)
+	}
+	if !link {
+		t.Error("link = false for LinkURL flow, want true")
+	}
+	if identity.Subject != "subject-42" {
+		t.Errorf("identity = %+v", identity)
 	}
 }
 

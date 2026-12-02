@@ -17,6 +17,7 @@ type LoginError =
   | 'login.errorCredentials'
   | 'login.errorRateLimit'
   | 'login.errorOidc'
+  | 'login.errorOidcLoginTaken'
   | 'login.errorGeneric';
 
 @Component({
@@ -59,8 +60,13 @@ export class LoginPage {
       }
     });
     // OIDC callback при ошибке возвращает браузер сюда с ?error=oidc.
-    if (this.route.snapshot.queryParamMap.get('error') === 'oidc') {
+    const oidcError = this.route.snapshot.queryParamMap.get('error');
+    if (oidcError === 'oidc') {
       this.errorKey.set('login.errorOidc');
+    } else if (oidcError === 'oidc_login_taken') {
+      // Логин из OIDC-claims занят существующей учёткой: вход через OIDC
+      // не создаёт дубликат, пользователь привязывает OIDC в профиле.
+      this.errorKey.set('login.errorOidcLoginTaken');
     }
     this.authService.getApiV1AuthMethods().subscribe({
       next: (methods) => this.oidcEnabled.set(methods.oidc === true),

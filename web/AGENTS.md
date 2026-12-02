@@ -104,15 +104,23 @@ ui/                          — переиспользуемые компоне
 modules/                     — смысловые блоки = lazy chunks
   auth/    auth.routes.ts + pages/login/         — вход; кнопка OIDC показывается только
            при oidc=true из GET /api/v1/auth/methods; ошибка OIDC callback приходит
-           редиректом с ?error=oidc; уже аутентифицированного (включая open mode)
+           редиректом с ?error=oidc, конфликт логина (учётка с таким логином уже
+           есть, дубликат не создаётся) — с ?error=oidc_login_taken и подсказкой
+           привязать OIDC в профиле; уже аутентифицированного (включая open mode)
            страница сразу уводит на returnUrl. Open mode (authStore.isOpenMode,
            id = Nil UUID): топбар не показывает ни имя, ни logout — выходить
            некуда и незачем
   profile/ profile.routes.ts + pages/profile/    — личный профиль (/profile): факты
-           учётной записи, смена отображаемого имени (PATCH /api/v1/profile) и пароля
-           (POST /api/v1/profile/password, текущая сессия сохраняется, остальные
-           завершаются); серверные 400 мапятся на локализованные тексты по подстроке;
-           для синтетического пользователя open mode (id = Nil UUID) формы скрыты
+           учётной записи, смена отображаемого имени (PATCH /api/v1/profile), карточка
+           «Способы входа» (статус пароля + OIDC-привязки из user.identities:
+           привязка через GET /api/v1/auth/oidc/link — полная навигация, результат
+           приходит редиректом ?linked=1 / ?error=oidc_link*, отвязка через
+           POST /api/v1/profile/oidc/unlink, последний способ входа заблокирован),
+           смена пароля (POST /api/v1/profile/password, текущая сессия сохраняется,
+           остальные завершаются); у OIDC-only (hasPassword=false) поле текущего
+           пароля скрыто — первый пароль задаётся без него; серверные 400 мапятся
+           на локализованные тексты по подстроке; для синтетического пользователя
+           open mode (id = Nil UUID) формы скрыты
   home/    home.routes.ts + pages/home/          — главная-дашборд: свежие поступления
            каталога (search API, sort=createdAt:desc) + компактные карточки библиотек
   admin/   admin.routes.ts + admin-layout/ (локальная навигация, провайдер JobLauncher)
@@ -134,11 +142,18 @@ modules/                     — смысловые блоки = lazy chunks
            /admin/jobs — список задач с polling (setTimeout-цепочка только пока есть
            активные задачи, JOBS_POLL_INTERVAL_MS) и живыми счётчиками импорта
            (/libraries/import/status). Realtime в backend нет — только polling.
-           /admin/users — управление пользователями: таблица, создание (дровер),
-           смена роли (inline nz-select), установка пароля (дровер, завершает все
-           сессии пользователя), удаление через nz-popconfirm; свои роль/удаление
-           заблокированы в UI (backend тоже защищает: self-delete 400, последний
-           admin 409); серверный текст ошибки показывается как есть
+           /admin/users — управление пользователями: таблица (колонка «Источник» —
+           теги local по hasPassword и по тегу на каждую OIDC-привязку, имя
+           провайдера — hostname issuer'а), создание (дровер), смена роли
+           (inline nz-select), установка пароля (дровер, завершает все сессии
+           пользователя; для OIDC-only — подсказка, что пароль даёт вход без
+           провайдера), дровер OIDC-привязок (перенос привязки к другому
+           пользователю — POST /api/v1/users/oidc/relink, сценарий «провайдер
+           заменён, вход создал дубликат»; отвязка — POST /api/v1/users/oidc/unlink,
+           последний способ входа backend отклоняет 409), удаление через
+           nz-popconfirm; свои роль/удаление заблокированы в UI (backend тоже
+           защищает: self-delete 400, последний admin 409); серверный текст
+           ошибки показывается как есть
            Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id

@@ -39,3 +39,38 @@
   color: var(--color-required);
   font-size: 12px;
 }
+
+.profile__methods {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.profile__method {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile__method-icon {
+  color: var(--color-muted);
+}
+
+.profile__method-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.profile__subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 12px;
+}

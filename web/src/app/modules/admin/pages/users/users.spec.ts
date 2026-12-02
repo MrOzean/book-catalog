@@ -9,6 +9,7 @@ import {
   ColumnHeightOutline,
   DeleteOutline,
   KeyOutline,
+  LinkOutline,
   PlusOutline,
   ReloadOutline
 } from '@ant-design/icons-angular/icons';
@@ -37,6 +38,17 @@ const READER: users_User = {
   updatedAt: '2026-11-02T10:00:00Z'
 };
 
+const OIDC_READER: users_User = {
+  id: '33333333-3333-3333-3333-333333333333',
+  login: 'oidc-reader',
+  role: 'reader',
+  identities: [
+    { issuer: 'https://idp.example.com', subject: 'subject-1', createdAt: '2026-11-03T10:00:00Z' }
+  ],
+  createdAt: '2026-11-03T10:00:00Z',
+  updatedAt: '2026-11-03T10:00:00Z'
+};
+
 describe('AdminUsersPage', () => {
   async function setup() {
     OpenAPI.BASE = '';
@@ -59,6 +71,7 @@ describe('AdminUsersPage', () => {
           ColumnHeightOutline,
           DeleteOutline,
           KeyOutline,
+          LinkOutline,
           PlusOutline,
           ReloadOutline
         ])
@@ -189,6 +202,61 @@ describe('AdminUsersPage', () => {
     await tick();
 
     expect(page['passwordUser']()).toBeNull();
+    http.verify();
+  });
+
+  it('relinks an OIDC identity to another user', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushUsers(http, [ADMIN, OIDC_READER]);
+    await tick();
+
+    const page = fixture.componentInstance;
+    page['openIdentities'](OIDC_READER);
+    page['relinkTargetId'] = ADMIN.id!;
+    page['relink'](OIDC_READER.identities![0]);
+
+    await tick();
+    const request = http.expectOne((r) => r.url === '/api/v1/users/oidc/relink' && r.method === 'POST');
+    expect(JSON.parse(request.request.body as string)).toEqual({
+      userId: ADMIN.id,
+      issuer: 'https://idp.example.com',
+      subject: 'subject-1'
+    });
+    request.flush({ ok: true });
+    await tick();
+
+    expect(page['identitiesUser']()).toBeNull();
+    flushUsers(http, [ADMIN, { ...OIDC_READER, identities: [] }]);
+    await tick();
+    http.verify();
+  });
+
+  it('unlinks an OIDC identity and updates the open drawer', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushUsers(http, [ADMIN, OIDC_READER]);
+    await tick();
+
+    const page = fixture.componentInstance;
+    page['openIdentities'](OIDC_READER);
+    page['unlinkIdentity'](OIDC_READER.identities![0]);
+
+    await tick();
+    const request = http.expectOne((r) => r.url === '/api/v1/users/oidc/unlink' && r.method === 'POST');
+    expect(JSON.parse(request.request.body as string)).toEqual({
+      userId: OIDC_READER.id,
+      issuer: 'https://idp.example.com',
+      subject: 'subject-1'
+    });
+    request.flush({ ok: true });
+    await tick();
+
+    expect(page['identitiesUser']()?.identities).toEqual([]);
+    flushUsers(http, [ADMIN, { ...OIDC_READER, identities: [] }]);
+    await tick();
     http.verify();
   });
 

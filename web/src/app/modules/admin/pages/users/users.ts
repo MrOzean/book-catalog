@@ -14,6 +14,7 @@ import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
+import type { users_Identity } from '@app/api/generated/models/users_Identity';
 import type { users_Role } from '@app/api/generated/models/users_Role';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
@@ -81,6 +82,12 @@ export class AdminUsersPage {
   protected readonly passwordSaving = signal(false);
   protected readonly passwordError = signal('');
   protected newPassword = '';
+
+  /** Пользователь, чьи OIDC-привязки редактируем; null — дровер закрыт. */
+  protected readonly identitiesUser = signal<users_User | null>(null);
+  protected readonly identityBusy = signal(false);
+  /** Целевой пользователь для переноса привязки (relink). */
+  protected relinkTargetId = '';
 
   /** Занятые действия по строкам, чтобы не было повторных кликов. */
   protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
@@ -202,6 +209,94 @@ export class AdminUsersPage {
           this.passwordError.set(describeError(err, this.transloco.translate('admin.users.passwordFailed')));
         }
       });
+  }
+
+  /** Имя провайдера для тега — hostname issuer'а. */
+  protected issuerName(issuer: string): string {
+    try {
+      return new URL(issuer).hostname || issuer;
+    } catch {
+      return issuer;
+    }
+  }
+
+  /** Пользователи, которым можно перенести привязку (кроме владельца). */
+  protected relinkTargets(owner: users_User): users_User[] {
+    return this.users().filter((item) => item.id && item.id !== owner.id);
+  }
+
+  protected openIdentities(user: users_User): void {
+    this.relinkTargetId = '';
+    this.identitiesUser.set(user);
+  }
+
+  protected closeIdentities(): void {
+    if (!this.identityBusy()) {
+      this.identitiesUser.set(null);
+    }
+  }
+
+  /** Переносит привязку к выбранному пользователю (сценарий «провайдер заменён»). */
+  protected relink(identity: users_Identity): void {
+    const owner = this.identitiesUser();
+    if (!owner?.id || !this.relinkTargetId || !identity.issuer || !identity.subject || this.identityBusy()) {
+      return;
+    }
+    this.identityBusy.set(true);
+    this.authService
+      .postApiV1UsersOidcRelink({
+        request: { userId: this.relinkTargetId, issuer: identity.issuer, subject: identity.subject }
+      })
+      .subscribe({
+        next: () => {
+          this.identityBusy.set(false);
+          this.message.success(this.transloco.translate('admin.users.oidcRelinked'));
+          this.closeIdentitiesForce();
+          this.load();
+        },
+        error: (err: unknown) => {
+          this.identityBusy.set(false);
+          this.message.error(describeError(err, this.transloco.translate('admin.users.oidcFailed')));
+        }
+      });
+  }
+
+  protected unlinkIdentity(identity: users_Identity): void {
+    const owner = this.identitiesUser();
+    if (!owner?.id || !identity.issuer || !identity.subject || this.identityBusy()) {
+      return;
+    }
+    this.identityBusy.set(true);
+    this.authService
+      .postApiV1UsersOidcUnlink({
+        request: { userId: owner.id, issuer: identity.issuer, subject: identity.subject }
+      })
+      .subscribe({
+        next: () => {
+          this.identityBusy.set(false);
+          this.message.success(this.transloco.translate('admin.users.oidcUnlinked'));
+          // Обновляем и список, и открытый дровер.
+          this.load();
+          this.identitiesUser.update((current) =>
+            current
+              ? {
+                  ...current,
+                  identities: (current.identities ?? []).filter(
+                    (item) => !(item.issuer === identity.issuer && item.subject === identity.subject)
+                  )
+                }
+              : current
+          );
+        },
+        error: (err: unknown) => {
+          this.identityBusy.set(false);
+          this.message.error(describeError(err, this.transloco.translate('admin.users.oidcFailed')));
+        }
+      });
+  }
+
+  private closeIdentitiesForce(): void {
+    this.identitiesUser.set(null);
   }
 
   protected remove(user: users_User): void {

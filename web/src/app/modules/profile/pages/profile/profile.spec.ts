@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { CloseOutline } from '@ant-design/icons-angular/icons';
+import { CloseOutline, DisconnectOutline, KeyOutline, LinkOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
@@ -19,8 +19,17 @@ const USER: users_User = {
   login: 'reader',
   displayName: 'Plain Reader',
   role: 'reader',
+  hasPassword: true,
   createdAt: '2026-11-01T10:00:00Z',
   updatedAt: '2026-11-01T10:00:00Z'
+};
+
+const OIDC_USER: users_User = {
+  ...USER,
+  hasPassword: false,
+  identities: [
+    { issuer: 'https://idp.example.com', subject: 'subject-1', createdAt: '2026-11-01T10:00:00Z' }
+  ]
 };
 
 describe('ProfilePage', () => {
@@ -40,7 +49,7 @@ describe('ProfilePage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([CloseOutline])
+        provideNzIcons([CloseOutline, DisconnectOutline, KeyOutline, LinkOutline])
       ]
     }).compileComponents();
 
@@ -49,6 +58,9 @@ describe('ProfilePage', () => {
     }
 
     const fixture = TestBed.createComponent(ProfilePage);
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    http.expectOne('/api/v1/auth/methods').flush({ password: true, oidc: true });
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
@@ -97,6 +109,9 @@ describe('ProfilePage', () => {
       newPassword: 'new password'
     });
     request.flush({ ok: true });
+    await tick();
+    // После смены пароля профиль перезагружается (hasPassword изменился).
+    http.expectOne('/api/v1/auth/me').flush(USER);
     await tick();
 
     expect(page['currentPassword']).toBe('');
@@ -151,5 +166,67 @@ describe('ProfilePage', () => {
 
     expect(element.querySelector('form')).toBeNull();
     TestBed.inject(HttpTestingController).verify();
+  });
+
+  it('shows sign-in methods: password status and OIDC identities', async () => {
+    const fixture = await setup(OIDC_USER);
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(element.querySelectorAll('.profile__method').length).toBe(2);
+    expect(element.textContent).toContain('idp.example.com');
+    expect(element.textContent).toContain('subject-1');
+    // OIDC-only без пароля: предупреждение и форма установки первого пароля
+    // без поля текущего пароля.
+    expect(element.querySelector('input[name="currentPassword"]')).toBeNull();
+  });
+
+  it('sets the initial password without the current one for OIDC-only users', async () => {
+    const fixture = await setup(OIDC_USER);
+    const http = TestBed.inject(HttpTestingController);
+
+    const page = fixture.componentInstance;
+    page['newPassword'] = 'first password';
+    page['confirmPassword'] = 'first password';
+    expect(page['canChangePassword'](OIDC_USER)).toBe(true);
+    page['changePassword']();
+
+    await tick();
+    const request = http.expectOne((r) => r.url === '/api/v1/profile/password' && r.method === 'POST');
+    expect(JSON.parse(request.request.body as string)).toEqual({
+      currentPassword: '',
+      newPassword: 'first password'
+    });
+    request.flush({ ok: true });
+    await tick();
+    http.expectOne('/api/v1/auth/me').flush({ ...OIDC_USER, hasPassword: true });
+    await tick();
+    http.verify();
+  });
+
+  it('unlinks an OIDC identity and reloads the profile', async () => {
+    const fixture = await setup({ ...OIDC_USER, hasPassword: true });
+    const http = TestBed.inject(HttpTestingController);
+
+    fixture.componentInstance['unlink'](OIDC_USER.identities![0]);
+
+    await tick();
+    const request = http.expectOne((r) => r.url === '/api/v1/profile/oidc/unlink' && r.method === 'POST');
+    expect(JSON.parse(request.request.body as string)).toEqual({
+      issuer: 'https://idp.example.com',
+      subject: 'subject-1'
+    });
+    request.flush({ ok: true });
+    await tick();
+    http.expectOne('/api/v1/auth/me').flush({ ...OIDC_USER, hasPassword: true, identities: [] });
+    await tick();
+    http.verify();
+  });
+
+  it('disables unlink for the last sign-in method', async () => {
+    const fixture = await setup(OIDC_USER);
+    const element = fixture.nativeElement as HTMLElement;
+
+    const button = element.querySelector<HTMLButtonElement>('.profile__method button');
+    expect(button?.disabled).toBe(true);
   });
 });

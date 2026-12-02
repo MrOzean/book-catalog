@@ -16,7 +16,7 @@
             <nz-tag [nzColor]="current.role === 'admin' ? 'gold' : 'default'">
               {{ ('admin.users.role.' + current.role) | transloco }}
             </nz-tag>
-            @if (current.oidcIssuer) {
+            @if (current.identities?.length) {
               <nz-tag nzColor="purple">OIDC</nz-tag>
             }
           </dd>
@@ -38,23 +38,87 @@
       </form>
     </nz-card>
 
-    <nz-card class="profile__card" [nzTitle]="'profile.passwordTitle' | transloco">
+    <nz-card class="profile__card" [nzTitle]="'profile.methodsTitle' | transloco">
+      @if (linkNotice() === 'linked') {
+        <nz-alert nzType="success" nzShowIcon [nzMessage]="'profile.linkedOk' | transloco" />
+      } @else if (linkNotice() === 'taken') {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="'profile.errorLinkTaken' | transloco" />
+      } @else if (linkNotice() === 'error') {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="'profile.errorLink' | transloco" />
+      }
+
+      <ul class="profile__methods">
+        <li class="profile__method">
+          <span nz-icon nzType="key" class="profile__method-icon"></span>
+          <span class="profile__method-name">{{ 'profile.methodPassword' | transloco }}</span>
+          @if (current.hasPassword) {
+            <nz-tag nzColor="green">{{ 'profile.passwordSet' | transloco }}</nz-tag>
+          } @else {
+            <nz-tag>{{ 'profile.passwordNotSet' | transloco }}</nz-tag>
+          }
+        </li>
+        @for (identity of current.identities ?? []; track identity.issuer + '/' + identity.subject) {
+          <li class="profile__method">
+            <span nz-icon nzType="link" class="profile__method-icon"></span>
+            <span class="profile__method-name">
+              <nz-tag nzColor="purple">{{ issuerName(identity.issuer ?? '') }}</nz-tag>
+              <span class="profile__subject" [title]="identity.subject">{{ identity.subject }}</span>
+            </span>
+            <button
+              nz-button
+              nzType="text"
+              nzSize="small"
+              nzDanger
+              type="button"
+              [disabled]="!canUnlink(current)"
+              [attr.title]="(canUnlink(current) ? 'profile.unlink' : 'profile.unlinkLastHint') | transloco"
+              nz-popconfirm
+              [nzPopconfirmTitle]="'profile.unlinkConfirm' | transloco"
+              (nzOnConfirm)="unlink(identity)"
+            >
+              <span nz-icon nzType="disconnect"></span>
+              {{ 'profile.unlink' | transloco }}
+            </button>
+          </li>
+        }
+      </ul>
+
+      @if (!current.hasPassword && current.identities?.length) {
+        <nz-alert nzType="warning" nzShowIcon [nzMessage]="'profile.noPasswordHint' | transloco" />
+      }
+
+      @if (oidcEnabled()) {
+        <div class="profile__actions">
+          <button nz-button nzType="default" type="button" (click)="linkOidc()">
+            <span nz-icon nzType="link"></span>
+            {{ 'profile.linkOidc' | transloco }}
+          </button>
+        </div>
+      }
+    </nz-card>
+
+    <nz-card
+      class="profile__card"
+      [nzTitle]="(current.hasPassword ? 'profile.passwordTitle' : 'profile.passwordSetTitle') | transloco"
+    >
       <form class="profile__form" (ngSubmit)="changePassword()">
         @if (passwordError()) {
           <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
         }
 
-        <bc-input [label]="'profile.currentPassword' | transloco" [required]="true">
-          <input
-            nz-input
-            type="password"
-            name="currentPassword"
-            [(ngModel)]="currentPassword"
-            required
-            placeholder=" "
-            autocomplete="current-password"
-          />
-        </bc-input>
+        @if (current.hasPassword) {
+          <bc-input [label]="'profile.currentPassword' | transloco" [required]="true">
+            <input
+              nz-input
+              type="password"
+              name="currentPassword"
+              [(ngModel)]="currentPassword"
+              required
+              placeholder=" "
+              autocomplete="current-password"
+            />
+          </bc-input>
+        }
 
         <bc-input [label]="'profile.newPassword' | transloco" [required]="true">
           <input
@@ -89,9 +153,9 @@
             nzType="primary"
             type="submit"
             [nzLoading]="passwordSaving()"
-            [disabled]="!canChangePassword()"
+            [disabled]="!canChangePassword(current)"
           >
-            {{ 'profile.passwordSubmit' | transloco }}
+            {{ (current.hasPassword ? 'profile.passwordSubmit' : 'profile.passwordSetSubmit') | transloco }}
           </button>
         </div>
       </form>

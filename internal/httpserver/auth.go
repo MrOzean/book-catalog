@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/users"
 )
 
@@ -235,6 +236,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 		return
 	}
+	// Дополняем привязками OIDC и признаком пароля: страница профиля
+	// управляет способами входа. Синтетический пользователь open mode
+	// (Nil UUID) в базе отсутствует — отдаём как есть.
+	if user.ID != uuid.Nil {
+		if profile, err := s.deps.Users.GetProfile(r.Context(), user.ID); err == nil {
+			user = profile
+		} else {
+			s.logger.Warn("load user profile failed", "user_id", user.ID, "error", err)
+		}
+	}
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -372,6 +383,92 @@ func (s *Server) handleSetUserRole(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// RelinkOIDCRequest — перенос OIDC-привязки к другому пользователю (admin).
+type RelinkOIDCRequest struct {
+	UserID  uuid.UUID `json:"userId"`
+	Issuer  string    `json:"issuer"`
+	Subject string    `json:"subject"`
+}
+
+// AdminUnlinkOIDCRequest — отвязка OIDC-привязки пользователя (admin).
+type AdminUnlinkOIDCRequest struct {
+	UserID  uuid.UUID `json:"userId"`
+	Issuer  string    `json:"issuer"`
+	Subject string    `json:"subject"`
+}
+
+// handleRelinkOIDC переносит OIDC-привязку к другому пользователю (admin).
+// Основной сценарий: провайдер заменён/перенастроен, вход создал учётку-
+// дубликат, и привязку возвращают на основную учётку.
+//
+//	@Summary		Перенести OIDC-привязку
+//	@Description	Переносит внешнюю идентичность (issuer+subject) к указанному пользователю. Только для admin.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		RelinkOIDCRequest	true	"Привязка и целевой пользователь"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		403		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/users/oidc/relink [post]
+func (s *Server) handleRelinkOIDC(w http.ResponseWriter, r *http.Request) {
+	var request RelinkOIDCRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.Users.RelinkOIDCIdentity(r.Context(), request.Issuer, request.Subject, request.UserID); err != nil {
+		s.writeUserError(w, err, "relink OIDC identity")
+		return
+	}
+	s.logger.Info("OIDC identity relinked by admin", "user_id", request.UserID, "issuer", request.Issuer)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleAdminUnlinkOIDC отвязывает OIDC-привязку пользователя (admin).
+// Последний способ входа отвязать нельзя — сначала задайте пользователю
+// пароль.
+//
+//	@Summary		Отвязать OIDC у пользователя
+//	@Description	Удаляет внешнюю идентичность (issuer+subject) у указанного пользователя. Последний способ входа отвязать нельзя (409). Только для admin.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		AdminUnlinkOIDCRequest	true	"Пользователь и привязка"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		403		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/users/oidc/unlink [post]
+func (s *Server) handleAdminUnlinkOIDC(w http.ResponseWriter, r *http.Request) {
+	var request AdminUnlinkOIDCRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.Users.UnlinkOIDCIdentity(r.Context(), request.UserID, request.Issuer, request.Subject); err != nil {
+		s.writeOIDCLinkError(w, err, "unlink OIDC identity")
+		return
+	}
+	s.logger.Info("OIDC identity unlinked by admin", "user_id", request.UserID, "issuer", request.Issuer)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// writeOIDCLinkError дополняет writeUserError статусами привязок OIDC:
+// отсутствующая привязка → 404, последний способ входа → 409.
+func (s *Server) writeOIDCLinkError(w http.ResponseWriter, err error, operation string) {
+	switch {
+	case errors.Is(err, users.ErrIdentityNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, users.ErrLastAuthMethod), errors.Is(err, users.ErrIdentityInUse):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	default:
+		s.writeUserError(w, err, operation)
+	}
+}
+
 // writeUserError мапит ошибки users-сервиса на HTTP-статусы:
 // ошибки валидации и слабый пароль → 400, отсутствие пользователя → 404,
 // остальное → 500 с Error-логом.
@@ -432,7 +529,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if providerError := query.Get("error"); providerError != "" {
 		s.logger.Warn("OIDC provider returned an error", "error", providerError,
 			"description", query.Get("error_description"))
-		s.redirectOIDCError(w, r)
+		s.redirectOIDCError(w, r, "oidc")
 		return
 	}
 	// HandleCallback обменивает code на ID-токен и верифицирует state и nonce:
@@ -440,10 +537,14 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// LoginURL (защита от CSRF), nonce — с claim'ом ID-токена (защита от
 	// replay). Невалидный state и сбой провайдера возвращают пользователя
 	// на страницу входа с маркером ошибки.
-	identity, err := s.deps.OIDC.HandleCallback(r.Context(), query.Get("state"), query.Get("code"))
+	identity, link, err := s.deps.OIDC.HandleCallback(r.Context(), query.Get("state"), query.Get("code"))
 	if err != nil {
 		s.logger.Warn("OIDC callback failed", "error", err)
-		s.redirectOIDCError(w, r)
+		s.redirectOIDCError(w, r, "oidc")
+		return
+	}
+	if link {
+		s.finishOIDCLink(w, r, identity)
 		return
 	}
 	user, err := s.deps.Users.UpsertOIDCUser(r.Context(), users.ExternalIdentity{
@@ -452,16 +553,23 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		Login:       identity.Login,
 		DisplayName: identity.DisplayName,
 		Admin:       identity.Admin,
+		RoleMapped:  identity.RoleMapped,
 	})
 	if err != nil {
+		if errors.Is(err, users.ErrOIDCLoginTaken) {
+			// Логин занят существующей учёткой: пользователю нужно войти
+			// по паролю и привязать OIDC в профиле.
+			s.redirectOIDCError(w, r, "oidc_login_taken")
+			return
+		}
 		s.logger.Error("upsert OIDC user failed", "error", err)
-		s.redirectOIDCError(w, r)
+		s.redirectOIDCError(w, r, "oidc")
 		return
 	}
 	session, err := s.deps.Users.CreateOIDCSession(r.Context(), user.ID)
 	if err != nil {
 		s.logger.Error("create OIDC session failed", "error", err)
-		s.redirectOIDCError(w, r)
+		s.redirectOIDCError(w, r, "oidc")
 		return
 	}
 	setSessionCookie(w, session.Token, session.ExpiresAt)
@@ -469,10 +577,76 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.deps.UIBaseURL, http.StatusFound)
 }
 
+// handleOIDCLink начинает привязку OIDC-идентичности к текущему
+// пользователю: редирект на провайдера с link-пометкой в state.
+//
+//	@Summary		Привязать OIDC
+//	@Description	Перенаправляет на OIDC-провайдера для привязки внешней идентичности к текущему пользователю. После callback браузер возвращается в профиль (/profile?linked=1 либо /profile?error=...).
+//	@Tags			auth
+//	@Produce		plain
+//	@Success		302	{string}	string	"Redirect на провайдера"
+//	@Failure		401	{object}	ErrorResponse
+//	@Failure		404	{object}	ErrorResponse
+//	@Router			/api/v1/auth/oidc/link [get]
+func (s *Server) handleOIDCLink(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok || user.ID == uuid.Nil {
+		// Привязка возможна только к реальной учётке; в open mode её нет.
+		s.redirectOIDCError(w, r, "oidc_link")
+		return
+	}
+	linkURL, err := s.deps.OIDC.LinkURL(r.Context())
+	if err != nil {
+		s.logger.Error("build OIDC link URL failed", "error", err)
+		s.redirectProfileError(w, r, "oidc_link")
+		return
+	}
+	http.Redirect(w, r, linkURL, http.StatusFound)
+}
+
+// finishOIDCLink завершает link-flow: привязывает подтверждённую
+// идентичность к пользователю активной сессии (callback — публичный
+// маршрут, поэтому сессию проверяем здесь вручную).
+func (s *Server) finishOIDCLink(w http.ResponseWriter, r *http.Request, identity oidc.Identity) {
+	token := sessionToken(r)
+	if token == "" {
+		s.redirectOIDCError(w, r, "oidc_link")
+		return
+	}
+	user, err := s.deps.Users.ValidateToken(r.Context(), token)
+	if err != nil {
+		s.redirectOIDCError(w, r, "oidc_link")
+		return
+	}
+	_, err = s.deps.Users.LinkOIDCIdentity(r.Context(), user.ID, users.ExternalIdentity{
+		Issuer:      identity.Issuer,
+		Subject:     identity.Subject,
+		Login:       identity.Login,
+		DisplayName: identity.DisplayName,
+	})
+	if err != nil {
+		if errors.Is(err, users.ErrIdentityInUse) {
+			s.redirectProfileError(w, r, "oidc_link_taken")
+			return
+		}
+		s.logger.Error("link OIDC identity failed", "user_id", user.ID, "error", err)
+		s.redirectProfileError(w, r, "oidc_link")
+		return
+	}
+	s.logger.Info("OIDC identity linked", "login", user.Login, "user_id", user.ID, "issuer", identity.Issuer)
+	http.Redirect(w, r, strings.TrimSuffix(s.deps.UIBaseURL, "/")+"/profile?linked=1", http.StatusFound)
+}
+
 // redirectOIDCError возвращает браузер на страницу входа с маркером ошибки:
 // OIDC — браузерный редирект-флоу, и JSON-ответ пользователь бы не увидел.
-func (s *Server) redirectOIDCError(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, strings.TrimSuffix(s.deps.UIBaseURL, "/")+"/login?error=oidc", http.StatusFound)
+func (s *Server) redirectOIDCError(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, strings.TrimSuffix(s.deps.UIBaseURL, "/")+"/login?error="+code, http.StatusFound)
+}
+
+// redirectProfileError возвращает браузер в профиль с маркером ошибки
+// привязки/отвязки OIDC.
+func (s *Server) redirectProfileError(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, strings.TrimSuffix(s.deps.UIBaseURL, "/")+"/profile?error="+code, http.StatusFound)
 }
 
 // loginRate — простой in-memory rate limiter для попыток входа.

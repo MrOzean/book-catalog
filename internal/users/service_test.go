@@ -150,20 +150,11 @@ func TestServiceBootstrapAdminCreatesOnlyFirstUser(t *testing.T) {
 	}
 }
 
-func TestServiceUpsertOIDCUserLinksAndProvisions(t *testing.T) {
+func TestServiceUpsertOIDCUserProvisions(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	service := newTestService(t)
-
-	// Локальный пользователь занимает логин — OIDC получает суффикс.
-	local, err := service.Create(ctx, users.CreateUserInput{
-		Login: "erin", Password: "local password",
-	})
-	if err != nil {
-		t.Fatalf("Create() error = %v", err)
-	}
-	_ = local
 
 	identity := users.ExternalIdentity{
 		Issuer:      "https://idp.example.com",
@@ -175,11 +166,20 @@ func TestServiceUpsertOIDCUserLinksAndProvisions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertOIDCUser() error = %v", err)
 	}
-	if user.Login == "erin" || user.Role != users.RoleReader {
+	if user.Login != "erin" || user.Role != users.RoleReader {
 		t.Errorf("provisioned OIDC user = %+v", user)
 	}
-	if user.OIDCIssuer != identity.Issuer || user.OIDCSubject != identity.Subject {
-		t.Errorf("OIDC identity = %q/%q, want %q/%q", user.OIDCIssuer, user.OIDCSubject, identity.Issuer, identity.Subject)
+	profile, err := service.GetProfile(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("GetProfile() error = %v", err)
+	}
+	if len(profile.Identities) != 1 ||
+		profile.Identities[0].Issuer != identity.Issuer ||
+		profile.Identities[0].Subject != identity.Subject {
+		t.Errorf("identities = %+v, want %q/%q", profile.Identities, identity.Issuer, identity.Subject)
+	}
+	if profile.HasPassword {
+		t.Error("HasPassword = true for OIDC-only user, want false")
 	}
 
 	// Повторный вход той же идентичностью не создаёт дубликат.
@@ -194,23 +194,223 @@ func TestServiceUpsertOIDCUserLinksAndProvisions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if len(usersList) != 2 {
-		t.Errorf("users count = %d, want 2", len(usersList))
+	if len(usersList) != 1 {
+		t.Errorf("users count = %d, want 1", len(usersList))
+	}
+	if len(usersList[0].Identities) != 1 {
+		t.Errorf("List() identities = %+v, want 1 привязка", usersList[0].Identities)
+	}
+}
+
+func TestServiceUpsertOIDCUserRejectsLoginConflict(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := newTestService(t)
+
+	// Локальный пользователь занимает логин: OIDC-вход с тем же логином
+	// не создаёт дубликат, а возвращает ErrOIDCLoginTaken.
+	if _, err := service.Create(ctx, users.CreateUserInput{
+		Login: "erin", Password: "local password",
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
 	}
 
-	// Admin-маппинг через claim.
-	adminIdentity := users.ExternalIdentity{
-		Issuer:  identity.Issuer,
-		Subject: "subject-admin",
-		Login:   "root-idp",
-		Admin:   true,
+	identity := users.ExternalIdentity{
+		Issuer:  "https://idp.example.com",
+		Subject: "subject-123",
+		Login:   "erin",
 	}
-	admin, err := service.UpsertOIDCUser(ctx, adminIdentity)
+	if _, err := service.UpsertOIDCUser(ctx, identity); !errors.Is(err, users.ErrOIDCLoginTaken) {
+		t.Fatalf("UpsertOIDCUser() error = %v, want %v", err, users.ErrOIDCLoginTaken)
+	}
+	usersList, err := service.List(ctx)
 	if err != nil {
-		t.Fatalf("UpsertOIDCUser(admin) error = %v", err)
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(usersList) != 1 {
+		t.Errorf("users count = %d, want 1 (дубликат не создан)", len(usersList))
+	}
+}
+
+func TestServiceUpsertOIDCUserUpdatesRoleFromMappedClaim(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := newTestService(t)
+
+	identity := users.ExternalIdentity{
+		Issuer:     "https://idp.example.com",
+		Subject:    "subject-admin",
+		Login:      "root-idp",
+		Admin:      true,
+		RoleMapped: true,
+	}
+	admin, err := service.UpsertOIDCUser(ctx, identity)
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() error = %v", err)
 	}
 	if admin.Role != users.RoleAdmin {
 		t.Errorf("OIDC admin role = %q, want %q", admin.Role, users.RoleAdmin)
+	}
+
+	// Claim перестал давать admin — при следующем входе роль понижается.
+	demoted := identity
+	demoted.Admin = false
+	updated, err := service.UpsertOIDCUser(ctx, demoted)
+	if err != nil {
+		t.Fatalf("second UpsertOIDCUser() error = %v", err)
+	}
+	if updated.Role != users.RoleReader {
+		t.Errorf("role after claim change = %q, want %q", updated.Role, users.RoleReader)
+	}
+
+	// Без маппинга claim роль не трогаем: ей управляет администратор.
+	if err := service.SetRole(ctx, admin.ID, users.RoleAdmin); err != nil {
+		t.Fatalf("SetRole() error = %v", err)
+	}
+	unmapped := identity
+	unmapped.Admin = false
+	unmapped.RoleMapped = false
+	kept, err := service.UpsertOIDCUser(ctx, unmapped)
+	if err != nil {
+		t.Fatalf("third UpsertOIDCUser() error = %v", err)
+	}
+	if kept.Role != users.RoleAdmin {
+		t.Errorf("role without claim mapping = %q, want %q", kept.Role, users.RoleAdmin)
+	}
+}
+
+func TestServiceLinkUnlinkOIDCIdentity(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := newTestService(t)
+	local, err := service.Create(ctx, users.CreateUserInput{
+		Login: "erin", Password: "local password",
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	other, err := service.Create(ctx, users.CreateUserInput{
+		Login: "frank", Password: "frank password",
+	})
+	if err != nil {
+		t.Fatalf("Create(other) error = %v", err)
+	}
+
+	identity := users.ExternalIdentity{Issuer: "https://idp.example.com", Subject: "subject-123"}
+	linked, err := service.LinkOIDCIdentity(ctx, local.ID, identity)
+	if err != nil {
+		t.Fatalf("LinkOIDCIdentity() error = %v", err)
+	}
+	if len(linked.Identities) != 1 || !linked.HasPassword {
+		t.Errorf("profile after link = %+v", linked)
+	}
+
+	// После привязки OIDC-вход ведёт в ту же учётку.
+	loggedIn, err := service.UpsertOIDCUser(ctx, identity)
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() after link error = %v", err)
+	}
+	if loggedIn.ID != local.ID {
+		t.Errorf("upsert ID = %s, want %s (привязанная учётка)", loggedIn.ID, local.ID)
+	}
+
+	// Идентичность занята: привязать её к другому пользователю нельзя.
+	if _, err := service.LinkOIDCIdentity(ctx, other.ID, identity); !errors.Is(err, users.ErrIdentityInUse) {
+		t.Errorf("LinkOIDCIdentity() busy error = %v, want %v", err, users.ErrIdentityInUse)
+	}
+
+	// Отвязка: у пользователя остаётся пароль, поэтому можно.
+	if err := service.UnlinkOIDCIdentity(ctx, local.ID, identity.Issuer, identity.Subject); err != nil {
+		t.Fatalf("UnlinkOIDCIdentity() error = %v", err)
+	}
+	profile, err := service.GetProfile(ctx, local.ID)
+	if err != nil {
+		t.Fatalf("GetProfile() error = %v", err)
+	}
+	if len(profile.Identities) != 0 {
+		t.Errorf("identities after unlink = %+v, want empty", profile.Identities)
+	}
+	if err := service.UnlinkOIDCIdentity(ctx, local.ID, identity.Issuer, identity.Subject); !errors.Is(err, users.ErrIdentityNotFound) {
+		t.Errorf("second UnlinkOIDCIdentity() error = %v, want %v", err, users.ErrIdentityNotFound)
+	}
+}
+
+func TestServiceUnlinkOIDCIdentityRejectsLastAuthMethod(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := newTestService(t)
+
+	// OIDC-only пользователь без пароля: единственную привязку отвязать нельзя.
+	oidcUser, err := service.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://idp.example.com", Subject: "subject-123", Login: "erin",
+	})
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() error = %v", err)
+	}
+	if err := service.UnlinkOIDCIdentity(ctx, oidcUser.ID, "https://idp.example.com", "subject-123"); !errors.Is(err, users.ErrLastAuthMethod) {
+		t.Errorf("UnlinkOIDCIdentity() error = %v, want %v", err, users.ErrLastAuthMethod)
+	}
+
+	// После установки пароля отвязка разрешена.
+	if err := service.SetPassword(ctx, oidcUser.ID, "local password"); err != nil {
+		t.Fatalf("SetPassword() error = %v", err)
+	}
+	if err := service.UnlinkOIDCIdentity(ctx, oidcUser.ID, "https://idp.example.com", "subject-123"); err != nil {
+		t.Errorf("UnlinkOIDCIdentity() with password error = %v, want nil", err)
+	}
+}
+
+func TestServiceRelinkOIDCIdentity(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := newTestService(t)
+	main, err := service.Create(ctx, users.CreateUserInput{
+		Login: "erin", Password: "local password",
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	// Провайдер заменён: вход создал новую учётку с другим логином.
+	duplicate, err := service.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://new-idp.example.com", Subject: "subject-123", Login: "erin.new",
+	})
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() error = %v", err)
+	}
+
+	// Admin переносит привязку на основную учётку.
+	if err := service.RelinkOIDCIdentity(ctx, "https://new-idp.example.com", "subject-123", main.ID); err != nil {
+		t.Fatalf("RelinkOIDCIdentity() error = %v", err)
+	}
+	loggedIn, err := service.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://new-idp.example.com", Subject: "subject-123", Login: "erin.new",
+	})
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() after relink error = %v", err)
+	}
+	if loggedIn.ID != main.ID {
+		t.Errorf("upsert ID = %s, want %s (основная учётка)", loggedIn.ID, main.ID)
+	}
+	duplicateProfile, err := service.GetProfile(ctx, duplicate.ID)
+	if err != nil {
+		t.Fatalf("GetProfile(duplicate) error = %v", err)
+	}
+	if len(duplicateProfile.Identities) != 0 {
+		t.Errorf("duplicate identities = %+v, want empty", duplicateProfile.Identities)
+	}
+
+	// Перенос несуществующей привязки и на несуществующего пользователя — 404-ошибки.
+	if err := service.RelinkOIDCIdentity(ctx, "https://new-idp.example.com", "unknown", main.ID); !errors.Is(err, users.ErrIdentityNotFound) {
+		t.Errorf("RelinkOIDCIdentity() unknown identity error = %v, want %v", err, users.ErrIdentityNotFound)
+	}
+	if err := service.RelinkOIDCIdentity(ctx, "https://new-idp.example.com", "subject-123", uuid.Nil); !errors.Is(err, users.ErrUserNotFound) {
+		t.Errorf("RelinkOIDCIdentity() unknown user error = %v, want %v", err, users.ErrUserNotFound)
 	}
 }
 
@@ -315,15 +515,23 @@ func TestServiceChangeOwnPassword(t *testing.T) {
 		t.Errorf("Login() with new password error = %v", err)
 	}
 
-	// OIDC-only пользователь без локального пароля получает ErrNoLocalPassword.
+	// OIDC-only пользователь задаёт первый пароль без текущего: активная
+	// сессия уже подтвердила личность. После этого возможен локальный вход.
 	oidcUser, err := service.UpsertOIDCUser(ctx, users.ExternalIdentity{
 		Issuer: "https://idp.example.com", Subject: "subject-hank", Login: "hank-idp",
 	})
 	if err != nil {
 		t.Fatalf("UpsertOIDCUser() error = %v", err)
 	}
-	if err := service.ChangeOwnPassword(ctx, oidcUser.ID, "anything", "second password", ""); !errors.Is(err, users.ErrNoLocalPassword) {
-		t.Errorf("ChangeOwnPassword() OIDC-only error = %v, want %v", err, users.ErrNoLocalPassword)
+	if err := service.ChangeOwnPassword(ctx, oidcUser.ID, "", "second password", ""); err != nil {
+		t.Errorf("ChangeOwnPassword() initial password error = %v, want nil", err)
+	}
+	if _, _, err := service.Login(ctx, "hank-idp", "second password"); err != nil {
+		t.Errorf("Login() OIDC-only user with initial password error = %v", err)
+	}
+	// А вот смена уже существующего пароля требует текущий.
+	if err := service.ChangeOwnPassword(ctx, oidcUser.ID, "wrong", "third password", ""); !errors.Is(err, users.ErrInvalidCredentials) {
+		t.Errorf("ChangeOwnPassword() wrong current error = %v, want %v", err, users.ErrInvalidCredentials)
 	}
 }
 

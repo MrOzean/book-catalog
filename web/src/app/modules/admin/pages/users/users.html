@@ -52,10 +52,14 @@
         </nz-select>
       </td>
       <td>
-        @if (user.oidcIssuer) {
-          <nz-tag nzColor="purple">OIDC</nz-tag>
-        } @else {
+        @if (user.hasPassword) {
           <nz-tag>{{ 'admin.users.sourceLocal' | transloco }}</nz-tag>
+        }
+        @for (identity of user.identities ?? []; track identity.issuer + '/' + identity.subject) {
+          <nz-tag nzColor="purple" [title]="identity.issuer">{{ issuerName(identity.issuer ?? '') }}</nz-tag>
+        }
+        @if (!user.hasPassword && !user.identities?.length) {
+          —
         }
       </td>
       <td>{{ user.createdAt | date: 'dd.MM.yyyy' }}</td>
@@ -72,6 +76,19 @@
             <span nz-icon nzType="key"></span>
             {{ 'admin.users.password' | transloco }}
           </button>
+          @if (user.identities?.length) {
+            <button
+              nz-button
+              nzType="default"
+              nzSize="small"
+              type="button"
+              [disabled]="!user.id || busyIds().has(user.id ?? '')"
+              (click)="openIdentities(user)"
+            >
+              <span nz-icon nzType="link"></span>
+              OIDC
+            </button>
+          }
           <button
             nz-button
             nzType="default"
@@ -181,7 +198,72 @@
         />
       </bc-input>
       <p class="admin-users__hint">{{ 'admin.users.passwordResetHint' | transloco }}</p>
+      @if (passwordUser(); as target) {
+        @if (!target.hasPassword && target.identities?.length) {
+          <nz-alert nzType="info" nzShowIcon [nzMessage]="'admin.users.passwordNoLocalHint' | transloco" />
+        }
+      }
     </div>
+  </ng-container>
+</nz-drawer>
+
+<nz-drawer
+  [nzVisible]="identitiesUser() !== null"
+  [nzTitle]="'admin.users.oidcTitle' | transloco : { login: identitiesUser()?.login }"
+  [nzWidth]="480"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeIdentities()"
+>
+  <ng-container *nzDrawerContent>
+    @if (identitiesUser(); as owner) {
+      <div class="admin-users__form">
+        <p class="admin-users__hint">{{ 'admin.users.oidcHint' | transloco }}</p>
+        @for (identity of owner.identities ?? []; track identity.issuer + '/' + identity.subject) {
+          <div class="admin-users__identity">
+            <div class="admin-users__identity-info">
+              <nz-tag nzColor="purple" [title]="identity.issuer">{{ issuerName(identity.issuer ?? '') }}</nz-tag>
+              <span class="admin-users__identity-subject" [title]="identity.subject">{{ identity.subject }}</span>
+            </div>
+            <div class="admin-users__identity-actions">
+              <nz-select
+                [(ngModel)]="relinkTargetId"
+                nzSize="small"
+                [nzPlaceHolder]="'admin.users.oidcRelinkTarget' | transloco"
+                [attr.aria-label]="'admin.users.oidcRelinkTarget' | transloco"
+              >
+                @for (target of relinkTargets(owner); track target.id) {
+                  <nz-option [nzValue]="target.id ?? ''" [nzLabel]="target.login ?? ''" />
+                }
+              </nz-select>
+              <button
+                nz-button
+                nzType="default"
+                nzSize="small"
+                type="button"
+                [nzLoading]="identityBusy()"
+                [disabled]="!relinkTargetId"
+                (click)="relink(identity)"
+              >
+                {{ 'admin.users.oidcRelink' | transloco }}
+              </button>
+              <button
+                nz-button
+                nzType="default"
+                nzSize="small"
+                nzDanger
+                type="button"
+                [nzLoading]="identityBusy()"
+                nz-popconfirm
+                [nzPopconfirmTitle]="'admin.users.oidcUnlinkConfirm' | transloco"
+                (nzOnConfirm)="unlinkIdentity(identity)"
+              >
+                {{ 'admin.users.oidcUnlink' | transloco }}
+              </button>
+            </div>
+          </div>
+        }
+      </div>
+    }
   </ng-container>
 </nz-drawer>
 

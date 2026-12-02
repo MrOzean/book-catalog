@@ -171,6 +171,9 @@ func (s *Server) routes() {
 	if s.deps.OIDC != nil && s.deps.OIDC.Enabled() {
 		s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 		s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
+		if s.deps.Users != nil {
+			s.mux.HandleFunc("GET /api/v1/auth/oidc/link", s.requireAuth(s.handleOIDCLink))
+		}
 	}
 	if s.deps.Users != nil {
 		s.mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleLogout))
@@ -178,6 +181,7 @@ func (s *Server) routes() {
 
 		s.mux.HandleFunc("PATCH /api/v1/profile", s.requireAuth(s.handleUpdateProfile))
 		s.mux.HandleFunc("POST /api/v1/profile/password", s.requireAuth(s.handleChangeOwnPassword))
+		s.mux.HandleFunc("POST /api/v1/profile/oidc/unlink", s.requireAuth(s.handleUnlinkOwnOIDC))
 		s.mux.HandleFunc("GET /api/v1/settings", s.requireAuth(s.handleGetSettings))
 		s.mux.HandleFunc("PUT /api/v1/settings", s.requireAuth(s.handlePutSettings))
 
@@ -186,6 +190,8 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
 		s.mux.HandleFunc("POST /api/v1/users/role", s.requireAdmin(s.handleSetUserRole))
 		s.mux.HandleFunc("POST /api/v1/users/delete", s.requireAdmin(s.handleDeleteUser))
+		s.mux.HandleFunc("POST /api/v1/users/oidc/relink", s.requireAdmin(s.handleRelinkOIDC))
+		s.mux.HandleFunc("POST /api/v1/users/oidc/unlink", s.requireAdmin(s.handleAdminUnlinkOIDC))
 	}
 
 	if s.deps.Catalog != nil {

@@ -30,17 +30,32 @@ func (role Role) valid() bool {
 	return role == RoleAdmin || role == RoleReader
 }
 
-// User — локальная учётная запись. OIDC-пользователи имеют пустой
-// PasswordHash и заполненную пару OIDCIssuer/OIDCSubject.
+// User — локальная учётная запись. OIDC-only пользователи имеют пустой
+// PasswordHash и входят только через внешнюю идентичность.
 type User struct {
 	ID          uuid.UUID `json:"id"`
 	Login       string    `json:"login"`
 	DisplayName string    `json:"displayName,omitempty"`
 	Role        Role      `json:"role"`
-	OIDCIssuer  string    `json:"oidcIssuer,omitempty"`
-	OIDCSubject string    `json:"oidcSubject,omitempty"`
+	// Identities — привязанные внешние идентичности (OIDC). Заполняется
+	// сервисом только в профильных выборках (GetProfile, List), в горячих
+	// путях вроде ValidateToken остаётся пустым.
+	Identities []Identity `json:"identities,omitempty"`
+	// HasPassword — задан ли локальный пароль. Заполняется вместе с
+	// Identities; нужен UI, чтобы предлагать установку первого пароля
+	// OIDC-only пользователю.
+	HasPassword bool      `json:"hasPassword,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// Identity — привязка внешней (OIDC) идентичности к локальному пользователю.
+// Пара (Issuer, Subject) уникальна глобально: одна внешняя учётная запись
+// не может быть привязана к двум локальным.
+type Identity struct {
+	Issuer    string    `json:"issuer"`
+	Subject   string    `json:"subject"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // Ошибки домена пользователей. ErrInvalidCredentials намеренно общая:
@@ -50,9 +65,18 @@ var (
 	ErrInvalidCredentials = errors.New("invalid login or password")
 	ErrLoginTaken         = errors.New("login is already taken")
 	ErrWeakPassword       = errors.New("password must be at least 8 characters")
-	// ErrNoLocalPassword — у пользователя нет локального пароля (OIDC-only),
-	// self-service смена пароля невозможна.
-	ErrNoLocalPassword = errors.New("user has no local password")
+	// ErrOIDCLoginTaken — OIDC-идентичность не привязана ни к кому, а локальный
+	// логин из claims уже занят. Нового пользователя не создаём (иначе
+	// плодились бы дубликаты-сироты): пользователь должен войти по паролю
+	// и привязать OIDC в профиле.
+	ErrOIDCLoginTaken = errors.New("a user with this login already exists; sign in with a password and link OIDC in the profile")
+	// ErrIdentityInUse — внешняя идентичность уже привязана к другому пользователю.
+	ErrIdentityInUse = errors.New("this OIDC identity is linked to another user")
+	// ErrIdentityNotFound — такая внешняя идентичность не привязана к пользователю.
+	ErrIdentityNotFound = errors.New("OIDC identity is not linked")
+	// ErrLastAuthMethod — нельзя отвязать последний способ входа: у пользователя
+	// нет ни пароля, ни других идентичностей, и он потеряет доступ.
+	ErrLastAuthMethod = errors.New("cannot unlink the last way to sign in")
 	// ErrCannotDeleteSelf — администратор не может удалить собственную учётную запись.
 	ErrCannotDeleteSelf = errors.New("cannot delete own account")
 	// ErrLastAdmin — нельзя удалить последнего администратора: иначе системой
@@ -95,18 +119,35 @@ type Store interface {
 	List(ctx context.Context) ([]User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)
 	FindByLogin(ctx context.Context, login string) (User, error)
-	FindByOIDCIdentity(ctx context.Context, issuer, subject string) (User, error)
 	PasswordHashByID(ctx context.Context, id uuid.UUID) (string, error)
 	SetPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error
 	SetRole(ctx context.Context, id uuid.UUID, role Role) error
 	UpdateDisplayName(ctx context.Context, id uuid.UUID, displayName string) error
-	// Delete удаляет пользователя; сессии и настройки удаляются каскадом.
+	// UpdateProfileFields обновляет логин и отображаемое имя (обновление
+	// профиля из OIDC-claims). Пустые значения не перезаписывают существующие.
+	UpdateProfileFields(ctx context.Context, id uuid.UUID, login, displayName string) error
+	// Delete удаляет пользователя; сессии, настройки и привязки удаляются каскадом.
 	Delete(ctx context.Context, id uuid.UUID) error
-	// CreateOIDCUser создаёт или обновляет пользователя по внешней
-	// идентичности. Login обязан быть уникальным: при коллизии store
-	// возвращает ErrLoginTaken, сервис тогда подбирает другой логин.
-	CreateOIDCUser(ctx context.Context, user User) (uuid.UUID, error)
-	UpdateOIDCProfile(ctx context.Context, id uuid.UUID, login, displayName string) error
+
+	// FindUserByIdentity находит пользователя по паре issuer/subject внешней
+	// идентичности; ErrUserNotFound при отсутствии привязки.
+	FindUserByIdentity(ctx context.Context, issuer, subject string) (User, error)
+	// CreateWithIdentity атомарно создаёт пользователя и его первую внешнюю
+	// идентичность. Коллизия логина мапится на ErrLoginTaken.
+	CreateWithIdentity(ctx context.Context, user User, identity Identity) error
+	// AddIdentity привязывает внешнюю идентичность к пользователю;
+	// ErrIdentityInUse, если она уже привязана к кому-либо.
+	AddIdentity(ctx context.Context, userID uuid.UUID, identity Identity) error
+	// RemoveIdentity отвязывает внешнюю идентичность; ErrIdentityNotFound,
+	// если такой привязки у пользователя нет.
+	RemoveIdentity(ctx context.Context, userID uuid.UUID, issuer, subject string) error
+	// ReassignIdentity переносит внешнюю идентичность к другому пользователю
+	// (сценарий «провайдер заменён, дубликат учётки»); ErrIdentityNotFound,
+	// если привязки не существует.
+	ReassignIdentity(ctx context.Context, issuer, subject string, toUserID uuid.UUID) error
+	// ListIdentities возвращает все привязки пользователя, отсортированные
+	// по времени привязки.
+	ListIdentities(ctx context.Context, userID uuid.UUID) ([]Identity, error)
 
 	CreateSession(ctx context.Context, tokenHash [32]byte, userID uuid.UUID, now, expiresAt time.Time) error
 	// FindSessionUser возвращает пользователя и last_seen_at активной сессии.

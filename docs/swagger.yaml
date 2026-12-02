@@ -531,6 +531,15 @@ definitions:
       title:
         type: string
     type: object
+  httpserver.AdminUnlinkOIDCRequest:
+    properties:
+      issuer:
+        type: string
+      subject:
+        type: string
+      userId:
+        type: string
+    type: object
   httpserver.AuthMethodsResponse:
     properties:
       oidc:
@@ -594,6 +603,15 @@ definitions:
       user:
         $ref: '#/definitions/users.User'
     type: object
+  httpserver.RelinkOIDCRequest:
+    properties:
+      issuer:
+        type: string
+      subject:
+        type: string
+      userId:
+        type: string
+    type: object
   httpserver.SetUserPasswordRequest:
     properties:
       password:
@@ -606,6 +624,13 @@ definitions:
       role:
         $ref: '#/definitions/users.Role'
       userId:
+        type: string
+    type: object
+  httpserver.UnlinkOwnOIDCRequest:
+    properties:
+      issuer:
+        type: string
+      subject:
         type: string
     type: object
   httpserver.UpdateProfileRequest:
@@ -701,6 +726,15 @@ definitions:
       startedAt:
         type: string
     type: object
+  users.Identity:
+    properties:
+      createdAt:
+        type: string
+      issuer:
+        type: string
+      subject:
+        type: string
+    type: object
   users.Role:
     enum:
     - admin
@@ -715,13 +749,23 @@ definitions:
         type: string
       displayName:
         type: string
+      hasPassword:
+        description: |-
+          HasPassword — задан ли локальный пароль. Заполняется вместе с
+          Identities; нужен UI, чтобы предлагать установку первого пароля
+          OIDC-only пользователю.
+        type: boolean
       id:
         type: string
+      identities:
+        description: |-
+          Identities — привязанные внешние идентичности (OIDC). Заполняется
+          сервисом только в профильных выборках (GetProfile, List), в горячих
+          путях вроде ValidateToken остаётся пустым.
+        items:
+          $ref: '#/definitions/users.Identity'
+        type: array
       login:
-        type: string
-      oidcIssuer:
-        type: string
-      oidcSubject:
         type: string
       role:
         $ref: '#/definitions/users.Role'
@@ -851,6 +895,29 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: OIDC callback
+      tags:
+      - auth
+  /api/v1/auth/oidc/link:
+    get:
+      description: Перенаправляет на OIDC-провайдера для привязки внешней идентичности
+        к текущему пользователю. После callback браузер возвращается в профиль (/profile?linked=1
+        либо /profile?error=...).
+      produces:
+      - text/plain
+      responses:
+        "302":
+          description: Redirect на провайдера
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Привязать OIDC
       tags:
       - auth
   /api/v1/auth/oidc/login:
@@ -1689,13 +1756,56 @@ paths:
       summary: Обновить профиль
       tags:
       - auth
+  /api/v1/profile/oidc/unlink:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет внешнюю идентичность (issuer+subject) у текущего пользователя.
+        Последний способ входа отвязать нельзя — сначала задайте локальный пароль.
+      parameters:
+      - description: Привязка
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.UnlinkOwnOIDCRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отвязать OIDC
+      tags:
+      - auth
   /api/v1/profile/password:
     post:
       consumes:
       - application/json
       description: Меняет пароль текущего пользователя после проверки текущего пароля.
-        Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий
-        пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.
+        Если локальный пароль ещё не задан (OIDC-only), первый пароль устанавливается
+        без текущего — активная сессия уже подтвердила личность. Текущая сессия сохраняется,
+        остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401),
+        чтобы UI не разлогинивал пользователя.
       parameters:
       - description: Текущий и новый пароль
         in: body
@@ -2335,6 +2445,84 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Удалить пользователя
+      tags:
+      - auth
+  /api/v1/users/oidc/relink:
+    post:
+      consumes:
+      - application/json
+      description: Переносит внешнюю идентичность (issuer+subject) к указанному пользователю.
+        Только для admin.
+      parameters:
+      - description: Привязка и целевой пользователь
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.RelinkOIDCRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Перенести OIDC-привязку
+      tags:
+      - auth
+  /api/v1/users/oidc/unlink:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет внешнюю идентичность (issuer+subject) у указанного пользователя.
+        Последний способ входа отвязать нельзя (409). Только для admin.
+      parameters:
+      - description: Пользователь и привязка
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.AdminUnlinkOIDCRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отвязать OIDC у пользователя
       tags:
       - auth
   /api/v1/users/password:

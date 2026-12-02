@@ -80,7 +80,7 @@ type ChangeOwnPasswordRequest struct {
 // текущего пароля. Текущая сессия сохраняется, остальные завершаются.
 //
 //	@Summary		Сменить свой пароль
-//	@Description	Меняет пароль текущего пользователя после проверки текущего пароля. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.
+//	@Description	Меняет пароль текущего пользователя после проверки текущего пароля. Если локальный пароль ещё не задан (OIDC-only), первый пароль устанавливается без текущего — активная сессия уже подтвердила личность. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.
 //	@Tags			auth
 //	@Accept			json
 //	@Produce		json
@@ -105,11 +105,49 @@ func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request)
 		switch {
 		case errors.Is(err, users.ErrInvalidCredentials):
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current password is incorrect"})
-		case errors.Is(err, users.ErrNoLocalPassword):
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "user has no local password; ask an administrator to set one"})
 		default:
 			s.writeUserError(w, err, "change password")
 		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// UnlinkOwnOIDCRequest — issuer/subject отвязываемой привязки текущего
+// пользователя.
+type UnlinkOwnOIDCRequest struct {
+	Issuer  string `json:"issuer"`
+	Subject string `json:"subject"`
+}
+
+// handleUnlinkOwnOIDC отвязывает OIDC-идентичность от текущего пользователя.
+// Последний способ входа отвязать нельзя (409): сначала задайте пароль.
+//
+//	@Summary		Отвязать OIDC
+//	@Description	Удаляет внешнюю идентичность (issuer+subject) у текущего пользователя. Последний способ входа отвязать нельзя — сначала задайте локальный пароль.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		UnlinkOwnOIDCRequest	true	"Привязка"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/profile/oidc/unlink [post]
+func (s *Server) handleUnlinkOwnOIDC(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request UnlinkOwnOIDCRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.Users.UnlinkOIDCIdentity(r.Context(), user.ID, request.Issuer, request.Subject); err != nil {
+		s.writeOIDCLinkError(w, err, "unlink OIDC identity")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

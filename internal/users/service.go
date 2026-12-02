@@ -34,6 +34,10 @@ type ExternalIdentity struct {
 	Login       string
 	DisplayName string
 	Admin       bool
+	// RoleMapped — провайдер настроен на маппинг роли из claim
+	// (AdminClaim/AdminValue заданы). Только тогда роль обновляется
+	// при повторных входах; иначе ролью управляет администратор.
+	RoleMapped bool
 }
 
 // Service — сценарии работы с пользователями и сессиями.
@@ -175,7 +179,9 @@ func (service *Service) Create(ctx context.Context, input CreateUserInput) (User
 }
 
 // List возвращает всех пользователей, отсортированных по логину
-// (без учёта регистра). Пустая база даёт пустой срез, не nil.
+// (без учёта регистра). Каждый дополняется привязками OIDC и признаком
+// пароля (админке нужно видеть способы входа). Пустая база даёт пустой
+// срез, не nil.
 func (service *Service) List(ctx context.Context) ([]User, error) {
 	usersList, err := service.store.List(ctx)
 	if err != nil {
@@ -183,6 +189,11 @@ func (service *Service) List(ctx context.Context) ([]User, error) {
 	}
 	if usersList == nil {
 		usersList = []User{}
+	}
+	for index := range usersList {
+		if err := service.populateProfile(ctx, &usersList[index]); err != nil {
+			return nil, err
+		}
 	}
 	return usersList, nil
 }
@@ -237,12 +248,13 @@ func (service *Service) ChangeOwnPassword(ctx context.Context, userID uuid.UUID,
 	if err != nil {
 		return err
 	}
-	if passwordHash == "" {
-		// OIDC-only пользователю локальный пароль задаёт администратор.
-		return ErrNoLocalPassword
-	}
-	if err := verifyPassword(currentPassword, passwordHash); err != nil {
-		return err
+	// У OIDC-only пользователя локального пароля ещё нет: активная сессия
+	// уже подтвердила личность, поэтому первый пароль задаётся без текущего.
+	// Это страховка на случай недоступности OIDC-провайдера.
+	if passwordHash != "" {
+		if err := verifyPassword(currentPassword, passwordHash); err != nil {
+			return err
+		}
 	}
 	if len(newPassword) < 8 {
 		return ErrWeakPassword
@@ -449,13 +461,15 @@ func (service *Service) createSession(ctx context.Context, userID uuid.UUID) (Se
 }
 
 // UpsertOIDCUser находит или создаёт пользователя по OIDC-идентичности.
-// Локальный логин подбирается от username-claim и при коллизии дополняется
-// хэшем субъекта, чтобы не перехватить чужую локальную учётку.
+// Если идентичность не привязана, а логин из claims уже занят, новый
+// пользователь НЕ создаётся (иначе смена провайдера плодила бы учётки-
+// сироты): возвращается ErrOIDCLoginTaken, и пользователь привязывает
+// OIDC к существующей учётке через профиль.
 func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIdentity) (User, error) {
 	if identity.Issuer == "" || identity.Subject == "" {
 		return User{}, ValidationError("OIDC issuer and subject are required")
 	}
-	existing, err := service.store.FindByOIDCIdentity(ctx, identity.Issuer, identity.Subject)
+	existing, err := service.store.FindUserByIdentity(ctx, identity.Issuer, identity.Subject)
 	if err == nil {
 		login := sanitizeLogin(identity.Login)
 		if login != "" && login != existing.Login {
@@ -469,7 +483,7 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		}
 		displayName := strings.TrimSpace(identity.DisplayName)
 		if login != "" || (displayName != "" && displayName != existing.DisplayName) {
-			if updateErr := service.store.UpdateOIDCProfile(ctx, existing.ID, login, displayName); updateErr != nil {
+			if updateErr := service.store.UpdateProfileFields(ctx, existing.ID, login, displayName); updateErr != nil {
 				service.logger.Error("update OIDC profile failed", "user_id", existing.ID, "error", updateErr)
 				return User{}, fmt.Errorf("update OIDC profile: %w", updateErr)
 			}
@@ -480,6 +494,23 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 				existing.DisplayName = displayName
 			}
 		}
+		// Роль перечитывается из admin-claim при каждом входе, но только
+		// если маппинг настроен: иначе локальное назначение ролей
+		// администратором затиралось бы каждым OIDC-логином.
+		if identity.RoleMapped {
+			desired := RoleReader
+			if identity.Admin {
+				desired = RoleAdmin
+			}
+			if existing.Role != desired {
+				if roleErr := service.store.SetRole(ctx, existing.ID, desired); roleErr != nil {
+					service.logger.Error("update OIDC role failed", "user_id", existing.ID, "error", roleErr)
+					return User{}, fmt.Errorf("update OIDC role: %w", roleErr)
+				}
+				service.logger.Info("OIDC user role updated from claim", "user_id", existing.ID, "role", desired)
+				existing.Role = desired
+			}
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, ErrUserNotFound) {
@@ -487,7 +518,20 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		return User{}, fmt.Errorf("find OIDC user: %w", err)
 	}
 
-	login := service.uniqueOIDCLogin(ctx, sanitizeLogin(identity.Login), identity.Subject)
+	login := sanitizeLogin(identity.Login)
+	if login == "" {
+		login = "user"
+	}
+	if _, lookupErr := service.store.FindByLogin(ctx, login); lookupErr == nil {
+		// Логин занят другой учёткой: возможно, это тот же человек после
+		// смены провайдера. Дубликат не создаём — пусть войдёт по паролю
+		// и привяжет OIDC в профиле (или администратор перенесёт привязку).
+		service.logger.Info("OIDC login conflicts with existing user", "login", login, "issuer", identity.Issuer)
+		return User{}, ErrOIDCLoginTaken
+	} else if !errors.Is(lookupErr, ErrUserNotFound) {
+		return User{}, fmt.Errorf("check login collision: %w", lookupErr)
+	}
+
 	role := RoleReader
 	if identity.Admin {
 		role = RoleAdmin
@@ -497,12 +541,19 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		Login:       login,
 		DisplayName: strings.TrimSpace(identity.DisplayName),
 		Role:        role,
-		OIDCIssuer:  identity.Issuer,
-		OIDCSubject: identity.Subject,
 		CreatedAt:   service.now().UTC(),
 		UpdatedAt:   service.now().UTC(),
 	}
-	if _, err := service.store.CreateOIDCUser(ctx, user); err != nil {
+	newIdentity := Identity{
+		Issuer:    identity.Issuer,
+		Subject:   identity.Subject,
+		CreatedAt: service.now().UTC(),
+	}
+	if err := service.store.CreateWithIdentity(ctx, user, newIdentity); err != nil {
+		if errors.Is(err, ErrLoginTaken) {
+			// Гонка: логин заняли между проверкой и вставкой.
+			return User{}, ErrOIDCLoginTaken
+		}
 		service.logger.Error("create OIDC user failed", "login", user.Login, "issuer", identity.Issuer, "error", err)
 		return User{}, fmt.Errorf("create OIDC user: %w", err)
 	}
@@ -511,25 +562,117 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 	return user, nil
 }
 
-// uniqueOIDCLogin подбирает свободный локальный логин для OIDC-пользователя:
-// при занятости добавляет короткий хэш субъекта (и счётчик при повторных
-// коллизиях).
-func (service *Service) uniqueOIDCLogin(ctx context.Context, login, subject string) string {
-	if login == "" {
-		login = "user"
+// GetProfile возвращает пользователя с привязанными идентичностями и
+// признаком локального пароля — полное представление для страницы профиля.
+func (service *Service) GetProfile(ctx context.Context, userID uuid.UUID) (User, error) {
+	user, err := service.store.GetByID(ctx, userID)
+	if err != nil {
+		return User{}, err
 	}
-	if _, err := service.store.FindByLogin(ctx, login); errors.Is(err, ErrUserNotFound) {
-		return login
+	if err := service.populateProfile(ctx, &user); err != nil {
+		return User{}, err
 	}
-	digest := sha256.Sum256([]byte(subject))
-	suffix := base64.RawURLEncoding.EncodeToString(digest[:])[:8]
-	candidate := login + "-" + suffix
-	for attempt := 1; ; attempt++ {
-		if _, err := service.store.FindByLogin(ctx, candidate); errors.Is(err, ErrUserNotFound) {
-			return candidate
+	return user, nil
+}
+
+// populateProfile дополняет пользователя привязками OIDC и признаком
+// локального пароля.
+func (service *Service) populateProfile(ctx context.Context, user *User) error {
+	identities, err := service.store.ListIdentities(ctx, user.ID)
+	if err != nil {
+		service.logger.Error("list OIDC identities failed", "user_id", user.ID, "error", err)
+		return fmt.Errorf("list OIDC identities: %w", err)
+	}
+	user.Identities = identities
+	passwordHash, err := service.store.PasswordHashByID(ctx, user.ID)
+	if err != nil {
+		return fmt.Errorf("load password hash: %w", err)
+	}
+	user.HasPassword = passwordHash != ""
+	return nil
+}
+
+// LinkOIDCIdentity привязывает внешнюю идентичность к существующему
+// пользователю (self-service из профиля). Занятая другим пользователем
+// идентичность возвращает ErrIdentityInUse.
+func (service *Service) LinkOIDCIdentity(ctx context.Context, userID uuid.UUID, identity ExternalIdentity) (User, error) {
+	if identity.Issuer == "" || identity.Subject == "" {
+		return User{}, ValidationError("OIDC issuer and subject are required")
+	}
+	if _, err := service.store.GetByID(ctx, userID); err != nil {
+		return User{}, err
+	}
+	newIdentity := Identity{
+		Issuer:    identity.Issuer,
+		Subject:   identity.Subject,
+		CreatedAt: service.now().UTC(),
+	}
+	if err := service.store.AddIdentity(ctx, userID, newIdentity); err != nil {
+		if !errors.Is(err, ErrIdentityInUse) {
+			service.logger.Error("link OIDC identity failed", "user_id", userID, "error", err)
+			return User{}, fmt.Errorf("link OIDC identity: %w", err)
 		}
-		candidate = fmt.Sprintf("%s-%s-%d", login, suffix, attempt)
+		return User{}, err
 	}
+	service.logger.Info("OIDC identity linked", "user_id", userID, "issuer", identity.Issuer)
+	return service.GetProfile(ctx, userID)
+}
+
+// UnlinkOIDCIdentity отвязывает внешнюю идентичность от пользователя.
+// Последний способ входа отвязать нельзя (ErrLastAuthMethod): иначе
+// пользователь без пароля потеряет доступ к учётке.
+func (service *Service) UnlinkOIDCIdentity(ctx context.Context, userID uuid.UUID, issuer, subject string) error {
+	passwordHash, err := service.store.PasswordHashByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	identities, err := service.store.ListIdentities(ctx, userID)
+	if err != nil {
+		service.logger.Error("list OIDC identities failed", "user_id", userID, "error", err)
+		return fmt.Errorf("list OIDC identities: %w", err)
+	}
+	if passwordHash == "" && len(identities) <= 1 {
+		return ErrLastAuthMethod
+	}
+	if err := service.store.RemoveIdentity(ctx, userID, issuer, subject); err != nil {
+		if !errors.Is(err, ErrIdentityNotFound) {
+			service.logger.Error("unlink OIDC identity failed", "user_id", userID, "error", err)
+			return fmt.Errorf("unlink OIDC identity: %w", err)
+		}
+		return err
+	}
+	service.logger.Info("OIDC identity unlinked", "user_id", userID, "issuer", issuer)
+	return nil
+}
+
+// RelinkOIDCIdentity переносит внешнюю идентичность к другому пользователю
+// (admin): основной сценарий — провайдер заменён/перенастроен, вход создал
+// дубликат учётки, и привязку нужно вернуть на основную. Источник после
+// переноса может остаться без способов входа — это ожидаемо для учётки-
+// дубликата, администратор удаляет её обычным способом.
+func (service *Service) RelinkOIDCIdentity(ctx context.Context, issuer, subject string, toUserID uuid.UUID) error {
+	if issuer == "" || subject == "" {
+		return ValidationError("OIDC issuer and subject are required")
+	}
+	if _, err := service.store.GetByID(ctx, toUserID); err != nil {
+		return err
+	}
+	owner, err := service.store.FindUserByIdentity(ctx, issuer, subject)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return ErrIdentityNotFound
+		}
+		return fmt.Errorf("find OIDC identity owner: %w", err)
+	}
+	if owner.ID == toUserID {
+		return nil
+	}
+	if err := service.store.ReassignIdentity(ctx, issuer, subject, toUserID); err != nil {
+		service.logger.Error("relink OIDC identity failed", "to_user_id", toUserID, "error", err)
+		return fmt.Errorf("relink OIDC identity: %w", err)
+	}
+	service.logger.Info("OIDC identity relinked", "from_user_id", owner.ID, "to_user_id", toUserID, "issuer", issuer)
+	return nil
 }
 
 // sanitizeLogin обрезает пробелы и ограничивает логин 64 символами

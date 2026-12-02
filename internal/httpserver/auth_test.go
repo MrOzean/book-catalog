@@ -425,6 +425,116 @@ func TestDeleteUserEndpoint(t *testing.T) {
 	}
 }
 
+// TestOIDCIdentityEndpoints покрывает привязки OIDC без живого провайдера:
+// идентичности создаются через сервис, HTTP-слой проверяется на unlink
+// (self-service и admin) и admin relink.
+func TestOIDCIdentityEndpoints(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	server, userService := newAuthTestServer(t, "required")
+	admin, err := userService.Create(ctx, users.CreateUserInput{
+		Login: "olga", Password: "olga password", Role: users.RoleAdmin,
+	})
+	if err != nil {
+		t.Fatalf("Create(admin) error = %v", err)
+	}
+	oidcUser, err := userService.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://idp.example.com", Subject: "subject-olga", Login: "olga-idp",
+	})
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser() error = %v", err)
+	}
+	handler := server.Handler()
+	adminToken := loginAndGetToken(t, handler, "olga", "olga password")
+
+	post := func(token, path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte(body)))
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	// Профиль OIDC-only пользователя: привязка есть, пароля нет.
+	oidcSession, err := userService.CreateOIDCSession(ctx, oidcUser.ID)
+	if err != nil {
+		t.Fatalf("CreateOIDCSession() error = %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+oidcSession.Token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /auth/me status = %d, want 200", response.Code)
+	}
+	var me users.User
+	if err := json.NewDecoder(response.Body).Decode(&me); err != nil {
+		t.Fatalf("decode me: %v", err)
+	}
+	if me.HasPassword || len(me.Identities) != 1 {
+		t.Errorf("me = %+v, want 1 identity и hasPassword=false", me)
+	}
+
+	// Последний способ входа отвязать нельзя — 409.
+	unlinkBody := `{"issuer":"https://idp.example.com","subject":"subject-olga"}`
+	if response := post(oidcSession.Token, "/api/v1/profile/oidc/unlink", unlinkBody); response.Code != http.StatusConflict {
+		t.Errorf("unlink last auth method status = %d, want 409; body: %s", response.Code, response.Body.String())
+	}
+
+	// OIDC-only пользователь задаёт первый пароль без текущего.
+	if response := post(oidcSession.Token, "/api/v1/profile/password",
+		`{"newPassword":"local password"}`); response.Code != http.StatusOK {
+		t.Fatalf("set initial password status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	// Теперь отвязка разрешена, и локальный вход работает.
+	if response := post(oidcSession.Token, "/api/v1/profile/oidc/unlink", unlinkBody); response.Code != http.StatusOK {
+		t.Errorf("unlink after password status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	if _, _, err := userService.Login(ctx, "olga-idp", "local password"); err != nil {
+		t.Errorf("Login() with initial password error = %v", err)
+	}
+	// Повторная отвязка — 404.
+	if response := post(oidcSession.Token, "/api/v1/profile/oidc/unlink", unlinkBody); response.Code != http.StatusNotFound {
+		t.Errorf("repeated unlink status = %d, want 404", response.Code)
+	}
+
+	// Admin relink: провайдер «переехал» (новый issuer), вход создал учётку-
+	// дубликат, привязку возвращаем на основную.
+	if _, err := userService.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://moved-idp.example.com", Subject: "subject-olga", Login: "olga-new",
+	}); err != nil {
+		t.Fatalf("provision duplicate OIDC user error = %v", err)
+	}
+	relinkBody := `{"userId":"` + admin.ID.String() + `","issuer":"https://moved-idp.example.com","subject":"subject-olga"}`
+	if response := post(adminToken, "/api/v1/users/oidc/relink", relinkBody); response.Code != http.StatusOK {
+		t.Fatalf("admin relink status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	profile, err := userService.GetProfile(ctx, admin.ID)
+	if err != nil {
+		t.Fatalf("GetProfile(admin) error = %v", err)
+	}
+	if len(profile.Identities) != 1 || profile.Identities[0].Subject != "subject-olga" {
+		t.Errorf("admin identities = %+v, want привязку subject-olga", profile.Identities)
+	}
+	// Admin unlink у пользователя с паролем разрешён.
+	if response := post(adminToken, "/api/v1/users/oidc/unlink",
+		`{"userId":"`+admin.ID.String()+`","issuer":"https://moved-idp.example.com","subject":"subject-olga"}`); response.Code != http.StatusOK {
+		t.Errorf("admin unlink status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	// Admin не может отвязать последний способ входа у OIDC-only пользователя.
+	oidcOnly, err := userService.UpsertOIDCUser(ctx, users.ExternalIdentity{
+		Issuer: "https://idp.example.com", Subject: "subject-pete", Login: "pete",
+	})
+	if err != nil {
+		t.Fatalf("UpsertOIDCUser(pete) error = %v", err)
+	}
+	if response := post(adminToken, "/api/v1/users/oidc/unlink",
+		`{"userId":"`+oidcOnly.ID.String()+`","issuer":"https://idp.example.com","subject":"subject-pete"}`); response.Code != http.StatusConflict {
+		t.Errorf("admin unlink last auth method status = %d, want 409", response.Code)
+	}
+}
+
 func TestAuthOIDCDisabledWithoutConfig(t *testing.T) {
 	t.Parallel()
 

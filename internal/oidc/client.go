@@ -71,15 +71,20 @@ type Identity struct {
 	Login       string
 	DisplayName string
 	Admin       bool
+	// RoleMapped — настроен маппинг роли из claim (AdminClaim/AdminValue):
+	// только тогда сервис обновляет роль при повторных входах.
+	RoleMapped bool
 }
 
 // loginFlow — состояние одной попытки входа, привязанной к state:
 // PKCE verifier (S256-челлендж отправлен в authorization request) и
-// ожидаемый nonce для сверки с ID-токеном.
+// ожидаемый nonce для сверки с ID-токеном. Link-пометка отличает flow
+// привязки идентичности к текущему пользователю от обычного входа.
 type loginFlow struct {
 	CodeVerifier string
 	Nonce        string
 	ExpiresAt    time.Time
+	Link         bool
 }
 
 // nonceContextKey — ключ контекста callback-запроса, по которому верификатор
@@ -148,9 +153,21 @@ func (client *Client) relyingParty(ctx context.Context) (rp.RelyingParty, error)
 	return client.provider, client.initErr
 }
 
-// LoginURL формирует URL авторизации провайдера (PKCE S256 + nonce)
-// и запоминает flow по state для последующей сверки в HandleCallback.
+// LoginURL формирует URL авторизации провайдера для обычного входа.
 func (client *Client) LoginURL(ctx context.Context) (string, error) {
+	return client.authURL(ctx, false)
+}
+
+// LinkURL формирует URL авторизации для привязки идентичности к уже
+// аутентифицированному пользователю: callback получит пометку link и
+// привяжет identity к текущей сессии вместо создания нового пользователя.
+func (client *Client) LinkURL(ctx context.Context) (string, error) {
+	return client.authURL(ctx, true)
+}
+
+// authURL формирует URL авторизации провайдера (PKCE S256 + nonce)
+// и запоминает flow по state для последующей сверки в HandleCallback.
+func (client *Client) authURL(ctx context.Context, link bool) (string, error) {
 	if !client.Enabled() {
 		return "", ErrNotConfigured
 	}
@@ -183,6 +200,7 @@ func (client *Client) LoginURL(ctx context.Context) (string, error) {
 		CodeVerifier: verifier,
 		Nonce:        nonce,
 		ExpiresAt:    time.Now().Add(flowTTL),
+		Link:         link,
 	}
 	client.mu.Unlock()
 
@@ -199,21 +217,22 @@ func (client *Client) LoginURL(ctx context.Context) (string, error) {
 
 // HandleCallback завершает вход: обменивает код на токены, библиотека
 // верифицирует подпись по JWKS и claims (iss/aud/exp/at_hash), сверяем
-// nonce из flow и возвращаем внешнюю идентичность.
-func (client *Client) HandleCallback(ctx context.Context, state, code string) (Identity, error) {
+// nonce из flow и возвращаем внешнюю идентичность. Второе возвращаемое
+// значение — пометка link-flow (привязка к текущему пользователю).
+func (client *Client) HandleCallback(ctx context.Context, state, code string) (Identity, bool, error) {
 	if !client.Enabled() {
-		return Identity{}, ErrNotConfigured
+		return Identity{}, false, ErrNotConfigured
 	}
 	flow, err := client.takeFlow(state)
 	if err != nil {
 		// Обычно это устаревший или подделанный callback — без секретов.
 		logger().Warn("OIDC login state unknown or expired")
-		return Identity{}, err
+		return Identity{}, false, err
 	}
 	provider, err := client.relyingParty(ctx)
 	if err != nil {
 		logger().Error("initialize OIDC provider failed", "error", err)
-		return Identity{}, fmt.Errorf("initialize OIDC provider: %w", err)
+		return Identity{}, false, fmt.Errorf("initialize OIDC provider: %w", err)
 	}
 
 	// Nonce сверяет верификатор через контекст.
@@ -221,14 +240,18 @@ func (client *Client) HandleCallback(ctx context.Context, state, code string) (I
 	tokens, err := rp.CodeExchange[*oidc.IDTokenClaims](ctx, code, provider, rp.WithCodeVerifier(flow.CodeVerifier))
 	if err != nil {
 		logger().Error("OIDC code exchange failed", "error", err)
-		return Identity{}, fmt.Errorf("exchange authorization code: %w", err)
+		return Identity{}, false, fmt.Errorf("exchange authorization code: %w", err)
 	}
 	claims := tokens.IDTokenClaims
 	if claims == nil {
 		logger().Warn("OIDC ID token has no claims")
-		return Identity{}, ErrIDToken
+		return Identity{}, false, ErrIDToken
 	}
-	return client.identityFromClaims(claims, tokens.IDToken)
+	identity, err := client.identityFromClaims(claims, tokens.IDToken)
+	if err != nil {
+		return Identity{}, false, err
+	}
+	return identity, flow.Link, nil
 }
 
 // takeFlow забирает flow по state (одноразово: повторный callback со тем же
@@ -277,6 +300,7 @@ func (client *Client) identityFromClaims(claims *oidc.IDTokenClaims, rawIDToken 
 	}
 	if client.config.AdminClaim != "" && client.config.AdminValue != "" {
 		identity.Admin = claimEquals(rawIDToken, client.config.AdminClaim, client.config.AdminValue)
+		identity.RoleMapped = true
 	}
 	if identity.Login == "" {
 		// Провайдер не вернул ни одного подходящего claim: вход не сможет

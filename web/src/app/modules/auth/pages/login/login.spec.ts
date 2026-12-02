@@ -119,4 +119,17 @@ describe('LoginPage', () => {
     await tick();
     http.verify();
   });
+
+  it('shows a linking hint when the OIDC login conflicts with an existing user', async () => {
+    const fixture = await setup({ error: 'oidc_login_taken' });
+    const http = TestBed.inject(HttpTestingController);
+
+    expect(fixture.componentInstance['errorKey']()).toBe('login.errorOidcLoginTaken');
+
+    await tick();
+    http.expectOne('/api/v1/auth/me').flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/v1/auth/methods').flush({ password: true, oidc: true });
+    await tick();
+    http.verify();
+  });
 });
