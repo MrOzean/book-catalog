@@ -55,7 +55,6 @@
     "title": "Каталог",
     "loading": "Загружаем публикации…",
     "loadingMore": "Загружаем ещё…",
-    "searchPlaceholder": "Поиск по названию, автору, серии…",
     "searchAria": "Поиск по каталогу",
     "sort": {
       "aria": "Сортировка",
@@ -75,15 +74,6 @@
       "missing": "Файл отсутствует"
     },
     "hideDuplicates": "Скрывать дубликаты",
-    "filters": {
-      "authorPlaceholder": "Автор…",
-      "seriesPlaceholder": "Серия…",
-      "keywordPlaceholder": "Ключевое слово…",
-      "isbnPlaceholder": "ISBN…",
-      "yearExactPlaceholder": "Год (точно)",
-      "yearFromPlaceholder": "Год от",
-      "yearToPlaceholder": "Год до"
-    },
     "yearMode": {
       "toggle": "Переключить режим года",
       "toExact": "Точный год",

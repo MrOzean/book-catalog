@@ -34,6 +34,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import { LanguageService } from '@app/services/i18n/language.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
+import { NumberInput } from '@app/ui/number-input/number-input';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { SearchInput } from '@app/ui/search-input/search-input';
 import { Select } from '@app/ui/select/select';
@@ -113,6 +114,7 @@ function backendErrorMessage(err: unknown): string | null {
     NzSpinComponent,
     FilterChips,
     GenreSelect,
+    NumberInput,
     PublicationCard,
     SearchInput,
     Select,

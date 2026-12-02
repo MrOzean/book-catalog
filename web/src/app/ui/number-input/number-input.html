@@ -1,0 +1,7 @@
+<!-- Класс --required на внутреннем div: метка ::before позиционируется
+     относительно обёртки с position:relative, а не хост-элемента. -->
+<div class="number-input" [class.number-input--required]="required()">
+  <!-- title: обрезанный лейбл можно прочитать целиком с hover. -->
+  <span class="number-input__label" [title]="label()">{{ label() }}</span>
+  <ng-content />
+</div>

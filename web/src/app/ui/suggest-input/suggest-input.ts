@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -7,6 +8,7 @@ import { catchError, debounce, switchMap } from 'rxjs/operators';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { Select } from '@app/ui/select/select';
 
 /** Поля каталога, для которых есть серверные подсказки значений. */
 export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'languages';
@@ -19,11 +21,15 @@ export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'langu
  * добавляет значение без подсказки — поведение tags-режима nz-select.
  * Значения нормализуются (трим, без пустых и дубликатов) и эмитятся целым
  * списком через valuesChange. Без field — просто tags-ввод (например, ISBN).
+ *
+ * Опциональный label включает плавающий лейбл (обёртка bc-select): лейбл
+ * заменяет плейсхолдер, в покое сидит на его месте, при фокусе/выбранных
+ * тегах уезжает на рамку.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-suggest-input',
-  imports: [FormsModule, NzSelectComponent, NzOptionComponent],
+  imports: [FormsModule, NgTemplateOutlet, NzSelectComponent, NzOptionComponent, Select],
   templateUrl: './suggest-input.html',
   styleUrl: './suggest-input.scss'
 })
@@ -31,6 +37,8 @@ export class SuggestInput {
   /** Поле подсказок; пустое — без автоподсказок (свободный ввод тегов). */
   readonly field = input<SuggestField | ''>('');
   readonly values = input<string[]>([]);
+  /** Плавающий лейбл; задан — заменяет плейсхолдер (обёртка bc-select). */
+  readonly label = input('');
   readonly placeholder = input('');
   readonly ariaLabel = input('');
   readonly libraryId = input('');

@@ -147,6 +147,22 @@ describe('SuggestInput', () => {
     expect(emitted).toEqual([['Пушкин', 'Гоголь']]);
   });
 
+  it('wraps the select in bc-select when a label is set (no placeholder duplicate)', async () => {
+    const fixture = TestBed.createComponent(SuggestInput);
+    fixture.componentRef.setInput('label', 'Автор');
+    fixture.componentRef.setInput('placeholder', 'Автор…');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('bc-select .select__label')?.textContent).toContain('Автор');
+    // Плейсхолдер у nz-select не задаём — его роль выполняет лейбл
+    // (nz-select-placeholder рендерится всегда, но остаётся пустым).
+    const placeholder = root.querySelector('.ant-select-selection-placeholder');
+    expect(placeholder?.textContent?.trim() ?? '').toBe('');
+  });
+
   it('passes external values into the select', async () => {
     const fixture = await createAndFlush('authors');
     fixture.componentRef.setInput('values', ['Пушкин', 'Гоголь']);

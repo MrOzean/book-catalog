@@ -1,16 +1,28 @@
-<nz-select
-  nzMode="tags"
-  nzServerSearch
-  nzAllowClear
-  [nzLoading]="loading()"
-  [nzMaxTagCount]="maxTagCount()"
-  [nzPlaceHolder]="placeholder()"
-  [attr.aria-label]="ariaLabel() || placeholder()"
-  [ngModel]="values()"
-  (ngModelChange)="onModelChange($event)"
-  (nzOnSearch)="onSearch($event)"
->
-  @for (option of options(); track option) {
-    <nz-option [nzValue]="option" [nzLabel]="option" />
-  }
-</nz-select>
+@if (label()) {
+  <!-- Плавающий лейбл (обёртка bc-select): его роль заменяет плейсхолдер,
+       детект заполнения — по тегам .ant-select-selection-item в DOM. -->
+  <bc-select [label]="label()">
+    <ng-container *ngTemplateOutlet="control" />
+  </bc-select>
+} @else {
+  <ng-container *ngTemplateOutlet="control" />
+}
+
+<ng-template #control>
+  <nz-select
+    nzMode="tags"
+    nzServerSearch
+    nzAllowClear
+    [nzLoading]="loading()"
+    [nzMaxTagCount]="maxTagCount()"
+    [nzPlaceHolder]="label() ? '' : placeholder()"
+    [attr.aria-label]="ariaLabel() || label() || placeholder()"
+    [ngModel]="values()"
+    (ngModelChange)="onModelChange($event)"
+    (nzOnSearch)="onSearch($event)"
+  >
+    @for (option of options(); track option) {
+      <nz-option [nzValue]="option" [nzLabel]="option" />
+    }
+  </nz-select>
+</ng-template>

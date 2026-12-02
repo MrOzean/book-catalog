@@ -17,7 +17,6 @@ import { TranslocoPipe } from '@jsverse/transloco';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-select',
-  imports: [TranslocoPipe],
   templateUrl: './select.html',
   styleUrl: './select.scss'
 })

@@ -55,7 +55,6 @@
     "title": "Catalog",
     "loading": "Loading publications…",
     "loadingMore": "Loading more…",
-    "searchPlaceholder": "Search by title, author, series…",
     "searchAria": "Search the catalog",
     "sort": {
       "aria": "Sort",
@@ -75,15 +74,6 @@
       "missing": "File missing"
     },
     "hideDuplicates": "Hide duplicates",
-    "filters": {
-      "authorPlaceholder": "Author…",
-      "seriesPlaceholder": "Series…",
-      "keywordPlaceholder": "Keyword…",
-      "isbnPlaceholder": "ISBN…",
-      "yearExactPlaceholder": "Exact year",
-      "yearFromPlaceholder": "Year from",
-      "yearToPlaceholder": "Year to"
-    },
     "yearMode": {
       "toggle": "Toggle year mode",
       "toExact": "Exact year",

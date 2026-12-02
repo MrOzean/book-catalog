@@ -22,9 +22,13 @@
   border-bottom: 1px solid transparent;
   transition:
     border-color 0.15s ease,
-    box-shadow 0.15s ease;
+    box-shadow 0.15s ease,
+    padding-top 0.15s ease;
 
   &.catalog__toolbar--stuck {
+    // Запас сверху под плавающие лейблы контролов: они выступают над рамкой
+    // поля ~10px и у края вьюпорта обрезались бы.
+    padding-top: 14px;
     border-bottom-color: var(--color-border);
     box-shadow: 0 6px 12px -10px color-mix(in srgb, var(--color-text) 35%, transparent);
   }
@@ -90,11 +94,17 @@
 
 // Контрол года: точный год (один инпут) или диапазон от/до + кнопка
 // переключения режима. Базово инпуты делят доступную ширину (дровер),
-// на панели ширины фиксированные (см. .catalog__toolbar выше).
+// на панели ширины фиксированные (см. .catalog__toolbar выше). Классы
+// висят на хостах bc-number-input; внутренний nz-input-number имеет
+// собственную ширину из стилей zorro — растягиваем на обёртку.
 .catalog__year-control {
   display: flex;
   align-items: center;
   gap: 6px;
+
+  nz-input-number {
+    width: 100%;
+  }
 }
 
 .catalog__years {
