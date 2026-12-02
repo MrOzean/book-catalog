@@ -5,7 +5,10 @@ Angular 22 (standalone, signals, zoneless) + NG-ZORRO + Transloco. Собран�
 ## Структура `src/app/`
 
 ```
-app.ts|html|scss|spec        — корневой shell (topbar, язык, пользователь, router-outlet)
+app.ts|html|scss|spec        — корневой shell (topbar, язык, пользователь, router-outlet);
+                               навигация только для authenticated (гостю — логотип и язык),
+                               кнопка «Войти» скрыта на /login; после загрузки сессии
+                               применяет язык из профиля (user-settings)
 app.config.ts                — провайдеры: http+interceptor, router, zorro icons/i18n, transloco
 app.routes.ts                — lazy loadChildren по модулям; защищённые роуты под authGuard
 
@@ -16,8 +19,22 @@ api/generated/               — swagger-gen клиенты. НЕ РЕДАКТИ
 services/                    — публичные сервисы приложения
   auth/                      — auth-store (signals), auth.guard, admin.guard (только роль admin),
                                auth.interceptor (401 → /login)
+  settings/                  — user-settings.service: персональные настройки (язык ui.language,
+                               позже читалка). Первая ступень sync-архитектуры M3 на SignalDB v2:
+                               коллекция settings (документ на userId) с write-through в
+                               IndexedDB (@signaldb/indexeddb, база bookcatalog), локальные
+                               правки мгновенны, на сервер (PUT /api/v1/settings) уезжают фоном:
+                               debounce SETTINGS_PUSH_DEBOUNCE_MS, retry SETTINGS_PUSH_RETRY_MS,
+                               flush по событию online; конфликт — last-writer-wins по
+                               _updatedAt внутри JSON-документа (сервер хранит его как есть).
+                               Гость и open mode — без персистентности. Грабли SignalDB v2:
+                               синхронный findOne вне reactive scope запрещён — читаем
+                               findOne({id}, { async: true }); upsert не создаёт документ из
+                               селектора — update + insert с fallback при гонке
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
-                               transloco-loader (fetch /i18n/<lang>.json)
+                               transloco-loader (fetch /i18n/<lang>.json); выбор языка
+                               авторизованного пользователя дополнительно сохраняется в профиль
+                               через user-settings (приоритет над localStorage при входе)
   density.service.ts         — глобальная плотность таблиц (comfortable/compact, localStorage,
                                data-density на <html>; отступы — токены в styles.scss)
   format.ts                  — formatBytes, coverUrl, downloadUrl

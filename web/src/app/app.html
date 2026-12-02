@@ -2,19 +2,22 @@
   <header class="topbar">
     <a class="topbar__brand" routerLink="/">Book Catalog</a>
 
-    <nav class="topbar__nav" [attr.aria-label]="'topbar.mainNav' | transloco">
-      <a routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
-        {{ 'nav.home' | transloco }}
-      </a>
-      <a routerLink="/catalog" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
-        {{ 'nav.catalog' | transloco }}
-      </a>
-      <a routerLink="/catalog/authors" routerLinkActive="is-active">{{ 'nav.authors' | transloco }}</a>
-      <a routerLink="/catalog/series" routerLinkActive="is-active">{{ 'nav.series' | transloco }}</a>
-      @if (authStore.isAdmin()) {
-        <a routerLink="/admin" routerLinkActive="is-active">{{ 'nav.admin' | transloco }}</a>
-      }
-    </nav>
+    <!-- Разделы требуют сессии (authGuard): гостю они недоступны и не показываются. -->
+    @if (authStore.state() === 'authenticated') {
+      <nav class="topbar__nav" [attr.aria-label]="'topbar.mainNav' | transloco">
+        <a routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
+          {{ 'nav.home' | transloco }}
+        </a>
+        <a routerLink="/catalog" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
+          {{ 'nav.catalog' | transloco }}
+        </a>
+        <a routerLink="/catalog/authors" routerLinkActive="is-active">{{ 'nav.authors' | transloco }}</a>
+        <a routerLink="/catalog/series" routerLinkActive="is-active">{{ 'nav.series' | transloco }}</a>
+        @if (authStore.isAdmin()) {
+          <a routerLink="/admin" routerLinkActive="is-active">{{ 'nav.admin' | transloco }}</a>
+        }
+      </nav>
+    }
 
     <div class="topbar__user">
       <nz-select
@@ -39,7 +42,7 @@
             {{ 'action.logout' | transloco }}
           </button>
         }
-      } @else if (authStore.state() === 'guest') {
+      } @else if (authStore.state() === 'guest' && !isLoginPage()) {
         <a nz-button nzType="primary" class="topbar__login" routerLink="/login">
           {{ 'action.login' | transloco }}
         </a>

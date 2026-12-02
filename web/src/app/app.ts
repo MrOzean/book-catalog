@@ -1,8 +1,10 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
+import { filter } from 'rxjs';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
@@ -10,6 +12,7 @@ import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { AuthStore } from './services/auth/auth-store';
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
+import { UserSettingsService } from './services/settings/user-settings.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,19 +36,41 @@ export class App {
   protected readonly language = inject(LanguageService);
   // Инжекция при старте: сервис применяет сохранённую плотность к <html>.
   protected readonly density = inject(DensityService);
+  private readonly userSettings = inject(UserSettingsService);
   private readonly router = inject(Router);
 
+  /** На странице входа кнопка «Войти» бессмысленна — прячем её. */
+  protected readonly isLoginPage = signal(this.router.url.startsWith('/login'));
+
   constructor() {
+    this.router.events
+      .pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        takeUntilDestroyed()
+      )
+      .subscribe((event) => this.isLoginPage.set(event.urlAfterRedirects.startsWith('/login')));
+
     // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.
-    void this.authStore.ensureLoaded();
+    void this.authStore.ensureLoaded().then(async () => {
+      // Язык из профиля приоритетнее localStorage: на новом устройстве
+      // интерфейс сразу на привычном языке.
+      await this.userSettings.load();
+      const saved = await this.userSettings.uiLanguage();
+      if ((saved === 'ru' || saved === 'en') && saved !== this.language.current()) {
+        this.language.setLanguage(saved);
+      }
+    });
   }
 
   protected async logout(): Promise<void> {
     await this.authStore.logout();
+    this.userSettings.reset();
     await this.router.navigate(['/login']);
   }
 
   protected onLanguageChange(lang: string): void {
     this.language.setLanguage(lang as LanguageCode);
+    // Для авторизованного пользователя выбор дополнительно уезжает в профиль.
+    void this.userSettings.saveUiLanguage(lang);
   }
 }
