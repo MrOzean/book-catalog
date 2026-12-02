@@ -50,8 +50,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ExtractMaxParallel != 2 {
 		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 2)
 	}
-	if cfg.ImportChunkSize != 500 {
-		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 500)
+	if cfg.ImportChunkSize != 5000 {
+		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 5000)
 	}
 	if cfg.SlowRequestThreshold != 5*time.Second {
 		t.Errorf("SlowRequestThreshold = %v, want %v", cfg.SlowRequestThreshold, 5*time.Second)

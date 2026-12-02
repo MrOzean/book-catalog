@@ -24,7 +24,7 @@ const (
 	defaultAPITimeout            = 30 * time.Second
 	defaultExtractTimeout        = 60 * time.Second
 	defaultExtractMaxParallel    = 2
-	defaultImportChunkSize       = 500
+	defaultImportChunkSize       = 5000
 	defaultSlowRequestThreshold  = 5 * time.Second
 )
 
@@ -58,7 +58,9 @@ type Config struct {
 	// ImportChunkSize — сколько записей импорта накапливается в одной
 	// транзакции staging-сессии: чанкованные коммиты освобождают writer
 	// между порциями, и записи (создание библиотеки, настройки) не ждут
-	// конца импорта.
+	// конца импорта. Слишком мелкий чанк замедляет импорт: «горячие»
+	// страницы индексов переписываются в WAL на каждом коммите, поэтому
+	// дефолт крупный (тысячи записей — секунды флаша раз в чанк).
 	ImportChunkSize int
 
 	// SlowRequestThreshold — порог логирования медленных API-запросов
