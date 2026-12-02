@@ -27,6 +27,7 @@ import (
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/covers"
 	"bookcatalog/internal/httpserver"
+	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
@@ -37,6 +38,18 @@ import (
 )
 
 //go:generate go run github.com/swaggo/swag/cmd/swag init -g main.go -d .,../../internal --parseDependency --parseInternal -o ../../docs
+
+// readersReadiness адаптирует storage.Databases под пробу готовности:
+// проверяются только reader-пулы — занятый длительным импортом writer
+// не должен ронять readiness, чтение при этом работает.
+type readersReadiness struct {
+	databases *storage.Databases
+}
+
+// PingContext проверяет reader-пулы обеих баз.
+func (probe readersReadiness) PingContext(ctx context.Context) error {
+	return probe.databases.PingReadersContext(ctx)
+}
 
 // @title Book Catalog API
 // @version 1.0
@@ -226,17 +239,26 @@ func run() error {
 
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	contentService := content.NewService(publicationStore, libraryStore)
+	// Общий лимитер распаковок: обложки и ресурсы книг вместе не создают
+	// больше ExtractMaxParallel одновременных чтений архивов, чтобы на
+	// медленном диске (или во время импорта) запросы ждали очередь слота,
+	// а не конкурировали за диск.
+	extractLimiter := iolimit.New(cfg.ExtractMaxParallel)
 	coverService := covers.NewService(
 		publicationStore,
 		contentService,
 		filepath.Join(cfg.CacheDir, "covers"),
 		logger,
+		extractLimiter,
+		cfg.ExtractTimeout,
 	)
 	bookImagesService := bookimages.NewService(
 		publicationStore,
 		contentService,
 		filepath.Join(cfg.CacheDir, "resources"),
 		logger,
+		extractLimiter,
+		cfg.ExtractTimeout,
 	)
 	importer := importing.NewService(
 		libraryStore,
@@ -315,7 +337,7 @@ func run() error {
 			BookImages:      bookImagesService,
 			Maintenance:     maintenanceService,
 			Jobs:            jobsManager,
-			Readiness:       databases,
+			Readiness:       readersReadiness{databases: databases},
 			SwaggerUI:       httpSwagger.WrapHandler,
 			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,
 			UI:              webUI,
@@ -323,6 +345,7 @@ func run() error {
 			OIDC:            oidcClient,
 			AuthMode:        cfg.AuthMode,
 			UIBaseURL:       cfg.OIDC.UIBaseURL,
+			APITimeout:      cfg.APITimeout,
 		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

@@ -41,6 +41,15 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MaintenanceRunTimeout != 5*time.Minute {
 		t.Errorf("MaintenanceRunTimeout = %v, want %v", cfg.MaintenanceRunTimeout, 5*time.Minute)
 	}
+	if cfg.APITimeout != 30*time.Second {
+		t.Errorf("APITimeout = %v, want %v", cfg.APITimeout, 30*time.Second)
+	}
+	if cfg.ExtractTimeout != 60*time.Second {
+		t.Errorf("ExtractTimeout = %v, want %v", cfg.ExtractTimeout, 60*time.Second)
+	}
+	if cfg.ExtractMaxParallel != 2 {
+		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 2)
+	}
 }
 
 func TestLoadCustomValues(t *testing.T) {
@@ -56,6 +65,9 @@ func TestLoadCustomValues(t *testing.T) {
 		"BOOKCATALOG_SHUTDOWN_TIMEOUT":     "3s",
 		"BOOKCATALOG_MAINTENANCE_ENABLED":  "false",
 		"BOOKCATALOG_MAINTENANCE_INTERVAL": "30m",
+		"BOOKCATALOG_API_TIMEOUT":          "45s",
+		"BOOKCATALOG_EXTRACT_TIMEOUT":      "0",
+		"BOOKCATALOG_EXTRACT_MAX_PARALLEL": "4",
 	}
 	cfg, err := load(func(key string) string { return values[key] })
 	if err != nil {
@@ -85,6 +97,15 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.MaintenanceInterval != 30*time.Minute {
 		t.Errorf("MaintenanceInterval = %v, want %v", cfg.MaintenanceInterval, 30*time.Minute)
+	}
+	if cfg.APITimeout != 45*time.Second {
+		t.Errorf("APITimeout = %v, want %v", cfg.APITimeout, 45*time.Second)
+	}
+	if cfg.ExtractTimeout != 0 {
+		t.Errorf("ExtractTimeout = %v, want 0 (limit disabled)", cfg.ExtractTimeout)
+	}
+	if cfg.ExtractMaxParallel != 4 {
+		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 4)
 	}
 }
 
@@ -127,6 +148,34 @@ func TestLoadRejectsInvalidMaintenanceInterval(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid maintenance interval error")
+	}
+}
+
+func TestLoadRejectsInvalidAPITimeout(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_API_TIMEOUT" {
+			return "-5s"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid API timeout error")
+	}
+}
+
+func TestLoadRejectsInvalidExtractMaxParallel(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_EXTRACT_MAX_PARALLEL" {
+			return "0"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid extract parallelism error")
 	}
 }
 

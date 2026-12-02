@@ -127,6 +127,17 @@ func (db *DB) PingContext(ctx context.Context) error {
 	return nil
 }
 
+// PingReadersContext проверяет только reader-пул. Используется пробами
+// готовности: writer-пул из одного соединения может быть занят длительной
+// записью (импорт), но обслуживание чтения от этого не страдает — readiness
+// не должен из-за этого падать.
+func (db *DB) PingReadersContext(ctx context.Context) error {
+	if err := db.readers.PingContext(ctx); err != nil {
+		return fmt.Errorf("SQLite readers: %w", err)
+	}
+	return nil
+}
+
 // Close закрывает оба пула, агрегируя ошибки.
 func (db *DB) Close() error {
 	return errors.Join(db.writer.Close(), db.readers.Close())

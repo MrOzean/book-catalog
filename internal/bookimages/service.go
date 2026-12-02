@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
@@ -22,6 +23,7 @@ import (
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/imgconvert"
+	"bookcatalog/internal/iolimit"
 )
 
 // maxResourceBytes ограничивает размер одного внешнего ресурса.
@@ -47,12 +49,31 @@ type Service struct {
 	cacheDir string
 	logger   *slog.Logger
 	group    singleflight.Group
+	// limiter ограничивает параллелизм распаковок (общий с сервисом
+	// обложек), extractTimeout — длительность одного извлечения
+	// (<= 0 — без ограничения).
+	limiter        *iolimit.Limiter
+	extractTimeout time.Duration
 }
 
 // NewService создаёт сервис внешних ресурсов; logger логгирует промахи
 // кэша, отсутствующие ресурсы и проблемы записи кэша.
-func NewService(sources SourceStore, files FileOpener, cacheDir string, logger *slog.Logger) *Service {
-	return &Service{sources: sources, files: files, cacheDir: cacheDir, logger: logger}
+func NewService(
+	sources SourceStore,
+	files FileOpener,
+	cacheDir string,
+	logger *slog.Logger,
+	limiter *iolimit.Limiter,
+	extractTimeout time.Duration,
+) *Service {
+	return &Service{
+		sources:        sources,
+		files:          files,
+		cacheDir:       cacheDir,
+		logger:         logger,
+		limiter:        limiter,
+		extractTimeout: extractTimeout,
+	}
 }
 
 // Resource возвращает байты внешнего ресурса книги по id ссылки
@@ -73,7 +94,22 @@ func (service *Service) Resource(ctx context.Context, fileID uuid.UUID, id strin
 		if cached, ok := service.readCache(cacheKey); ok {
 			return cached, nil
 		}
-		return service.loadResource(ctx, fileID, id, cacheKey)
+		// Как и в сервисе обложек: извлечение ограничено таймаутом и
+		// слотом общего лимитера распаковок.
+		workCtx := context.WithoutCancel(ctx)
+		if service.extractTimeout > 0 {
+			var cancel context.CancelFunc
+			workCtx, cancel = context.WithTimeout(workCtx, service.extractTimeout)
+			defer cancel()
+		}
+		release, err := service.limiter.Acquire(workCtx)
+		if err != nil {
+			service.logger.Debug("resource extraction slot wait aborted",
+				"file_id", fileID, "id", id, "error", err)
+			return nil, err
+		}
+		defer release()
+		return service.loadResource(workCtx, fileID, id, cacheKey)
 	})
 	if err != nil {
 		return content.Cover{}, err

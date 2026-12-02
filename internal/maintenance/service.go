@@ -131,13 +131,20 @@ func (service *Service) runOnce(ctx context.Context) {
 // maintain выполняет один цикл обслуживания. Оба шага идемпотентны и
 // безопасны при конкурентных читателях; busy_timeout пула разрешает
 // кратковременное ожидание активных снапшотов читателей.
+//
+// Чекпоинт выполняется через reader-пул, а не writer: это не пишущая
+// транзакция, но на большом WAL (после импорта) копирование кадров занимает
+// десятки секунд, и всё это время единственное writer-соединение простаивало
+// бы, блокируя пользовательские записи. optimize пишет статистику и потому
+// остаётся на writer-пуле.
 func (service *Service) maintain(ctx context.Context) error {
 	// Ограничиваем время одного цикла, чтобы не копить WAL при тяжёлом чекпоинте.
 	ctx, cancel := context.WithTimeout(ctx, service.runTimeout)
 	defer cancel()
 
+	checkpointStarted := time.Now()
 	// wal_checkpoint(TRUNCATE) возвращает строку (busy, log, checkpointed).
-	checkpointRows, err := service.db.Writer().QueryContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	checkpointRows, err := service.db.Reader().QueryContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	if err != nil {
 		return fmt.Errorf("wal checkpoint: %w", err)
 	}
@@ -154,13 +161,17 @@ func (service *Service) maintain(ctx context.Context) error {
 	}
 	if busy != 0 {
 		service.logger.Warn("wal checkpoint incomplete: readers hold old snapshots",
-			"logFrames", logFrames, "checkpointed", checkpointed)
+			"log_frames", logFrames, "checkpointed", checkpointed,
+			"duration", time.Since(checkpointStarted))
 	} else {
-		service.logger.Info("wal checkpoint complete", "log_frames", logFrames, "checkpointed", checkpointed)
+		service.logger.Info("wal checkpoint complete",
+			"log_frames", logFrames, "checkpointed", checkpointed,
+			"duration", time.Since(checkpointStarted))
 	}
 
 	// optimize обновляет sqlite_stat1 только для таблиц, изменившихся
 	// существенно с прошлого анализа; на неизменном каталоге почти бесплатен.
+	optimizeStarted := time.Now()
 	optimizeRows, err := service.db.Writer().QueryContext(ctx, "PRAGMA optimize")
 	if err != nil {
 		return fmt.Errorf("optimize: %w", err)
@@ -175,7 +186,8 @@ func (service *Service) maintain(ctx context.Context) error {
 	if err := optimizeRows.Err(); err != nil {
 		return fmt.Errorf("optimize iterate: %w", err)
 	}
-	service.logger.Info("sqlite optimize complete", "optimized", optimized)
+	service.logger.Info("sqlite optimize complete",
+		"optimized", optimized, "duration", time.Since(optimizeStarted))
 	return nil
 }
 

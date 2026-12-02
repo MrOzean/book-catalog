@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,11 @@ import (
 // maxRequestBodySize ограничивает тело JSON-запроса (1 MiB), чтобы
 // декодирование body не потребляло неограниченную память.
 const maxRequestBodySize = 1 << 20 // 1 MiB
+
+// readinessPingTimeout ограничивает проверку баз в readiness-пробе: проба
+// обязана отвечать быстро даже на перегруженном диске, иначе оркестратор
+// будет ждать её дольше собственного таймаута.
+const readinessPingTimeout = 2 * time.Second
 
 // HealthResponse — ответ liveness/readiness-проб: статус процесса.
 type HealthResponse struct {
@@ -123,6 +129,12 @@ type Dependencies struct {
 	OIDC      *oidc.Client
 	AuthMode  string
 	UIBaseURL string
+
+	// APITimeout ограничивает время обработки JSON API-запросов: при занятой
+	// базе или медленном диске клиент получает 503 вместо бесконечного
+	// ожидания. Потоковые endpoint'ы (файл, обложка, ресурс книги) не
+	// ограничиваются — они живут по своим лимитам. 0 отключает ограничение.
+	APITimeout time.Duration
 }
 
 // Server — HTTP-сервер каталога: маршруты, middleware и хендлеры.
@@ -146,9 +158,36 @@ func New(logger *slog.Logger, deps Dependencies) *Server {
 }
 
 // Handler возвращает корневой http.Handler со всеми middleware
-// (recoverPanics → logRequests → mux).
+// (recoverPanics → logRequests → apiTimeout → mux).
 func (s *Server) Handler() http.Handler {
-	return s.recoverPanics(s.logRequests(s.mux))
+	return s.recoverPanics(s.logRequests(s.apiTimeout(s.mux)))
+}
+
+// streamingPaths — endpoint'ы с длительной потоковой отдачей или тяжёлым
+// извлечением: API-таймаут на них не действует (у обложек и ресурсов есть
+// собственный extract-таймаут, скачивание файла ограничивает клиент).
+var streamingPaths = map[string]bool{
+	"/api/v1/publications/file":     true,
+	"/api/v1/publications/cover":    true,
+	"/api/v1/publications/resource": true,
+}
+
+// apiTimeout ограничивает время обработки JSON API-запросов. Хендлеры и
+// их зависимости работают с контекстом запроса (database/sql, Bleve),
+// поэтому дедлайн прерывает ожидание соединения из пула и сами запросы;
+// ошибка context.DeadlineExceeded мапится в 503 (writeCatalogError).
+func (s *Server) apiTimeout(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.deps.APITimeout <= 0 ||
+			!strings.HasPrefix(r.URL.Path, "/api/") ||
+			streamingPaths[r.URL.Path] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), s.deps.APITimeout)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // routes регистрирует маршруты API; группа включается только при наличии
@@ -271,7 +310,9 @@ func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
 		return
 	}
-	if err := s.deps.Readiness.PingContext(r.Context()); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), readinessPingTimeout)
+	defer cancel()
+	if err := s.deps.Readiness.PingContext(ctx); err != nil {
 		s.logger.Warn("readiness check failed", "error", err)
 		writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "database unavailable"})
 		return
@@ -304,10 +345,7 @@ func (s *Server) handleAPIHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	libraries, err := s.deps.Catalog.ListLibraries(r.Context())
 	if err != nil {
-		s.logger.Error("list libraries failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "failed to list libraries",
-		})
+		s.writeCatalogError(w, err, "list libraries")
 		return
 	}
 	if libraries == nil {
@@ -337,16 +375,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 
 	library, err := s.deps.Catalog.CreateLibrary(r.Context(), input)
 	if err != nil {
-		var validationErr catalog.ValidationError
-		if errors.As(err, &validationErr) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
-			return
-		}
-
-		s.logger.Error("create library failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "failed to create library",
-		})
+		s.writeCatalogError(w, err, "create library")
 		return
 	}
 	s.logger.Info("library created", "library_id", library.ID, "name", library.Name)
@@ -832,8 +861,7 @@ func (s *Server) handleFileOrigin(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
 			return
 		}
-		s.logger.Error("load file origin failed", "file_id", fileID, "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load file origin"})
+		s.writeCatalogError(w, err, "load file origin")
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
@@ -1397,7 +1425,8 @@ func (s *Server) writeJobSubmitError(w http.ResponseWriter, err error, operation
 
 // writeCatalogError мапит ошибки каталога на HTTP-статусы:
 // ValidationError → 400, рассинхрон схемы поискового индекса → 409,
-// отсутствие библиотеки → 404, остальное → 500 с Error-логом.
+// отсутствие библиотеки → 404, истёкший дедлайн запроса → 503,
+// остальное → 500 с Error-логом.
 func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation string) {
 	var validationErr catalog.ValidationError
 	if errors.As(err, &validationErr) {
@@ -1410,6 +1439,16 @@ func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation s
 	}
 	if errors.Is(err, catalog.ErrLibraryNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "library not found"})
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Дедлайн запроса (занятая импортом база, медленный диск): быстрый
+		// 503 вместо вечного спиннера; клиент может повторить позже.
+		s.logger.Warn(operation+" timed out", "error", err)
+		w.Header().Set("Retry-After", "5")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "server is busy, try again later",
+		})
 		return
 	}
 

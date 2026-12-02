@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -20,6 +21,7 @@ import (
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/covers"
+	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/storage"
 )
 
@@ -82,6 +84,8 @@ func main() {
 		contentService,
 		cfg.CacheDir+string(os.PathSeparator)+"covers-probe",
 		slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		iolimit.New(2),
+		time.Minute,
 	)
 	cover, err := coverService.Cover(ctx, fileID)
 	if err != nil {

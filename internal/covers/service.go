@@ -20,6 +20,7 @@ import (
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/imgconvert"
+	"bookcatalog/internal/iolimit"
 )
 
 // maxCoverBytes ограничивает размер одной обложки (защита от повреждённых
@@ -43,6 +44,12 @@ type Service struct {
 	cacheDir string
 	logger   *slog.Logger
 	group    singleflight.Group
+	// limiter ограничивает параллелизм распаковок (общий с сервисом
+	// ресурсов): на медленном диске очередь ожидания слота деградирует
+	// предсказуемо, а не превращает каждый запрос в минутное висение.
+	limiter *iolimit.Limiter
+	// extractTimeout ограничивает одно извлечение; <= 0 — без ограничения.
+	extractTimeout time.Duration
 }
 
 // NewService создаёт сервис обложек; logger логгирует промахи кэша,
@@ -52,8 +59,17 @@ func NewService(
 	files FileOpener,
 	cacheDir string,
 	logger *slog.Logger,
+	limiter *iolimit.Limiter,
+	extractTimeout time.Duration,
 ) *Service {
-	return &Service{sources: sources, files: files, cacheDir: cacheDir, logger: logger}
+	return &Service{
+		sources:        sources,
+		files:          files,
+		cacheDir:       cacheDir,
+		logger:         logger,
+		limiter:        limiter,
+		extractTimeout: extractTimeout,
+	}
 }
 
 // Cover возвращает обложку media-файла. Горячий путь — дисковый кэш;
@@ -81,7 +97,22 @@ func (service *Service) Cover(ctx context.Context, fileID uuid.UUID) (content.Co
 			}
 			return cached, nil
 		}
-		return service.extractAndCache(ctx, fileID)
+		// Извлечение оторвано от контекста запроса: ушедший клиент не
+		// прерывает работу (кэш прогревается для следующих запросов),
+		// но она ограничена таймаутом и слотом лимитера.
+		workCtx := context.WithoutCancel(ctx)
+		if service.extractTimeout > 0 {
+			var cancel context.CancelFunc
+			workCtx, cancel = context.WithTimeout(workCtx, service.extractTimeout)
+			defer cancel()
+		}
+		release, err := service.limiter.Acquire(workCtx)
+		if err != nil {
+			service.logger.Debug("cover extraction slot wait aborted", "file_id", fileID, "error", err)
+			return nil, err
+		}
+		defer release()
+		return service.extractAndCache(workCtx, fileID)
 	})
 	select {
 	case value := <-result:

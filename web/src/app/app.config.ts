@@ -46,6 +46,7 @@ import { routes } from './app.routes';
 import { authInterceptor } from './services/auth/auth.interceptor';
 import { AVAILABLE_LANGUAGES, detectLanguage } from './services/i18n/language.service';
 import { TranslocoHttpLoader } from './services/i18n/transloco-loader';
+import { timeoutInterceptor } from './services/timeout.interceptor';
 
 // Сгенерированный клиент ходит на тот же origin, что и SPA: так работают
 // cookie-сессии, dev-proxy и раздача UI из Go-бинарника без CORS.
@@ -88,7 +89,7 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideZonelessChangeDetection(),
-    provideHttpClient(withFetch(), withInterceptors([authInterceptor])),
+    provideHttpClient(withFetch(), withInterceptors([timeoutInterceptor, authInterceptor])),
     provideRouter(routes),
     provideNzIcons(APP_ICONS),
     provideNzI18n(initialLanguage === 'en' ? en_US : ru_RU),

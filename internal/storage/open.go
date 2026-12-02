@@ -65,6 +65,19 @@ func (d *Databases) PingContext(ctx context.Context) error {
 	return nil
 }
 
+// PingReadersContext проверяет только reader-пулы обеих баз: проба
+// готовности не должна зависеть от writer'а, занятого длительной записью
+// (импорт каталога).
+func (d *Databases) PingReadersContext(ctx context.Context) error {
+	if err := d.Catalog.PingReadersContext(ctx); err != nil {
+		return fmt.Errorf("catalog database: %w", err)
+	}
+	if err := d.Users.PingReadersContext(ctx); err != nil {
+		return fmt.Errorf("users database: %w", err)
+	}
+	return nil
+}
+
 // Close закрывает обе базы, агрегируя ошибки закрытия.
 func (d *Databases) Close() error {
 	return errors.Join(d.Catalog.Close(), d.Users.Close())

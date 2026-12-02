@@ -21,6 +21,9 @@ const (
 	defaultMaintenanceInterval   = time.Hour
 	defaultMaintenanceRunTimeout = 5 * time.Minute
 	defaultSessionTTL            = 180 * 24 * time.Hour
+	defaultAPITimeout            = 30 * time.Second
+	defaultExtractTimeout        = 60 * time.Second
+	defaultExtractMaxParallel    = 2
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -38,6 +41,17 @@ type Config struct {
 	ReadHeaderTimeout time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
+
+	// APITimeout ограничивает время обработки JSON API-запросов: при занятой
+	// базе (импорт) или медленном диске клиент получает 503 вместо вечного
+	// ожидания. Потоковые endpoint'ы (файлы, обложки) не ограничиваются.
+	// 0 отключает ограничение.
+	APITimeout time.Duration
+	// ExtractTimeout ограничивает одно извлечение обложки/ресурса из книги
+	// или архива. ExtractMaxParallel — сколько извлечений выполняется
+	// одновременно: лишние запросы ждут слот, не забивая диск.
+	ExtractTimeout     time.Duration
+	ExtractMaxParallel int
 
 	// Фоновое обслуживание SQLite: чекпоинт WAL + optimize по расписанию.
 	MaintenanceEnabled    bool
@@ -94,6 +108,9 @@ func load(getenv func(string) string) (Config, error) {
 		MaintenanceEnabled:    true,
 		MaintenanceInterval:   defaultMaintenanceInterval,
 		MaintenanceRunTimeout: defaultMaintenanceRunTimeout,
+		APITimeout:            defaultAPITimeout,
+		ExtractTimeout:        defaultExtractTimeout,
+		ExtractMaxParallel:    defaultExtractMaxParallel,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -124,6 +141,30 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_SHUTDOWN_TIMEOUT must be a positive duration")
 		}
 		cfg.ShutdownTimeout = timeout
+	}
+
+	if value := getenv("BOOKCATALOG_API_TIMEOUT"); value != "" {
+		timeout, err := time.ParseDuration(value)
+		if err != nil || timeout < 0 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_API_TIMEOUT must be a non-negative duration (0 disables the limit)")
+		}
+		cfg.APITimeout = timeout
+	}
+
+	if value := getenv("BOOKCATALOG_EXTRACT_TIMEOUT"); value != "" {
+		timeout, err := time.ParseDuration(value)
+		if err != nil || timeout < 0 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_EXTRACT_TIMEOUT must be a non-negative duration (0 disables the limit)")
+		}
+		cfg.ExtractTimeout = timeout
+	}
+
+	if value := getenv("BOOKCATALOG_EXTRACT_MAX_PARALLEL"); value != "" {
+		parallel, err := strconv.Atoi(value)
+		if err != nil || parallel < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_EXTRACT_MAX_PARALLEL must be a positive number")
+		}
+		cfg.ExtractMaxParallel = parallel
 	}
 
 	if value := getenv("BOOKCATALOG_MAINTENANCE_ENABLED"); value != "" {
@@ -183,6 +224,9 @@ func load(getenv func(string) string) (Config, error) {
 		"read_header_timeout", cfg.ReadHeaderTimeout,
 		"idle_timeout", cfg.IdleTimeout,
 		"shutdown_timeout", cfg.ShutdownTimeout,
+		"api_timeout", cfg.APITimeout,
+		"extract_timeout", cfg.ExtractTimeout,
+		"extract_max_parallel", cfg.ExtractMaxParallel,
 		"maintenance_enabled", cfg.MaintenanceEnabled,
 		"maintenance_interval", cfg.MaintenanceInterval,
 		"maintenance_run_timeout", cfg.MaintenanceRunTimeout,

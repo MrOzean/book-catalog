@@ -17,6 +17,7 @@ import (
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/iolimit"
 )
 
 type fakeSourceStore struct {
@@ -128,6 +129,8 @@ func newTestService(t *testing.T, source *fakeSourceStore, opener *fakeFileOpene
 		opener,
 		filepath.Join(t.TempDir(), "resources"),
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		iolimit.New(2),
+		30*time.Second,
 	)
 }
 

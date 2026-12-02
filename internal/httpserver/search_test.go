@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -56,6 +57,29 @@ func TestSearchPublicationsEndpoint(t *testing.T) {
 		query.Sort != catalog.PublicationSortTitle || query.Order != catalog.SortOrderDescending ||
 		query.Page != 1 || query.PageSize != 25 {
 		t.Errorf("query = %+v", query)
+	}
+}
+
+func TestAPITimeoutReturnsServiceUnavailable(t *testing.T) {
+	t.Parallel()
+
+	// Запрос, зависший на занятой базе, обрывается API-дедлайном:
+	// клиент получает 503 с Retry-After вместо бесконечного ожидания.
+	searcher := &fakePublicationSearcher{waitForContext: true}
+	handler := New(testLogger(), Dependencies{
+		Search:     searcher,
+		APITimeout: 20 * time.Millisecond,
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/publications", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if response.Header().Get("Retry-After") == "" {
+		t.Error("Retry-After header is empty, want a retry hint")
 	}
 }
 
@@ -357,9 +381,16 @@ type fakePublicationSearcher struct {
 	reindexErr       error
 	query            catalog.PublicationQuery
 	filterValueQuery catalog.FilterValueQuery
+	// waitForContext имитирует зависший запрос (занятая база, медленный
+	// диск): Search блокируется до отмены контекста и возвращает его ошибку.
+	waitForContext bool
 }
 
-func (searcher *fakePublicationSearcher) Search(_ context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+func (searcher *fakePublicationSearcher) Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	if searcher.waitForContext {
+		<-ctx.Done()
+		return catalog.PublicationPage{}, ctx.Err()
+	}
 	searcher.query = query
 	return searcher.page, searcher.searchErr
 }
