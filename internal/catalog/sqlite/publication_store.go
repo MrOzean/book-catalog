@@ -757,6 +757,10 @@ type publicationImportSession struct {
 	importedCount   int
 	issueCount      int
 	closed          bool
+	// flushDuration — суммарное время записи чанков в базу. Вместе с общей
+	// длительностью импорта показывает расклад «сканирование против записи»:
+	// по нему видно, что тормозит — источник (диск/разбор) или SQLite.
+	flushDuration time.Duration
 }
 
 // Generation возвращает поколение, в которое пишет сессия.
@@ -770,6 +774,9 @@ func (session *publicationImportSession) flushChunk(ctx context.Context) error {
 	if len(session.pendingPublications) == 0 && len(session.pendingIssues) == 0 {
 		return nil
 	}
+	startedAt := time.Now()
+	defer func() { session.flushDuration += time.Since(startedAt) }()
+
 	tx, err := session.store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		logger().Error("begin import chunk transaction failed",
@@ -811,6 +818,7 @@ func (session *publicationImportSession) flushChunk(ctx context.Context) error {
 		"generation_id", session.generation.ID,
 		"chunks", session.committedChunks,
 		"imported", session.importedCount,
+		"duration", time.Since(startedAt),
 	)
 	return nil
 }
@@ -1194,12 +1202,18 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 
 	session.generation.Status = catalog.GenerationStatusPublished
 	session.generation.FinishedAt = &now
-	logger().Debug("import committed",
+	// Info, а не Debug: раз в импорт, и это главный источник расклада
+	// «сканирование против записи в SQLite»: flush_total_duration против
+	// общей длительности импорта из лога importing.
+	finalCommitDuration := time.Since(startedAt)
+	logger().Info("import staging committed",
 		"library_id", session.libraryID,
 		"generation_id", session.generation.ID,
 		"imported_count", session.importedCount,
 		"issue_count", session.issueCount,
-		"duration", time.Since(startedAt),
+		"chunks", session.committedChunks,
+		"flush_total_duration", session.flushDuration+finalCommitDuration,
+		"final_commit_duration", finalCommitDuration,
 	)
 	return nil
 }
