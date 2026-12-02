@@ -127,6 +127,26 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/auth/methods": {
+            "get": {
+                "description": "Возвращает доступные способы аутентификации: локальный пароль и OIDC. Открытый endpoint, используется страницей входа.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Способы входа",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.AuthMethodsResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/oidc/callback": {
             "get": {
                 "description": "Точка возврата провайдера: обменивает код на ID-токен, создаёт сессию и перенаправляет в UI.",
@@ -155,19 +175,13 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirect в UI с сессионной куки",
+                        "description": "Redirect в UI с сессионной куки; при ошибке — на /login?error=oidc",
                         "schema": {
                             "type": "string"
                         }
                     },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ErrorResponse"
-                        }
-                    },
-                    "502": {
-                        "description": "Bad Gateway",
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -1326,6 +1340,107 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/profile": {
+            "patch": {
+                "description": "Меняет отображаемое имя текущего пользователя.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Обновить профиль",
+                "parameters": [
+                    {
+                        "description": "Новое отображаемое имя",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.UpdateProfileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/users.User"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profile/password": {
+            "post": {
+                "description": "Меняет пароль текущего пользователя после проверки текущего пароля. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Сменить свой пароль",
+                "parameters": [
+                    {
+                        "description": "Текущий и новый пароль",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ChangeOwnPasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/publications": {
             "get": {
                 "description": "Возвращает карточку публикации по UUID: метаданные, авторы, серия и файловый локатор.",
@@ -1975,6 +2090,81 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/settings": {
+            "get": {
+                "description": "Возвращает JSON-документ персональных настроек текущего пользователя. Пока настройки не сохранялись — пустой объект.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Настройки пользователя",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Заменяет JSON-документ персональных настроек текущего пользователя. Документ обязан быть JSON-объектом размером до 64 КиБ.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Сохранить настройки пользователя",
+                "parameters": [
+                    {
+                        "description": "JSON-объект настроек",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/users": {
             "get": {
                 "description": "Возвращает локальных и OIDC-пользователей. Только для admin.",
@@ -2044,6 +2234,67 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/users/delete": {
+            "post": {
+                "description": "Удаляет пользователя вместе с сессиями и настройками. Нельзя удалить собственную учётную запись и последнего администратора. Только для admin.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Удалить пользователя",
+                "parameters": [
+                    {
+                        "description": "UUID пользователя",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteUserRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -3019,6 +3270,28 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.AuthMethodsResponse": {
+            "type": "object",
+            "properties": {
+                "oidc": {
+                    "type": "boolean"
+                },
+                "password": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "httpserver.ChangeOwnPasswordRequest": {
+            "type": "object",
+            "properties": {
+                "currentPassword": {
+                    "type": "string"
+                },
+                "newPassword": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.CreateUserRequest": {
             "type": "object",
             "properties": {
@@ -3033,6 +3306,14 @@ const docTemplate = `{
                 },
                 "role": {
                     "$ref": "#/definitions/users.Role"
+                }
+            }
+        },
+        "httpserver.DeleteUserRequest": {
+            "type": "object",
+            "properties": {
+                "userId": {
+                    "type": "string"
                 }
             }
         },
@@ -3106,6 +3387,14 @@ const docTemplate = `{
                     "$ref": "#/definitions/users.Role"
                 },
                 "userId": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.UpdateProfileRequest": {
+            "type": "object",
+            "properties": {
+                "displayName": {
                     "type": "string"
                 }
             }

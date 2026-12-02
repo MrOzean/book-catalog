@@ -167,6 +167,7 @@ func (s *Server) routes() {
 	// Открытые endpoint'ы аутентификации: доступны без сессии даже в
 	// закрытом режиме. Остальной /api/v1 проходит через requireAuth.
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	s.mux.HandleFunc("GET /api/v1/auth/methods", s.handleAuthMethods)
 	if s.deps.OIDC != nil && s.deps.OIDC.Enabled() {
 		s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 		s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
@@ -175,10 +176,16 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleLogout))
 		s.mux.HandleFunc("GET /api/v1/auth/me", s.requireAuth(s.handleMe))
 
+		s.mux.HandleFunc("PATCH /api/v1/profile", s.requireAuth(s.handleUpdateProfile))
+		s.mux.HandleFunc("POST /api/v1/profile/password", s.requireAuth(s.handleChangeOwnPassword))
+		s.mux.HandleFunc("GET /api/v1/settings", s.requireAuth(s.handleGetSettings))
+		s.mux.HandleFunc("PUT /api/v1/settings", s.requireAuth(s.handlePutSettings))
+
 		s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
 		s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
 		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
 		s.mux.HandleFunc("POST /api/v1/users/role", s.requireAdmin(s.handleSetUserRole))
+		s.mux.HandleFunc("POST /api/v1/users/delete", s.requireAdmin(s.handleDeleteUser))
 	}
 
 	if s.deps.Catalog != nil {

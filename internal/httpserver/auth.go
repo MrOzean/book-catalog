@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/users"
 )
 
@@ -421,9 +420,8 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 //	@Produce		plain
 //	@Param			code	query	string	true	"Authorization code"
 //	@Param			state	query	string	true	"Login state"
-//	@Success		302	{string}	string	"Redirect в UI с сессионной куки"
-//	@Failure		400	{object}	ErrorResponse
-//	@Failure		502	{object}	ErrorResponse
+//	@Success		302	{string}	string	"Redirect в UI с сессионной куки; при ошибке — на /login?error=oidc"
+//	@Failure		404	{object}	ErrorResponse
 //	@Router			/api/v1/auth/oidc/callback [get]
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if s.deps.OIDC == nil || !s.deps.OIDC.Enabled() {
@@ -434,23 +432,18 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if providerError := query.Get("error"); providerError != "" {
 		s.logger.Warn("OIDC provider returned an error", "error", providerError,
 			"description", query.Get("error_description"))
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "OIDC login failed: " + providerError,
-		})
+		s.redirectOIDCError(w, r)
 		return
 	}
 	// HandleCallback обменивает code на ID-токен и верифицирует state и nonce:
 	// state сверяется с одноразовым значением, сохранённым при построении
 	// LoginURL (защита от CSRF), nonce — с claim'ом ID-токена (защита от
-	// replay). Невалидный state мапится на 400, сбой провайдера — на 502.
+	// replay). Невалидный state и сбой провайдера возвращают пользователя
+	// на страницу входа с маркером ошибки.
 	identity, err := s.deps.OIDC.HandleCallback(r.Context(), query.Get("state"), query.Get("code"))
 	if err != nil {
 		s.logger.Warn("OIDC callback failed", "error", err)
-		status := http.StatusBadGateway
-		if errors.Is(err, oidc.ErrUnknownState) {
-			status = http.StatusBadRequest
-		}
-		writeJSON(w, status, map[string]string{"error": "OIDC login failed"})
+		s.redirectOIDCError(w, r)
 		return
 	}
 	user, err := s.deps.Users.UpsertOIDCUser(r.Context(), users.ExternalIdentity{
@@ -462,18 +455,24 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.logger.Error("upsert OIDC user failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to provision user"})
+		s.redirectOIDCError(w, r)
 		return
 	}
 	session, err := s.deps.Users.CreateOIDCSession(r.Context(), user.ID)
 	if err != nil {
 		s.logger.Error("create OIDC session failed", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create session"})
+		s.redirectOIDCError(w, r)
 		return
 	}
 	setSessionCookie(w, session.Token, session.ExpiresAt)
 	s.logger.Info("user logged in via OIDC", "login", user.Login, "user_id", user.ID)
 	http.Redirect(w, r, s.deps.UIBaseURL, http.StatusFound)
+}
+
+// redirectOIDCError возвращает браузер на страницу входа с маркером ошибки:
+// OIDC — браузерный редирект-флоу, и JSON-ответ пользователь бы не увидел.
+func (s *Server) redirectOIDCError(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, strings.TrimSuffix(s.deps.UIBaseURL, "/")+"/login?error=oidc", http.StatusFound)
 }
 
 // loginRate — простой in-memory rate limiter для попыток входа.

@@ -1,0 +1,204 @@
+<section class="admin-users">
+  <bc-data-table
+    titleKey="admin.users.title"
+    [headingLevel]="1"
+    emptyKey="admin.users.empty"
+    [items]="users()"
+    [loading]="loading()"
+    [error]="error()"
+    [trackBy]="byId"
+    (retry)="load()"
+  >
+    <div dataTableActions>
+      <button nz-button nzType="default" type="button" (click)="load()" [disabled]="loading()">
+        <span nz-icon nzType="reload"></span>
+        {{ 'common.refresh' | transloco }}
+      </button>
+      <button nz-button nzType="primary" type="button" (click)="openCreate()">
+        <span nz-icon nzType="plus"></span>
+        {{ 'admin.users.add' | transloco }}
+      </button>
+    </div>
+
+    <ng-template #head>
+      <tr>
+        <th>{{ 'admin.users.colLogin' | transloco }}</th>
+        <th>{{ 'admin.users.colName' | transloco }}</th>
+        <th>{{ 'admin.users.colRole' | transloco }}</th>
+        <th>{{ 'admin.users.colSource' | transloco }}</th>
+        <th>{{ 'admin.users.colCreated' | transloco }}</th>
+        <th>{{ 'admin.users.colActions' | transloco }}</th>
+      </tr>
+    </ng-template>
+
+    <ng-template #row let-user>
+      <td>
+        {{ user.login }}
+        @if (user.id === currentUserId()) {
+          <nz-tag nzColor="blue">{{ 'admin.users.youTag' | transloco }}</nz-tag>
+        }
+      </td>
+      <td>{{ user.displayName || '—' }}</td>
+      <td>
+        <nz-select
+          [ngModel]="user.role"
+          [nzDisabled]="user.id === currentUserId() || busyIds().has(user.id ?? '')"
+          [attr.aria-label]="'admin.users.colRole' | transloco"
+          (ngModelChange)="changeRole(user, $event)"
+        >
+          @for (role of roles; track role) {
+            <nz-option [nzValue]="role" [nzLabel]="('admin.users.role.' + role) | transloco" />
+          }
+        </nz-select>
+      </td>
+      <td>
+        @if (user.oidcIssuer) {
+          <nz-tag nzColor="purple">OIDC</nz-tag>
+        } @else {
+          <nz-tag>{{ 'admin.users.sourceLocal' | transloco }}</nz-tag>
+        }
+      </td>
+      <td>{{ user.createdAt | date: 'dd.MM.yyyy' }}</td>
+      <td>
+        <div class="admin-users__row-actions">
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            type="button"
+            [disabled]="!user.id || busyIds().has(user.id ?? '')"
+            (click)="openPassword(user)"
+          >
+            <span nz-icon nzType="key"></span>
+            {{ 'admin.users.password' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            nzDanger
+            type="button"
+            [nzLoading]="busyIds().has(user.id ?? '')"
+            [disabled]="user.id === currentUserId()"
+            nz-popconfirm
+            [nzPopconfirmTitle]="'admin.users.deleteConfirm' | transloco : { login: user.login }"
+            (nzOnConfirm)="remove(user)"
+          >
+            <span nz-icon nzType="delete"></span>
+            {{ 'admin.users.delete' | transloco }}
+          </button>
+        </div>
+      </td>
+    </ng-template>
+  </bc-data-table>
+</section>
+
+<nz-drawer
+  [nzVisible]="createOpen()"
+  [nzTitle]="'admin.users.createTitle' | transloco"
+  [nzFooter]="createFooterTpl"
+  [nzWidth]="420"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeCreate()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="admin-users__form">
+      @if (createError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="createError()" />
+      }
+
+      <bc-input [label]="'admin.users.fieldLogin' | transloco" [required]="true">
+        <input nz-input [(ngModel)]="createForm.login" maxlength="64" required placeholder=" " autocomplete="off" />
+      </bc-input>
+
+      <bc-input [label]="'admin.users.fieldName' | transloco">
+        <input nz-input [(ngModel)]="createForm.displayName" maxlength="128" placeholder=" " autocomplete="off" />
+      </bc-input>
+
+      <bc-input [label]="'admin.users.fieldPassword' | transloco" [required]="true">
+        <input
+          nz-input
+          type="password"
+          [(ngModel)]="createForm.password"
+          required
+          placeholder=" "
+          autocomplete="new-password"
+        />
+      </bc-input>
+      <p class="admin-users__hint">{{ 'admin.users.passwordHint' | transloco }}</p>
+
+      <bc-select [label]="'admin.users.colRole' | transloco">
+        <nz-select [(ngModel)]="createForm.role" nzBlock>
+          @for (role of roles; track role) {
+            <nz-option [nzValue]="role" [nzLabel]="('admin.users.role.' + role) | transloco" />
+          }
+        </nz-select>
+      </bc-select>
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #createFooterTpl>
+  <div class="admin-users__footer">
+    <button nz-button nzType="default" type="button" (click)="closeCreate()" [disabled]="creating()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="creating()"
+      [disabled]="!canCreate()"
+      (click)="create()"
+    >
+      {{ (creating() ? 'admin.users.creating' : 'admin.users.create') | transloco }}
+    </button>
+  </div>
+</ng-template>
+
+<nz-drawer
+  [nzVisible]="passwordUser() !== null"
+  [nzTitle]="'admin.users.passwordTitle' | transloco : { login: passwordUser()?.login }"
+  [nzFooter]="passwordFooterTpl"
+  [nzWidth]="420"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closePassword()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="admin-users__form">
+      @if (passwordError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
+      }
+
+      <bc-input [label]="'admin.users.fieldPassword' | transloco" [required]="true">
+        <input
+          nz-input
+          type="password"
+          [(ngModel)]="newPassword"
+          required
+          placeholder=" "
+          autocomplete="new-password"
+        />
+      </bc-input>
+      <p class="admin-users__hint">{{ 'admin.users.passwordResetHint' | transloco }}</p>
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #passwordFooterTpl>
+  <div class="admin-users__footer">
+    <button nz-button nzType="default" type="button" (click)="closePassword()" [disabled]="passwordSaving()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="passwordSaving()"
+      [disabled]="newPassword.length < 8"
+      (click)="savePassword()"
+    >
+      {{ (passwordSaving() ? 'admin.users.saving' : 'admin.users.passwordSubmit') | transloco }}
+    </button>
+  </div>
+</ng-template>

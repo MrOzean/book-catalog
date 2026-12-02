@@ -53,9 +53,11 @@
         {{ (submitting() ? 'login.submitting' : 'login.submit') | transloco }}
       </button>
 
-      <button nz-button nzBlock type="button" class="login__oidc" (click)="oidcLogin()">
-        {{ 'login.oidc' | transloco }}
-      </button>
+      @if (oidcEnabled()) {
+        <button nz-button nzBlock type="button" class="login__oidc" (click)="oidcLogin()">
+          {{ 'login.oidc' | transloco }}
+        </button>
+      }
     </form>
   </nz-card>
 </main>

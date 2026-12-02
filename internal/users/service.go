@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -207,6 +208,134 @@ func (service *Service) SetPassword(ctx context.Context, userID uuid.UUID, passw
 	// токен не должен работать после того, как владелец сменил пароль.
 	if err := service.store.DeleteUserSessions(ctx, userID); err != nil {
 		service.logger.Warn("delete sessions after password change failed", "userId", userID, "error", err)
+	}
+	return nil
+}
+
+// UpdateProfile меняет отображаемое имя самого пользователя и возвращает
+// обновлённую учётную запись.
+func (service *Service) UpdateProfile(ctx context.Context, userID uuid.UUID, displayName string) (User, error) {
+	displayName = strings.TrimSpace(displayName)
+	if len(displayName) > 128 {
+		return User{}, ValidationError("display name must be at most 128 characters")
+	}
+	if err := service.store.UpdateDisplayName(ctx, userID, displayName); err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return User{}, err
+		}
+		service.logger.Error("update profile failed", "user_id", userID, "error", err)
+		return User{}, fmt.Errorf("update profile: %w", err)
+	}
+	return service.store.GetByID(ctx, userID)
+}
+
+// ChangeOwnPassword меняет пароль самого пользователя с проверкой текущего.
+// Текущая сессия (currentToken) сохраняется, остальные завершаются: смена
+// пароля должна выкинуть потенциально украденные сессии, но не само устройство.
+func (service *Service) ChangeOwnPassword(ctx context.Context, userID uuid.UUID, currentPassword, newPassword, currentToken string) error {
+	passwordHash, err := service.store.PasswordHashByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if passwordHash == "" {
+		// OIDC-only пользователю локальный пароль задаёт администратор.
+		return ErrNoLocalPassword
+	}
+	if err := verifyPassword(currentPassword, passwordHash); err != nil {
+		return err
+	}
+	if len(newPassword) < 8 {
+		return ErrWeakPassword
+	}
+	hash, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := service.store.SetPasswordHash(ctx, userID, hash); err != nil {
+		service.logger.Error("change own password failed", "user_id", userID, "error", err)
+		return fmt.Errorf("change password: %w", err)
+	}
+	if tokenHash, decodeErr := decodeToken(currentToken); decodeErr == nil {
+		if err := service.store.DeleteOtherSessions(ctx, userID, tokenHash); err != nil {
+			service.logger.Warn("delete other sessions failed", "userId", userID, "error", err)
+		}
+	} else if err := service.store.DeleteUserSessions(ctx, userID); err != nil {
+		service.logger.Warn("delete sessions after password change failed", "userId", userID, "error", err)
+	}
+	service.logger.Info("user changed own password", "user_id", userID)
+	return nil
+}
+
+// DeleteUser удаляет пользователя вместе с сессиями и настройками. Нельзя
+// удалить собственную учётную запись и последнего администратора (поэтому
+// через DeleteUser база не может опустеть и auto-режим не откроется сам).
+func (service *Service) DeleteUser(ctx context.Context, actorID, userID uuid.UUID) error {
+	if actorID == userID {
+		return ErrCannotDeleteSelf
+	}
+	target, err := service.store.GetByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if target.Role == RoleAdmin {
+		admins, err := service.store.CountAdmins(ctx)
+		if err != nil {
+			return fmt.Errorf("count admins: %w", err)
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	if err := service.store.Delete(ctx, userID); err != nil {
+		service.logger.Error("delete user failed", "user_id", userID, "error", err)
+		return fmt.Errorf("delete user: %w", err)
+	}
+	count, err := service.store.Count(ctx)
+	if err != nil {
+		service.logger.Warn("count users after delete failed", "error", err)
+	} else {
+		service.hasUsers.Store(count > 0)
+	}
+	service.logger.Info("user deleted", "user_id", userID, "login", target.Login)
+	return nil
+}
+
+// MaxSettingsSize ограничивает размер JSON-документа настроек пользователя.
+const MaxSettingsSize = 64 << 10
+
+// GetSettings возвращает JSON-документ настроек пользователя. Пока настройки
+// не сохранялись, возвращается пустой объект {}.
+func (service *Service) GetSettings(ctx context.Context, userID uuid.UUID) ([]byte, error) {
+	if _, err := service.store.GetByID(ctx, userID); err != nil {
+		return nil, err
+	}
+	settings, err := service.store.GetSettings(ctx, userID)
+	if err != nil {
+		service.logger.Error("load settings failed", "user_id", userID, "error", err)
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	if len(settings) == 0 {
+		return []byte("{}"), nil
+	}
+	return settings, nil
+}
+
+// PutSettings сохраняет JSON-документ настроек пользователя. Документ обязан
+// быть JSON-объектом разумного размера — это защита от мусора и переполнения.
+func (service *Service) PutSettings(ctx context.Context, userID uuid.UUID, settings []byte) error {
+	if len(settings) == 0 || len(settings) > MaxSettingsSize {
+		return ValidationError("settings must be a JSON object of at most 64 KiB")
+	}
+	var document map[string]any
+	if err := json.Unmarshal(settings, &document); err != nil {
+		return ValidationError("settings must be a valid JSON object")
+	}
+	if _, err := service.store.GetByID(ctx, userID); err != nil {
+		return err
+	}
+	if err := service.store.PutSettings(ctx, userID, settings); err != nil {
+		service.logger.Error("save settings failed", "user_id", userID, "error", err)
+		return fmt.Errorf("save settings: %w", err)
 	}
 	return nil
 }

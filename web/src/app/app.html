@@ -30,11 +30,15 @@
       </nz-select>
 
       @if (authStore.user(); as user) {
-        <span class="topbar__username">{{ user.displayName || user.login }}</span>
-        <button nz-button nzType="default" type="button" (click)="logout()">
-          <span nz-icon nzType="logout"></span>
-          {{ 'action.logout' | transloco }}
-        </button>
+        @if (!authStore.isOpenMode()) {
+          <a class="topbar__username" routerLink="/profile" routerLinkActive="is-active">
+            {{ user.displayName || user.login }}
+          </a>
+          <button nz-button nzType="default" type="button" (click)="logout()">
+            <span nz-icon nzType="logout"></span>
+            {{ 'action.logout' | transloco }}
+          </button>
+        }
       } @else if (authStore.state() === 'guest') {
         <a nz-button nzType="primary" class="topbar__login" routerLink="/login">
           {{ 'action.login' | transloco }}

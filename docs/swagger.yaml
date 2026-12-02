@@ -531,6 +531,20 @@ definitions:
       title:
         type: string
     type: object
+  httpserver.AuthMethodsResponse:
+    properties:
+      oidc:
+        type: boolean
+      password:
+        type: boolean
+    type: object
+  httpserver.ChangeOwnPasswordRequest:
+    properties:
+      currentPassword:
+        type: string
+      newPassword:
+        type: string
+    type: object
   httpserver.CreateUserRequest:
     properties:
       displayName:
@@ -541,6 +555,11 @@ definitions:
         type: string
       role:
         $ref: '#/definitions/users.Role'
+    type: object
+  httpserver.DeleteUserRequest:
+    properties:
+      userId:
+        type: string
     type: object
   httpserver.ErrorResponse:
     properties:
@@ -587,6 +606,11 @@ definitions:
       role:
         $ref: '#/definitions/users.Role'
       userId:
+        type: string
+    type: object
+  httpserver.UpdateProfileRequest:
+    properties:
+      displayName:
         type: string
     type: object
   jobs.CancelRequest:
@@ -786,6 +810,20 @@ paths:
       summary: Текущий пользователь
       tags:
       - auth
+  /api/v1/auth/methods:
+    get:
+      description: 'Возвращает доступные способы аутентификации: локальный пароль
+        и OIDC. Открытый endpoint, используется страницей входа.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.AuthMethodsResponse'
+      summary: Способы входа
+      tags:
+      - auth
   /api/v1/auth/oidc/callback:
     get:
       description: 'Точка возврата провайдера: обменивает код на ID-токен, создаёт
@@ -805,15 +843,11 @@ paths:
       - text/plain
       responses:
         "302":
-          description: Redirect в UI с сессионной куки
+          description: Redirect в UI с сессионной куки; при ошибке — на /login?error=oidc
           schema:
             type: string
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/httpserver.ErrorResponse'
-        "502":
-          description: Bad Gateway
+        "404":
+          description: Not Found
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: OIDC callback
@@ -1621,6 +1655,74 @@ paths:
       summary: OpenAPI JSON
       tags:
       - system
+  /api/v1/profile:
+    patch:
+      consumes:
+      - application/json
+      description: Меняет отображаемое имя текущего пользователя.
+      parameters:
+      - description: Новое отображаемое имя
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.UpdateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/users.User'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Обновить профиль
+      tags:
+      - auth
+  /api/v1/profile/password:
+    post:
+      consumes:
+      - application/json
+      description: Меняет пароль текущего пользователя после проверки текущего пароля.
+        Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий
+        пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.
+      parameters:
+      - description: Текущий и новый пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.ChangeOwnPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сменить свой пароль
+      tags:
+      - auth
   /api/v1/publications:
     get:
       description: 'Возвращает карточку публикации по UUID: метаданные, авторы, серия
@@ -2087,6 +2189,58 @@ paths:
       summary: Перестроить поисковый индекс
       tags:
       - search
+  /api/v1/settings:
+    get:
+      description: Возвращает JSON-документ персональных настроек текущего пользователя.
+        Пока настройки не сохранялись — пустой объект.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Настройки пользователя
+      tags:
+      - auth
+    put:
+      consumes:
+      - application/json
+      description: Заменяет JSON-документ персональных настроек текущего пользователя.
+        Документ обязан быть JSON-объектом размером до 64 КиБ.
+      parameters:
+      - description: JSON-объект настроек
+        in: body
+        name: settings
+        required: true
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сохранить настройки пользователя
+      tags:
+      - auth
   /api/v1/users:
     get:
       description: Возвращает локальных и OIDC-пользователей. Только для admin.
@@ -2140,6 +2294,47 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Создать пользователя
+      tags:
+      - auth
+  /api/v1/users/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет пользователя вместе с сессиями и настройками. Нельзя удалить
+        собственную учётную запись и последнего администратора. Только для admin.
+      parameters:
+      - description: UUID пользователя
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteUserRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить пользователя
       tags:
       - auth
   /api/v1/users/password:

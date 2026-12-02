@@ -24,6 +24,10 @@ export const routes: Routes = [
         loadChildren: () => import('./modules/catalog/catalog.routes').then((m) => m.CATALOG_ROUTES)
       },
       {
+        path: 'profile',
+        loadChildren: () => import('./modules/profile/profile.routes').then((m) => m.PROFILE_ROUTES)
+      },
+      {
         path: 'admin',
         canActivate: [adminGuard],
         loadChildren: () => import('./modules/admin/admin.routes').then((m) => m.ADMIN_ROUTES)

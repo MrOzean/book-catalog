@@ -76,6 +76,22 @@ describe('App', () => {
     expect(compiled.querySelector('.topbar__username')?.textContent).toContain('Админ');
   });
 
+  it('should hide logout for the synthetic open-mode user', async () => {
+    const fixture = TestBed.createComponent(App);
+    await tick();
+    http
+      .expectOne('/api/v1/auth/me')
+      .flush({ id: '00000000-0000-0000-0000-000000000000', login: 'open-mode', role: 'admin' });
+    await tick();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.topbar__username')).toBeNull();
+    expect(compiled.querySelector('.topbar__user button')).toBeNull();
+    expect(compiled.querySelector('.topbar__login')).toBeNull();
+  });
+
   it('should show a login link when the session is missing', async () => {
     const fixture = TestBed.createComponent(App);
     await tick();

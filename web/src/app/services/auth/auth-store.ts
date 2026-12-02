@@ -6,6 +6,9 @@ import type { users_User } from '@app/api/generated/models/users_User';
 
 export type AuthState = 'unknown' | 'guest' | 'authenticated';
 
+/** Синтетический пользователь open mode: сессии нет, logout для него бессмысленен. */
+export const OPEN_MODE_USER_ID = '00000000-0000-0000-0000-000000000000';
+
 @Injectable({ providedIn: 'root' })
 export class AuthStore {
   private readonly authService = inject(AuthService);
@@ -15,6 +18,7 @@ export class AuthStore {
   readonly user = this.userSignal.asReadonly();
   readonly state = signal<AuthState>('unknown');
   readonly isAdmin = computed(() => this.userSignal()?.role === 'admin');
+  readonly isOpenMode = computed(() => this.userSignal()?.id === OPEN_MODE_USER_ID);
 
   /** Загружает текущего пользователя; 401 переводит store в состояние guest. */
   async load(): Promise<users_User | null> {
@@ -51,6 +55,11 @@ export class AuthStore {
       // Сессия могла уже истечь — локальное состояние очищаем в любом случае.
     }
     this.markGuest();
+  }
+
+  /** Обновляет пользователя в store после редактирования профиля. */
+  applyUser(user: users_User): void {
+    this.userSignal.set(user);
   }
 
   markGuest(): void {

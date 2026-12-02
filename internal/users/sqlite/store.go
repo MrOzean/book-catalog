@@ -41,6 +41,15 @@ func (store *Store) Count(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// CountAdmins возвращает число пользователей с ролью admin.
+func (store *Store) CountAdmins(ctx context.Context) (int64, error) {
+	var count int64
+	if err := store.db.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count admins: %w", err)
+	}
+	return count, nil
+}
+
 func (store *Store) Create(ctx context.Context, user users.User, passwordHash string) error {
 	_, err := store.db.Writer().ExecContext(ctx, `
 		INSERT INTO users (
@@ -173,6 +182,26 @@ func (store *Store) SetRole(ctx context.Context, id uuid.UUID, role users.Role) 
 	`, string(role), sqlite.FormatTime(store.now().UTC()), sqlite.EncodeUUID(id))
 	if err != nil {
 		return fmt.Errorf("update role: %w", err)
+	}
+	return ensureUserAffected(result, id)
+}
+
+// UpdateDisplayName обновляет отображаемое имя пользователя.
+func (store *Store) UpdateDisplayName(ctx context.Context, id uuid.UUID, displayName string) error {
+	result, err := store.db.Writer().ExecContext(ctx, `
+		UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?
+	`, displayName, sqlite.FormatTime(store.now().UTC()), sqlite.EncodeUUID(id))
+	if err != nil {
+		return fmt.Errorf("update display name: %w", err)
+	}
+	return ensureUserAffected(result, id)
+}
+
+// Delete удаляет пользователя; сессии и настройки удаляются каскадом FK.
+func (store *Store) Delete(ctx context.Context, id uuid.UUID) error {
+	result, err := store.db.Writer().ExecContext(ctx, `DELETE FROM users WHERE id = ?`, sqlite.EncodeUUID(id))
+	if err != nil {
+		return fmt.Errorf("delete user: %w", err)
 	}
 	return ensureUserAffected(result, id)
 }
@@ -323,6 +352,47 @@ func (store *Store) DeleteUserSessions(ctx context.Context, userID uuid.UUID) er
 	_, err := store.db.Writer().ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, sqlite.EncodeUUID(userID))
 	if err != nil {
 		return fmt.Errorf("delete user sessions: %w", err)
+	}
+	return nil
+}
+
+// DeleteOtherSessions удаляет все сессии пользователя, кроме текущей
+// (self-service смена пароля сохраняет сессию текущего устройства).
+func (store *Store) DeleteOtherSessions(ctx context.Context, userID uuid.UUID, keepTokenHash [32]byte) error {
+	_, err := store.db.Writer().ExecContext(ctx, `
+		DELETE FROM sessions WHERE user_id = ? AND id != ?
+	`, sqlite.EncodeUUID(userID), keepTokenHash[:])
+	if err != nil {
+		return fmt.Errorf("delete other sessions: %w", err)
+	}
+	return nil
+}
+
+// GetSettings возвращает JSON-документ настроек пользователя; nil, nil —
+// записи ещё нет.
+func (store *Store) GetSettings(ctx context.Context, userID uuid.UUID) ([]byte, error) {
+	var settings string
+	err := store.db.Reader().QueryRowContext(ctx, `
+		SELECT settings FROM user_settings WHERE user_id = ?
+	`, sqlite.EncodeUUID(userID)).Scan(&settings)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load user settings: %w", err)
+	}
+	return []byte(settings), nil
+}
+
+// PutSettings сохраняет JSON-документ настроек пользователя (upsert).
+func (store *Store) PutSettings(ctx context.Context, userID uuid.UUID, settings []byte) error {
+	_, err := store.db.Writer().ExecContext(ctx, `
+		INSERT INTO user_settings (user_id, settings, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at
+	`, sqlite.EncodeUUID(userID), string(settings), sqlite.FormatTime(store.now().UTC()))
+	if err != nil {
+		return fmt.Errorf("save user settings: %w", err)
 	}
 	return nil
 }

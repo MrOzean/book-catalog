@@ -85,11 +85,21 @@ ui/                          — переиспользуемые компоне
                                резерв под степпер (.ant-input-number-handler-wrap)
 
 modules/                     — смысловые блоки = lazy chunks
-  auth/    auth.routes.ts + pages/login/
+  auth/    auth.routes.ts + pages/login/         — вход; кнопка OIDC показывается только
+           при oidc=true из GET /api/v1/auth/methods; ошибка OIDC callback приходит
+           редиректом с ?error=oidc; уже аутентифицированного (включая open mode)
+           страница сразу уводит на returnUrl. Open mode (authStore.isOpenMode,
+           id = Nil UUID): топбар не показывает ни имя, ни logout — выходить
+           некуда и незачем
+  profile/ profile.routes.ts + pages/profile/    — личный профиль (/profile): факты
+           учётной записи, смена отображаемого имени (PATCH /api/v1/profile) и пароля
+           (POST /api/v1/profile/password, текущая сессия сохраняется, остальные
+           завершаются); серверные 400 мапятся на локализованные тексты по подстроке;
+           для синтетического пользователя open mode (id = Nil UUID) формы скрыты
   home/    home.routes.ts + pages/home/          — главная-дашборд: свежие поступления
            каталога (search API, sort=createdAt:desc) + компактные карточки библиотек
   admin/   admin.routes.ts + admin-layout/ (локальная навигация, провайдер JobLauncher)
-           + pages/libraries/ + pages/library/ + pages/jobs/
+           + pages/libraries/ + pages/library/ + pages/jobs/ + pages/users/
            job-launcher.ts — общий запуск фоновых задач (защита от повторного клика,
            success/409/error-сообщения); провайдер в AdminLayout, состояние общее
            для всех страниц админки
@@ -107,6 +117,11 @@ modules/                     — смысловые блоки = lazy chunks
            /admin/jobs — список задач с polling (setTimeout-цепочка только пока есть
            активные задачи, JOBS_POLL_INTERVAL_MS) и живыми счётчиками импорта
            (/libraries/import/status). Realtime в backend нет — только polling.
+           /admin/users — управление пользователями: таблица, создание (дровер),
+           смена роли (inline nz-select), установка пароля (дровер, завершает все
+           сессии пользователя), удаление через nz-popconfirm; свои роль/удаление
+           заблокированы в UI (backend тоже защищает: self-delete 400, последний
+           admin 409); серверный текст ошибки показывается как есть
            Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id

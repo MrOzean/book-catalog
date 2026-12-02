@@ -10,9 +10,14 @@ import { NzFormControlComponent, NzFormItemComponent } from 'ng-zorro-antd/form'
 import { NzInputDirective } from 'ng-zorro-antd/input';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
+import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 
-type LoginError = 'login.errorCredentials' | 'login.errorRateLimit' | 'login.errorGeneric';
+type LoginError =
+  | 'login.errorCredentials'
+  | 'login.errorRateLimit'
+  | 'login.errorOidc'
+  | 'login.errorGeneric';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -32,6 +37,7 @@ type LoginError = 'login.errorCredentials' | 'login.errorRateLimit' | 'login.err
 })
 export class LoginPage {
   private readonly authStore = inject(AuthStore);
+  private readonly authService = inject(AuthService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -40,6 +46,29 @@ export class LoginPage {
 
   protected readonly submitting = signal(false);
   protected readonly errorKey = signal<LoginError | ''>('');
+  /** Кнопку OIDC показываем, только когда провайдер настроен на сервере. */
+  protected readonly oidcEnabled = signal(false);
+
+  constructor() {
+    // Уже аутентифицирован (включая open mode) — на странице входа делать
+    // нечего, уводим на returnUrl. Иначе из open mode после logout некуда
+    // деться: форма входа бесполезна, а уйти можно только правкой URL.
+    void this.authStore.ensureLoaded().then((user) => {
+      if (user) {
+        void this.router.navigateByUrl(this.returnUrl());
+      }
+    });
+    // OIDC callback при ошибке возвращает браузер сюда с ?error=oidc.
+    if (this.route.snapshot.queryParamMap.get('error') === 'oidc') {
+      this.errorKey.set('login.errorOidc');
+    }
+    this.authService.getApiV1AuthMethods().subscribe({
+      next: (methods) => this.oidcEnabled.set(methods.oidc === true),
+      error: () => {
+        // Не узнали — оставляем кнопку скрытой: password-вход работает всегда.
+      }
+    });
+  }
 
   protected async submit(): Promise<void> {
     if (this.submitting()) {
@@ -49,8 +78,7 @@ export class LoginPage {
     this.errorKey.set('');
     try {
       await this.authStore.login(this.login.trim(), this.password);
-      const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') ?? '/';
-      await this.router.navigateByUrl(returnUrl.startsWith('/') ? returnUrl : '/');
+      await this.router.navigateByUrl(this.returnUrl());
     } catch (error) {
       this.errorKey.set(describeLoginError(error));
     } finally {
@@ -61,6 +89,12 @@ export class LoginPage {
   protected oidcLogin(): void {
     // OIDC — серверный редирект-флоу, поэтому уходим полной навигацией.
     window.location.href = '/api/v1/auth/oidc/login';
+  }
+
+  /** returnUrl из query только для внутренних путей, иначе — на главную. */
+  private returnUrl(): string {
+    const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl') ?? '/';
+    return returnUrl.startsWith('/') ? returnUrl : '/';
   }
 }
 

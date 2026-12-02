@@ -50,6 +50,14 @@ var (
 	ErrInvalidCredentials = errors.New("invalid login or password")
 	ErrLoginTaken         = errors.New("login is already taken")
 	ErrWeakPassword       = errors.New("password must be at least 8 characters")
+	// ErrNoLocalPassword — у пользователя нет локального пароля (OIDC-only),
+	// self-service смена пароля невозможна.
+	ErrNoLocalPassword = errors.New("user has no local password")
+	// ErrCannotDeleteSelf — администратор не может удалить собственную учётную запись.
+	ErrCannotDeleteSelf = errors.New("cannot delete own account")
+	// ErrLastAdmin — нельзя удалить последнего администратора: иначе системой
+	// некому будет управлять.
+	ErrLastAdmin = errors.New("cannot delete the last admin")
 )
 
 // ValidationError — некорректный ввод пользователя (логин, роль), в отличие
@@ -80,6 +88,9 @@ type Session struct {
 // реализация в подпакете sqlite.
 type Store interface {
 	Count(ctx context.Context) (int64, error)
+	// CountAdmins возвращает число пользователей с ролью admin — нужно,
+	// чтобы не дать удалить последнего администратора.
+	CountAdmins(ctx context.Context) (int64, error)
 	Create(ctx context.Context, user User, passwordHash string) error
 	List(ctx context.Context) ([]User, error)
 	GetByID(ctx context.Context, id uuid.UUID) (User, error)
@@ -88,6 +99,9 @@ type Store interface {
 	PasswordHashByID(ctx context.Context, id uuid.UUID) (string, error)
 	SetPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error
 	SetRole(ctx context.Context, id uuid.UUID, role Role) error
+	UpdateDisplayName(ctx context.Context, id uuid.UUID, displayName string) error
+	// Delete удаляет пользователя; сессии и настройки удаляются каскадом.
+	Delete(ctx context.Context, id uuid.UUID) error
 	// CreateOIDCUser создаёт или обновляет пользователя по внешней
 	// идентичности. Login обязан быть уникальным: при коллизии store
 	// возвращает ErrLoginTaken, сервис тогда подбирает другой логин.
@@ -100,6 +114,15 @@ type Store interface {
 	// TouchSession продлевает сессию: last_seen_at = now, expires_at = now+ttl.
 	TouchSession(ctx context.Context, tokenHash [32]byte, now time.Time, ttl time.Duration) error
 	DeleteSession(ctx context.Context, tokenHash [32]byte) error
-	// DeleteUserSessions завершает все сессии пользователя (смена пароля).
+	// DeleteUserSessions завершает все сессии пользователя (смена пароля админом).
 	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
+	// DeleteOtherSessions завершает все сессии пользователя, кроме текущей
+	// (self-service смена пароля не должна разлогинивать само устройство).
+	DeleteOtherSessions(ctx context.Context, userID uuid.UUID, keepTokenHash [32]byte) error
+
+	// GetSettings возвращает JSON-документ настроек пользователя; nil, nil —
+	// настройки ещё не сохранялись.
+	GetSettings(ctx context.Context, userID uuid.UUID) ([]byte, error)
+	// PutSettings сохраняет JSON-документ настроек пользователя (upsert).
+	PutSettings(ctx context.Context, userID uuid.UUID, settings []byte) error
 }

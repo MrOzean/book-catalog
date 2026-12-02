@@ -231,6 +231,200 @@ func TestAuthLoginRateLimit(t *testing.T) {
 	}
 }
 
+func TestAuthMethodsEndpoint(t *testing.T) {
+	t.Parallel()
+
+	handler, _ := newAuthTestServer(t, "auto")
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/methods", nil)
+	response := httptest.NewRecorder()
+	handler.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /auth/methods status = %d, want 200", response.Code)
+	}
+	var methods AuthMethodsResponse
+	if err := json.NewDecoder(response.Body).Decode(&methods); err != nil {
+		t.Fatalf("decode methods: %v", err)
+	}
+	if !methods.Password || methods.OIDC {
+		t.Errorf("methods = %+v, want password=true oidc=false", methods)
+	}
+}
+
+func TestProfileEndpoints(t *testing.T) {
+	t.Parallel()
+
+	server, userService := newAuthTestServer(t, "required")
+	user, err := userService.Create(context.Background(), users.CreateUserInput{
+		Login: "paula", Password: "first password",
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	handler := server.Handler()
+	token := loginAndGetToken(t, handler, "paula", "first password")
+	otherToken := loginAndGetToken(t, handler, "paula", "first password")
+
+	// Без токена профиль недоступен.
+	request := httptest.NewRequest(http.MethodPatch, "/api/v1/profile", bytes.NewReader([]byte(`{"displayName":"X"}`)))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Errorf("PATCH /profile without token status = %d, want 401", response.Code)
+	}
+
+	// Смена отображаемого имени.
+	request = httptest.NewRequest(http.MethodPatch, "/api/v1/profile", bytes.NewReader([]byte(`{"displayName":"Paula Reader"}`)))
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("PATCH /profile status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	var updated users.User
+	if err := json.NewDecoder(response.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode profile: %v", err)
+	}
+	if updated.ID != user.ID || updated.DisplayName != "Paula Reader" {
+		t.Errorf("profile = %+v", updated)
+	}
+
+	// Неверный текущий пароль — 400, а не 401 (иначе UI разлогинит).
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/profile/password",
+		bytes.NewReader([]byte(`{"currentPassword":"wrong","newPassword":"second password"}`)))
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("change password with wrong current status = %d, want 400", response.Code)
+	}
+
+	// Успешная смена: текущая сессия живёт, другая завершена.
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/profile/password",
+		bytes.NewReader([]byte(`{"currentPassword":"first password","newPassword":"second password"}`)))
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("change password status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Errorf("current session after password change status = %d, want 200", response.Code)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+otherToken)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Errorf("other session after password change status = %d, want 401", response.Code)
+	}
+}
+
+func TestSettingsEndpoints(t *testing.T) {
+	t.Parallel()
+
+	server, userService := newAuthTestServer(t, "required")
+	if _, err := userService.Create(context.Background(), users.CreateUserInput{
+		Login: "sam", Password: "sam password",
+	}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	handler := server.Handler()
+	token := loginAndGetToken(t, handler, "sam", "sam password")
+
+	// До сохранения — пустой объект.
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != "{}\n" {
+		t.Errorf("GET /settings = %d %q, want 200 {}", response.Code, response.Body.String())
+	}
+
+	// Сохранение и чтение документа.
+	document := `{"reader":{"fontSize":18}}`
+	request = httptest.NewRequest(http.MethodPut, "/api/v1/settings", bytes.NewReader([]byte(document)))
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("PUT /settings status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != document+"\n" {
+		t.Errorf("GET /settings after put = %d %q", response.Code, response.Body.String())
+	}
+
+	// Не объект — 400.
+	request = httptest.NewRequest(http.MethodPut, "/api/v1/settings", bytes.NewReader([]byte(`[1,2]`)))
+	request.Header.Set("Authorization", "Bearer "+token)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("PUT /settings array status = %d, want 400", response.Code)
+	}
+}
+
+func TestDeleteUserEndpoint(t *testing.T) {
+	t.Parallel()
+
+	server, userService := newAuthTestServer(t, "required")
+	admin, err := userService.Create(context.Background(), users.CreateUserInput{
+		Login: "tina", Password: "tina password", Role: users.RoleAdmin,
+	})
+	if err != nil {
+		t.Fatalf("Create(admin) error = %v", err)
+	}
+	reader, err := userService.Create(context.Background(), users.CreateUserInput{
+		Login: "uma", Password: "uma password",
+	})
+	if err != nil {
+		t.Fatalf("Create(reader) error = %v", err)
+	}
+	handler := server.Handler()
+	adminToken := loginAndGetToken(t, handler, "tina", "tina password")
+	readerToken := loginAndGetToken(t, handler, "uma", "uma password")
+
+	delete := func(token, id string) *httptest.ResponseRecorder {
+		body := []byte(`{"userId":"` + id + `"}`)
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/users/delete", bytes.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	// Reader не может удалять пользователей.
+	if response := delete(readerToken, admin.ID.String()); response.Code != http.StatusForbidden {
+		t.Errorf("reader DELETE status = %d, want 403", response.Code)
+	}
+	// Admin не может удалить себя.
+	if response := delete(adminToken, admin.ID.String()); response.Code != http.StatusBadRequest {
+		t.Errorf("self DELETE status = %d, want 400", response.Code)
+	}
+	// Admin удаляет читателя; его сессия завершается.
+	if response := delete(adminToken, reader.ID.String()); response.Code != http.StatusOK {
+		t.Fatalf("admin DELETE reader status = %d, want 200; body: %s", response.Code, response.Body.String())
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	request.Header.Set("Authorization", "Bearer "+readerToken)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Errorf("deleted user session status = %d, want 401", response.Code)
+	}
+	// Повторное удаление — 404.
+	if response := delete(adminToken, reader.ID.String()); response.Code != http.StatusNotFound {
+		t.Errorf("repeated DELETE status = %d, want 404", response.Code)
+	}
+}
+
 func TestAuthOIDCDisabledWithoutConfig(t *testing.T) {
 	t.Parallel()
 

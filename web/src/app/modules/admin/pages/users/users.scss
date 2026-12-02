@@ -1,0 +1,23 @@
+.admin-users__row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-users__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-users__hint {
+  margin: -8px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.admin-users__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

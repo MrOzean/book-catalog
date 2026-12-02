@@ -1,0 +1,100 @@
+<main class="profile">
+  <h1>{{ 'profile.title' | transloco }}</h1>
+
+  @if (isOpenMode()) {
+    <nz-alert nzType="info" nzShowIcon [nzMessage]="'profile.openModeHint' | transloco" />
+  } @else if (user(); as current) {
+    <nz-card class="profile__card" [nzTitle]="'profile.infoTitle' | transloco">
+      <dl class="profile__facts">
+        <div class="profile__fact">
+          <dt>{{ 'profile.loginLabel' | transloco }}</dt>
+          <dd>{{ current.login }}</dd>
+        </div>
+        <div class="profile__fact">
+          <dt>{{ 'profile.roleLabel' | transloco }}</dt>
+          <dd>
+            <nz-tag [nzColor]="current.role === 'admin' ? 'gold' : 'default'">
+              {{ ('admin.users.role.' + current.role) | transloco }}
+            </nz-tag>
+            @if (current.oidcIssuer) {
+              <nz-tag nzColor="purple">OIDC</nz-tag>
+            }
+          </dd>
+        </div>
+      </dl>
+
+      <form class="profile__form" (ngSubmit)="saveName()">
+        <bc-input [label]="'profile.nameLabel' | transloco">
+          <input nz-input [(ngModel)]="displayName" name="displayName" maxlength="128" placeholder=" " />
+        </bc-input>
+        @if (nameError()) {
+          <nz-alert nzType="error" nzShowIcon [nzMessage]="nameError()" />
+        }
+        <div class="profile__actions">
+          <button nz-button nzType="primary" type="submit" [nzLoading]="nameSaving()">
+            {{ 'profile.saveName' | transloco }}
+          </button>
+        </div>
+      </form>
+    </nz-card>
+
+    <nz-card class="profile__card" [nzTitle]="'profile.passwordTitle' | transloco">
+      <form class="profile__form" (ngSubmit)="changePassword()">
+        @if (passwordError()) {
+          <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
+        }
+
+        <bc-input [label]="'profile.currentPassword' | transloco" [required]="true">
+          <input
+            nz-input
+            type="password"
+            name="currentPassword"
+            [(ngModel)]="currentPassword"
+            required
+            placeholder=" "
+            autocomplete="current-password"
+          />
+        </bc-input>
+
+        <bc-input [label]="'profile.newPassword' | transloco" [required]="true">
+          <input
+            nz-input
+            type="password"
+            name="newPassword"
+            [(ngModel)]="newPassword"
+            required
+            placeholder=" "
+            autocomplete="new-password"
+          />
+        </bc-input>
+
+        <bc-input [label]="'profile.confirmPassword' | transloco" [required]="true">
+          <input
+            nz-input
+            type="password"
+            name="confirmPassword"
+            [(ngModel)]="confirmPassword"
+            required
+            placeholder=" "
+            autocomplete="new-password"
+          />
+        </bc-input>
+        @if (confirmPassword && !passwordsMatch()) {
+          <p class="profile__mismatch">{{ 'profile.passwordMismatch' | transloco }}</p>
+        }
+
+        <div class="profile__actions">
+          <button
+            nz-button
+            nzType="primary"
+            type="submit"
+            [nzLoading]="passwordSaving()"
+            [disabled]="!canChangePassword()"
+          >
+            {{ 'profile.passwordSubmit' | transloco }}
+          </button>
+        </div>
+      </form>
+    </nz-card>
+  }
+</main>
