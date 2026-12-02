@@ -121,12 +121,26 @@ jobs:
             exit 1
           fi
 
-          test "$(docker exec "${container}" id -u abc)" == "1234"
-          test "$(docker exec "${container}" id -g abc)" == "2345"
-          process_uid="$(docker top "${container}" -eo pid,uid,args | awk '$3 == "/usr/local/bin/book-catalog" {print $2; exit}')"
-          if [[ "${process_uid}" != "1234" ]]; then
-            docker top "${container}" -eo pid,uid,gid,args
+          actual_uid="$(docker exec "${container}" id -u abc)"
+          actual_gid="$(docker exec "${container}" id -g abc)"
+          echo "abc user: uid=${actual_uid} gid=${actual_gid}"
+          if [[ "${actual_uid}" != "1234" || "${actual_gid}" != "2345" ]]; then
+            echo "expected uid=1234 gid=2345"
+            docker logs "${container}"
             exit 1
           fi
-          docker exec "${container}" sh -c \
-            "wget -q -O - http://127.0.0.1:8080/ | grep -q '<app-root>'"
+
+          docker top "${container}" -eo pid,uid,args
+          process_uid="$(docker top "${container}" -eo pid,uid,args | awk '$3 == "/usr/local/bin/book-catalog" {print $2; exit}' || true)"
+          echo "book-catalog process uid: ${process_uid:-<not found>}"
+          if [[ "${process_uid}" != "1234" ]]; then
+            exit 1
+          fi
+
+          index_html="$(docker exec "${container}" wget -q -O - http://127.0.0.1:8080/)"
+          if [[ "${index_html}" != *"<app-root>"* ]]; then
+            echo "embedded UI check failed, first 500 bytes of /:"
+            echo "${index_html:0:500}"
+            exit 1
+          fi
+          echo "smoke test passed"
