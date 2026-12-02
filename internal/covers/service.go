@@ -417,11 +417,21 @@ func safeJoin(rootPath, relativePath string) (string, error) {
 		return "", catalog.ValidationError("empty covers path")
 	}
 	cleaned := filepath.Clean(relativePath)
-	if filepath.IsAbs(cleaned) || cleaned == ".." ||
-		strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+	if filepath.IsAbs(cleaned) || hasParentDirSegment(relativePath) {
 		return "", catalog.ValidationError("unsafe covers path " + relativePath)
 	}
 	return filepath.Join(rootPath, cleaned), nil
+}
+
+// hasParentDirSegment проверяет наличие сегмента ".." с любым разделителем
+// ('/' или '\'): путь приходит из БД и не должен зависеть от ОС сервера.
+func hasParentDirSegment(path string) bool {
+	for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // extensionByContentType возвращает расширение кэш-файла по MIME-типу
