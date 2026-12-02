@@ -109,7 +109,6 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_HTTP_PORT` | `8080` | HTTP-порт |
 | `BOOKCATALOG_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `BOOKCATALOG_PPMD_MAX_MODEL_MEM_MB` | `128` | Лимит памяти модели PPMd на одну открытую ZIP-запись (метод 98); записи с чрезмерными параметрами отклоняются до выделения памяти |
-
 | `BOOKCATALOG_DATA_DIR` | `data` | Каталог `catalog.sqlite` и `users.sqlite` |
 | `BOOKCATALOG_CACHE_DIR` | `cache` | Каталог обложек, prepared books и временных файлов |
 | `BOOKCATALOG_DB_READERS` | `8` | Максимум reader-подключений на SQLite-файл |

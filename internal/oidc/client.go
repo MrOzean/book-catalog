@@ -129,9 +129,14 @@ func (client *Client) relyingParty(ctx context.Context) (rp.RelyingParty, error)
 		if len(scopes) == 0 {
 			scopes = []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail}
 		}
+		// Issuer передаём как сконфигурирован: zitadel сверяет его с полем
+		// issuer discovery-документа строго (ErrIssuerInvalid), а слэш на
+		// конце — часть идентификатора (Authentik отдаёт iss со слэшем).
+		// URL discovery при этом строится безопасно: библиотека сама
+		// нормализует слэш при склейке с /.well-known/openid-configuration.
 		client.provider, client.initErr = rp.NewRelyingPartyOIDC(
 			ctx,
-			strings.TrimSuffix(client.config.Issuer, "/"),
+			client.config.Issuer,
 			client.config.ClientID,
 			client.config.ClientSecret,
 			client.config.RedirectURI,

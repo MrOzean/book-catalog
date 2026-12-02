@@ -123,6 +123,27 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 }
 
+func TestLoadOIDCStripsDiscoveryDocumentSuffix(t *testing.T) {
+	t.Parallel()
+
+	// Частая ошибка: в ISSUER указан полный URL discovery-документа —
+	// суффикс срезается, иначе discovery уходит на двойной путь и 404.
+	values := map[string]string{
+		"BOOKCATALOG_OIDC_ISSUER":        "https://sso.example.com/application/o/book-catalog/.well-known/openid-configuration",
+		"BOOKCATALOG_OIDC_CLIENT_ID":     "book-catalog",
+		"BOOKCATALOG_OIDC_CLIENT_SECRET": "secret",
+		"BOOKCATALOG_OIDC_REDIRECT_URI":  "https://books.example.com/api/v1/auth/oidc/callback",
+	}
+	cfg, err := load(func(key string) string { return values[key] })
+	if err != nil {
+		t.Fatalf("load() error = %v", err)
+	}
+	want := "https://sso.example.com/application/o/book-catalog/"
+	if cfg.OIDC.Issuer != want {
+		t.Errorf("OIDC.Issuer = %q, want %q", cfg.OIDC.Issuer, want)
+	}
+}
+
 func TestLoadRejectsInvalidPort(t *testing.T) {
 	t.Parallel()
 

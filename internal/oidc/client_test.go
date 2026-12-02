@@ -22,12 +22,24 @@ type fakeProvider struct {
 	server *httptest.Server
 	key    *rsa.PrivateKey
 	kid    string
+	// issuer — значение поля issuer в discovery-документе и iss в токенах;
+	// пустое означает URL сервера без слэша. Authentik отдаёт issuer
+	// со слэшем на конце — этот случай покрыт отдельным тестом.
+	issuer string
 
 	lastTokenRequest url.Values
 	// nextNonce подставляется в id_token: тест знает nonce flow клиента
 	// и сообщает его провайдеру до вызова callback.
 	nextNonce       string
 	tamperSignature bool
+}
+
+// issuerValue возвращает issuer провайдера: явно заданный или URL сервера.
+func (provider *fakeProvider) issuerValue() string {
+	if provider.issuer != "" {
+		return provider.issuer
+	}
+	return provider.server.URL
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -43,7 +55,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		base := provider.server.URL
 		writeJSONDocument(w, map[string]any{
-			"issuer":                 base,
+			"issuer":                 provider.issuerValue(),
 			"authorization_endpoint": base + "/authorize",
 			"token_endpoint":         base + "/token",
 			"jwks_uri":               base + "/jwks",
@@ -74,7 +86,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			"token_type":   "Bearer",
 			"expires_in":   3600,
 			"id_token": provider.signToken(t, map[string]any{
-				"iss":                provider.server.URL,
+				"iss":                provider.issuerValue(),
 				"aud":                "book-catalog",
 				"sub":                "subject-42",
 				"exp":                time.Now().Add(time.Hour).Unix(),
@@ -220,6 +232,37 @@ func TestHandleCallbackRejectsUnknownState(t *testing.T) {
 	client := newTestClient(provider)
 	if _, _, err := client.HandleCallback(context.Background(), "unknown-state", "code"); !errors.Is(err, ErrUnknownState) {
 		t.Errorf("HandleCallback() error = %v, want %v", err, ErrUnknownState)
+	}
+}
+
+// TestLoginWithTrailingSlashIssuer воспроизводит Authentik: issuer
+// (discovery и iss) заканчивается на «/», и клиент обязан принять его
+// как есть — строгая сверка zitadel иначе отвечает "issuer does not match".
+func TestLoginWithTrailingSlashIssuer(t *testing.T) {
+	t.Parallel()
+
+	provider := newFakeProvider(t)
+	provider.issuer = provider.server.URL + "/"
+	client := NewClient(Config{
+		Issuer:       provider.issuer,
+		ClientID:     "book-catalog",
+		ClientSecret: "secret",
+		RedirectURI:  "http://127.0.0.1:8080/api/v1/auth/oidc/callback",
+	})
+
+	loginURL, err := client.LoginURL(context.Background())
+	if err != nil {
+		t.Fatalf("LoginURL() error = %v", err)
+	}
+	state := mustQueryValue(t, loginURL, "state")
+	provider.nextNonce = client.peekNonce(t, state)
+
+	identity, _, err := client.HandleCallback(context.Background(), state, "auth-code")
+	if err != nil {
+		t.Fatalf("HandleCallback() error = %v", err)
+	}
+	if identity.Issuer != provider.issuer {
+		t.Errorf("Issuer = %q, want %q", identity.Issuer, provider.issuer)
 	}
 }
 

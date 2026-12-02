@@ -276,6 +276,16 @@ func load(getenv func(string) string) (Config, error) {
 // когда провайдер включён (задан Issuer).
 func (config *OIDCConfig) load(getenv func(string) string) error {
 	config.Issuer = strings.TrimSpace(getenv("BOOKCATALOG_OIDC_ISSUER"))
+	// Частая ошибка: в ISSUER указывают полный URL discovery-документа.
+	// Библиотека сама дописывает /.well-known/openid-configuration, поэтому
+	// суффикс срезаем — иначе discovery уходит на двойной путь и 404.
+	// Срезаем без ведущего слэша: issuer (claim iss) у Authentik/Keycloak
+	// заканчивается на «/», и iss сверяется строго.
+	if trimmed := strings.TrimSuffix(config.Issuer, ".well-known/openid-configuration"); trimmed != config.Issuer {
+		logger().Warn("OIDC issuer contained the discovery document path; stripped it — " +
+			"BOOKCATALOG_OIDC_ISSUER must be the issuer URL, not the .well-known URL")
+		config.Issuer = trimmed
+	}
 	config.ClientID = getenv("BOOKCATALOG_OIDC_CLIENT_ID")
 	config.ClientSecret = getenv("BOOKCATALOG_OIDC_CLIENT_SECRET")
 	config.RedirectURI = getenv("BOOKCATALOG_OIDC_REDIRECT_URI")
