@@ -135,6 +135,11 @@ type Dependencies struct {
 	// ожидания. Потоковые endpoint'ы (файл, обложка, ресурс книги) не
 	// ограничиваются — они живут по своим лимитам. 0 отключает ограничение.
 	APITimeout time.Duration
+
+	// SlowRequestThreshold — порог Warn-логирования медленных запросов:
+	// по нему в журнале видно, какие именно операции тормозят (и как долго),
+	// ещё до того как сработает APITimeout. 0 отключает.
+	SlowRequestThreshold time.Duration
 }
 
 // Server — HTTP-сервер каталога: маршруты, middleware и хендлеры.
@@ -1476,12 +1481,17 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, destination any) error {
 
 // logRequests логирует каждый HTTP-запрос методом/path/статусом/длительностью.
 // Покрывает в том числе обычные GET-выборки, поэтому хендлеры их не логируют.
+// Медленные запросы (дольше SlowRequestThreshold) логируются Warn'ом — по
+// журналу сразу видно, какая операция тормозит и насколько; потоковые
+// endpoint'ы (скачивание, обложки) из этого исключены — они легитимно
+// длительные и ограничены собственными лимитами.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		startedAt := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
-		// 5xx — единственный случай, когда запрос логируется выше Debug:
+		duration := time.Since(startedAt)
+		// 5xx — первый случай, когда запрос логируется выше Debug:
 		// обычно это уже обработанная хендлером ошибка, но важно видеть и
 		// запросы, до хендлера не дошедшие.
 		if recorder.status >= http.StatusInternalServerError {
@@ -1489,7 +1499,19 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", recorder.status,
-				"duration", time.Since(startedAt),
+				"duration", duration,
+			)
+			return
+		}
+		if s.deps.SlowRequestThreshold > 0 &&
+			duration >= s.deps.SlowRequestThreshold &&
+			!streamingPaths[r.URL.Path] {
+			s.logger.Warn("slow HTTP request",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", recorder.status,
+				"duration", duration,
+				"threshold", s.deps.SlowRequestThreshold,
 			)
 			return
 		}
@@ -1497,7 +1519,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", recorder.status,
-			"duration", time.Since(startedAt),
+			"duration", duration,
 		)
 	})
 }

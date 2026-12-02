@@ -18,6 +18,7 @@ type PublicationRepository interface {
 	BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error)
 	FailImport(ctx context.Context, generation catalog.ImportGeneration, reason string) error
 	SetImportSkipped(ctx context.Context, generationID uuid.UUID, skipped int) error
+	RecoverInterruptedImports(ctx context.Context) (int, error)
 	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
@@ -172,7 +173,7 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 		scanErr = catalog.ValidationError("unsupported library source type " + string(library.SourceType))
 	}
 	if scanErr != nil {
-		rollbackErr := session.Rollback()
+		rollbackErr := session.Rollback(ctx)
 		generation.SkippedCount = skipped
 		failErr := service.publications.FailImport(ctx, generation, scanErr.Error())
 		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
@@ -200,7 +201,7 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	}
 
 	if err := session.Commit(ctx); err != nil {
-		rollbackErr := session.Rollback()
+		rollbackErr := session.Rollback(ctx)
 		generation.SkippedCount = skipped
 		failErr := service.publications.FailImport(ctx, generation, err.Error())
 		service.tracker.finish(library.ID, catalog.GenerationStatusFailed, time.Now().UTC(),
@@ -275,6 +276,44 @@ func (service *Service) syncLibraryIndex(ctx context.Context, libraryID uuid.UUI
 // завершения зафиксированы итоговые значения.
 func (service *Service) ImportStatuses(_ context.Context) []catalog.ImportStatus {
 	return service.tracker.list()
+}
+
+// RecoveryInterval — периодичность фоновой приборки прерванных импортов.
+// Интервал не критичен: staging-остатки не мешают работе каталога,
+// их приборка лишь возвращает строки к активному поколению и закрывает
+// поколение статусом failed.
+const RecoveryInterval = 10 * time.Minute
+
+// RunRecoveryLoop запускает фоновый воркер, периодически прибирающий
+// staging-поколения, оставшиеся от прерванных импортов (падение процесса,
+// отмена задачи до FailImport): их строки перепривязываются к активному
+// поколению, поколения помечаются failed. Живые импорты этого процесса
+// воркер пропускает. Работает до отмены ctx; первый прогон — после первого
+// тика, чтобы не замедлять старт сервера.
+func (service *Service) RunRecoveryLoop(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = RecoveryInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			recovered, err := service.publications.RecoverInterruptedImports(ctx)
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return
+				}
+				service.logger.Error("interrupted imports recovery failed", "error", err)
+				continue
+			}
+			if recovered > 0 {
+				service.logger.Warn("interrupted imports recovered", "count", recovered)
+			}
+		}
+	}
 }
 
 // LibraryStats возвращает агрегированную статистику библиотеки.

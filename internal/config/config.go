@@ -24,6 +24,8 @@ const (
 	defaultAPITimeout            = 30 * time.Second
 	defaultExtractTimeout        = 60 * time.Second
 	defaultExtractMaxParallel    = 2
+	defaultImportChunkSize       = 500
+	defaultSlowRequestThreshold  = 5 * time.Second
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -52,6 +54,16 @@ type Config struct {
 	// одновременно: лишние запросы ждут слот, не забивая диск.
 	ExtractTimeout     time.Duration
 	ExtractMaxParallel int
+
+	// ImportChunkSize — сколько записей импорта накапливается в одной
+	// транзакции staging-сессии: чанкованные коммиты освобождают writer
+	// между порциями, и записи (создание библиотеки, настройки) не ждут
+	// конца импорта.
+	ImportChunkSize int
+
+	// SlowRequestThreshold — порог логирования медленных API-запросов
+	// (Warn с методом, путём, статусом и длительностью). 0 отключает.
+	SlowRequestThreshold time.Duration
 
 	// Фоновое обслуживание SQLite: чекпоинт WAL + optimize по расписанию.
 	MaintenanceEnabled    bool
@@ -111,6 +123,8 @@ func load(getenv func(string) string) (Config, error) {
 		APITimeout:            defaultAPITimeout,
 		ExtractTimeout:        defaultExtractTimeout,
 		ExtractMaxParallel:    defaultExtractMaxParallel,
+		ImportChunkSize:       defaultImportChunkSize,
+		SlowRequestThreshold:  defaultSlowRequestThreshold,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -165,6 +179,22 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_EXTRACT_MAX_PARALLEL must be a positive number")
 		}
 		cfg.ExtractMaxParallel = parallel
+	}
+
+	if value := getenv("BOOKCATALOG_IMPORT_CHUNK_SIZE"); value != "" {
+		size, err := strconv.Atoi(value)
+		if err != nil || size < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_IMPORT_CHUNK_SIZE must be a positive number")
+		}
+		cfg.ImportChunkSize = size
+	}
+
+	if value := getenv("BOOKCATALOG_SLOW_REQUEST_THRESHOLD"); value != "" {
+		threshold, err := time.ParseDuration(value)
+		if err != nil || threshold < 0 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_SLOW_REQUEST_THRESHOLD must be a non-negative duration (0 disables slow request logging)")
+		}
+		cfg.SlowRequestThreshold = threshold
 	}
 
 	if value := getenv("BOOKCATALOG_MAINTENANCE_ENABLED"); value != "" {
@@ -227,6 +257,8 @@ func load(getenv func(string) string) (Config, error) {
 		"api_timeout", cfg.APITimeout,
 		"extract_timeout", cfg.ExtractTimeout,
 		"extract_max_parallel", cfg.ExtractMaxParallel,
+		"import_chunk_size", cfg.ImportChunkSize,
+		"slow_request_threshold", cfg.SlowRequestThreshold,
 		"maintenance_enabled", cfg.MaintenanceEnabled,
 		"maintenance_interval", cfg.MaintenanceInterval,
 		"maintenance_run_timeout", cfg.MaintenanceRunTimeout,

@@ -222,6 +222,7 @@ func run() error {
 
 	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
 	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
+	publicationStore.SetImportChunkSize(cfg.ImportChunkSize)
 	searchEngine, err := search.Open(filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	if err != nil {
 		return err
@@ -267,6 +268,12 @@ func run() error {
 		importing.OSINPXScanner{},
 		searchService,
 	)
+	// Фоновая приборка staging-поколений, оставшихся от прерванных импортов
+	// (падение процесса): чанкованный импорт коммитит порциями, поэтому
+	// после аварии в базе могут остаться частично записанные поколения.
+	recoveryCtx, stopRecovery := context.WithCancel(context.Background())
+	defer stopRecovery()
+	go importer.RunRecoveryLoop(recoveryCtx, importing.RecoveryInterval)
 
 	// Пользователи и сессии. Open mode: пока ни одного пользователя не
 	// создано, API работает без авторизации; bootstrap-admin через env.
@@ -328,24 +335,25 @@ func run() error {
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
-			Catalog:         catalogService,
-			Importer:        importer,
-			Search:          searchService,
-			Content:         contentService,
-			Origin:          contentService,
-			Covers:          coverService,
-			BookImages:      bookImagesService,
-			Maintenance:     maintenanceService,
-			Jobs:            jobsManager,
-			Readiness:       readersReadiness{databases: databases},
-			SwaggerUI:       httpSwagger.WrapHandler,
-			OpenAPIDocument: docs.SwaggerInfo.ReadDoc,
-			UI:              webUI,
-			Users:           userService,
-			OIDC:            oidcClient,
-			AuthMode:        cfg.AuthMode,
-			UIBaseURL:       cfg.OIDC.UIBaseURL,
-			APITimeout:      cfg.APITimeout,
+			Catalog:              catalogService,
+			Importer:             importer,
+			Search:               searchService,
+			Content:              contentService,
+			Origin:               contentService,
+			Covers:               coverService,
+			BookImages:           bookImagesService,
+			Maintenance:          maintenanceService,
+			Jobs:                 jobsManager,
+			Readiness:            readersReadiness{databases: databases},
+			SwaggerUI:            httpSwagger.WrapHandler,
+			OpenAPIDocument:      docs.SwaggerInfo.ReadDoc,
+			UI:                   webUI,
+			Users:                userService,
+			OIDC:                 oidcClient,
+			AuthMode:             cfg.AuthMode,
+			UIBaseURL:            cfg.OIDC.UIBaseURL,
+			APITimeout:           cfg.APITimeout,
+			SlowRequestThreshold: cfg.SlowRequestThreshold,
 		}).Handler(),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

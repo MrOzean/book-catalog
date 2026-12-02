@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -74,6 +75,67 @@ func TestImportStatusesTracksProgress(t *testing.T) {
 	}
 	if status.FinishedAt.Before(status.StartedAt) {
 		t.Error("finishedAt before startedAt")
+	}
+}
+
+// TestRunRecoveryLoopCollectsStaleStaging проверяет фоновый воркер приборки:
+// staging-поколение «упавшего процесса» (второй стор без реестра активных
+// импортов) помечается failed по тику цикла.
+func TestRunRecoveryLoopCollectsStaleStaging(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tempDir := t.TempDir()
+	database, err := sqlite.Open(filepath.Join(tempDir, "catalog.sqlite"), 2)
+	if err != nil {
+		t.Fatalf("sqlite.Open() error = %v", err)
+	}
+	defer database.Close()
+	if err := storage.MigrateCatalog(ctx, database); err != nil {
+		t.Fatalf("MigrateCatalog() error = %v", err)
+	}
+	libraryStore := catalogstore.NewLibraryStore(database)
+	publicationStore := catalogstore.NewPublicationStore(database)
+	library := catalog.Library{
+		ID:         uuid.Must(uuid.NewV7()),
+		Name:       "Recovery",
+		Kind:       catalog.LibraryKindBooks,
+		SourceType: catalog.SourceTypeFolder,
+		RootPath:   filepath.Join(tempDir, "library"),
+		Enabled:    true,
+	}
+	if err := libraryStore.Create(ctx, library); err != nil {
+		t.Fatalf("Create(library) error = %v", err)
+	}
+
+	// «Упавший процесс»: сессия второго стора остаётся staging навсегда.
+	crashedStore := catalogstore.NewPublicationStore(database)
+	crashedSession, err := crashedStore.BeginImport(ctx, library.ID)
+	if err != nil {
+		t.Fatalf("BeginImport() error = %v", err)
+	}
+	orphanID := crashedSession.Generation().ID
+
+	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, OSINPXScanner{})
+	loopCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go importer.RunRecoveryLoop(loopCtx, 10*time.Millisecond)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var status string
+		if err := database.Reader().QueryRowContext(ctx, `
+			SELECT status FROM import_generations WHERE id = ?
+		`, orphanID[:]).Scan(&status); err != nil {
+			t.Fatalf("query generation status: %v", err)
+		}
+		if status == string(catalog.GenerationStatusFailed) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("orphan generation status = %q, want failed before deadline", status)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

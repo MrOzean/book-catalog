@@ -8,7 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestHealthEndpoints(t *testing.T) {
@@ -158,4 +161,73 @@ func (checker healthChecker) PingContext(context.Context) error {
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// capturingLogHandler собирает сообщения логов для проверки уровней
+// логирования middleware.
+type capturingLogHandler struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (handler *capturingLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (handler *capturingLogHandler) Handle(_ context.Context, record slog.Record) error {
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	handler.messages = append(handler.messages, record.Level.String()+" "+record.Message)
+	return nil
+}
+
+func (handler *capturingLogHandler) WithAttrs([]slog.Attr) slog.Handler { return handler }
+func (handler *capturingLogHandler) WithGroup(string) slog.Handler      { return handler }
+
+func (handler *capturingLogHandler) contains(message string) bool {
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	return slices.Contains(handler.messages, message)
+}
+
+func TestSlowRequestLoggedAsWarning(t *testing.T) {
+	t.Parallel()
+
+	logs := &capturingLogHandler{}
+	searcher := &fakePublicationSearcher{searchDelay: 50 * time.Millisecond}
+	handler := New(slog.New(logs), Dependencies{
+		Search:               searcher,
+		SlowRequestThreshold: 10 * time.Millisecond,
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/publications", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if !logs.contains("WARN slow HTTP request") {
+		t.Errorf("logs = %v, want %q", logs.messages, "WARN slow HTTP request")
+	}
+}
+
+func TestFastRequestNotLoggedAsSlow(t *testing.T) {
+	t.Parallel()
+
+	logs := &capturingLogHandler{}
+	searcher := &fakePublicationSearcher{}
+	handler := New(slog.New(logs), Dependencies{
+		Search:               searcher,
+		SlowRequestThreshold: time.Minute,
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/publications", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if logs.contains("WARN slow HTTP request") {
+		t.Errorf("logs = %v, fast request must not be logged as slow", logs.messages)
+	}
 }

@@ -25,12 +25,65 @@ import (
 type PublicationStore struct {
 	db  *sqlite.DB
 	now func() time.Time
+
+	// chunkSize — сколько записей импорта накапливается в одной транзакции
+	// staging-сессии (см. SetImportChunkSize).
+	chunkSize int
+
+	// activeImports — поколения, импортируемые прямо сейчас этим процессом.
+	// Фоновый recovery (RecoverInterruptedImports) пропускает их: staging-
+	// поколение живого импорта нельзя «прибирать». Поколения, оставшиеся
+	// от упавшего процесса, в реестре отсутствуют — их recovery и чинит.
+	importsMu     sync.Mutex
+	activeImports map[uuid.UUID]struct{}
 }
+
+// defaultImportChunkSize — размер чанка импорта по умолчанию.
+const defaultImportChunkSize = 500
 
 // NewPublicationStore создаёт хранилище публикаций поверх подключения
 // к SQLite.
 func NewPublicationStore(db *sqlite.DB) *PublicationStore {
-	return &PublicationStore{db: db, now: time.Now}
+	return &PublicationStore{
+		db:            db,
+		now:           time.Now,
+		chunkSize:     defaultImportChunkSize,
+		activeImports: make(map[uuid.UUID]struct{}),
+	}
+}
+
+// SetImportChunkSize задаёт размер чанка импорта: столько записей
+// (публикаций и проблем сканирования) накапливается в одной транзакции
+// staging-сессии, затем чанк коммитится и освобождает writer-соединение
+// для остальных писателей. Значения меньше 1 игнорируются.
+func (store *PublicationStore) SetImportChunkSize(size int) {
+	if size >= 1 {
+		store.chunkSize = size
+	}
+}
+
+// registerActiveImport помечает поколение как импортируемое этим процессом.
+// Вызывается до вставки строки поколения, чтобы recovery-воркер не увидел
+// «осиротевшее» staging-поколение живого импорта.
+func (store *PublicationStore) registerActiveImport(generationID uuid.UUID) {
+	store.importsMu.Lock()
+	defer store.importsMu.Unlock()
+	store.activeImports[generationID] = struct{}{}
+}
+
+// unregisterActiveImport снимает пометку активного импорта.
+func (store *PublicationStore) unregisterActiveImport(generationID uuid.UUID) {
+	store.importsMu.Lock()
+	defer store.importsMu.Unlock()
+	delete(store.activeImports, generationID)
+}
+
+// isActiveImport проверяет, импортируется ли поколение этим процессом.
+func (store *PublicationStore) isActiveImport(generationID uuid.UUID) bool {
+	store.importsMu.Lock()
+	defer store.importsMu.Unlock()
+	_, ok := store.activeImports[generationID]
+	return ok
 }
 
 // SetImportSkipped фиксирует число пропущенных записей в строке поколения.
@@ -466,10 +519,12 @@ func (store *PublicationStore) GetCoverSource(
 	return source, nil
 }
 
-// BeginImport открывает staging-сессию импорта: создаёт поколение с новой
-// ревизией в транзакции, помечает предыдущие публикации удалёнными
-// (deleted = 1) и готовит подготовленные выражения для массовой записи.
-// Активация поколения происходит только в Commit.
+// BeginImport открывает staging-сессию импорта: фиксирует поколение с новой
+// ревизией (видно в истории как staging всё время импорта) и открывает
+// первую транзакцию-чанк массовой записи. Прежние публикации НЕ помечаются
+// удалёнными заранее: каталог остаётся видимым всё время импорта, а
+// «исчезнувшие из источника» книги помечаются одной инвертированной
+// операцией в финальном Commit. Активация поколения — только в Commit.
 func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.UUID) (catalog.PublicationImportSession, error) {
 	now := store.now().UTC()
 
@@ -496,19 +551,13 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		StartedAt: now,
 	}
 
-	tx, err := store.db.Writer().BeginTx(ctx, nil)
-	if err != nil {
-		logger().Error("begin import transaction failed", "library_id", libraryID, "error", err)
-		return nil, fmt.Errorf("begin import transaction: %w", err)
-	}
-	rollback := func(err error) error {
-		_ = tx.Rollback()
-		logger().Error("begin import failed, transaction rolled back",
-			"library_id", libraryID, "generation_id", generationID, "error", err)
-		return err
-	}
+	// Реестр активных импортов пополняется до вставки строки поколения:
+	// recovery-воркер не должен принять живой импорт за прерванный.
+	store.registerActiveImport(generationID)
 
-	_, err = tx.ExecContext(ctx, `
+	// Строка поколения фиксируется сразу и отдельно от данных: при падении
+	// процесса фоновый recovery находит её по статусу staging.
+	_, err = store.db.Writer().ExecContext(ctx, `
 		INSERT INTO import_generations (
 			id, library_id, revision, status, fingerprint,
 			started_at, finished_at, error
@@ -522,21 +571,43 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		formatTime(generation.StartedAt),
 	)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("insert import generation: %w", err))
+		store.unregisterActiveImport(generationID)
+		logger().Error("insert import generation failed",
+			"library_id", libraryID, "generation_id", generationID, "error", err)
+		return nil, fmt.Errorf("insert import generation: %w", err)
 	}
 
-	// Все существующие публикации помечаются удалёнными: записи, до которых
-	// импорт не доберётся (upsert ниже снимает флаг deleted = 0), останутся
-	// помеченными и будут физически удалены очисткой поколений.
-	_, err = tx.ExecContext(ctx, `
-		UPDATE publications
-		SET deleted = 1
-		WHERE library_id = ?
-	`, encodeUUID(libraryID))
-	if err != nil {
-		return nil, rollback(fmt.Errorf("mark previous publications deleted: %w", err))
+	session := &publicationImportSession{
+		store:      store,
+		generation: generation,
+		libraryID:  libraryID,
+		now:        func() time.Time { return store.now().UTC() },
 	}
 
+	logger().Debug("import session started",
+		"library_id", libraryID,
+		"generation_id", generation.ID,
+		"revision", revision,
+	)
+	return session, nil
+}
+
+// importStatements — подготовленные выражения массовой записи чанка
+// импорта. Привязаны к транзакции и пересоздаются на каждый чанк.
+type importStatements struct {
+	insertPublication     *sql.Stmt
+	insertMediaFile       *sql.Stmt
+	setAvailableFormat    *sql.Stmt
+	insertContributor     *sql.Stmt
+	insertContributorLink *sql.Stmt
+	insertScanIssue       *sql.Stmt
+	deleteAuthors         *sql.Stmt
+}
+
+// prepareImportStatements готовит выражения массовой записи в транзакции
+// чанка. Владение транзакцией остаётся у вызывающего: при ошибке он же
+// делает Rollback.
+func prepareImportStatements(ctx context.Context, tx *sql.Tx) (*importStatements, error) {
 	// Upsert по естественному ключу (library_id, source_item_key): повторный
 	// импорт обновляет существующую запись, а не плодит дубликаты.
 	// RETURNING id, created_at отдаёт стабильный ID записи и время создания.
@@ -573,7 +644,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		RETURNING id, created_at
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare publication upsert: %w", err))
+		return nil, fmt.Errorf("prepare publication upsert: %w", err)
 	}
 
 	insertMediaFile, err := tx.PrepareContext(ctx, `
@@ -598,7 +669,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		RETURNING id, created_at
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare media insert: %w", err))
+		return nil, fmt.Errorf("prepare media insert: %w", err)
 	}
 
 	// setAvailableFormat выставляет материализованный формат доступного
@@ -610,7 +681,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		WHERE id = ?
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare available format update: %w", err))
+		return nil, fmt.Errorf("prepare available format update: %w", err)
 	}
 
 	insertContributor, err := tx.PrepareContext(ctx, `
@@ -624,7 +695,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		RETURNING id
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare contributor upsert: %w", err))
+		return nil, fmt.Errorf("prepare contributor upsert: %w", err)
 	}
 
 	insertContributorLink, err := tx.PrepareContext(ctx, `
@@ -633,7 +704,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		) VALUES (?, ?, ?)
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare contributor link insert: %w", err))
+		return nil, fmt.Errorf("prepare contributor link insert: %w", err)
 	}
 
 	insertScanIssue, err := tx.PrepareContext(ctx, `
@@ -642,44 +713,50 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 		) VALUES (?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
-		return nil, rollback(fmt.Errorf("prepare scan issue insert: %w", err))
+		return nil, fmt.Errorf("prepare scan issue insert: %w", err)
 	}
 
-	logger().Debug("import session started",
-		"library_id", libraryID,
-		"generation_id", generation.ID,
-		"revision", revision,
-	)
-	return &publicationImportSession{
-		tx:                    tx,
-		generation:            generation,
-		libraryID:             libraryID,
+	deleteAuthors, err := tx.PrepareContext(ctx, `
+		DELETE FROM publication_contributors
+		WHERE publication_id = ? AND role = 'author'
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare author link delete: %w", err)
+	}
+
+	return &importStatements{
 		insertPublication:     insertPublication,
 		insertMediaFile:       insertMediaFile,
 		setAvailableFormat:    setAvailableFormat,
 		insertContributor:     insertContributor,
 		insertContributorLink: insertContributorLink,
 		insertScanIssue:       insertScanIssue,
-		now:                   func() time.Time { return store.now().UTC() },
+		deleteAuthors:         deleteAuthors,
 	}, nil
 }
 
 // publicationImportSession — реализация catalog.PublicationImportSession
-// поверх открытой SQL-транзакции. Подготовленные выражения переиспользуются
-// для всей массовой вставки поколения.
+// с буферизованными чанками: записи копятся в памяти, а транзакция
+// открывается только на запись готового чанка (chunkSize записей) и сразу
+// коммитится. Всё время сканирования источника (минуты на большой
+// библиотеке) writer-соединение свободно — очередь писателей (создание
+// библиотеки, настройки) обслуживается, не дожидаясь конца импорта.
+// Откат после закоммиченных чанков невозможен — вместо него Rollback
+// перепривязывает строки failed-поколения обратно к активному
+// (см. repointGeneration).
 type publicationImportSession struct {
-	tx                    *sql.Tx
-	generation            catalog.ImportGeneration
-	libraryID             uuid.UUID
-	insertPublication     *sql.Stmt
-	insertMediaFile       *sql.Stmt
-	setAvailableFormat    *sql.Stmt
-	insertContributor     *sql.Stmt
-	insertContributorLink *sql.Stmt
-	insertScanIssue       *sql.Stmt
-	importedCount         int
-	issueCount            int
-	now                   func() time.Time
+	store      *PublicationStore
+	generation catalog.ImportGeneration
+	libraryID  uuid.UUID
+	now        func() time.Time
+
+	pendingPublications []catalog.Publication
+	pendingIssues       []catalog.ScanIssue
+
+	committedChunks int
+	importedCount   int
+	issueCount      int
+	closed          bool
 }
 
 // Generation возвращает поколение, в которое пишет сессия.
@@ -687,13 +764,76 @@ func (session *publicationImportSession) Generation() catalog.ImportGeneration {
 	return session.generation
 }
 
-// AddPublication upsert'ит публикацию и её media-файл в staging-поколение.
-// Публикации без явного ID получают UUIDv7; пустой SortTitle выводится
-// из названия. Возвращает ошибку при несоответствии библиотеки сессии.
+// flushChunk записывает буферизованные публикации и проблемы одной
+// транзакцией и очищает буферы. Пустой буфер — no-op (без транзакции).
+func (session *publicationImportSession) flushChunk(ctx context.Context) error {
+	if len(session.pendingPublications) == 0 && len(session.pendingIssues) == 0 {
+		return nil
+	}
+	tx, err := session.store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		logger().Error("begin import chunk transaction failed",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return fmt.Errorf("begin import transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		logger().Error("import chunk failed, transaction rolled back",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return err
+	}
+
+	statements, err := prepareImportStatements(ctx, tx)
+	if err != nil {
+		return rollback(err)
+	}
+	for _, publication := range session.pendingPublications {
+		if err := session.writePublication(ctx, statements, publication); err != nil {
+			return rollback(err)
+		}
+	}
+	for _, issue := range session.pendingIssues {
+		if err := session.writeIssue(ctx, statements, issue); err != nil {
+			return rollback(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		logger().Error("commit import chunk failed",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return fmt.Errorf("commit import chunk: %w", err)
+	}
+
+	session.committedChunks++
+	session.pendingPublications = session.pendingPublications[:0]
+	session.pendingIssues = session.pendingIssues[:0]
+	logger().Debug("import chunk committed",
+		"library_id", session.libraryID,
+		"generation_id", session.generation.ID,
+		"chunks", session.committedChunks,
+		"imported", session.importedCount,
+	)
+	return nil
+}
+
+// flushIfFull сбрасывает буфер, когда он достиг размера чанка.
+func (session *publicationImportSession) flushIfFull(ctx context.Context) error {
+	if len(session.pendingPublications)+len(session.pendingIssues) < session.store.chunkSize {
+		return nil
+	}
+	return session.flushChunk(ctx)
+}
+
+// AddPublication валидирует публикацию и добавляет её в буфер текущего
+// чанка; запись в базу выполняется при заполнении чанка (flushChunk)
+// или финальном Commit. Возвращает ошибку при несоответствии библиотеки
+// сессии и невалидных обязательных полях.
 func (session *publicationImportSession) AddPublication(
 	ctx context.Context,
 	publication catalog.Publication,
 ) error {
+	if session.closed {
+		return errors.New("import session is closed")
+	}
 	if publication.LibraryID != session.libraryID {
 		return fmt.Errorf("publication belongs to library %s, import session belongs to %s", publication.LibraryID, session.libraryID)
 	}
@@ -701,6 +841,19 @@ func (session *publicationImportSession) AddPublication(
 		return errors.New("publication source item key and title are required")
 	}
 
+	session.pendingPublications = append(session.pendingPublications, publication)
+	session.importedCount++
+	return session.flushIfFull(ctx)
+}
+
+// writePublication upsert'ит публикацию и её media-файл в staging-поколение
+// в транзакции чанка. Публикации без явного ID получают UUIDv7; пустой
+// SortTitle выводится из названия.
+func (session *publicationImportSession) writePublication(
+	ctx context.Context,
+	statements *importStatements,
+	publication catalog.Publication,
+) error {
 	candidateID := publication.ID
 	if candidateID == uuid.Nil {
 		var err error
@@ -728,7 +881,7 @@ func (session *publicationImportSession) AddPublication(
 		publicationID []byte
 		createdAt     string
 	)
-	err = session.insertPublication.QueryRowContext(ctx,
+	err = statements.insertPublication.QueryRowContext(ctx,
 		encodeUUID(candidateID),
 		encodeUUID(publication.LibraryID),
 		encodeUUID(session.generation.ID),
@@ -766,7 +919,7 @@ func (session *publicationImportSession) AddPublication(
 	publication.UpdatedAt = now
 	publication.GenerationID = &session.generation.ID
 
-	if err := session.replaceAuthors(ctx, publication); err != nil {
+	if err := session.replaceAuthors(ctx, statements, publication); err != nil {
 		return err
 	}
 
@@ -801,7 +954,7 @@ func (session *publicationImportSession) AddPublication(
 			fileID    []byte
 			createdAt string
 		)
-		err = session.insertMediaFile.QueryRowContext(ctx,
+		err = statements.insertMediaFile.QueryRowContext(ctx,
 			encodeUUID(file.ID),
 			encodeUUID(file.PublicationID),
 			encodeUUID(session.generation.ID),
@@ -837,12 +990,11 @@ func (session *publicationImportSession) AddPublication(
 		if file.Availability == "available" {
 			availableFormat = file.Format
 		}
-		if _, err := session.setAvailableFormat.ExecContext(ctx, availableFormat, encodeUUID(publication.ID)); err != nil {
+		if _, err := statements.setAvailableFormat.ExecContext(ctx, availableFormat, encodeUUID(publication.ID)); err != nil {
 			return fmt.Errorf("update available format: %w", err)
 		}
 	}
 
-	session.importedCount++
 	return nil
 }
 
@@ -851,12 +1003,10 @@ func (session *publicationImportSession) AddPublication(
 // имени и привязывается к публикации. Пустые имена пропускаются.
 func (session *publicationImportSession) replaceAuthors(
 	ctx context.Context,
+	statements *importStatements,
 	publication catalog.Publication,
 ) error {
-	_, err := session.tx.ExecContext(ctx, `
-		DELETE FROM publication_contributors
-		WHERE publication_id = ? AND role = 'author'
-	`, encodeUUID(publication.ID))
+	_, err := statements.deleteAuthors.ExecContext(ctx, encodeUUID(publication.ID))
 	if err != nil {
 		return fmt.Errorf("remove previous authors: %w", err)
 	}
@@ -881,7 +1031,7 @@ func (session *publicationImportSession) replaceAuthors(
 		}
 
 		var contributorID []byte
-		err = session.insertContributor.QueryRowContext(ctx,
+		err = statements.insertContributor.QueryRowContext(ctx,
 			encodeUUID(author.ID),
 			author.Name,
 			author.SortName,
@@ -894,7 +1044,7 @@ func (session *publicationImportSession) replaceAuthors(
 			return fmt.Errorf("decode contributor ID: %w", err)
 		}
 
-		_, err = session.insertContributorLink.ExecContext(ctx,
+		_, err = statements.insertContributorLink.ExecContext(ctx,
 			encodeUUID(publication.ID),
 			encodeUUID(author.ID),
 			author.Role,
@@ -927,16 +1077,67 @@ func encodeStringLists(genres []string, keywords []string) (string, string, erro
 	return string(genresJSON), string(keywordsJSON), nil
 }
 
-// Commit завершает импорт: удаляет media-файлы предыдущих поколений,
-// активирует текущее поколение в библиотеке, помечает его published
-// и фиксирует транзакцию.
+// Commit завершает импорт финальным чанком: записывает остаток буфера,
+// помечает удалёнными публикации, которых нет в новом поколении, удаляет
+// media-файлы предыдущих поколений, активирует текущее поколение в
+// библиотеке, помечает его published и фиксирует транзакцию.
 func (session *publicationImportSession) Commit(ctx context.Context) error {
 	startedAt := time.Now()
 	now := session.now()
+	session.closed = true
+	defer session.store.unregisterActiveImport(session.generation.ID)
+
+	tx, err := session.store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		logger().Error("begin import commit transaction failed",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return fmt.Errorf("begin import commit transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		logger().Error("import commit failed, transaction rolled back",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return err
+	}
+
+	statements, err := prepareImportStatements(ctx, tx)
+	if err != nil {
+		return rollback(err)
+	}
+	for _, publication := range session.pendingPublications {
+		if err := session.writePublication(ctx, statements, publication); err != nil {
+			return rollback(err)
+		}
+	}
+	for _, issue := range session.pendingIssues {
+		if err := session.writeIssue(ctx, statements, issue); err != nil {
+			return rollback(err)
+		}
+	}
+
+	// Инвертированная пометка удаления: всё, до чего импорт не добрался
+	// (generation_id остался прежним или NULL), покидает каталог. Раньше
+	// вся библиотека помечалась deleted = 1 при BeginImport — в чанкованной
+	// модели это было бы видно читателям как исчезновение каталога.
+	_, err = tx.ExecContext(ctx, `
+		UPDATE publications
+		SET deleted = 1
+		WHERE library_id = ?
+		AND deleted = 0
+		AND (generation_id IS NULL OR generation_id != ?)
+	`,
+		encodeUUID(session.libraryID),
+		encodeUUID(session.generation.ID),
+	)
+	if err != nil {
+		logger().Error("mark missing publications deleted failed",
+			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
+		return rollback(fmt.Errorf("mark missing publications deleted: %w", err))
+	}
 
 	// Файлы, не перезаписанные текущим поколением (generation_id отличается
 	// или NULL), физически удаляются — их публикации помечены deleted = 1.
-	_, err := session.tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		DELETE FROM media_files
 		WHERE publication_id IN (
 			SELECT id FROM publications WHERE library_id = ?
@@ -949,10 +1150,10 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 	if err != nil {
 		logger().Error("remove files from previous generations failed",
 			"generation_id", session.generation.ID, "error", err)
-		return fmt.Errorf("remove files from previous generations: %w", err)
+		return rollback(fmt.Errorf("remove files from previous generations: %w", err))
 	}
 
-	_, err = session.tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE libraries
 		SET active_generation_id = ?, updated_at = ?
 		WHERE id = ?
@@ -964,10 +1165,10 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 	if err != nil {
 		logger().Error("activate import generation failed",
 			"library_id", session.libraryID, "generation_id", session.generation.ID, "error", err)
-		return fmt.Errorf("activate import generation: %w", err)
+		return rollback(fmt.Errorf("activate import generation: %w", err))
 	}
 
-	_, err = session.tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE import_generations
 		SET status = ?, finished_at = ?, error = ''
 		WHERE id = ?
@@ -979,14 +1180,17 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 	if err != nil {
 		logger().Error("publish import generation failed",
 			"generation_id", session.generation.ID, "error", err)
-		return fmt.Errorf("publish import generation: %w", err)
+		return rollback(fmt.Errorf("publish import generation: %w", err))
 	}
 
-	if err := session.tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		logger().Error("commit import transaction failed",
 			"generation_id", session.generation.ID, "error", err)
 		return fmt.Errorf("commit import transaction: %w", err)
 	}
+	session.committedChunks++
+	session.pendingPublications = nil
+	session.pendingIssues = nil
 
 	session.generation.Status = catalog.GenerationStatusPublished
 	session.generation.FinishedAt = &now
@@ -1000,30 +1204,212 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 	return nil
 }
 
-// Rollback откатывает транзакцию staging-сессии без каких-либо изменений.
-func (session *publicationImportSession) Rollback() error {
-	if err := session.tx.Rollback(); err != nil {
-		logger().Error("rollback import transaction failed",
-			"generation_id", session.generation.ID, "error", err)
-		return err
+// Rollback отменяет импорт: буферизованные записи просто отбрасываются
+// (открытой транзакции у сессии нет), а если часть чанков уже закоммичена —
+// их строки перепривязываются обратно к активному поколению (upsert
+// переносит существующие строки в failed-поколение, и без перепривязки
+// очистка поколений удалила бы живые книги). Ремонт выполняется вне
+// контекста запроса: отмена задачи не должна оставлять каталог
+// в промежуточном состоянии.
+func (session *publicationImportSession) Rollback(ctx context.Context) error {
+	if session.closed {
+		return nil
 	}
-	logger().Debug("import rolled back",
+	session.closed = true
+	defer session.store.unregisterActiveImport(session.generation.ID)
+
+	session.pendingPublications = nil
+	session.pendingIssues = nil
+
+	var repairErr error
+	if session.committedChunks > 0 {
+		repairErr = session.store.repointGeneration(
+			context.WithoutCancel(ctx), session.libraryID, session.generation.ID)
+	}
+	logger().Info("import rolled back",
 		"library_id", session.libraryID,
 		"generation_id", session.generation.ID,
 		"imported_count", session.importedCount,
+		"committed_chunks", session.committedChunks,
 	)
+	return repairErr
+}
+
+// repointGeneration перепривязывает публикации и media-файлы поколения
+// обратно к активному поколению библиотеки. Используется откатом импорта
+// и фоновым recovery прерванных импортов: upsert импорта переносит
+// существующие строки в своё поколение, поэтому «удалить строки failed-
+// поколения» нельзя — среди них живые книги активного каталога.
+func (store *PublicationStore) repointGeneration(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	generationID uuid.UUID,
+) error {
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin generation repoint transaction: %w", err)
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		return err
+	}
+
+	// media_files не хранит library_id — привязка через публикации,
+	// поэтому файлы перепривязываются первыми, пока публикации ещё
+	// указывают на ремонтируемое поколение.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE media_files
+		SET generation_id = (
+			SELECT active_generation_id FROM libraries WHERE id = ?
+		)
+		WHERE generation_id = ?
+		AND publication_id IN (
+			SELECT id FROM publications WHERE library_id = ?
+		)
+	`, encodeUUID(libraryID), encodeUUID(generationID), encodeUUID(libraryID)); err != nil {
+		return rollback(fmt.Errorf("repoint media files: %w", err))
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE publications
+		SET generation_id = (
+			SELECT active_generation_id FROM libraries WHERE id = ?
+		)
+		WHERE library_id = ?
+		AND generation_id = ?
+	`, encodeUUID(libraryID), encodeUUID(libraryID), encodeUUID(generationID)); err != nil {
+		return rollback(fmt.Errorf("repoint publications: %w", err))
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit generation repoint transaction: %w", err)
+	}
 	return nil
 }
 
-// AddIssue записывает проблему сканирования staging-поколения. Если в
-// задаче не задан GenerationID, используется поколение сессии.
+// RecoverInterruptedImports прибирает staging-поколения, оставшиеся от
+// прерванных импортов (падение процесса, отмена задачи до FailImport):
+// перепривязывает их строки к активному поколению и помечает поколения
+// failed. Поколения живых импортов этого процесса пропускаются по реестру
+// activeImports. Возвращает число прибранных поколений.
+func (store *PublicationStore) RecoverInterruptedImports(ctx context.Context) (int, error) {
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT id, library_id FROM import_generations WHERE status = ?
+	`, string(catalog.GenerationStatusStaging))
+	if err != nil {
+		return 0, fmt.Errorf("list staging generations: %w", err)
+	}
+	type stagingGeneration struct {
+		id        uuid.UUID
+		libraryID uuid.UUID
+	}
+	var stale []stagingGeneration
+	for rows.Next() {
+		var idBytes, libraryBytes []byte
+		if err := rows.Scan(&idBytes, &libraryBytes); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan staging generation: %w", err)
+		}
+		id, err := decodeUUID(idBytes)
+		if err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("decode staging generation ID: %w", err)
+		}
+		libraryID, err := decodeUUID(libraryBytes)
+		if err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("decode staging generation library ID: %w", err)
+		}
+		stale = append(stale, stagingGeneration{id: id, libraryID: libraryID})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate staging generations: %w", err)
+	}
+
+	recovered := 0
+	for _, candidate := range stale {
+		if store.isActiveImport(candidate.id) {
+			continue
+		}
+		ok, err := store.recoverStagingGeneration(ctx, candidate.libraryID, candidate.id)
+		if err != nil {
+			return recovered, err
+		}
+		if ok {
+			recovered++
+		}
+	}
+	return recovered, nil
+}
+
+// recoverStagingGeneration прибирает одно прерванное поколение. Пометка
+// failed идёт первой и условно (WHERE status = 'staging'): если поколение
+// успело опубликоваться или быть прибранным параллельно, перепривязка
+// не выполняется. Возвращает true, если поколение прибрано этим вызовом.
+func (store *PublicationStore) recoverStagingGeneration(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	generationID uuid.UUID,
+) (bool, error) {
+	finishedAt := store.now().UTC()
+	result, err := store.db.Writer().ExecContext(ctx, `
+		UPDATE import_generations
+		SET status = ?, finished_at = ?, error = ?
+		WHERE id = ? AND status = ?
+	`,
+		string(catalog.GenerationStatusFailed),
+		formatTime(finishedAt),
+		"import interrupted before completion (recovered by background worker)",
+		encodeUUID(generationID),
+		string(catalog.GenerationStatusStaging),
+	)
+	if err != nil {
+		return false, fmt.Errorf("mark interrupted generation failed: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("interrupted generation rows affected: %w", err)
+	}
+	if affected == 0 {
+		return false, nil
+	}
+
+	if err := store.repointGeneration(ctx, libraryID, generationID); err != nil {
+		return false, err
+	}
+	logger().Warn("interrupted import recovered",
+		"library_id", libraryID,
+		"generation_id", generationID,
+	)
+	return true, nil
+}
+
+// AddIssue валидирует проблему сканирования и добавляет её в буфер текущего
+// чанка; запись в базу выполняется при сбросе чанка или финальном Commit.
+// Если в задаче не задан GenerationID, используется поколение сессии.
 func (session *publicationImportSession) AddIssue(ctx context.Context, issue catalog.ScanIssue) error {
+	if session.closed {
+		return errors.New("import session is closed")
+	}
 	if issue.LibraryID != session.libraryID {
 		return fmt.Errorf("issue belongs to library %s, import session belongs to %s", issue.LibraryID, session.libraryID)
 	}
 	if issue.Path == "" || issue.Code == "" {
 		return errors.New("scan issue path and code are required")
 	}
+
+	session.pendingIssues = append(session.pendingIssues, issue)
+	session.issueCount++
+	return session.flushIfFull(ctx)
+}
+
+// writeIssue записывает проблему сканирования в транзакции чанка.
+func (session *publicationImportSession) writeIssue(
+	ctx context.Context,
+	statements *importStatements,
+	issue catalog.ScanIssue,
+) error {
 	if issue.ID == uuid.Nil {
 		issueID, err := uuid.NewV7()
 		if err != nil {
@@ -1036,7 +1422,7 @@ func (session *publicationImportSession) AddIssue(ctx context.Context, issue cat
 		generationID = *issue.GenerationID
 	}
 
-	_, err := session.insertScanIssue.ExecContext(ctx,
+	_, err := statements.insertScanIssue.ExecContext(ctx,
 		encodeUUID(issue.ID),
 		encodeUUID(issue.LibraryID),
 		encodeUUID(generationID),
@@ -1048,7 +1434,6 @@ func (session *publicationImportSession) AddIssue(ctx context.Context, issue cat
 	if err != nil {
 		return fmt.Errorf("insert scan issue for %q: %w", issue.Path, err)
 	}
-	session.issueCount++
 	return nil
 }
 
@@ -1062,9 +1447,10 @@ func (session *publicationImportSession) IssueCount() int {
 	return session.issueCount
 }
 
-// FailImport фиксирует провал импорта: создаёт запись поколения со
-// статусом failed и причиной. Вызывается вне staging-транзакции (она уже
-// откачена), поэтому выполняется отдельным INSERT.
+// FailImport фиксирует провал импорта: помечает строку поколения статусом
+// failed и причиной. Строка обычно уже существует (BeginImport фиксирует её
+// при старте), поэтому запись — upsert: при провале до BeginImport строки
+// может ещё не быть.
 func (store *PublicationStore) FailImport(
 	ctx context.Context,
 	generation catalog.ImportGeneration,
@@ -1076,6 +1462,11 @@ func (store *PublicationStore) FailImport(
 			id, library_id, revision, status, fingerprint, skipped_count,
 			started_at, finished_at, error
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET
+			status = excluded.status,
+			skipped_count = excluded.skipped_count,
+			finished_at = excluded.finished_at,
+			error = excluded.error
 	`,
 		encodeUUID(generation.ID),
 		encodeUUID(generation.LibraryID),

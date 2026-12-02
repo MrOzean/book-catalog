@@ -117,6 +117,8 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_API_TIMEOUT` | `30s` | Дедлайн обработки JSON API-запросов: по истечении клиент получает `503` + `Retry-After` вместо бесконечного ожидания занятой базы; потоковые endpoint'ы (файл, обложка, ресурс книги) не ограничиваются; `0` отключает лимит |
 | `BOOKCATALOG_EXTRACT_TIMEOUT` | `60s` | Лимит одного извлечения обложки/ресурса из книги или архива; `0` отключает лимит |
 | `BOOKCATALOG_EXTRACT_MAX_PARALLEL` | `2` | Сколько извлечений обложек/ресурсов выполняется одновременно (общий лимитер); лишние запросы ждут слот, не забивая диск |
+| `BOOKCATALOG_IMPORT_CHUNK_SIZE` | `500` | Сколько записей импорта накапливается в одной транзакции staging-сессии: чанкованные коммиты освобождают writer между порциями (см. [ARCHITECTURE.md](../ARCHITECTURE.md#11-атомарные-поколения-импорта)) |
+| `BOOKCATALOG_SLOW_REQUEST_THRESHOLD` | `5s` | Порог Warn-логирования медленных запросов (`slow HTTP request` с методом, путём, статусом и длительностью); потоковые endpoint'ы (файл, обложка, ресурс) исключены; `0` отключает |
 | `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
 | `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |
 | `BOOKCATALOG_SESSION_TTL` | `180d` | Срок жизни сессии с продлением при активности; должен переживать длительное offline-чтение |
@@ -331,6 +333,8 @@ GET /api/v1/libraries/import/status?libraryId=<uuid>
 ```
 
 Возвращает последнее состояние импорта по каждой библиотеке: `status` (`staging` — идёт, `published` — успех, `failed` — ошибка), `startedAt`/`finishedAt`, `importedCount`, `skippedCount`, `issueCount`, `error`. Состояние в памяти процесса; персистентная история — в `GET /api/v1/libraries/generations`.
+
+Импорт пишет staging-данные чанками (`BOOKCATALOG_IMPORT_CHUNK_SIZE`, по умолчанию 500 записей на транзакцию), поэтому writer SQLite свободен всё время сканирования, а каталог остаётся видимым до активации поколения. Транзакционная модель, семантика отката и recovery прерванных импортов описаны в [ARCHITECTURE.md](../ARCHITECTURE.md#11-атомарные-поколения-импорта).
 
 ### Скачивание файла
 

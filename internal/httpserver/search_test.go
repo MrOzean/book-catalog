@@ -384,12 +384,21 @@ type fakePublicationSearcher struct {
 	// waitForContext имитирует зависший запрос (занятая база, медленный
 	// диск): Search блокируется до отмены контекста и возвращает его ошибку.
 	waitForContext bool
+	// searchDelay имитирует медленный, но успешный запрос.
+	searchDelay time.Duration
 }
 
 func (searcher *fakePublicationSearcher) Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
 	if searcher.waitForContext {
 		<-ctx.Done()
 		return catalog.PublicationPage{}, ctx.Err()
+	}
+	if searcher.searchDelay > 0 {
+		select {
+		case <-time.After(searcher.searchDelay):
+		case <-ctx.Done():
+			return catalog.PublicationPage{}, ctx.Err()
+		}
 	}
 	searcher.query = query
 	return searcher.page, searcher.searchErr

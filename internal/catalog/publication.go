@@ -762,15 +762,17 @@ func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 	return options, nil
 }
 
-// PublicationImportSession — сессия импорта поколения: буферизованная
-// запись публикаций и проблем сканирования с финальным Commit/Rollback.
-// Реализация живёт в store-слое и привязана к транзакции.
+// PublicationImportSession — сессия импорта поколения: запись публикаций
+// и проблем сканирования порциями (чанкованные коммиты освобождают writer
+// между порциями) с финальным Commit/Rollback. Откат после закоммиченных
+// чанков — не откат транзакции, а перепривязка записанных строк обратно
+// к активному поколению. Реализация живёт в store-слое.
 type PublicationImportSession interface {
 	Generation() ImportGeneration
 	AddPublication(ctx context.Context, publication Publication) error
 	AddIssue(ctx context.Context, issue ScanIssue) error
 	Commit(ctx context.Context) error
-	Rollback() error
+	Rollback(ctx context.Context) error
 	ImportedCount() int
 	IssueCount() int
 }

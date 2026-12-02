@@ -50,24 +50,32 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ExtractMaxParallel != 2 {
 		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 2)
 	}
+	if cfg.ImportChunkSize != 500 {
+		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 500)
+	}
+	if cfg.SlowRequestThreshold != 5*time.Second {
+		t.Errorf("SlowRequestThreshold = %v, want %v", cfg.SlowRequestThreshold, 5*time.Second)
+	}
 }
 
 func TestLoadCustomValues(t *testing.T) {
 	t.Parallel()
 
 	values := map[string]string{
-		"BOOKCATALOG_HTTP_HOST":            "0.0.0.0",
-		"BOOKCATALOG_HTTP_PORT":            "9090",
-		"BOOKCATALOG_LOG_LEVEL":            "debug",
-		"BOOKCATALOG_DATA_DIR":             `D:\book-catalog\data`,
-		"BOOKCATALOG_CACHE_DIR":            `D:\book-catalog\cache`,
-		"BOOKCATALOG_DB_READERS":           "12",
-		"BOOKCATALOG_SHUTDOWN_TIMEOUT":     "3s",
-		"BOOKCATALOG_MAINTENANCE_ENABLED":  "false",
-		"BOOKCATALOG_MAINTENANCE_INTERVAL": "30m",
-		"BOOKCATALOG_API_TIMEOUT":          "45s",
-		"BOOKCATALOG_EXTRACT_TIMEOUT":      "0",
-		"BOOKCATALOG_EXTRACT_MAX_PARALLEL": "4",
+		"BOOKCATALOG_HTTP_HOST":              "0.0.0.0",
+		"BOOKCATALOG_HTTP_PORT":              "9090",
+		"BOOKCATALOG_LOG_LEVEL":              "debug",
+		"BOOKCATALOG_DATA_DIR":               `D:\book-catalog\data`,
+		"BOOKCATALOG_CACHE_DIR":              `D:\book-catalog\cache`,
+		"BOOKCATALOG_DB_READERS":             "12",
+		"BOOKCATALOG_SHUTDOWN_TIMEOUT":       "3s",
+		"BOOKCATALOG_MAINTENANCE_ENABLED":    "false",
+		"BOOKCATALOG_MAINTENANCE_INTERVAL":   "30m",
+		"BOOKCATALOG_API_TIMEOUT":            "45s",
+		"BOOKCATALOG_EXTRACT_TIMEOUT":        "0",
+		"BOOKCATALOG_EXTRACT_MAX_PARALLEL":   "4",
+		"BOOKCATALOG_IMPORT_CHUNK_SIZE":      "1000",
+		"BOOKCATALOG_SLOW_REQUEST_THRESHOLD": "0",
 	}
 	cfg, err := load(func(key string) string { return values[key] })
 	if err != nil {
@@ -106,6 +114,12 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.ExtractMaxParallel != 4 {
 		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 4)
+	}
+	if cfg.ImportChunkSize != 1000 {
+		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 1000)
+	}
+	if cfg.SlowRequestThreshold != 0 {
+		t.Errorf("SlowRequestThreshold = %v, want 0 (logging disabled)", cfg.SlowRequestThreshold)
 	}
 }
 
@@ -162,6 +176,34 @@ func TestLoadRejectsInvalidAPITimeout(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid API timeout error")
+	}
+}
+
+func TestLoadRejectsInvalidImportChunkSize(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_IMPORT_CHUNK_SIZE" {
+			return "0"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid import chunk size error")
+	}
+}
+
+func TestLoadRejectsInvalidSlowRequestThreshold(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_SLOW_REQUEST_THRESHOLD" {
+			return "-1s"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid slow request threshold error")
 	}
 }
 
