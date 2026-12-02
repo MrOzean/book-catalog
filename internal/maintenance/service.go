@@ -40,6 +40,11 @@ type Service struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// runMu сериализует прогоны: внеочередной (TriggerAsync) и плановый
+	// не должны пересекаться — иначе второй TRUNCATE-чекпоинт ждёт лок
+	// первого и логирует пустой прогон с большой длительностью.
+	runMu sync.Mutex
+
 	mu        sync.Mutex
 	enabled   bool
 	triggered bool
@@ -143,7 +148,11 @@ func (service *Service) loop(ctx context.Context) {
 
 // runOnce выполняет один цикл обслуживания и обновляет статистику. Каждый
 // прогон логируется: Info при успехе (duration), Error при ошибке.
+// Параллельный прогон (плановый против внеочередного) ждёт на runMu.
 func (service *Service) runOnce(ctx context.Context) {
+	service.runMu.Lock()
+	defer service.runMu.Unlock()
+
 	started := time.Now()
 	err := service.maintain(ctx)
 	duration := time.Since(started)
