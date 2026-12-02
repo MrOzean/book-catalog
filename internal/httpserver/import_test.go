@@ -608,13 +608,19 @@ type fakeImporter struct {
 	importStatuses           []catalog.ImportStatus
 	libraryStats             catalog.LibraryStats
 	statsErr                 error
+	// statsHasDeadline/listHasDeadline фиксируют наличие дедлайна у
+	// контекста запроса: тяжёлые аналитические endpoint'ы освобождены
+	// от API-таймаута.
+	statsHasDeadline bool
+	listHasDeadline  bool
 }
 
 func (importer *fakeImporter) ImportStatuses(_ context.Context) []catalog.ImportStatus {
 	return importer.importStatuses
 }
 
-func (importer *fakeImporter) LibraryStats(_ context.Context, _ uuid.UUID) (catalog.LibraryStats, error) {
+func (importer *fakeImporter) LibraryStats(ctx context.Context, _ uuid.UUID) (catalog.LibraryStats, error) {
+	_, importer.statsHasDeadline = ctx.Deadline()
 	return importer.libraryStats, importer.statsErr
 }
 
@@ -628,7 +634,8 @@ func (importer *fakeImporter) ImportLibrary(ctx context.Context, request catalog
 	return importer.result, importer.err
 }
 
-func (importer *fakeImporter) ListPublications(_ context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+func (importer *fakeImporter) ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	_, importer.listHasDeadline = ctx.Deadline()
 	importer.publicationQuery = query
 	return importer.page, importer.listErr
 }

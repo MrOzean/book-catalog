@@ -66,4 +66,26 @@ describe('timeoutInterceptor', () => {
 
     expect(body).toEqual({ ok: true });
   });
+
+  it('does not limit timeout-exempt endpoints (stats, publications, streaming)', () => {
+    // Тяжёлые аналитические выборки и потоковая отдача освобождены от
+    // клиентского таймаута — как и от серверного API-дедлайна.
+    const urls = [
+      '/api/v1/libraries/stats?libraryId=abc',
+      '/api/v1/libraries/publications?libraryId=abc',
+      '/api/v1/publications/cover?fileId=abc'
+    ];
+    for (const url of urls) {
+      let body: unknown = null;
+      http.get(url).subscribe({
+        next: (value: unknown) => (body = value)
+      });
+
+      const request = controller.expectOne(url);
+      vi.advanceTimersByTime(API_REQUEST_TIMEOUT_MS * 2);
+      request.flush({ ok: true });
+
+      expect(body).toEqual({ ok: true });
+    }
+  });
 });

@@ -263,6 +263,31 @@ func TestHandleLibraryStats(t *testing.T) {
 		}
 	})
 
+	t.Run("exempt from API timeout", func(t *testing.T) {
+		// Тяжёлые аналитические endpoint'ы (статистика, список публикаций)
+		// не ограничиваются API-дедлайном: их медлительность свойственна
+		// по устройству, а не признак зависания.
+		importer := &fakeImporter{}
+		handler := New(testLogger(), Dependencies{Importer: importer, APITimeout: time.Minute}).Handler()
+		for _, target := range []string{
+			"/api/v1/libraries/stats?libraryId=" + libraryID.String(),
+			"/api/v1/libraries/publications?libraryId=" + libraryID.String(),
+		} {
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Errorf("%s: status = %d, want 200", target, response.Code)
+			}
+		}
+		if importer.statsHasDeadline {
+			t.Error("stats request context has a deadline, want no API timeout")
+		}
+		if importer.listHasDeadline {
+			t.Error("publications request context has a deadline, want no API timeout")
+		}
+	})
+
 	t.Run("invalid libraryId", func(t *testing.T) {
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries/stats?libraryId=nope", nil)
 		response := httptest.NewRecorder()

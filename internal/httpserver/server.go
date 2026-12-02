@@ -169,12 +169,26 @@ func (s *Server) Handler() http.Handler {
 }
 
 // streamingPaths — endpoint'ы с длительной потоковой отдачей или тяжёлым
-// извлечением: API-таймаут на них не действует (у обложек и ресурсов есть
-// собственный extract-таймаут, скачивание файла ограничивает клиент).
+// извлечением: они легитимно длятся долго, поэтому исключены и из
+// API-таймаута, и из логирования медленных запросов (у обложек и ресурсов
+// есть собственный extract-таймаут, скачивание файла ограничивает клиент).
 var streamingPaths = map[string]bool{
 	"/api/v1/publications/file":     true,
 	"/api/v1/publications/cover":    true,
 	"/api/v1/publications/resource": true,
+}
+
+// timeoutExemptPaths — endpoint'ы вне API-таймаута: потоковые плюс тяжёлые
+// аналитические выборки, которым медлительность свойственна по устройству
+// (статистика библиотеки — пачка агрегатов, список публикаций — OFFSET-
+// пагинация по большому каталогу). От логирования медленных запросов они
+// НЕ освобождены: их длительность как раз важно видеть в журнале.
+var timeoutExemptPaths = map[string]bool{
+	"/api/v1/publications/file":      true,
+	"/api/v1/publications/cover":     true,
+	"/api/v1/publications/resource":  true,
+	"/api/v1/libraries/stats":        true,
+	"/api/v1/libraries/publications": true,
 }
 
 // apiTimeout ограничивает время обработки JSON API-запросов. Хендлеры и
@@ -185,7 +199,7 @@ func (s *Server) apiTimeout(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.deps.APITimeout <= 0 ||
 			!strings.HasPrefix(r.URL.Path, "/api/") ||
-			streamingPaths[r.URL.Path] {
+			timeoutExemptPaths[r.URL.Path] {
 			next.ServeHTTP(w, r)
 			return
 		}

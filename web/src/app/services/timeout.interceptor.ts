@@ -16,9 +16,24 @@ import { timeout } from 'rxjs';
  */
 export const API_REQUEST_TIMEOUT_MS = 45_000;
 
+/**
+ * Endpoint'ы вне клиентского таймаута — те же исключения, что у серверного
+ * API-дедлайна (см. timeoutExemptPaths в httpserver): потоковая отдача
+ * и тяжёлые аналитические выборки, которым медлительность свойственна
+ * по устройству. Без исключения статистика большой библиотеки/тяжелые запросы обрываются
+ *  клиентом раньше, чем сервер успевает их посчитать.
+ */
+const TIMEOUT_EXEMPT_URLS = [
+  '/api/v1/publications/file',
+  '/api/v1/publications/cover',
+  '/api/v1/publications/resource',
+  '/api/v1/libraries/stats',
+  '/api/v1/libraries/publications'
+];
+
 /** Применяет API_REQUEST_TIMEOUT_MS к запросам /api/; прочие URL не трогает. */
 export const timeoutInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith('/api/')) {
+  if (!req.url.startsWith('/api/') || TIMEOUT_EXEMPT_URLS.some((url) => req.url.startsWith(url))) {
     return next(req);
   }
   return next(req).pipe(timeout(API_REQUEST_TIMEOUT_MS));
