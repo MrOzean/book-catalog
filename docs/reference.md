@@ -59,7 +59,7 @@ Go-пакеты развиваются по доменным возможнос�
 | `golang.org/x/crypto` | `0.59.0` | Argon2id-хэширование паролей |
 | `golang.org/x/sync/singleflight` | `0.25.0` | Объединение параллельного извлечения обложек |
 
-ORM и Redis не используются. Доступ к SQLite будет через `database/sql`; Bleve собирается без build tag `vectors`.
+ORM не используются, доступ к SQLite через `database/sql`; Bleve собирается без build tag `vectors`.
 
 ### Frontend
 
@@ -75,11 +75,8 @@ ORM и Redis не используются. Доступ к SQLite будет ч
 | `pdfjs-dist` | `6.5.438` | Отображение PDF через PDF.js |
 | `openapi-typescript-codegen` | `0.31.0` | Генерация Angular API-клиента из Swagger/OpenAPI без Java |
 
-Backend SQLite и Bleve уже подключены к lifecycle приложения, как и кэш обложек с аутентификацией (пользователи, сессии, OIDC). Читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов. Большие книги и комиксы будет записывать в OPFS отдельный DownloadManager, а не SignalDB-коллекции.
+Backend SQLite и Bleve уже подключены к lifecycle приложения, как и кэш обложек с аутентификацией (пользователи, сессии, OIDC). Читалки и frontend offline/adapters пока не подключены; они будут доступны через собственные интерфейсы приложения, а не напрямую из HTTP handlers и компонентов.
 
-### Идентификаторы
-
-Идентификаторы сущностей генерируются как **UUIDv7** через `uuid.NewV7()` и являются единственными первичными ключами. В SQLite они хранятся как `BLOB(16)`, таблицы создаются `WITHOUT ROWID`; отдельные integer rowid и дублирующий текстовый UUID не используются. JSON API отдаёт UUID в обычном строковом виде, а внутренние связи между сущностями выполняются через те же UUID.
 
 ## Запуск backend
 
@@ -835,14 +832,13 @@ Workflow `.github/workflows/release.yml` запускается push-тега `v
 | `linux` | `amd64`, `arm64` | tar.gz |
 | `darwin` | `amd64`, `arm64` | tar.gz |
 
-32-bit цели сейчас не публикуются: `go-zip-ppmd v1.0.0` не компилируется для них из-за переполнения `int` (`cannot use 4294967259 as int value`). Это ограничение зависимости, а не GitHub Actions; оно не затрагивает перечисленные 64-bit сборки.
 
 ```shell
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Для доступа к GHCR workflow использует стандартный `GITHUB_TOKEN` с `packages: write`; отдельный registry secret не нужен. Релизный GitHub job получает `contents: write`. Повторный запуск для существующего тега обновляет файлы release с `--clobber`, а не создаёт дубликат.
+Релизный GitHub job получает `contents: write`. Повторный запуск для существующего тега обновляет файлы release с `--clobber`, а не создаёт дубликат.
 
 Чтобы Compose использовал GHCR вместо локальной сборки:
 
@@ -850,7 +846,7 @@ git push origin v0.1.0
 BOOKCATALOG_IMAGE=ghcr.io/owner/book-catalog:v0.1.0
 ```
 
-После этого выполните `docker compose pull && docker compose up -d` без `--build`. Проверка локального standalone-архива на Linux/macOS: `sha256sum -c <archive>.sha256` из каталога с архивом и checksum-файлом. Бинарники пока не подписываются и не нотаризируются.
+После этого выполните `docker compose pull && docker compose up -d` без `--build`. Проверка локального standalone-архива на Linux/macOS: `sha256sum -c <archive>.sha256` из каталога с архивом и checksum-файлом.
 
 ## Проверки
 
