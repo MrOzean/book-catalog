@@ -31,6 +31,17 @@ func TestOpenConfiguresSQLite(t *testing.T) {
 		t.Errorf("reader foreign_keys = %d, want 1", foreignKeys)
 	}
 
+	// Авточекпоинт отключён: чанкованный импорт коммитит сотни раз, и
+	// синхронная копия WAL на каждом коммите замедляла его вдвое.
+	// Чекпоинт — работа maintenance и внеочередного прогона после импорта.
+	var autocheckpoint int
+	if err := database.Writer().QueryRowContext(context.Background(), "PRAGMA wal_autocheckpoint").Scan(&autocheckpoint); err != nil {
+		t.Fatalf("query writer wal_autocheckpoint: %v", err)
+	}
+	if autocheckpoint != 0 {
+		t.Errorf("writer wal_autocheckpoint = %d, want 0", autocheckpoint)
+	}
+
 	if err := database.PingContext(context.Background()); err != nil {
 		t.Errorf("PingContext() error = %v", err)
 	}

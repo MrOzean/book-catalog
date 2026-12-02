@@ -80,12 +80,18 @@ func open(path string, maxOpenConns int) (*sql.DB, error) {
 	//   _journal_mode=WAL — журнал опережающей записи: читатели видят
 	//     консистентный снапшот и не блокируются писателем;
 	//   _synchronous=NORMAL — безопасно с WAL (фsync только при чекпоинтах)
-	//     и заметно быстрее FULL на запись.
+	//     и заметно быстрее FULL на запись;
+	//   _pragma=wal_autocheckpoint(0) — отключить авточекпоинт на коммите:
+	//     чанкованный импорт коммитит сотни раз, и каждый авточекпоинт
+	//     синхронно копировал бы WAL в основной файл внутри критического
+	//     пути импорта (замерено: двукратное замедление). Чекпоинт — работа
+	//     фонового maintenance и внеочередного прогона после импорта.
 	query := dsn.Query()
 	query.Set("_busy_timeout", "5000")
 	query.Set("_foreign_keys", "1")
 	query.Set("_journal_mode", "WAL")
 	query.Set("_synchronous", "NORMAL")
+	query.Set("_pragma", "wal_autocheckpoint(0)")
 	dsn.RawQuery = query.Encode()
 
 	db, err := sql.Open(driverName, dsn.String())

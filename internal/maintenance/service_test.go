@@ -61,6 +61,41 @@ func TestServiceRunsMaintenanceOnStart(t *testing.T) {
 	}
 }
 
+func TestTriggerAsyncRunsOutOfSchedule(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), time.Hour, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	service.TriggerAsync()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for service.Status().RunCount < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("runCount = %d, want 2 after TriggerAsync", service.Status().RunCount)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if status := service.Status(); status.LastError != "" {
+		t.Errorf("lastError = %q, want empty", status.LastError)
+	}
+}
+
+func TestTriggerAsyncDisabledServiceIsNoOp(t *testing.T) {
+	t.Parallel()
+
+	service := NewService(openTestDB(t), 0, time.Minute, testLogger())
+	service.Start(context.Background())
+	defer service.Stop()
+
+	service.TriggerAsync()
+	time.Sleep(20 * time.Millisecond)
+	if status := service.Status(); status.RunCount != 0 {
+		t.Errorf("runCount = %d, want 0 for disabled service", status.RunCount)
+	}
+}
+
 func TestServiceDisabled(t *testing.T) {
 	t.Parallel()
 

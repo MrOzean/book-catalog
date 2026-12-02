@@ -70,6 +70,11 @@ type Service struct {
 	searchSync   SearchSync
 	tracker      *importTracker
 	logger       *slog.Logger
+	// checkpointTrigger — внеочередной чекпоинт WAL после завершения
+	// импорта (maintenance.Service.TriggerAsync): авточекпоинт на коммитах
+	// отключён, и накопленный за импорт WAL сбрасывается сразу, а не по
+	// расписанию. nil — без триггера.
+	checkpointTrigger func()
 }
 
 // NewService собирает Service; searchSync опционален (varargs ради
@@ -93,6 +98,12 @@ func NewService(
 		service.searchSync = searchSync[0]
 	}
 	return service
+}
+
+// SetCheckpointTrigger регистрирует колбэк внеочередного чекпоинта WAL,
+// вызываемый после завершения импорта (успешного или нет).
+func (service *Service) SetCheckpointTrigger(trigger func()) {
+	service.checkpointTrigger = trigger
 }
 
 // ImportLibrary импортирует библиотеку целиком: открывает сессию поколения,
@@ -123,6 +134,11 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	session, err := service.publications.BeginImport(ctx, library.ID)
 	if err != nil {
 		return catalog.ImportResult{}, fmt.Errorf("begin import: %w", err)
+	}
+	if service.checkpointTrigger != nil {
+		// Импорт написал (или частично написал) поколение — WAL пора
+		// чекпоинтить, не дожидаясь расписания maintenance.
+		defer service.checkpointTrigger()
 	}
 	generation := session.Generation()
 	service.tracker.begin(library.ID, generation)

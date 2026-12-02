@@ -42,6 +42,8 @@ type Service struct {
 
 	mu        sync.Mutex
 	enabled   bool
+	triggered bool
+	loopCtx   context.Context
 	startedAt time.Time
 	runCount  int64
 	lastRunAt time.Time
@@ -78,8 +80,41 @@ func (service *Service) Start(ctx context.Context) {
 	service.runOnce(ctx)
 
 	ctx, service.cancel = context.WithCancel(ctx)
+	service.mu.Lock()
+	service.loopCtx = ctx
+	service.mu.Unlock()
 	service.wg.Add(1)
 	go service.loop(ctx)
+}
+
+// TriggerAsync запускает внеочередной цикл обслуживания в фоне. Используется
+// после импорта: авточекпоинт WAL на коммитах отключён (он замедлял чанкованный
+// импорт вдвое), поэтому накопленный за импорт WAL чекпоинтится здесь —
+// сразу, а не через час по расписанию. Повторный вызов во время выполнения
+// цикла — no-op; у выключенного сервиса — тоже.
+func (service *Service) TriggerAsync() {
+	service.mu.Lock()
+	if !service.enabled || service.triggered {
+		service.mu.Unlock()
+		return
+	}
+	service.triggered = true
+	ctx := service.loopCtx
+	service.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	service.wg.Add(1)
+	go func() {
+		defer service.wg.Done()
+		defer func() {
+			service.mu.Lock()
+			service.triggered = false
+			service.mu.Unlock()
+		}()
+		service.runOnce(ctx)
+	}()
 }
 
 // Stop останавливает цикл и дожидается завершения текущей итерации.

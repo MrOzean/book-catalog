@@ -312,6 +312,9 @@ func run() error {
 		cfg.MaintenanceRunTimeout,
 		logger,
 	)
+	// После импорта WAL чекпоинтится сразу, не дожидаясь расписания:
+	// авточекпоинт на коммитах отключён (замедлял чанкованный импорт).
+	importer.SetCheckpointTrigger(maintenanceService.TriggerAsync)
 	maintenanceService.Start(context.Background())
 	defer maintenanceService.Stop()
 	if maintenanceInterval > 0 {

@@ -49,8 +49,13 @@ func TestImportStatusesTracksProgress(t *testing.T) {
 		`<?xml version="1.0"?><FictionBook><description><title-info><book-title>B</book-title></title-info></description></FictionBook>`)
 
 	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, OSINPXScanner{})
+	triggered := false
+	importer.SetCheckpointTrigger(func() { triggered = true })
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
+	}
+	if !triggered {
+		t.Error("checkpoint trigger was not called after import")
 	}
 
 	statuses := importer.ImportStatuses(ctx)
