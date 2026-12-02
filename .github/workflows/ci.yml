@@ -138,7 +138,7 @@ jobs:
           fi
 
           index_html="$(docker exec "${container}" wget -q -O - http://127.0.0.1:8080/)"
-          if [[ "${index_html}" != *"<app-root>"* ]]; then
+          if [[ "${index_html}" != *"<bc-root>"* ]]; then
             echo "embedded UI check failed, first 500 bytes of /:"
             echo "${index_html:0:500}"
             exit 1
