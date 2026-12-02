@@ -3,7 +3,7 @@ module bookcatalog
 go 1.27.0
 
 require (
-	github.com/MrOzean/go-zip-ppmd v1.0.0
+	github.com/MrOzean/go-zip-ppmd v1.0.1
 	github.com/blevesearch/bleve/v2 v2.6.3
 	github.com/bodgit/sevenzip v1.6.5
 	github.com/gen2brain/jxl v0.2.2

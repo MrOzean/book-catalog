@@ -30,11 +30,20 @@ jobs:
             binary-ext: .exe
             archive-ext: .zip
           - goos: windows
+            goarch: 386
+            binary-ext: .exe
+            archive-ext: .zip
+          - goos: windows
             goarch: arm64
             binary-ext: .exe
             archive-ext: .zip
           - goos: linux
             goarch: amd64
+            binary-ext: ""
+            archive-ext: .tar.gz
+          - goos: linux
+            goarch: arm
+            goarm: "7"
             binary-ext: ""
             archive-ext: .tar.gz
           - goos: linux
@@ -69,12 +78,16 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
           BINARY_EXT: ${{ matrix.binary-ext }}
           ARCHIVE_EXT: ${{ matrix.archive-ext }}
         shell: bash
         run: |
           set -euo pipefail
           package_name="book-catalog_${GITHUB_REF_NAME}_${GOOS}_${GOARCH}"
+          if [[ -n "${GOARM:-}" ]]; then
+            package_name="${package_name}v${GOARM}"
+          fi
           package_dir="build/${package_name}"
           archive="dist/${package_name}${ARCHIVE_EXT}"
           mkdir -p "${package_dir}" dist
@@ -150,6 +163,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
       - name: Collect standalone artifacts
         uses: actions/download-artifact@v4
         with:

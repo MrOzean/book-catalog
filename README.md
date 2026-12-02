@@ -32,7 +32,7 @@ Self-hosted каталог домашней библиотеки книг и к�
 
 Для установки без сборки из исходников доступны:
 
-- standalone-архивы для Windows, Linux и macOS (AMD64/ARM64) на странице [GitHub Releases](https://github.com/MrOzean/book-catalog/releases);
+- standalone-архивы для Windows (AMD64/ARM64/x86), Linux (AMD64/ARM64/ARMv7) и macOS (AMD64/ARM64) на странице [GitHub Releases](https://github.com/MrOzean/book-catalog/releases);
 - multi-arch Docker-образ `ghcr.io/mrozean/book-catalog` (`linux/amd64`, `linux/arm64`).
 
 Docker-образ также можно собрать локально из Dockerfile репозитория.
@@ -217,7 +217,9 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-В release попадают архивы и файлы SHA-256 для Windows AMD64/ARM64, Linux AMD64/ARM64 и macOS AMD64/ARM64. Docker-образ `ghcr.io/<owner>/book-catalog:<version>` содержит варианты `linux/amd64` и `linux/arm64`; для стабильных тегов также обновляется `latest`.
+В release попадают архивы и файлы SHA-256 для Windows AMD64/ARM64/x86, Linux AMD64/ARM64/ARMv7 и macOS AMD64/ARM64. Docker-образ `ghcr.io/<owner>/book-catalog:<version>` содержит варианты `linux/amd64` и `linux/arm64`; для стабильных тегов также обновляется `latest`.
+
+32-битные сборки (Windows x86, Linux ARMv7 — старые NAS и одноплатники) ограничены адресным пространством процесса: книжный архив, открываемый через ZIP/PPMD, не может превышать ~2 ГБ. Для больших INPX-коллекций используйте 64-битную сборку.
 
 Для использования опубликованного образа укажите его в `.env` через `BOOKCATALOG_IMAGE` и запустите `docker compose up -d` без `--build`. Для локальной чистой сборки сохраните значение по умолчанию `book-catalog:local` и используйте `docker compose up -d --build`.
 
