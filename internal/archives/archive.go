@@ -88,6 +88,10 @@ type Archive interface {
 	Format() Format
 	Entries() []Entry
 	OpenEntry(name string) (io.ReadCloser, error)
+	// EntrySize возвращает распакованный размер записи и признак того,
+	// что он известен (у потоков сжатия без распаковки неизвестен).
+	// Имя нормализуется так же, как в OpenEntry.
+	EntrySize(name string) (int64, bool)
 	Close() error
 }
 
@@ -277,6 +281,16 @@ func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// EntrySize возвращает распакованный размер записи ZIP по центральному
+// каталогу архива.
+func (archive *zipArchive) EntrySize(name string) (int64, bool) {
+	file, ok := archive.files[normalizeEntryName(name)]
+	if !ok {
+		return 0, false
+	}
+	return int64(file.UncompressedSize64), true
+}
+
 // Close закрывает ZIP-архив и его файл; go-zip-ppmd reader, если
 // открывался, закрывается вместе со своим хэндлом.
 func (archive *zipArchive) Close() error {
@@ -369,6 +383,15 @@ func (archive *sevenZipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// EntrySize возвращает распакованный размер записи 7z по заголовкам архива.
+func (archive *sevenZipArchive) EntrySize(name string) (int64, bool) {
+	file, ok := archive.files[normalizeEntryName(name)]
+	if !ok {
+		return 0, false
+	}
+	return int64(file.UncompressedSize), true
+}
+
 // Close закрывает 7z-архив и его файл.
 func (archive *sevenZipArchive) Close() error {
 	return archive.reader.Close()
@@ -447,6 +470,17 @@ func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	}
 }
 
+// EntrySize ищет запись в списке, собранном при открытии архива.
+func (archive *rarArchive) EntrySize(name string) (int64, bool) {
+	name = normalizeEntryName(name)
+	for _, entry := range archive.entries {
+		if entry.Name == name {
+			return entry.Size, true
+		}
+	}
+	return 0, false
+}
+
 // Close не делает ничего: состояние между вызовами OpenEntry не держится.
 func (archive *rarArchive) Close() error {
 	return nil
@@ -511,6 +545,11 @@ func (archive *streamArchive) OpenEntry(name string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	return &streamReadCloser{file: file, reader: reader}, nil
+}
+
+// EntrySize потока сжатия без распаковки неизвестен.
+func (archive *streamArchive) EntrySize(string) (int64, bool) {
+	return 0, false
 }
 
 // Close не делает ничего: ресурсы освобождаются закрытием потока записи.

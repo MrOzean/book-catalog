@@ -3,6 +3,7 @@ package archives
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"io"
 	"os"
@@ -43,6 +44,55 @@ func TestOpenZIPDeflate(t *testing.T) {
 	}
 	if string(content) != "book content" {
 		t.Errorf("content = %q", content)
+	}
+}
+
+func TestEntrySize(t *testing.T) {
+	t.Parallel()
+
+	archivePath := filepath.Join(t.TempDir(), "books.zip")
+	createZIPArchive(t, archivePath, zip.Deflate, []byte("book content"))
+
+	archive, err := Open(archivePath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer archive.Close()
+
+	size, ok := archive.EntrySize("book.fb2")
+	if !ok || size != int64(len("book content")) {
+		t.Errorf("EntrySize(book.fb2) = %d, %v; want %d, true", size, ok, len("book content"))
+	}
+	if _, ok := archive.EntrySize("missing.fb2"); ok {
+		t.Error("EntrySize(missing.fb2) must report unknown size")
+	}
+}
+
+func TestEntrySizeOfStreamIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	// gzip-поток: размер записи без распаковки неизвестен.
+	archivePath := filepath.Join(t.TempDir(), "book.fb2.gz")
+	var buffer bytes.Buffer
+	gzipWriter := gzip.NewWriter(&buffer)
+	if _, err := gzipWriter.Write([]byte("book content")); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	if err := os.WriteFile(archivePath, buffer.Bytes(), 0o644); err != nil {
+		t.Fatalf("write gzip: %v", err)
+	}
+
+	archive, err := Open(archivePath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer archive.Close()
+
+	if _, ok := archive.EntrySize("book.fb2"); ok {
+		t.Error("stream archive must report unknown entry size")
 	}
 }
 

@@ -133,6 +133,60 @@ func TestServiceOpensArchivedFile(t *testing.T) {
 	}
 }
 
+// Регрессия: каталожный SIZE приходит из метаданных коллекции (INPX) и может
+// расходиться с реальной записью архива. Размер потока обязан браться из
+// архива, иначе Content-Length врёт и клиент получает усечённый файл
+// («http: wrote more than the declared Content-Length»).
+func TestServiceArchivedFileSizeComesFromArchive(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	zipPath := filepath.Join(root, "fb2-000000-000999.zip")
+	archive, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	writer := zip.NewWriter(archive)
+	entry, err := writer.Create("1019.fb2")
+	if err != nil {
+		t.Fatalf("create zip entry: %v", err)
+	}
+	if _, err := entry.Write([]byte("real archived body, longer than catalog says")); err != nil {
+		t.Fatalf("write zip entry: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+
+	service := testService(root, catalog.MediaFile{
+		RelativePath:  "fb2-000000-000999.zip",
+		ArchivePath:   "fb2-000000-000999.zip",
+		InnerPath:     "1019.fb2",
+		ContainerKind: "zip",
+		Format:        "fb2",
+		Size:          5, // врёт, как бывает в INPX
+		Mtime:         time.Now().UTC(),
+		Availability:  "available",
+	})
+
+	opened, err := service.OpenFile(context.Background(), uuid.Must(uuid.NewV7()), "fb2")
+	if err != nil {
+		t.Fatalf("OpenFile() error = %v", err)
+	}
+	defer opened.Reader.Close()
+
+	body, err := io.ReadAll(opened.Reader)
+	if err != nil {
+		t.Fatalf("read archived file: %v", err)
+	}
+	if opened.Size != int64(len(body)) {
+		t.Errorf("Size = %d, want actual entry size %d", opened.Size, len(body))
+	}
+}
+
 func TestServiceRejectsUnavailableAndInvalidRequests(t *testing.T) {
 	t.Parallel()
 

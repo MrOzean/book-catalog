@@ -39,6 +39,14 @@ func (archive *fakeNestedArchive) OpenEntry(name string) (io.ReadCloser, error) 
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
+func (archive *fakeNestedArchive) EntrySize(name string) (int64, bool) {
+	data, ok := archive.entries[name]
+	if !ok {
+		return 0, false
+	}
+	return int64(len(data)), true
+}
+
 func (archive *fakeNestedArchive) Close() error { return nil }
 
 // TestRepackTranscodesSidecarJXL: иллюстрация в sidecar-архиве, пережатая

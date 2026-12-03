@@ -166,6 +166,14 @@ func (archive *stubArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
+func (archive *stubArchive) EntrySize(name string) (int64, bool) {
+	data, ok := archive.entries[name]
+	if !ok {
+		return 0, false
+	}
+	return int64(len(data)), true
+}
+
 func (archive *stubArchive) Close() error { return nil }
 
 // Регрессия (коллекция Traum): mimetype лежит в корне вложенного архива,

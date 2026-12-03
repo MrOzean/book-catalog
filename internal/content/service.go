@@ -344,12 +344,22 @@ func openArchivedFile(rootPath string, mediaFile catalog.MediaFile) (File, error
 		return File{}, fmt.Errorf("open archive entry %q: %w", mediaFile.InnerPath, err)
 	}
 
+	// Размер записи — из самого архива, а не из каталога: каталожный SIZE
+	// приходит из метаданных коллекции (INPX) и может расходиться с реальной
+	// распакованной записью. Тогда Content-Length врёт: клиент получает
+	// усечённый файл, а сервер пишет в лог «http: wrote more than
+	// the declared Content-Length».
+	size := mediaFile.Size
+	if entrySize, ok := archive.EntrySize(mediaFile.InnerPath); ok && entrySize > 0 {
+		size = entrySize
+	}
+
 	// Запись архива читается потоково; закрытие потока закрывает и архив.
 	return File{
 		Reader:  &archiveEntryReadCloser{Reader: reader, closeArchive: archive.Close},
 		Name:    path.Base(mediaFile.InnerPath),
 		Format:  mediaFile.Format,
-		Size:    mediaFile.Size,
+		Size:    size,
 		ModTime: mediaFile.Mtime,
 	}, nil
 }
