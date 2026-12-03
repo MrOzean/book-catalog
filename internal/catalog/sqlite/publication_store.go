@@ -342,7 +342,7 @@ func (store *PublicationStore) GetMediaFile(
 		SELECT
 			f.id, f.publication_id, p.library_id, f.source_item_key,
 			f.relative_path, f.archive_path, f.inner_path, f.insno,
-			f.container_kind, f.format, f.size, f.mtime, f.availability,
+			f.container_kind, f.format, f.size, f.mtime, f.hash, f.availability,
 			f.created_at, f.updated_at
 		FROM media_files f
 		JOIN publications p ON p.id = f.publication_id
@@ -360,6 +360,7 @@ func (store *PublicationStore) GetMediaFile(
 		&file.Format,
 		&file.Size,
 		&mtime,
+		&file.Hash,
 		&file.Availability,
 		&createdAt,
 		&updatedAt,
@@ -653,7 +654,7 @@ func prepareImportStatements(ctx context.Context, tx *sql.Tx) (*importStatements
 			relative_path, archive_path, inner_path, insno,
 			container_kind, format, size, mtime, hash,
 			availability, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (publication_id, relative_path) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			source_item_key = excluded.source_item_key,
@@ -662,6 +663,14 @@ func prepareImportStatements(ctx context.Context, tx *sql.Tx) (*importStatements
 			insno = excluded.insno,
 			container_kind = excluded.container_kind,
 			format = excluded.format,
+			-- Контентный хэш: свежий от сканера принимается всегда; иначе
+			-- сохраняется, пока файл неизменен (size+mtime), и сбрасывается
+			-- при изменении — фоновая задача library.hash_files пересчитает.
+			hash = CASE
+				WHEN excluded.hash != '' THEN excluded.hash
+				WHEN excluded.size != media_files.size OR excluded.mtime != media_files.mtime THEN ''
+				ELSE media_files.hash
+			END,
 			size = excluded.size,
 			mtime = excluded.mtime,
 			availability = excluded.availability,
@@ -975,6 +984,7 @@ func (session *publicationImportSession) writePublication(
 			file.Format,
 			file.Size,
 			file.Mtime.Unix(),
+			file.Hash,
 			file.Availability,
 			formatTime(file.CreatedAt),
 			formatTime(file.UpdatedAt),
@@ -1650,6 +1660,7 @@ func (store *PublicationStore) ListPublications(
 		where.WriteString(" AND p.rating >= ?")
 		args = append(args, query.RatingMin)
 	}
+	args = appendExcludeIDs(&where, args, query.ExcludeIDs)
 
 	var cursor *publicationCursor
 	if query.Cursor != "" {
@@ -1811,6 +1822,7 @@ func (store *PublicationStore) ListAvailableBrowseIDs(
 		where.WriteString(" AND p.available_format = ?")
 		args = append(args, query.Format)
 	}
+	args = appendExcludeIDs(&where, args, query.ExcludeIDs)
 	if query.HasCursor {
 		if query.Sort == catalog.PublicationSortID {
 			where.WriteString(" AND p.id " + comparison + " ?")
@@ -2665,6 +2677,26 @@ func (cursor *publicationCursor) value() string {
 // sqlPlaceholders возвращает список плейсхолдеров «?,?,...» для IN-условий.
 func sqlPlaceholders(count int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", count), ",")
+}
+
+// excludeIDsChunkSize — размер чанка NOT IN при pushdown read-set фильтра
+// hideRead: у «суперчитака» множество прочитанного исчисляется тысячами,
+// а лимит переменных SQLite конечен, поэтому список режется на несколько
+// AND-условий (их конъюнкция эквивалентна одному NOT IN).
+const excludeIDsChunkSize = 500
+
+// appendExcludeIDs добавляет в запрос исключение публикаций из списка
+// (read-set пользователя фильтра hideRead). NOT IN по PK не меняет план
+// keyset-скана индекса сортировки — лишь пропускает строки.
+func appendExcludeIDs(where *strings.Builder, args []any, ids []uuid.UUID) []any {
+	for start := 0; start < len(ids); start += excludeIDsChunkSize {
+		chunk := ids[start:min(start+excludeIDsChunkSize, len(ids))]
+		where.WriteString(" AND p.id NOT IN (" + sqlPlaceholders(len(chunk)) + ")")
+		for _, id := range chunk {
+			args = append(args, encodeUUID(id))
+		}
+	}
+	return args
 }
 
 // appendStringArgs добавляет строковые значения в список аргументов запроса.

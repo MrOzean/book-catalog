@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bookcatalog/internal/reading"
 )
 
 // Дефолты конфигурации, применяемые, когда соответствующие переменные
@@ -66,6 +68,11 @@ type Config struct {
 	// SlowRequestThreshold — порог логирования медленных API-запросов
 	// (Warn с методом, путём, статусом и длительностью). 0 отключает.
 	SlowRequestThreshold time.Duration
+
+	// ReadingSessionGap — окно коалесценции записей прогресса в одну сессию
+	// истории чтения: повторная запись по тому же файлу и устройству внутри
+	// окна обновляет текущую сессию, за пределами — открывает новую.
+	ReadingSessionGap time.Duration
 
 	// Фоновое обслуживание SQLite: чекпоинт WAL + optimize по расписанию.
 	MaintenanceEnabled    bool
@@ -127,6 +134,7 @@ func load(getenv func(string) string) (Config, error) {
 		ExtractMaxParallel:    defaultExtractMaxParallel,
 		ImportChunkSize:       defaultImportChunkSize,
 		SlowRequestThreshold:  defaultSlowRequestThreshold,
+		ReadingSessionGap:     reading.DefaultSessionGap,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -197,6 +205,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_SLOW_REQUEST_THRESHOLD must be a non-negative duration (0 disables slow request logging)")
 		}
 		cfg.SlowRequestThreshold = threshold
+	}
+
+	if value := getenv("BOOKCATALOG_READING_SESSION_GAP"); value != "" {
+		gap, err := time.ParseDuration(value)
+		if err != nil || gap <= 0 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_READING_SESSION_GAP must be a positive duration")
+		}
+		cfg.ReadingSessionGap = gap
 	}
 
 	if value := getenv("BOOKCATALOG_MAINTENANCE_ENABLED"); value != "" {

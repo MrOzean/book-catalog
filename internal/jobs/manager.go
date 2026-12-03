@@ -39,6 +39,9 @@ const (
 	// KindLibraryRefreshAvailability пересчитывает availability архивных
 	// файлов библиотеки по фактическому набору архивов на диске.
 	KindLibraryRefreshAvailability Kind = "library.refresh_availability"
+	// KindLibraryHashFiles — фоновое вычисление контентных хэшей файлов
+	// библиотеки (второй слой идентичности личных данных чтения).
+	KindLibraryHashFiles Kind = "library.hash_files"
 	// KindSearchReindex — перестроение поискового индекса.
 	KindSearchReindex Kind = "search.reindex"
 )

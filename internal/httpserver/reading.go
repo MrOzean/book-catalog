@@ -1,0 +1,568 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/reading"
+)
+
+// HTTP-слой личных данных чтения (M2): серверный прогресс по ReaderLocator,
+// статусы, «Продолжить чтение» и история сессий. Все маршруты — под
+// requireAuth; в open mode данные пишутся под синтетического пользователя
+// с Nil UUID. Конвенция API проекта: без path-параметров с идентификаторами —
+// чтение через query, мутации через тело.
+
+// PutReadingProgressRequest — тело записи прогресса. updatedAt опционален:
+// клиент с честными часами передаёт время правки для LWW-разрешения
+// конфликтов; сервер отвечает эффективной позицией.
+type PutReadingProgressRequest struct {
+	FileID    uuid.UUID       `json:"fileId"`
+	Locator   json.RawMessage `json:"locator"`
+	Fraction  float64         `json:"fraction"`
+	UpdatedAt *time.Time      `json:"updatedAt,omitempty"`
+	DeviceID  string          `json:"deviceId,omitempty"`
+}
+
+// DeleteReadingProgressRequest — тело сброса позиции файла.
+type DeleteReadingProgressRequest struct {
+	FileID uuid.UUID `json:"fileId"`
+}
+
+// PutReadingStatusRequest — тело записи статуса чтения; status "none"
+// снимает статус.
+type PutReadingStatusRequest struct {
+	PublicationID uuid.UUID      `json:"publicationId"`
+	Status        reading.Status `json:"status"`
+	DeviceID      string         `json:"deviceId,omitempty"`
+}
+
+// ReadingProgressResponse — одна позиция чтения.
+type ReadingProgressResponse struct {
+	Progress reading.Progress `json:"progress"`
+	// Applied=false — запись отклонена LWW как устаревшая; progress в ответе
+	// — актуальная серверная позиция, клиент сходится по ней.
+	Applied bool `json:"applied"`
+}
+
+// ReadingProgressListResponse — все позиции публикации (разные файлы/форматы).
+type ReadingProgressListResponse struct {
+	Items []reading.Progress `json:"items"`
+}
+
+// ReadingStatusResponse — статус чтения публикации ("none", если не задан).
+type ReadingStatusResponse struct {
+	Status reading.StatusRecord `json:"status"`
+}
+
+// ReadingContinueItem — элемент «Продолжить чтение»: последняя позиция
+// публикации плюс её карточка (nil — публикация исчезла из каталога;
+// reconciler перепривяжет по content_hash).
+type ReadingContinueItem struct {
+	Progress    reading.Progress     `json:"progress"`
+	Publication *catalog.Publication `json:"publication"`
+}
+
+// ReadingContinueResponse — страница «Продолжить чтение».
+type ReadingContinueResponse struct {
+	Items      []ReadingContinueItem `json:"items"`
+	Page       int                   `json:"page,omitempty"`
+	PageSize   int                   `json:"pageSize"`
+	HasMore    bool                  `json:"hasMore"`
+	NextCursor string                `json:"nextCursor,omitempty"`
+	Total      int                   `json:"total,omitempty"`
+}
+
+// ReadingStatusShelfItem — элемент полки по статусу.
+type ReadingStatusShelfItem struct {
+	Status      reading.StatusRecord `json:"status"`
+	Publication *catalog.Publication `json:"publication"`
+}
+
+// ReadingStatusShelfResponse — страница полки по статусу.
+type ReadingStatusShelfResponse struct {
+	Items      []ReadingStatusShelfItem `json:"items"`
+	Page       int                      `json:"page,omitempty"`
+	PageSize   int                      `json:"pageSize"`
+	HasMore    bool                     `json:"hasMore"`
+	NextCursor string                   `json:"nextCursor,omitempty"`
+	Total      int                      `json:"total,omitempty"`
+}
+
+// ReadingHistoryItem — элемент истории чтения (сессия).
+type ReadingHistoryItem struct {
+	Event       reading.Event        `json:"event"`
+	Publication *catalog.Publication `json:"publication"`
+}
+
+// ReadingHistoryResponse — страница истории чтения.
+type ReadingHistoryResponse struct {
+	Items      []ReadingHistoryItem `json:"items"`
+	Page       int                  `json:"page,omitempty"`
+	PageSize   int                  `json:"pageSize"`
+	HasMore    bool                 `json:"hasMore"`
+	NextCursor string               `json:"nextCursor,omitempty"`
+	Total      int                  `json:"total,omitempty"`
+}
+
+// handlePutReadingProgress сохраняет позицию чтения файла.
+//
+//	@Summary		Сохранить позицию чтения
+//	@Description	LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Ответ — эффективная серверная позиция и признак применения записи.
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		PutReadingProgressRequest	true	"Позиция чтения"
+//	@Success		200		{object}	ReadingProgressResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/progress [put]
+func (s *Server) handlePutReadingProgress(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request PutReadingProgressRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// fileId резолвится через каталог: сервер сам определяет публикацию,
+	// формат и контентный хэш — клиенту эти поля не доверяются, а заодно
+	// это валидация существования файла.
+	file, err := s.deps.Importer.GetMediaFile(r.Context(), request.FileID)
+	if err != nil {
+		s.writeReadingError(w, err, "resolve reading file")
+		return
+	}
+	progress, applied, err := s.deps.ReadingState.PutProgress(r.Context(), user.ID, reading.ProgressInput{
+		FileID:        file.ID,
+		PublicationID: file.PublicationID,
+		Format:        file.Format,
+		Locator:       request.Locator,
+		Fraction:      request.Fraction,
+		UpdatedAt:     request.UpdatedAt,
+		DeviceID:      request.DeviceID,
+		ContentHash:   file.Hash,
+	})
+	if err != nil {
+		s.writeReadingError(w, err, "save reading progress")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingProgressResponse{Progress: progress, Applied: applied})
+}
+
+// handleGetReadingProgress возвращает позицию чтения: одну по fileId или
+// все позиции публикации по publicationId (ровно один параметр).
+//
+//	@Summary		Позиция чтения
+//	@Description	С fileId возвращает одну позицию (404, если книга не читалась); с publicationId — все позиции публикации по разным файлам/форматам.
+//	@Tags			reading
+//	@Produce		json
+//	@Param			fileId			query		string	false	"UUID файла"
+//	@Param			publicationId	query		string	false	"UUID публикации"
+//	@Success		200				{object}	ReadingProgressResponse
+//	@Success		200				{object}	ReadingProgressListResponse
+//	@Failure		400				{object}	ErrorResponse
+//	@Failure		401				{object}	ErrorResponse
+//	@Failure		404				{object}	ErrorResponse
+//	@Router			/api/v1/reading/progress [get]
+func (s *Server) handleGetReadingProgress(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	rawFileID := r.URL.Query().Get("fileId")
+	rawPublicationID := r.URL.Query().Get("publicationId")
+	if (rawFileID == "") == (rawPublicationID == "") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "exactly one of fileId or publicationId is required"})
+		return
+	}
+	if rawFileID != "" {
+		fileID, err := uuid.Parse(rawFileID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId must be a valid UUID"})
+			return
+		}
+		progress, err := s.deps.ReadingState.GetProgress(r.Context(), user.ID, fileID)
+		if err != nil {
+			s.writeReadingError(w, err, "get reading progress")
+			return
+		}
+		writeJSON(w, http.StatusOK, ReadingProgressResponse{Progress: progress, Applied: true})
+		return
+	}
+	publicationID, err := uuid.Parse(rawPublicationID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "publicationId must be a valid UUID"})
+		return
+	}
+	items, err := s.deps.ReadingState.ListProgressByPublication(r.Context(), user.ID, publicationID)
+	if err != nil {
+		s.writeReadingError(w, err, "list reading progress")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingProgressListResponse{Items: items})
+}
+
+// handleDeleteReadingProgress сбрасывает позицию файла («начать заново»).
+//
+//	@Summary		Сбросить позицию чтения
+//	@Description	Удаляет сохранённую позицию файла. Статус чтения публикации не меняется.
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		DeleteReadingProgressRequest	true	"UUID файла"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/progress/delete [post]
+func (s *Server) handleDeleteReadingProgress(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request DeleteReadingProgressRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.ReadingState.DeleteProgress(r.Context(), user.ID, request.FileID); err != nil {
+		s.writeReadingError(w, err, "delete reading progress")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handlePutReadingStatus записывает статус чтения публикации.
+//
+//	@Summary		Сохранить статус чтения
+//	@Description	Устанавливает статус публикации: want (хочу прочитать), reading (читаю), done (прочитано); none снимает статус.
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		PutReadingStatusRequest	true	"Статус чтения"
+//	@Success		200		{object}	ReadingStatusResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/status [put]
+func (s *Server) handlePutReadingStatus(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request PutReadingStatusRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// Публикация обязана существовать; её «главный» файл даёт контентный
+	// хэш — второй слой идентичности для reconciler'а.
+	publication, err := s.deps.Importer.GetPublication(r.Context(), request.PublicationID)
+	if err != nil {
+		s.writeReadingError(w, err, "resolve reading status publication")
+		return
+	}
+	contentHash := ""
+	if publication.File != nil {
+		contentHash = publication.File.Hash
+	}
+	record, err := s.deps.ReadingState.PutStatus(r.Context(), user.ID, reading.StatusInput{
+		PublicationID: request.PublicationID,
+		Status:        request.Status,
+		ContentHash:   contentHash,
+		DeviceID:      request.DeviceID,
+	})
+	if err != nil {
+		s.writeReadingError(w, err, "save reading status")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingStatusResponse{Status: record})
+}
+
+// handleGetReadingStatus возвращает статус чтения публикации; отсутствие
+// статуса — не ошибка: отдаётся status "none".
+//
+//	@Summary		Статус чтения публикации
+//	@Description	Возвращает статус чтения публикации текущего пользователя; если статус не задан — status "none".
+//	@Tags			reading
+//	@Produce		json
+//	@Param			publicationId	query		string	true	"UUID публикации"
+//	@Success		200				{object}	ReadingStatusResponse
+//	@Failure		400				{object}	ErrorResponse
+//	@Failure		401				{object}	ErrorResponse
+//	@Router			/api/v1/reading/status [get]
+func (s *Server) handleGetReadingStatus(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	publicationID, err := uuid.Parse(r.URL.Query().Get("publicationId"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "publicationId must be a valid UUID"})
+		return
+	}
+	record, err := s.deps.ReadingState.GetStatus(r.Context(), user.ID, publicationID)
+	if errors.Is(err, reading.ErrStatusNotFound) {
+		writeJSON(w, http.StatusOK, ReadingStatusResponse{
+			Status: reading.StatusRecord{PublicationID: publicationID, Status: reading.StatusNone},
+		})
+		return
+	}
+	if err != nil {
+		s.writeReadingError(w, err, "get reading status")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingStatusResponse{Status: record})
+}
+
+// handleListReadingStatuses возвращает полку публикаций по статусу
+// («Читаю», «Хочу прочитать», «Прочитано»).
+//
+//	@Summary		Полка по статусу чтения
+//	@Description	Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.
+//	@Tags			reading
+//	@Produce		json
+//	@Param			status		query		string	true	"Статус полки"	Enums(want,reading,done)
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Success		200			{object}	ReadingStatusShelfResponse
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		401			{object}	ErrorResponse
+//	@Router			/api/v1/reading/statuses [get]
+func (s *Server) handleListReadingStatuses(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	page, ok := parseReadingPage(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.ReadingState.ListStatuses(r.Context(), user.ID, reading.Status(r.URL.Query().Get("status")), page)
+	if err != nil {
+		s.writeReadingError(w, err, "list reading statuses")
+		return
+	}
+	publications := s.publicationsByIDs(r, statusPublicationIDs(pageResult.Items))
+	items := make([]ReadingStatusShelfItem, 0, len(pageResult.Items))
+	for _, record := range pageResult.Items {
+		items = append(items, ReadingStatusShelfItem{
+			Status:      record,
+			Publication: publications[record.PublicationID],
+		})
+	}
+	writeJSON(w, http.StatusOK, ReadingStatusShelfResponse{
+		Items:      items,
+		Page:       pageResult.Page,
+		PageSize:   pageResult.PageSize,
+		HasMore:    pageResult.HasMore,
+		NextCursor: pageResult.NextCursor,
+		Total:      pageResult.Total,
+	})
+}
+
+// handleListReadingContinue возвращает «Продолжить чтение»: последнюю
+// позицию каждой начатой публикации, свежие первыми.
+//
+//	@Summary		Продолжить чтение
+//	@Description	Возвращает последнюю позицию каждой публикации пользователя (одна книга — один элемент, даже если читалась в разных форматах), свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). publication=null — книга исчезла из каталога.
+//	@Tags			reading
+//	@Produce		json
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Success		200			{object}	ReadingContinueResponse
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		401			{object}	ErrorResponse
+//	@Router			/api/v1/reading/continue [get]
+func (s *Server) handleListReadingContinue(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	page, ok := parseReadingPage(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.ReadingState.ListContinue(r.Context(), user.ID, page)
+	if err != nil {
+		s.writeReadingError(w, err, "list continue reading")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(pageResult.Items))
+	for _, progress := range pageResult.Items {
+		ids = append(ids, progress.PublicationID)
+	}
+	publications := s.publicationsByIDs(r, ids)
+	items := make([]ReadingContinueItem, 0, len(pageResult.Items))
+	for _, progress := range pageResult.Items {
+		items = append(items, ReadingContinueItem{
+			Progress:    progress,
+			Publication: publications[progress.PublicationID],
+		})
+	}
+	writeJSON(w, http.StatusOK, ReadingContinueResponse{
+		Items:      items,
+		Page:       pageResult.Page,
+		PageSize:   pageResult.PageSize,
+		HasMore:    pageResult.HasMore,
+		NextCursor: pageResult.NextCursor,
+		Total:      pageResult.Total,
+	})
+}
+
+// handleListReadingHistory возвращает историю чтения — сессии чтения,
+// свежие первыми.
+//
+//	@Summary		История чтения
+//	@Description	Возвращает сессии чтения пользователя (коалесцированные серии записей прогресса по файлу и устройству), свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset по UUIDv7 события, без total). publication=null — книга исчезла из каталога.
+//	@Tags			reading
+//	@Produce		json
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Success		200			{object}	ReadingHistoryResponse
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		401			{object}	ErrorResponse
+//	@Router			/api/v1/reading/history [get]
+func (s *Server) handleListReadingHistory(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	page, ok := parseReadingPage(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.ReadingState.ListEvents(r.Context(), user.ID, page)
+	if err != nil {
+		s.writeReadingError(w, err, "list reading history")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(pageResult.Items))
+	for _, event := range pageResult.Items {
+		ids = append(ids, event.PublicationID)
+	}
+	publications := s.publicationsByIDs(r, ids)
+	items := make([]ReadingHistoryItem, 0, len(pageResult.Items))
+	for _, event := range pageResult.Items {
+		items = append(items, ReadingHistoryItem{
+			Event:       event,
+			Publication: publications[event.PublicationID],
+		})
+	}
+	writeJSON(w, http.StatusOK, ReadingHistoryResponse{
+		Items:      items,
+		Page:       pageResult.Page,
+		PageSize:   pageResult.PageSize,
+		HasMore:    pageResult.HasMore,
+		NextCursor: pageResult.NextCursor,
+		Total:      pageResult.Total,
+	})
+}
+
+// parseReadingPage разбирает общие параметры пагинации списков чтения:
+// page/pageSize XOR cursor. При ошибке пишет 400 и возвращает ok=false.
+func parseReadingPage(w http.ResponseWriter, r *http.Request) (reading.PageRequest, bool) {
+	queryValues := r.URL.Query()
+	rawPage := queryValues.Get("page")
+	cursor := queryValues.Get("cursor")
+	if cursor != "" && rawPage != "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page and cursor cannot be used together"})
+		return reading.PageRequest{}, false
+	}
+	page, err := parsePositiveQueryInt(rawPage, 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "page must be a positive integer"})
+		return reading.PageRequest{}, false
+	}
+	pageSize, err := parsePositiveQueryInt(queryValues.Get("pageSize"), reading.DefaultPageSize)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pageSize must be a positive integer"})
+		return reading.PageRequest{}, false
+	}
+	return reading.PageRequest{Page: page, PageSize: pageSize, Cursor: cursor}, true
+}
+
+// publicationsByIDs батч-загружает карточки публикаций для обогащения
+// списков чтения. Ошибка каталога не роняет список: личные данные важнее,
+// карточки в этом случае отсутствуют (publication=null).
+func (s *Server) publicationsByIDs(r *http.Request, ids []uuid.UUID) map[uuid.UUID]*catalog.Publication {
+	result := make(map[uuid.UUID]*catalog.Publication, len(ids))
+	if len(ids) == 0 {
+		return result
+	}
+	publications, err := s.deps.Importer.ListPublicationsByIDs(r.Context(), ids)
+	if err != nil {
+		s.logger.Warn("enrich reading list failed", "error", err)
+		return result
+	}
+	for index := range publications {
+		publication := &publications[index]
+		result[publication.ID] = publication
+	}
+	return result
+}
+
+// statusPublicationIDs собирает идентификаторы публикаций полки.
+func statusPublicationIDs(records []reading.StatusRecord) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(records))
+	for _, record := range records {
+		ids = append(ids, record.PublicationID)
+	}
+	return ids
+}
+
+// writeReadingError мапит ошибки личных данных чтения на HTTP-статусы:
+// валидация → 400, отсутствие позиции/статуса/файла/публикации → 404,
+// остальное — через writeCatalogError (deadline → 503, прочее → 500).
+func (s *Server) writeReadingError(w http.ResponseWriter, err error, operation string) {
+	var validationErr reading.ValidationError
+	switch {
+	case errors.As(err, &validationErr):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+	case errors.Is(err, reading.ErrProgressNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading progress not found"})
+	case errors.Is(err, reading.ErrStatusNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading status not found"})
+	case errors.Is(err, catalog.ErrMediaFileNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found"})
+	case errors.Is(err, catalog.ErrPublicationNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "publication not found"})
+	default:
+		s.writeCatalogError(w, err, operation)
+	}
+}
+
+// parseReadingBool разбирает необязательный булев query-параметр.
+func parseReadingBool(w http.ResponseWriter, r *http.Request, name string) (bool, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return false, true
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": name + " must be a boolean"})
+		return false, false
+	}
+	return value, true
+}

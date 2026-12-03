@@ -19,6 +19,7 @@ type fakePublicationRepository struct {
 	listCalls       int
 	byIDsCalls      int
 	browseCalls     int
+	lastListQuery   catalog.PublicationQuery
 	lastBrowseQuery catalog.AvailableBrowseQuery
 	err             error
 }
@@ -28,6 +29,7 @@ func (fake *fakePublicationRepository) ListPublications(
 	query catalog.PublicationQuery,
 ) (catalog.PublicationPage, error) {
 	fake.listCalls++
+	fake.lastListQuery = query
 	if fake.err != nil {
 		return catalog.PublicationPage{}, fake.err
 	}

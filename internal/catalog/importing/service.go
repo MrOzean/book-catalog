@@ -22,6 +22,7 @@ type PublicationRepository interface {
 	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
+	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, uuid.UUID, error)
 	UpdateAvailabilityByArchives(ctx context.Context, libraryID uuid.UUID, presentArchives []string) (catalog.AvailabilityRefreshResult, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
 	ListScanIssues(ctx context.Context, query catalog.ScanIssueQuery) (catalog.ScanIssuePage, error)
@@ -373,6 +374,26 @@ func (service *Service) GetPublication(ctx context.Context, id uuid.UUID) (catal
 		return catalog.Publication{}, fmt.Errorf("%w: %s", catalog.ErrPublicationNotFound, id)
 	}
 	return publications[0], nil
+}
+
+// ListPublicationsByIDs возвращает карточки публикаций активного поколения
+// по списку идентификаторов (обогащение списков чтения и т.п.). Отсутствующие
+// публикации просто не попадают в результат.
+func (service *Service) ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return service.publications.ListPublicationsByIDs(ctx, ids)
+}
+
+// GetMediaFile возвращает media-файл по идентификатору (резолв файлового
+// локатора для личных данных чтения: publicationId, формат, контентный хэш).
+func (service *Service) GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, error) {
+	if fileID == uuid.Nil {
+		return catalog.MediaFile{}, catalog.ValidationError("fileId is required")
+	}
+	file, _, err := service.publications.GetMediaFile(ctx, fileID)
+	return file, err
 }
 
 // RefreshAvailability сверяет индекс архивов библиотеки с каталогом и

@@ -23,9 +23,11 @@ import (
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/convert"
 	"bookcatalog/internal/covers"
+	"bookcatalog/internal/filehash"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
+	"bookcatalog/internal/reading"
 	"bookcatalog/internal/users"
 )
 
@@ -62,6 +64,8 @@ type HealthChecker interface {
 type Importer interface {
 	ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error)
 	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
+	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
+	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, error)
 	RefreshAvailability(ctx context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
@@ -70,6 +74,12 @@ type Importer interface {
 	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	CleanupImportGenerations(ctx context.Context, request catalog.ImportGenerationCleanupRequest) (int64, error)
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
+}
+
+// FileHasher вычисляет контентные хэши файлов библиотеки (задача
+// library.hash_files).
+type FileHasher interface {
+	HashLibrary(ctx context.Context, libraryID uuid.UUID) (filehash.Result, error)
 }
 
 // PublicationSearcher выполняет полнотекстовый поиск и выдачу фильтров.
@@ -110,14 +120,18 @@ type MaintenanceReporter interface {
 // nil-зависимость означает, что соответствующая группа маршрутов
 // не регистрируется (см. Server.routes).
 type Dependencies struct {
-	Catalog         *catalog.Service
-	Importer        Importer
-	Search          PublicationSearcher
-	Content         ContentService
-	Origin          OriginService
-	Covers          CoverService
-	BookImages      BookImageService
-	Maintenance     MaintenanceReporter
+	Catalog     *catalog.Service
+	Importer    Importer
+	Search      PublicationSearcher
+	Content     ContentService
+	Origin      OriginService
+	Covers      CoverService
+	BookImages  BookImageService
+	Maintenance MaintenanceReporter
+	// ReadingState — личные данные чтения (прогресс, статусы, история);
+	// nil — маршруты /api/v1/reading/* не регистрируются.
+	ReadingState    *reading.Service
+	FileHasher      FileHasher
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
@@ -244,7 +258,6 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/profile/oidc/unlink", s.requireAuth(s.handleUnlinkOwnOIDC))
 		s.mux.HandleFunc("GET /api/v1/settings", s.requireAuth(s.handleGetSettings))
 		s.mux.HandleFunc("PUT /api/v1/settings", s.requireAuth(s.handlePutSettings))
-
 		s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
 		s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
 		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
@@ -272,6 +285,22 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
+	}
+	if s.deps.FileHasher != nil && s.deps.Jobs != nil {
+		s.mux.HandleFunc("POST /api/v1/libraries/hash", s.requireAdmin(s.handleHashLibraryFiles))
+	}
+	if s.deps.ReadingState != nil && s.deps.Importer != nil && s.deps.Users != nil {
+		// Личные данные чтения: прогресс по ReaderLocator, статусы,
+		// «Продолжить чтение», история сессий. Конвенция API: чтение —
+		// GET с query, мутации — PUT/POST с идентификатором в теле.
+		s.mux.HandleFunc("PUT /api/v1/reading/progress", s.requireAuth(s.handlePutReadingProgress))
+		s.mux.HandleFunc("GET /api/v1/reading/progress", s.requireAuth(s.handleGetReadingProgress))
+		s.mux.HandleFunc("POST /api/v1/reading/progress/delete", s.requireAuth(s.handleDeleteReadingProgress))
+		s.mux.HandleFunc("PUT /api/v1/reading/status", s.requireAuth(s.handlePutReadingStatus))
+		s.mux.HandleFunc("GET /api/v1/reading/status", s.requireAuth(s.handleGetReadingStatus))
+		s.mux.HandleFunc("GET /api/v1/reading/statuses", s.requireAuth(s.handleListReadingStatuses))
+		s.mux.HandleFunc("GET /api/v1/reading/continue", s.requireAuth(s.handleListReadingContinue))
+		s.mux.HandleFunc("GET /api/v1/reading/history", s.requireAuth(s.handleListReadingHistory))
 	}
 	if s.deps.Search != nil {
 		s.mux.HandleFunc("GET /api/v1/search/publications", s.requireAuth(s.handleSearchPublications))
@@ -547,7 +576,22 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 		Key:       libraryJobKey(jobs.KindLibraryImport, request.LibraryID),
 		Exclusive: true,
 		Run: func(ctx context.Context) (any, error) {
-			return s.deps.Importer.ImportLibrary(ctx, request)
+			result, err := s.deps.Importer.ImportLibrary(ctx, request)
+			if err != nil {
+				return nil, err
+			}
+			// Догоняющее хэширование файлов — отдельной неэксклюзивной
+			// задачей после публикации поколения: импорт не платит за
+			// полное чтение файлов, а хэши новых файлов появляются сразу,
+			// не дожидаясь ручного запуска.
+			if s.deps.FileHasher != nil {
+				if _, hashErr := s.submitHashJob(request.LibraryID); hashErr != nil &&
+					!errors.Is(hashErr, jobs.ErrJobAlreadyRunning) {
+					s.logger.Warn("hash files job submit after import failed",
+						"library_id", request.LibraryID, "error", hashErr)
+				}
+			}
+			return result, nil
 		},
 	})
 	if err != nil {
@@ -558,7 +602,61 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-// handleImportStatuses возвращает живое состояние импортов по библиотекам.
+// HashLibraryFilesRequest — тело запроса на вычисление контентных хэшей.
+type HashLibraryFilesRequest struct {
+	LibraryID uuid.UUID `json:"libraryId"`
+}
+
+// handleHashLibraryFiles ставит фоновую задачу library.hash_files:
+// вычисление контентных хэшей (xxh64) доступных файлов библиотеки, у которых
+// хэш ещё не вычислен. Архивы обрабатываются блочно — один архив открывается
+// один раз. Задача идемпотентна и возобновляема: обработанные файлы выпадают
+// из выборок.
+//
+//	@Summary		Вычислить контентные хэши файлов
+//	@Description	Ставит фоновую задачу library.hash_files: досчитывает контентные хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.
+//	@Tags			libraries
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		HashLibraryFilesRequest	true	"UUID библиотеки"
+//	@Success		202		{object}	jobs.Job
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/hash [post]
+func (s *Server) handleHashLibraryFiles(w http.ResponseWriter, r *http.Request) {
+	var request HashLibraryFilesRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if request.LibraryID == uuid.Nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
+		return
+	}
+	job, err := s.submitHashJob(request.LibraryID)
+	if err != nil {
+		s.writeJobSubmitError(w, err, "hash library files")
+		return
+	}
+	s.logger.Info("hash files job submitted", "library_id", request.LibraryID, "job_id", job.ID)
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+// submitHashJob ставит задачу library.hash_files для библиотеки.
+// Неэксклюзивная: поисковый индекс не трогает, распаковки ограничены общим
+// лимитером filehash-сервиса.
+func (s *Server) submitHashJob(libraryID uuid.UUID) (jobs.Job, error) {
+	return s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:      jobs.KindLibraryHashFiles,
+		LibraryID: libraryID,
+		Key:       libraryJobKey(jobs.KindLibraryHashFiles, libraryID),
+		Run: func(ctx context.Context) (any, error) {
+			return s.deps.FileHasher.HashLibrary(ctx, libraryID)
+		},
+	})
+}
+
+// handleImportStatuses возвращает живое состояние импортов по библиотекам.//
 //
 //	@Summary		Статус импорта
 //	@Description	Возвращает последнее состояние импорта для каждой библиотеки. Пока импорт идёт, счётчики растут; после завершения зафиксированы итоговые значения. Опциональный фильтр по UUID библиотеки.
@@ -697,6 +795,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			sort		query		string		false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
 //	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
+//	@Param			hideRead	query		bool	false	"Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)"
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
 //	@Failure		409			{object}	ErrorResponse
@@ -714,6 +813,20 @@ func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request
 			return
 		}
 		query.HideDuplicates = hideDuplicates
+	}
+	hideRead, ok := parseReadingBool(w, r, "hideRead")
+	if !ok {
+		return
+	}
+	if hideRead {
+		// Персональный фильтр: «прочитано» (статус done или fraction ≥
+		// порога) текущего пользователя. В open mode — синтетический
+		// пользователь с Nil UUID, его отметки тоже работают.
+		user, hasUser := userFromContext(r.Context())
+		if hasUser {
+			query.HideRead = true
+			query.ReaderID = user.ID
+		}
 	}
 	pageResult, err := s.deps.Search.Search(r.Context(), query)
 	if err != nil {
@@ -1516,7 +1629,7 @@ func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation s
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
 		return
 	}
-	if errors.Is(err, search.ErrIndexSchemaMismatch) {
+	if errors.Is(err, search.ErrIndexSchemaMismatch) || errors.Is(err, search.ErrIndexSchemaMismatchReadUsers) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}

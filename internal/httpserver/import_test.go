@@ -649,6 +649,27 @@ func (importer *fakeImporter) GetPublication(_ context.Context, id uuid.UUID) (c
 	return catalog.Publication{}, catalog.ErrPublicationNotFound
 }
 
+func (importer *fakeImporter) ListPublicationsByIDs(_ context.Context, ids []uuid.UUID) ([]catalog.Publication, error) {
+	publications := make([]catalog.Publication, 0, len(ids))
+	for _, id := range ids {
+		for _, publication := range importer.page.Items {
+			if publication.ID == id {
+				publications = append(publications, publication)
+			}
+		}
+	}
+	return publications, nil
+}
+
+func (importer *fakeImporter) GetMediaFile(_ context.Context, fileID uuid.UUID) (catalog.MediaFile, error) {
+	for _, publication := range importer.page.Items {
+		if publication.File != nil && publication.File.ID == fileID {
+			return *publication.File, nil
+		}
+	}
+	return catalog.MediaFile{}, catalog.ErrMediaFileNotFound
+}
+
 func (importer *fakeImporter) RefreshAvailability(_ context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error) {
 	return catalog.AvailabilityRefreshResult{LibraryID: libraryID}, importer.err
 }

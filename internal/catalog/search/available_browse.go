@@ -99,10 +99,11 @@ func isDefaultBrowseQuery(query catalog.PublicationQuery) bool {
 // Bleve-пути.
 func availableBrowseQuery(query catalog.PublicationQuery) (catalog.AvailableBrowseQuery, error) {
 	browseQuery := catalog.AvailableBrowseQuery{
-		Sort:     query.Sort,
-		Order:    query.Order,
-		PageSize: query.PageSize,
-		Offset:   query.Offset,
+		Sort:       query.Sort,
+		Order:      query.Order,
+		PageSize:   query.PageSize,
+		Offset:     query.Offset,
+		ExcludeIDs: query.ExcludeIDs,
 	}
 	// isDefaultBrowseQuery допускает не больше одного формата и одной
 	// библиотеки: частичные индексы построены под скалярные фильтры.

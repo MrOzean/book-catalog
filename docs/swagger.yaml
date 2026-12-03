@@ -322,6 +322,13 @@ definitions:
         type: string
       format:
         type: string
+      hash:
+        description: |-
+          Hash — контентный хэш файла ("xxh64:<hex>"); заполняется фоновой
+          задачей library.hash_files, а не импортом (полное чтение файла
+          удвоило бы I/O сканирования). Второй слой идентичности для личных
+          данных чтения (перепривязка после переименования файла).
+        type: string
       id:
         type: string
       innerPath:
@@ -565,6 +572,11 @@ definitions:
       role:
         $ref: '#/definitions/users.Role'
     type: object
+  httpserver.DeleteReadingProgressRequest:
+    properties:
+      fileId:
+        type: string
+    type: object
   httpserver.DeleteUserRequest:
     properties:
       userId:
@@ -573,6 +585,11 @@ definitions:
   httpserver.ErrorResponse:
     properties:
       error:
+        type: string
+    type: object
+  httpserver.HashLibraryFilesRequest:
+    properties:
+      libraryId:
         type: string
     type: object
   httpserver.HealthResponse:
@@ -602,6 +619,124 @@ definitions:
         type: string
       user:
         $ref: '#/definitions/users.User'
+    type: object
+  httpserver.PutReadingProgressRequest:
+    properties:
+      deviceId:
+        type: string
+      fileId:
+        type: string
+      fraction:
+        type: number
+      locator:
+        items:
+          type: integer
+        type: array
+      updatedAt:
+        type: string
+    type: object
+  httpserver.PutReadingStatusRequest:
+    properties:
+      deviceId:
+        type: string
+      publicationId:
+        type: string
+      status:
+        $ref: '#/definitions/reading.Status'
+    type: object
+  httpserver.ReadingContinueItem:
+    properties:
+      progress:
+        $ref: '#/definitions/reading.Progress'
+      publication:
+        $ref: '#/definitions/catalog.Publication'
+    type: object
+  httpserver.ReadingContinueResponse:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/httpserver.ReadingContinueItem'
+        type: array
+      nextCursor:
+        type: string
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  httpserver.ReadingHistoryItem:
+    properties:
+      event:
+        $ref: '#/definitions/reading.Event'
+      publication:
+        $ref: '#/definitions/catalog.Publication'
+    type: object
+  httpserver.ReadingHistoryResponse:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/httpserver.ReadingHistoryItem'
+        type: array
+      nextCursor:
+        type: string
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  httpserver.ReadingProgressListResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/reading.Progress'
+        type: array
+    type: object
+  httpserver.ReadingProgressResponse:
+    properties:
+      applied:
+        description: |-
+          Applied=false — запись отклонена LWW как устаревшая; progress в ответе
+          — актуальная серверная позиция, клиент сходится по ней.
+        type: boolean
+      progress:
+        $ref: '#/definitions/reading.Progress'
+    type: object
+  httpserver.ReadingStatusResponse:
+    properties:
+      status:
+        $ref: '#/definitions/reading.StatusRecord'
+    type: object
+  httpserver.ReadingStatusShelfItem:
+    properties:
+      publication:
+        $ref: '#/definitions/catalog.Publication'
+      status:
+        $ref: '#/definitions/reading.StatusRecord'
+    type: object
+  httpserver.ReadingStatusShelfResponse:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/httpserver.ReadingStatusShelfItem'
+        type: array
+      nextCursor:
+        type: string
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
     type: object
   httpserver.RelinkOIDCRequest:
     properties:
@@ -685,6 +820,7 @@ definitions:
     - library.delete
     - library.cleanup
     - library.refresh_availability
+    - library.hash_files
     - search.reindex
     type: string
     x-enum-varnames:
@@ -692,6 +828,7 @@ definitions:
     - KindLibraryDelete
     - KindLibraryCleanup
     - KindLibraryRefreshAvailability
+    - KindLibraryHashFiles
     - KindSearchReindex
   jobs.Status:
     enum:
@@ -724,6 +861,72 @@ definitions:
       runCount:
         type: integer
       startedAt:
+        type: string
+    type: object
+  reading.Event:
+    properties:
+      deviceId:
+        type: string
+      endFraction:
+        type: number
+      fileId:
+        type: string
+      id:
+        type: string
+      publicationId:
+        type: string
+      startFraction:
+        type: number
+      startedAt:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  reading.Progress:
+    properties:
+      deviceId:
+        type: string
+      fileId:
+        type: string
+      format:
+        type: string
+      fraction:
+        type: number
+      locator:
+        items:
+          type: integer
+        type: array
+      publicationId:
+        type: string
+      updatedAt:
+        type: string
+      version:
+        description: |-
+          Version инкрементируется каждой принятой записью — base version
+          для cursor-sync M3.
+        type: integer
+    type: object
+  reading.Status:
+    enum:
+    - none
+    - want
+    - reading
+    - done
+    type: string
+    x-enum-varnames:
+    - StatusNone
+    - StatusWant
+    - StatusReading
+    - StatusDone
+  reading.StatusRecord:
+    properties:
+      deviceId:
+        type: string
+      publicationId:
+        type: string
+      status:
+        $ref: '#/definitions/reading.Status'
+      updatedAt:
         type: string
     type: object
   users.Identity:
@@ -1302,6 +1505,38 @@ paths:
       summary: Очистить generations
       tags:
       - imports
+  /api/v1/libraries/hash:
+    post:
+      consumes:
+      - application/json
+      description: 'Ставит фоновую задачу library.hash_files: досчитывает контентные
+        хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически
+        запускается после каждого импорта. Результат — через /api/v1/jobs.'
+      parameters:
+      - description: UUID библиотеки
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.HashLibraryFilesRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Вычислить контентные хэши файлов
+      tags:
+      - libraries
   /api/v1/libraries/import:
     post:
       consumes:
@@ -2016,6 +2251,307 @@ paths:
       summary: Внешние ресурсы книги
       tags:
       - publications
+  /api/v1/reading/continue:
+    get:
+      description: 'Возвращает последнюю позицию каждой публикации пользователя (одна
+        книга — один элемент, даже если читалась в разных форматах), свежие первыми.
+        Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). publication=null
+        — книга исчезла из каталога.'
+      parameters:
+      - description: Номер страницы; нельзя сочетать с cursor
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Cursor из nextCursor; режим бесконечного скролла
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingContinueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Продолжить чтение
+      tags:
+      - reading
+  /api/v1/reading/history:
+    get:
+      description: 'Возвращает сессии чтения пользователя (коалесцированные серии
+        записей прогресса по файлу и устройству), свежие первыми. Пагинация: page/pageSize
+        (с total) XOR cursor (keyset по UUIDv7 события, без total). publication=null
+        — книга исчезла из каталога.'
+      parameters:
+      - description: Номер страницы; нельзя сочетать с cursor
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Cursor из nextCursor; режим бесконечного скролла
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingHistoryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: История чтения
+      tags:
+      - reading
+  /api/v1/reading/progress:
+    get:
+      description: С fileId возвращает одну позицию (404, если книга не читалась);
+        с publicationId — все позиции публикации по разным файлам/форматам.
+      parameters:
+      - description: UUID файла
+        in: query
+        name: fileId
+        type: string
+      - description: UUID публикации
+        in: query
+        name: publicationId
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingProgressListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Позиция чтения
+      tags:
+      - reading
+    put:
+      consumes:
+      - application/json
+      description: LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId.
+        Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге
+        легален (max(fraction) не используется). Ответ — эффективная серверная позиция
+        и признак применения записи.
+      parameters:
+      - description: Позиция чтения
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.PutReadingProgressRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingProgressResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сохранить позицию чтения
+      tags:
+      - reading
+  /api/v1/reading/progress/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет сохранённую позицию файла. Статус чтения публикации не
+        меняется.
+      parameters:
+      - description: UUID файла
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteReadingProgressRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сбросить позицию чтения
+      tags:
+      - reading
+  /api/v1/reading/status:
+    get:
+      description: Возвращает статус чтения публикации текущего пользователя; если
+        статус не задан — status "none".
+      parameters:
+      - description: UUID публикации
+        in: query
+        name: publicationId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingStatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус чтения публикации
+      tags:
+      - reading
+    put:
+      consumes:
+      - application/json
+      description: 'Устанавливает статус публикации: want (хочу прочитать), reading
+        (читаю), done (прочитано); none снимает статус.'
+      parameters:
+      - description: Статус чтения
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.PutReadingStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingStatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сохранить статус чтения
+      tags:
+      - reading
+  /api/v1/reading/statuses:
+    get:
+      description: 'Возвращает публикации пользователя с заданным статусом, свежие
+        первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total).
+        Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.'
+      parameters:
+      - description: Статус полки
+        enum:
+        - want
+        - reading
+        - done
+        in: query
+        name: status
+        required: true
+        type: string
+      - description: Номер страницы; нельзя сочетать с cursor
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Cursor из nextCursor; режим бесконечного скролла
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingStatusShelfResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Полка по статусу чтения
+      tags:
+      - reading
   /api/v1/search/filters:
     get:
       description: Возвращает подсказки по авторам, сериям, жанрам, ключевым словам,
@@ -2249,6 +2785,11 @@ paths:
       - description: 'Скрыть дубликаты: одна запись на группу «название + язык + авторы»;'
         in: query
         name: hideDuplicates
+        type: boolean
+      - description: Скрыть прочитанные текущим пользователем (статус done или fraction
+          ≥ 0.98)
+        in: query
+        name: hideRead
         type: boolean
       produces:
       - application/json
@@ -2653,3 +3194,6 @@ tags:
   name: search
 - description: 'Фоновые задачи долгих операций: статус, список, отмена.'
   name: jobs
+- description: 'Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить
+    чтение», история сессий.'
+  name: reading

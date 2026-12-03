@@ -35,6 +35,21 @@ type LibraryRepository interface {
 	List(ctx context.Context) ([]catalog.Library, error)
 }
 
+// ReadSetProvider — источник проекции «прочитано» (read_marks users.sqlite)
+// для персонального фильтра hideRead: read-set пользователя для pushdown
+// в SQLite-листинги и декорация readUsers поисковых документов.
+// Реализация — reading.Service; nil-провайдер отключает hideRead.
+type ReadSetProvider interface {
+	ReadSet(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]struct{}, error)
+	ReadUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error)
+}
+
+// maxReadSetPushdown — предел размера read-set для pushdown NOT IN в
+// SQLite-листинги (лимит переменных SQLite и стоимость гигантского IN).
+// Более крупный read-set («суперчитак») обслуживается Bleve-путём
+// с MustNot-фильтром readUsers — он не деградирует от размера множества.
+const maxReadSetPushdown = 10000
+
 // Service — сервисный слой поиска: маршрутизация запросов между SQLite
 // (browse-запросы) и Bleve (полнотекстовый поиск, дедупликация), кэш
 // значений фильтров и реиндексация.
@@ -42,6 +57,7 @@ type Service struct {
 	engine       *Engine
 	publications PublicationRepository
 	libraries    LibraryRepository
+	readSet      ReadSetProvider
 
 	filterMu      sync.Mutex
 	filterCache   map[filterCacheKey]filterCacheEntry
@@ -94,6 +110,12 @@ func (service *Service) Close() error {
 	return service.engine.Close()
 }
 
+// SetReadSetProvider подключает источник проекции «прочитано» для фильтра
+// hideRead. Вызывается один раз при сборке приложения, до приёма запросов.
+func (service *Service) SetReadSetProvider(provider ReadSetProvider) {
+	service.readSet = provider
+}
+
 // SyncLibrary полностью пересинхронизирует библиотеку с поисковым индексом:
 // старые документы библиотеки удаляются, затем все публикации читаются
 // страницами из SQLite и индексируются в Bleve. После завершения кэш
@@ -125,8 +147,12 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 				"library_id", libraryID, "indexed", indexed, "error", err)
 			return err
 		}
+		// Декорация readUsers (проекция «прочитано» users.sqlite) — одним
+		// батч-запросом на страницу: источник истины персистентен, поэтому
+		// полное пересоздание индекса не теряет персональные отметки.
+		readUsers := service.readUsersForPage(ctx, page.Items)
 		for _, publication := range page.Items {
-			if err := service.engine.IndexPublication(publication); err != nil {
+			if err := service.engine.IndexPublicationWithReaders(publication, readUsers[publication.ID]); err != nil {
 				_ = service.engine.EndLibrarySync()
 				logger().ErrorContext(ctx, "library sync failed",
 					"library_id", libraryID, "indexed", indexed, "error", err)
@@ -172,13 +198,38 @@ func (service *Service) Search(
 		return catalog.PublicationPage{}, err
 	}
 
+	// Персональный фильтр hideRead. SQLite-browse пути получают read-set
+	// pushdown'ом NOT IN (листинг остаётся миллисекундным); Bleve-пути —
+	// MustNot-фильтром readUsers в самом запросе. Слишком большой read-set
+	// для NOT IN переводит и browse-запрос на Bleve-путь.
+	forceBleve := false
+	if query.HideRead {
+		if service.readSet == nil {
+			logger().WarnContext(ctx, "hideRead requested but no read set provider is configured; ignoring")
+			query.HideRead = false
+		} else if isBrowseQuery(query) || isDefaultBrowseQuery(query) {
+			readSet, err := service.readSet.ReadSet(ctx, query.ReaderID)
+			if err != nil {
+				return catalog.PublicationPage{}, err
+			}
+			if len(readSet) <= maxReadSetPushdown {
+				query.ExcludeIDs = make([]uuid.UUID, 0, len(readSet))
+				for id := range readSet {
+					query.ExcludeIDs = append(query.ExcludeIDs, id)
+				}
+			} else {
+				forceBleve = true
+			}
+		}
+	}
+
 	// Пустой запрос без фильтров Bleve выполняет как полный обход всех
 	// документов индекса с сортировкой (~1,5 с на 2 млн документов). SQLite
 	// с индексами сортировки отдаёт ту же страницу за миллисекунды и с тем же
 	// порядком (byte-order UUID/строк), поэтому чистые browse-запросы
 	// обслуживаем напрямую из каталога. С hideDuplicates=true путь через
 	// SQLite недоступен: дедупликация обязана пройти через Bleve.
-	if isBrowseQuery(query) && !query.HideDuplicates {
+	if isBrowseQuery(query) && !query.HideDuplicates && !forceBleve {
 		logger().DebugContext(ctx, "browse query served from catalog storage",
 			"library_ids", query.LibraryIDs, "page_size", query.PageSize)
 		return service.publications.ListPublications(ctx, query)
@@ -189,7 +240,7 @@ func (service *Service) Search(
 	// по частичным индексам материализованного available_format —
 	// миллисекунды на любой странице вместо ~секунды полного обхода
 	// совпадений в Bleve.
-	if isDefaultBrowseQuery(query) {
+	if isDefaultBrowseQuery(query) && !forceBleve {
 		return service.searchAvailableBrowse(ctx, query)
 	}
 
@@ -261,6 +312,59 @@ func (service *Service) hydratePublications(
 			"requested", len(ids), "found", len(ordered))
 	}
 	return ordered, nil
+}
+
+// readUsersForPage загружает читателей страницы публикаций для декорации
+// readUsers. Ошибка не прерывает синхронизацию: документы индексируются без
+// декорации, а расхождение лечится точечными обновлениями и следующим sync.
+func (service *Service) readUsersForPage(
+	ctx context.Context,
+	publications []catalog.Publication,
+) map[uuid.UUID][]uuid.UUID {
+	if service.readSet == nil || len(publications) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(publications))
+	for _, publication := range publications {
+		ids = append(ids, publication.ID)
+	}
+	readUsers, err := service.readSet.ReadUsersByPublications(ctx, ids)
+	if err != nil {
+		logger().WarnContext(ctx, "load read users for index decoration failed", "error", err)
+		return nil
+	}
+	return readUsers
+}
+
+// ReadUsersChanged — точечное обновление поискового документа при изменении
+// проекции «прочитано» (реализация reading.ReadChangeNotifier). Best-effort:
+// ошибки логируются и не роняют запись личных данных — расхождение лечится
+// ближайшим sync/reindex индекса.
+func (service *Service) ReadUsersChanged(ctx context.Context, publicationID uuid.UUID) {
+	if service.readSet == nil {
+		return
+	}
+	publications, err := service.publications.ListPublicationsByIDs(ctx, []uuid.UUID{publicationID})
+	if err != nil {
+		logger().WarnContext(ctx, "reload publication for read users update failed",
+			"publication_id", publicationID, "error", err)
+		return
+	}
+	if len(publications) == 0 {
+		// Публикация исчезла из каталога — обновлять нечего, документ
+		// удалится ближайшей синхронизацией библиотеки.
+		return
+	}
+	readUsers, err := service.readSet.ReadUsersByPublications(ctx, []uuid.UUID{publicationID})
+	if err != nil {
+		logger().WarnContext(ctx, "load read users for document update failed",
+			"publication_id", publicationID, "error", err)
+		return
+	}
+	if err := service.engine.UpdatePublication(publications[0], readUsers[publicationID]); err != nil {
+		logger().WarnContext(ctx, "update publication read users failed",
+			"publication_id", publicationID, "error", err)
+	}
 }
 
 // ListFilterValues возвращает значения фильтра с учётом кэша: попадание —

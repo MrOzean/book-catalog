@@ -26,11 +26,14 @@ import (
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/covers"
+	"bookcatalog/internal/filehash"
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
+	"bookcatalog/internal/reading"
+	readingsqlite "bookcatalog/internal/reading/sqlite"
 	"bookcatalog/internal/storage"
 	"bookcatalog/internal/users"
 	userssqlite "bookcatalog/internal/users/sqlite"
@@ -70,6 +73,8 @@ func (probe readersReadiness) PingContext(ctx context.Context) error {
 // @tag.description Полнотекстовый поиск и перестроение поискового индекса.
 // @tag.name jobs
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
+// @tag.name reading
+// @tag.description Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить чтение», история сессий.
 
 // main — точка входа: при наличии аргумента выполняет служебную команду
 // (healthcheck, reset-admin, backup, restore), иначе запускает HTTP-сервер.
@@ -285,6 +290,23 @@ func run() error {
 		return err
 	}
 
+	// Личные данные чтения (M2): прогресс по ReaderLocator, статусы, история
+	// сессий, проекция «прочитано». Изменение read_marks точечно обновляет
+	// поисковые документы (readUsers) — best-effort, лечится reindex'ом.
+	readingStateService := reading.NewService(
+		readingsqlite.NewStore(databases.Users),
+		searchService,
+		cfg.ReadingSessionGap,
+	)
+	// Проекция «прочитано» обслуживает персональный фильтр поиска hideRead:
+	// read-set для SQLite-browse и декорация readUsers при индексации.
+	searchService.SetReadSetProvider(readingStateService)
+
+	// Фоновое вычисление контентных хэшей файлов (второй слой идентичности
+	// личных данных: перепривязка после переименования файла). Распаковки
+	// делят общий лимитер с обложками и ресурсами.
+	fileHashService := filehash.NewService(publicationStore, libraryStore, extractLimiter)
+
 	var oidcClient *oidc.Client
 	if cfg.OIDC.Issuer != "" {
 		oidcClient = oidc.NewClient(oidc.Config{
@@ -346,6 +368,8 @@ func run() error {
 			Covers:               coverService,
 			BookImages:           bookImagesService,
 			Maintenance:          maintenanceService,
+			ReadingState:         readingStateService,
+			FileHasher:           fileHashService,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},
 			SwaggerUI:            httpSwagger.WrapHandler,

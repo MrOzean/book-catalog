@@ -50,12 +50,15 @@ const (
 // порций без индексации тысяч документов.
 var dedupScanSize = 1000
 
-// duplicateKeyField и availabilityField — сохраняемые служебные поля поискового
-// документа, читаемые из результатов Bleve при дедупликации.
+// duplicateKeyField, availabilityField и readUsersField — сохраняемые
+// служебные поля поискового документа. duplicateKey/availability читаются
+// из результатов Bleve при дедупликации; readUsers — персональный фильтр
+// hideRead (MustNot по user ID).
 const (
 	duplicateKeyField = "duplicateKey"
 	availabilityField = "availability"
 	availabilityValue = "available"
+	readUsersField    = "readUsers"
 )
 
 // ErrIndexSchemaMismatch возвращается при hideDuplicates=true на индексе,
@@ -63,6 +66,13 @@ const (
 // индекса: POST /api/v1/search/reindex без libraryId.
 var ErrIndexSchemaMismatch = errors.New(
 	"search index has an older schema without duplicate keys; run POST /api/v1/search/reindex without libraryId to rebuild it",
+)
+
+// ErrIndexSchemaMismatchReadUsers возвращается при hideRead=true на индексе,
+// созданном схемой без поля readUsers. Лечится полным пересозданием индекса
+// (декорация readUsers выполняется при индексации из read_marks users.sqlite).
+var ErrIndexSchemaMismatchReadUsers = errors.New(
+	"search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it",
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -90,6 +100,7 @@ type Engine struct {
 	indexMu               sync.RWMutex
 	index                 bleve.Index
 	schemaHasDuplicateKey bool
+	schemaHasReadUsers    bool
 
 	// dictSnapshots — кэш снимков словарей термов display-полей для глобальных
 	// подсказок значений фильтров: полный перебор словаря Bleve стоит около
@@ -129,12 +140,17 @@ type searchDocument struct {
 	Availability string `json:"availability,omitempty"`
 	// DuplicateKey — служебный хеш «название + язык + состав авторов»
 	// для группировки дубликатов при hideDuplicates.
-	DuplicateKey string    `json:"duplicateKey,omitempty"`
-	SortTitle    string    `json:"sortTitle"`
-	Year         int       `json:"year,omitempty"`
-	Rating       int       `json:"rating,omitempty"`
-	ISBN         string    `json:"isbn,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
+	DuplicateKey string `json:"duplicateKey,omitempty"`
+	// ReadUsers — пользователи, прочитавшие публикацию (проекция read_marks
+	// users.sqlite). Персональный фильтр hideRead: MustNot-терм по user ID.
+	// Индекс общий для пользователей, а источник истины персистентен
+	// (users.sqlite), поэтому полное пересоздание индекса ничего не теряет.
+	ReadUsers []string  `json:"readUsers,omitempty"`
+	SortTitle string    `json:"sortTitle"`
+	Year      int       `json:"year,omitempty"`
+	Rating    int       `json:"rating,omitempty"`
+	ISBN      string    `json:"isbn,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 
 	AuthorsRaw      []string `json:"authors_raw,omitempty"`
 	SeriesRaw       string   `json:"series_raw,omitempty"`
@@ -198,11 +214,13 @@ func Open(path string) (*Engine, error) {
 		path:                  path,
 		index:                 index,
 		schemaHasDuplicateKey: indexMappingHasField(index, duplicateKeyField),
+		schemaHasReadUsers:    indexMappingHasField(index, readUsersField),
 	}
 	logger().Info("search index opened",
 		"path", path,
 		"created", created,
 		"schema_has_duplicate_key", engine.schemaHasDuplicateKey,
+		"schema_has_read_users", engine.schemaHasReadUsers,
 	)
 	return engine, nil
 }
@@ -236,6 +254,9 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	// hideDuplicates читает их из hit.Fields, не обращаясь к SQLite.
 	documentMapping.AddFieldMappingsAt("availability", storedKeywordField())
 	documentMapping.AddFieldMappingsAt(duplicateKeyField, storedKeywordField())
+	// readUsers — персональный фильтр hideRead: keyword-термы user ID,
+	// читать значение из хитов не нужно (Store=false).
+	documentMapping.AddFieldMappingsAt(readUsersField, keywordField(false))
 	documentMapping.AddFieldMappingsAt("sortTitle", keywordField(true))
 	documentMapping.AddFieldMappingsAt("year", bleve.NewNumericFieldMapping())
 	documentMapping.AddFieldMappingsAt("rating", bleve.NewNumericFieldMapping())
@@ -369,6 +390,7 @@ func (engine *Engine) Recreate() error {
 	}
 	engine.index = index
 	engine.schemaHasDuplicateKey = true
+	engine.schemaHasReadUsers = true
 	engine.invalidateDictSnapshots()
 	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
@@ -395,6 +417,16 @@ func (engine *Engine) BeginLibrarySync(ctx context.Context, libraryID uuid.UUID)
 // IndexPublication добавляет публикацию в текущий батч синхронизации. Батч
 // сбрасывается в Bleve каждые indexBatchSize документов.
 func (engine *Engine) IndexPublication(publication catalog.Publication) error {
+	return engine.IndexPublicationWithReaders(publication, nil)
+}
+
+// IndexPublicationWithReaders добавляет публикацию в батч синхронизации
+// с декорацией readUsers (пользователи, прочитавшие публикацию, — проекция
+// read_marks users.sqlite для фильтра hideRead).
+func (engine *Engine) IndexPublicationWithReaders(
+	publication catalog.Publication,
+	readUsers []uuid.UUID,
+) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 
@@ -404,7 +436,7 @@ func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 	if engine.batch == nil {
 		return fmt.Errorf("library index sync is not started")
 	}
-	if err := engine.batch.Index(publication.ID.String(), documentFromPublication(publication)); err != nil {
+	if err := engine.batch.Index(publication.ID.String(), documentFromPublication(publication, readUsers)); err != nil {
 		return err
 	}
 	if engine.batch.Size() >= indexBatchSize {
@@ -414,6 +446,18 @@ func (engine *Engine) IndexPublication(publication catalog.Publication) error {
 		engine.batch.Reset()
 	}
 	return nil
+}
+
+// UpdatePublication перезаписывает один поисковый документ вне синхронизации
+// библиотеки: точечное обновление readUsers при изменении проекции
+// «прочитано» (статус done, пересечение порога fraction). Документ
+// пересобирается целиком из тех же источников, что и при sync, поэтому
+// гонка с батч-синхронизацией сходится к одному состоянию.
+func (engine *Engine) UpdatePublication(publication catalog.Publication, readUsers []uuid.UUID) error {
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
+	return engine.index.Index(publication.ID.String(), documentFromPublication(publication, readUsers))
 }
 
 // EndLibrarySync сбрасывает остаток батча в индекс и закрывает синхронизацию
@@ -494,12 +538,15 @@ func (engine *Engine) deleteLibraryDocuments(ctx context.Context, libraryID uuid
 // текстовые поля по языковым анализаторам. Один входному языку соответствует
 // ровно одна группа языковых полей — поэтому поиск может искать по всем
 // языковым полям сразу (OR), не зная языка документа заранее.
-func documentFromPublication(publication catalog.Publication) searchDocument {
+// readUsers — пользователи, прочитавшие публикацию (декорация из read_marks
+// users.sqlite для фильтра hideRead; nil — документ без читателей).
+func documentFromPublication(publication catalog.Publication, readUsers []uuid.UUID) searchDocument {
 	document := searchDocument{
 		ID:              publication.ID.String(),
 		LibraryID:       publication.LibraryID.String(),
 		Language:        normalizeLanguageCode(publication.Language),
 		DuplicateKey:    duplicateKeyForPublication(publication),
+		ReadUsers:       uuidStrings(readUsers),
 		SortTitle:       publication.SortTitle,
 		Year:            publication.Year,
 		Rating:          publication.Rating,
@@ -606,6 +653,18 @@ func writeDuplicateKeyComponent(builder *strings.Builder, value string) {
 	builder.WriteString(strconv.Itoa(len(value)))
 	builder.WriteByte(':')
 	builder.WriteString(value)
+}
+
+// uuidStrings переводит список UUID в строки для keyword-поля readUsers.
+func uuidStrings(ids []uuid.UUID) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	values := make([]string, 0, len(ids))
+	for _, id := range ids {
+		values = append(values, id.String())
+	}
+	return values
 }
 
 // authorNames возвращает непустые имена авторов в исходном регистре
@@ -781,6 +840,11 @@ func (engine *Engine) Search(
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
 
+	if publicationQuery.HideRead && !engine.schemaHasReadUsers {
+		logger().WarnContext(ctx, "search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, "", ErrIndexSchemaMismatchReadUsers
+	}
+
 	start := time.Now()
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
@@ -874,6 +938,10 @@ func (engine *Engine) SearchDeduplicated(
 	if !engine.schemaHasDuplicateKey {
 		logger().WarnContext(ctx, "search index has an older schema without duplicate keys; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, false, "", ErrIndexSchemaMismatch
+	}
+	if publicationQuery.HideRead && !engine.schemaHasReadUsers {
+		logger().WarnContext(ctx, "search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, false, "", ErrIndexSchemaMismatchReadUsers
 	}
 
 	cursor, err := decodeSearchCursor(publicationQuery)
@@ -1354,7 +1422,15 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 		textQuery = query.NewDisjunctionQuery(disjuncts)
 	}
 	must = append(must, textQuery)
-	return query.NewBooleanQuery(must, nil, nil)
+
+	// Персональный фильтр hideRead: MustNot-терм по user ID в поле readUsers
+	// (декорация из read_marks users.sqlite). Точная пагинация и search-after
+	// курсор сохраняются — в отличие от пост-фильтрации страницы.
+	var mustNot []query.Query
+	if publicationQuery.HideRead {
+		mustNot = append(mustNot, termFilter(readUsersField, publicationQuery.ReaderID.String()))
+	}
+	return query.NewBooleanQuery(must, nil, mustNot)
 }
 
 // searchPrefixMinLength — минимальная длина последнего слова запроса, при

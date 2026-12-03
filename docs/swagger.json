@@ -768,6 +768,52 @@
                 }
             }
         },
+        "/api/v1/libraries/hash": {
+            "post": {
+                "description": "Ставит фоновую задачу library.hash_files: досчитывает контентные хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Вычислить контентные хэши файлов",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.HashLibraryFilesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/import": {
             "post": {
                 "description": "Ставит фоновую задачу library.import: создаёт новое import generation, сканирует источник и атомарно публикует его. Результат и ошибки — через /api/v1/jobs/{id}. Folder-импорт по умолчанию ищет FB2/EPUB рекурсивно.",
@@ -1790,6 +1836,434 @@
                 }
             }
         },
+        "/api/v1/reading/continue": {
+            "get": {
+                "description": "Возвращает последнюю позицию каждой публикации пользователя (одна книга — один элемент, даже если читалась в разных форматах), свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). publication=null — книга исчезла из каталога.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Продолжить чтение",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor; режим бесконечного скролла",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingContinueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/history": {
+            "get": {
+                "description": "Возвращает сессии чтения пользователя (коалесцированные серии записей прогресса по файлу и устройству), свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset по UUIDv7 события, без total). publication=null — книга исчезла из каталога.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "История чтения",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor; режим бесконечного скролла",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingHistoryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/progress": {
+            "get": {
+                "description": "С fileId возвращает одну позицию (404, если книга не читалась); с publicationId — все позиции публикации по разным файлам/форматам.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Позиция чтения",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID файла",
+                        "name": "fileId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "UUID публикации",
+                        "name": "publicationId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingProgressListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Ответ — эффективная серверная позиция и признак применения записи.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Сохранить позицию чтения",
+                "parameters": [
+                    {
+                        "description": "Позиция чтения",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.PutReadingProgressRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingProgressResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/progress/delete": {
+            "post": {
+                "description": "Удаляет сохранённую позицию файла. Статус чтения публикации не меняется.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Сбросить позицию чтения",
+                "parameters": [
+                    {
+                        "description": "UUID файла",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteReadingProgressRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/status": {
+            "get": {
+                "description": "Возвращает статус чтения публикации текущего пользователя; если статус не задан — status \"none\".",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Статус чтения публикации",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID публикации",
+                        "name": "publicationId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Устанавливает статус публикации: want (хочу прочитать), reading (читаю), done (прочитано); none снимает статус.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Сохранить статус чтения",
+                "parameters": [
+                    {
+                        "description": "Статус чтения",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.PutReadingStatusRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/statuses": {
+            "get": {
+                "description": "Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Полка по статусу чтения",
+                "parameters": [
+                    {
+                        "enum": [
+                            "want",
+                            "reading",
+                            "done"
+                        ],
+                        "type": "string",
+                        "description": "Статус полки",
+                        "name": "status",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor; режим бесконечного скролла",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingStatusShelfResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/search/filters": {
             "get": {
                 "description": "Возвращает подсказки по авторам, сериям, жанрам, ключевым словам, языкам и форматам из агрегатов активного каталога.",
@@ -2107,6 +2581,12 @@
                         "type": "boolean",
                         "description": "Скрыть дубликаты: одна запись на группу «название + язык + авторы»;",
                         "name": "hideDuplicates",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)",
+                        "name": "hideRead",
                         "in": "query"
                     }
                 ],
@@ -3169,6 +3649,10 @@
                 "format": {
                     "type": "string"
                 },
+                "hash": {
+                    "description": "Hash — контентный хэш файла (\"xxh64:\u003chex\u003e\"); заполняется фоновой\nзадачей library.hash_files, а не импортом (полное чтение файла\nудвоило бы I/O сканирования). Второй слой идентичности для личных\nданных чтения (перепривязка после переименования файла).",
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -3538,6 +4022,14 @@
                 }
             }
         },
+        "httpserver.DeleteReadingProgressRequest": {
+            "type": "object",
+            "properties": {
+                "fileId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.DeleteUserRequest": {
             "type": "object",
             "properties": {
@@ -3550,6 +4042,14 @@
             "type": "object",
             "properties": {
                 "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.HashLibraryFilesRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
                     "type": "string"
                 }
             }
@@ -3595,6 +4095,185 @@
                 },
                 "user": {
                     "$ref": "#/definitions/users.User"
+                }
+            }
+        },
+        "httpserver.PutReadingProgressRequest": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "fraction": {
+                    "type": "number"
+                },
+                "locator": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.PutReadingStatusRequest": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.Status"
+                }
+            }
+        },
+        "httpserver.ReadingContinueItem": {
+            "type": "object",
+            "properties": {
+                "progress": {
+                    "$ref": "#/definitions/reading.Progress"
+                },
+                "publication": {
+                    "$ref": "#/definitions/catalog.Publication"
+                }
+            }
+        },
+        "httpserver.ReadingContinueResponse": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/httpserver.ReadingContinueItem"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httpserver.ReadingHistoryItem": {
+            "type": "object",
+            "properties": {
+                "event": {
+                    "$ref": "#/definitions/reading.Event"
+                },
+                "publication": {
+                    "$ref": "#/definitions/catalog.Publication"
+                }
+            }
+        },
+        "httpserver.ReadingHistoryResponse": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/httpserver.ReadingHistoryItem"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httpserver.ReadingProgressListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/reading.Progress"
+                    }
+                }
+            }
+        },
+        "httpserver.ReadingProgressResponse": {
+            "type": "object",
+            "properties": {
+                "applied": {
+                    "description": "Applied=false — запись отклонена LWW как устаревшая; progress в ответе\n— актуальная серверная позиция, клиент сходится по ней.",
+                    "type": "boolean"
+                },
+                "progress": {
+                    "$ref": "#/definitions/reading.Progress"
+                }
+            }
+        },
+        "httpserver.ReadingStatusResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "$ref": "#/definitions/reading.StatusRecord"
+                }
+            }
+        },
+        "httpserver.ReadingStatusShelfItem": {
+            "type": "object",
+            "properties": {
+                "publication": {
+                    "$ref": "#/definitions/catalog.Publication"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.StatusRecord"
+                }
+            }
+        },
+        "httpserver.ReadingStatusShelfResponse": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/httpserver.ReadingStatusShelfItem"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -3713,6 +4392,7 @@
                 "library.delete",
                 "library.cleanup",
                 "library.refresh_availability",
+                "library.hash_files",
                 "search.reindex"
             ],
             "x-enum-varnames": [
@@ -3720,6 +4400,7 @@
                 "KindLibraryDelete",
                 "KindLibraryCleanup",
                 "KindLibraryRefreshAvailability",
+                "KindLibraryHashFiles",
                 "KindSearchReindex"
             ]
         },
@@ -3765,6 +4446,100 @@
                     "type": "integer"
                 },
                 "startedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "reading.Event": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "endFraction": {
+                    "type": "number"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "startFraction": {
+                    "type": "number"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "reading.Progress": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "fraction": {
+                    "type": "number"
+                },
+                "locator": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "Version инкрементируется каждой принятой записью — base version\nдля cursor-sync M3.",
+                    "type": "integer"
+                }
+            }
+        },
+        "reading.Status": {
+            "type": "string",
+            "enum": [
+                "none",
+                "want",
+                "reading",
+                "done"
+            ],
+            "x-enum-varnames": [
+                "StatusNone",
+                "StatusWant",
+                "StatusReading",
+                "StatusDone"
+            ]
+        },
+        "reading.StatusRecord": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.Status"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }
@@ -3853,6 +4628,10 @@
         {
             "description": "Фоновые задачи долгих операций: статус, список, отмена.",
             "name": "jobs"
+        },
+        {
+            "description": "Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить чтение», история сессий.",
+            "name": "reading"
         }
     ]
 }

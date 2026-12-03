@@ -6,6 +6,7 @@ require (
 	github.com/MrOzean/go-zip-ppmd v1.0.1
 	github.com/blevesearch/bleve/v2 v2.6.3
 	github.com/bodgit/sevenzip v1.6.5
+	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/gen2brain/jxl v0.2.2
 	github.com/google/uuid v1.6.0
 	github.com/nwaples/rardecode/v2 v2.4.6
@@ -47,7 +48,6 @@ require (
 	github.com/blevesearch/zapx/v17 v17.2.5 // indirect
 	github.com/bodgit/plumbing v1.3.0 // indirect
 	github.com/bodgit/windows v1.0.1 // indirect
-	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.0-20190314233015-f79a8a8ca69d // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect

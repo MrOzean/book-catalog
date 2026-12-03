@@ -117,9 +117,14 @@ type MediaFile struct {
 	Format        string    `json:"format"`
 	Size          int64     `json:"size"`
 	Mtime         time.Time `json:"mtime"`
-	Availability  string    `json:"availability"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	// Hash — контентный хэш файла ("xxh64:<hex>"); заполняется фоновой
+	// задачей library.hash_files, а не импортом (полное чтение файла
+	// удвоило бы I/O сканирования). Второй слой идентичности для личных
+	// данных чтения (перепривязка после переименования файла).
+	Hash         string    `json:"hash,omitempty"`
+	Availability string    `json:"availability"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // CoverSource — контекст извлечения обложки одного media-файла.
@@ -205,6 +210,15 @@ type PublicationQuery struct {
 	// HideDuplicates включает дедупликацию результатов поиска по ключу
 	// «название + язык + полный состав авторов». Только поисковый endpoint.
 	HideDuplicates bool
+	// HideRead скрывает прочитанные пользователем ReaderID публикации
+	// (статус done или fraction ≥ порога; проекция read_marks). Только
+	// поисковый endpoint; ReaderID заполняется HTTP-слоем из сессии.
+	HideRead bool
+	ReaderID uuid.UUID
+	// ExcludeIDs — персональное исключение публикаций из выдачи: read-set
+	// пользователя для SQLite-путей поиска (pushdown NOT IN). Заполняется
+	// search-сервисом, из query-параметров не разбирается.
+	ExcludeIDs []uuid.UUID
 	// Year — точный год издания; несовместим с диапазоном YearMin/YearMax.
 	Year    int
 	YearMin int
@@ -523,9 +537,12 @@ type AvailableBrowseQuery struct {
 	LibraryID uuid.UUID
 	PageSize  int
 	Offset    int
-	HasCursor bool
-	AfterKey  string
-	AfterID   uuid.UUID
+	// ExcludeIDs — персональное исключение публикаций (read-set фильтра
+	// hideRead): pushdown NOT IN чанками.
+	ExcludeIDs []uuid.UUID
+	HasCursor  bool
+	AfterKey   string
+	AfterID    uuid.UUID
 }
 
 // AvailableBrowsePage — страница идентификаторов дефолтного browse-режима:
