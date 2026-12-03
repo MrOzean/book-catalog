@@ -26,6 +26,9 @@ type fakeProvider struct {
 	// пустое означает URL сервера без слэша. Authentik отдаёт issuer
 	// со слэшем на конце — этот случай покрыт отдельным тестом.
 	issuer string
+	// signAlg — алгоритм подписи id_token и значение
+	// id_token_signing_alg_values_supported; пустое означает RS256.
+	signAlg string
 
 	lastTokenRequest url.Values
 	// nextNonce подставляется в id_token: тест знает nonce flow клиента
@@ -42,6 +45,14 @@ func (provider *fakeProvider) issuerValue() string {
 	return provider.server.URL
 }
 
+// algValue возвращает алгоритм подписи провайдера (по умолчанию RS256).
+func (provider *fakeProvider) algValue() string {
+	if provider.signAlg != "" {
+		return provider.signAlg
+	}
+	return "RS256"
+}
+
 func newFakeProvider(t *testing.T) *fakeProvider {
 	t.Helper()
 
@@ -55,10 +66,11 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		base := provider.server.URL
 		writeJSONDocument(w, map[string]any{
-			"issuer":                 provider.issuerValue(),
-			"authorization_endpoint": base + "/authorize",
-			"token_endpoint":         base + "/token",
-			"jwks_uri":               base + "/jwks",
+			"issuer":                                provider.issuerValue(),
+			"authorization_endpoint":                base + "/authorize",
+			"token_endpoint":                        base + "/token",
+			"jwks_uri":                              base + "/jwks",
+			"id_token_signing_alg_values_supported": []string{provider.algValue()},
 		})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
@@ -66,7 +78,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			"kty": "RSA",
 			"kid": provider.kid,
 			"use": "sig",
-			"alg": "RS256",
+			"alg": provider.algValue(),
 			"n":   base64.RawURLEncoding.EncodeToString(provider.key.PublicKey.N.Bytes()),
 			"e":   base64.RawURLEncoding.EncodeToString([]byte{1, 0, 1}),
 		}}})
@@ -78,9 +90,16 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		}
 		provider.lastTokenRequest = r.PostForm
 		accessToken := "access-token-123"
-		accessHash := crypto.SHA256.New()
+		// at_hash считается хэш-функцией алгоритма подписи id_token.
+		accessHashAlg := crypto.SHA256
+		if provider.algValue() == "RS384" {
+			accessHashAlg = crypto.SHA384
+		}
+		accessHash := accessHashAlg.New()
 		_, _ = accessHash.Write([]byte(accessToken))
-		atHash := base64.RawURLEncoding.EncodeToString(accessHash.Sum(nil)[:16])
+		// at_hash — левая половина хэша access token (OIDC Core, section 3.1.3.6).
+		sum := accessHash.Sum(nil)
+		atHash := base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2])
 		writeJSONDocument(w, map[string]any{
 			"access_token": accessToken,
 			"token_type":   "Bearer",
@@ -112,16 +131,20 @@ func writeJSONDocument(w http.ResponseWriter, document any) {
 func (provider *fakeProvider) signToken(t *testing.T, claims map[string]any) string {
 	t.Helper()
 
+	hash := crypto.SHA256
+	if provider.algValue() == "RS384" {
+		hash = crypto.SHA384
+	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(
-		fmt.Sprintf(`{"alg":"RS256","kid":%q,"typ":"JWT"}`, provider.kid)))
+		fmt.Sprintf(`{"alg":%q,"kid":%q,"typ":"JWT"}`, provider.algValue(), provider.kid)))
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatalf("marshal claims: %v", err)
 	}
 	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(payload)
-	digest := crypto.SHA256.New()
+	digest := hash.New()
 	_, _ = digest.Write([]byte(signingInput))
-	signature, err := rsa.SignPKCS1v15(rand.Reader, provider.key, crypto.SHA256, digest.Sum(nil))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, provider.key, hash, digest.Sum(nil))
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
@@ -263,6 +286,33 @@ func TestLoginWithTrailingSlashIssuer(t *testing.T) {
 	}
 	if identity.Issuer != provider.issuer {
 		t.Errorf("Issuer = %q, want %q", identity.Issuer, provider.issuer)
+	}
+}
+
+// TestLoginWithNonDefaultSigningAlg воспроизводит провайдера, подписывающего
+// id_token не RS256 (Authentik с ECDSA-ключом и т.п.): клиент обязан принять
+// алгоритм, задекларированный в discovery, иначе callback падает с
+// "signature algorithm not supported".
+func TestLoginWithNonDefaultSigningAlg(t *testing.T) {
+	t.Parallel()
+
+	provider := newFakeProvider(t)
+	provider.signAlg = "RS384"
+	client := newTestClient(provider)
+
+	loginURL, err := client.LoginURL(context.Background())
+	if err != nil {
+		t.Fatalf("LoginURL() error = %v", err)
+	}
+	state := mustQueryValue(t, loginURL, "state")
+	provider.nextNonce = client.peekNonce(t, state)
+
+	identity, _, err := client.HandleCallback(context.Background(), state, "auth-code")
+	if err != nil {
+		t.Fatalf("HandleCallback() error = %v", err)
+	}
+	if identity.Subject != "subject-42" {
+		t.Errorf("identity = %+v", identity)
 	}
 }
 

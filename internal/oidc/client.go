@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -142,6 +143,12 @@ func (client *Client) relyingParty(ctx context.Context) (rp.RelyingParty, error)
 			client.config.RedirectURI,
 			scopes,
 			rp.WithHTTPClient(client.config.HTTPClient),
+			// Принимаем алгоритмы подписи, задекларированные провайдером в
+			// discovery (id_token_signing_alg_values_supported): по умолчанию
+			// верификатор знает только RS256, а Authentik/Keycloak могут
+			// подписывать ES256/EdDSA. Поле обязательно по спецификации
+			// (OIDC Discovery, section 3), доверяем документу своего issuer'а.
+			rp.WithSigningAlgsFromDiscovery(),
 			rp.WithVerifierOpts(
 				// Допуск по времени: часы провайдера и сервера могут
 				// расходиться на десятки секунд.
@@ -312,6 +319,27 @@ func (client *Client) identityFromClaims(claims *oidc.IDTokenClaims, rawIDToken 
 		// смапиться на локальный логин.
 		logger().Warn("OIDC identity has no login claim", "issuer", identity.Issuer, "subject", identity.Subject)
 	}
+	// Отладочный след маппинга: какие claims вообще пришли и во что они
+	// превратились. Токен и секреты не логируем; значения показываем только
+	// для настроенных claim'ов (username/admin), остальное — имена.
+	logAttrs := []any{
+		"issuer", identity.Issuer,
+		"subject", identity.Subject,
+		"login", identity.Login,
+		"display_name", identity.DisplayName,
+		"admin", identity.Admin,
+		"role_mapped", identity.RoleMapped,
+		"username_claim", client.config.UsernameClaim,
+		"claims", sortedClaimNames(rawIDToken),
+	}
+	if client.config.AdminClaim != "" {
+		logAttrs = append(logAttrs,
+			"admin_claim", client.config.AdminClaim,
+			"admin_value", client.config.AdminValue,
+			"admin_claim_value", rawClaimValue(rawIDToken, client.config.AdminClaim),
+		)
+	}
+	logger().Debug("OIDC identity resolved", logAttrs...)
 	return identity, nil
 }
 
@@ -337,6 +365,24 @@ func rawClaims(rawIDToken string) map[string]any {
 func stringClaim(rawIDToken, name string) string {
 	value, _ := rawClaims(rawIDToken)[name].(string)
 	return value
+}
+
+// rawClaimValue возвращает значение claim как есть (строка, массив и т.д.) —
+// для отладочного лога маппинга роли.
+func rawClaimValue(rawIDToken, name string) any {
+	return rawClaims(rawIDToken)[name]
+}
+
+// sortedClaimNames возвращает отсортированные имена claims из payload:
+// по ним видно, какие claims реально присылает провайдер, без значений.
+func sortedClaimNames(rawIDToken string) []string {
+	claims := rawClaims(rawIDToken)
+	names := make([]string, 0, len(claims))
+	for name := range claims {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // claimEquals сверяет claim со значением; claim может быть строкой или

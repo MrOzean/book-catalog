@@ -251,7 +251,7 @@ sudo -u bookcatalog /opt/book-catalog/book-catalog healthcheck
 - Не пробрасывайте порт `8080` напрямую в интернет.
 - Используйте отдельное доменное имя, например `books.example.com`.
 - Установка в подпуть `/books/` сейчас не поддерживается: Angular и API используют абсолютные пути `/`, `/api`, `/swagger`.
-- OIDC требует явного внешнего callback: `BOOKCATALOG_OIDC_REDIRECT_URI=https://books.example.com/api/v1/auth/oidc/callback`. `BOOKCATALOG_OIDC_UI_BASE_URL=/` можно оставить.
+- OIDC требует явного внешнего callback: `BOOKCATALOG_OIDC_REDIRECT_URI=https://books.example.com/api/v1/auth/oidc/callback`. `BOOKCATALOG_OIDC_UI_BASE_URL=/` можно оставить. `BOOKCATALOG_OIDC_ISSUER` — issuer провайдера (у Authentik это поле Issuer провайдера, вида `https://sso.example.com/application/o/book-catalog/`), **без** хвоста `/.well-known/openid-configuration`; подробности и таблица терминологии — в [reference.md](reference.md#oidc-вход).
 - `/healthz` и `/readyz` открыты для проб. Swagger UI и OpenAPI document также не защищены сессией; при необходимости ограничьте `/swagger/` на proxy.
 - Session cookie имеет `HttpOnly` и `SameSite=Lax`, но текущая версия ещё не выставляет `Secure` автоматически по `X-Forwarded-Proto`. Не предоставляйте приложение по публичному HTTP и оставляйте backend на loopback: redirect на HTTPS не защищает уже выпущенную cookie при первом HTTP-запросе. После проверки домена включите HSTS. Улучшение доверенной proxy-конфигурации запланировано в M9.
 

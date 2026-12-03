@@ -121,7 +121,7 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
 | `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |
 | `BOOKCATALOG_SESSION_TTL` | `180d` | Срок жизни сессии с продлением при активности; должен переживать длительное offline-чтение |
-| `BOOKCATALOG_OIDC_ISSUER` | — | Включение OIDC-входа (Authelia, Keycloak, Authentik, PocketID); URL провайдера |
+| `BOOKCATALOG_OIDC_ISSUER` | — | Включение OIDC-входа (Authelia, Keycloak, Authentik, PocketID, etc.); URL issuer'а — **без** `/.well-known/openid-configuration` на конце (суффикс срезается автоматически с Warn-логом, но лучше сразу без него). См. «OIDC-вход» ниже про терминологию разных провайдеров |
 | `BOOKCATALOG_OIDC_CLIENT_ID` / `BOOKCATALOG_OIDC_CLIENT_SECRET` | — | Клиентские настройки OIDC (обязательны с OIDC) |
 | `BOOKCATALOG_OIDC_REDIRECT_URI` | — | Зарегистрированный у провайдера callback, например `http://127.0.0.1:8080/api/v1/auth/oidc/callback` |
 | `BOOKCATALOG_OIDC_UI_BASE_URL` | `/` | Куда перенаправлять браузер после успешного OIDC-входа |
@@ -280,14 +280,33 @@ book-catalog reset-admin -login admin -password "новый пароль"
 
 ### OIDC-вход
 
-Включён заданием `BOOKCATALOG_OIDC_ISSUER`. Клиент построен на `zitadel/oidc v3`: authorization code flow с PKCE, верификация ID-токена по JWKS со скачиванием ключей при неизвестном `kid` (ротация), сверка iss/aud/exp/at_hash/nonce, допуск по времени ±1 минута.
+Включён заданием `BOOKCATALOG_OIDC_ISSUER`. Клиент построен на `zitadel/oidc v3`: authorization code flow с PKCE, верификация ID-токена по JWKS со скачиванием ключей при неизвестном `kid` (ротация), сверка iss/aud/exp/at_hash/nonce, допуск по времени ±1 минута. Алгоритмы подписи берутся из discovery-документа провайдера (`id_token_signing_alg_values_supported`) — работают RS256/ES256/EdDSA и т.д., а не только RS256.
 
-```http
-GET /api/v1/auth/oidc/login     → 302 на провайдера
-GET /api/v1/auth/oidc/callback  → сессия + 302 в UI
-```
+#### Что такое issuer и где его взять
 
-Пользователь провизионируется автоматически по паре (issuer, subject): локальный логин берётся из `preferred_username` (настраивается), при коллизии дополняется суффиксом. Роль `admin` выдаётся через маппинг claim (`BOOKCATALOG_OIDC_ADMIN_CLAIM`/`_VALUE`, например группу `book-catalog-admins`); без маппинга все новые OIDC-пользователи — `reader`. Повторные входы той же идентичности не создают дубликатов.
+`BOOKCATALOG_OIDC_ISSUER` — это идентификатор провайдера (значение claim `iss` в токенах), а **не** URL discovery-документа. Терминология у провайдеров разная:
+
+| Провайдер | Где взять issuer | Пример |
+|---|---|---|
+| Authentik | Provider → поле **OpenID Configuration Issuer** (в документации также «OpenID Configuration URL» без хвоста `/.well-known/...`) | `https://sso.example.com/application/o/book-catalog/` (со слэшем!) |
+| Keycloak | URL realm'а | `https://sso.example.com/realms/main` |
+| Authelia | Корень инсталляции | `https://auth.example.com` |
+| PocketID | URL инстанса | `https://id.example.com` |
+
+Точное значение всегда можно подсмотреть в discovery-документе (`<issuer>/.well-known/openid-configuration`, поле `issuer`) — оно сверяется строго, включая слэш на конце. Если случайно указать полный URL документа, суффикс `.well-known/openid-configuration` срезается автоматически с Warn-логом.
+
+#### Провизионирование и привязки
+
+Внешние идентичности хранятся в таблице `user_identities` (users.sqlite): у пользователя может быть несколько привязок `(issuer, subject)` — например, старого и нового провайдера после переезда.
+
+- Первый вход создаёт пользователя: локальный логин берётся из `BOOKCATALOG_OIDC_USERNAME_CLAIM` (`preferred_username` по умолчанию). Если логин уже занят существующей учёткой, дубликат **не** создаётся — браузер возвращается на `/login?error=oidc_login_taken` с инструкцией: войти по паролю и привязать OIDC в профиле, либо администратор переносит привязку в `/admin/users`.
+- Привязка/отвязка: self-service в профиле («Способы входа», `GET /api/v1/auth/oidc/link`, `POST /api/v1/profile/oidc/unlink`) и у администратора (`POST /api/v1/users/oidc/relink`, `POST /api/v1/users/oidc/unlink`). Отвязать последний способ входа нельзя (409).
+- OIDC-only пользователь задаёт первый локальный пароль в профиле без текущего — страховка на случай недоступности/замены провайдера; администратор может установить пароль любому пользователю в `/admin/users`.
+- Роль `admin` выдаётся через маппинг claim (`BOOKCATALOG_OIDC_ADMIN_CLAIM`/`_VALUE`, например группу `book-catalog-admins`) и перечитывается при каждом входе, пока маппинг настроен; без маппинга ролью управляет администратор. Повторные входы той же идентичности не создают дубликатов.
+
+#### Отладка
+
+`BOOKCATALOG_LOG_LEVEL=debug` включает лог `OIDC identity resolved` на каждый callback: имена всех пришедших claims, значения настроенных username/admin claim'ов и итоговые `login`/`admin`/`role_mapped`. Итог входа виден на info-уровне (`user logged in via OIDC ... role=...`).
 
 ### Импорт библиотеки
 

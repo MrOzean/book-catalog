@@ -558,7 +558,7 @@ func (service *Service) UpsertOIDCUser(ctx context.Context, identity ExternalIde
 		return User{}, fmt.Errorf("create OIDC user: %w", err)
 	}
 	service.hasUsers.Store(true)
-	service.logger.Info("OIDC user provisioned", "login", user.Login, "issuer", identity.Issuer)
+	service.logger.Info("OIDC user provisioned", "login", user.Login, "issuer", identity.Issuer, "role", string(user.Role))
 	return user, nil
 }
 

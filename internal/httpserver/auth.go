@@ -573,7 +573,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, session.Token, session.ExpiresAt)
-	s.logger.Info("user logged in via OIDC", "login", user.Login, "user_id", user.ID)
+	s.logger.Info("user logged in via OIDC", "login", user.Login, "user_id", user.ID, "role", string(user.Role))
 	http.Redirect(w, r, s.deps.UIBaseURL, http.StatusFound)
 }
 
