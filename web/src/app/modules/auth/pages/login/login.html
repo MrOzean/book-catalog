@@ -6,41 +6,38 @@
 
       @if (errorKey(); as key) {
         <nz-alert
-          class="login__error"
           nzType="error"
           nzShowIcon
           [nzMessage]="key | transloco"
         />
       }
 
-      <nz-form-item>
-        <nz-form-control>
-          <input
-            nz-input
-            name="login"
-            type="text"
-            [(ngModel)]="login"
-            [placeholder]="'login.loginLabel' | transloco"
-            autocomplete="username"
-            required
-            autofocus
-          />
-        </nz-form-control>
-      </nz-form-item>
+      <!-- placeholder=" " обязателен: детект «заполнено» в bc-input
+           идёт по :placeholder-shown (см. ui/input). -->
+      <bc-input [label]="'login.loginLabel' | transloco" [required]="true">
+        <input
+          nz-input
+          name="login"
+          type="text"
+          [(ngModel)]="login"
+          placeholder=" "
+          autocomplete="username"
+          required
+          autofocus
+        />
+      </bc-input>
 
-      <nz-form-item>
-        <nz-form-control>
-          <input
-            nz-input
-            name="password"
-            type="password"
-            [(ngModel)]="password"
-            [placeholder]="'login.passwordLabel' | transloco"
-            autocomplete="current-password"
-            required
-          />
-        </nz-form-control>
-      </nz-form-item>
+      <bc-input [label]="'login.passwordLabel' | transloco" [required]="true">
+        <input
+          nz-input
+          name="password"
+          type="password"
+          [(ngModel)]="password"
+          placeholder=" "
+          autocomplete="current-password"
+          required
+        />
+      </bc-input>
 
       <button
         nz-button

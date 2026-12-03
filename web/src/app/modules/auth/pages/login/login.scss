@@ -10,11 +10,11 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 16px;
   }
 
   h1 {
-    margin: 0 0 4px;
+    margin: 0;
     font-family: var(--font-display);
     font-weight: 400;
     font-size: 1.8rem;
@@ -22,16 +22,9 @@
 }
 
 .login__hint {
-  margin: 0 0 16px;
+  margin: 0;
   color: var(--color-muted);
   font-size: 0.9rem;
   line-height: 1.5;
 }
 
-.login__error {
-  margin-bottom: 16px;
-}
-
-.login__oidc {
-  margin-top: 10px;
-}

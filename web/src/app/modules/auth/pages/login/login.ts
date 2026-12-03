@@ -6,12 +6,12 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCardComponent } from 'ng-zorro-antd/card';
-import { NzFormControlComponent, NzFormItemComponent } from 'ng-zorro-antd/form';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { Input } from '@app/ui/input/input';
 
 type LoginError =
   | 'login.errorCredentials'
@@ -29,9 +29,8 @@ type LoginError =
     NzAlertComponent,
     NzButtonComponent,
     NzCardComponent,
-    NzFormItemComponent,
-    NzFormControlComponent,
-    NzInputDirective
+    NzInputDirective,
+    Input
   ],
   templateUrl: './login.html',
   styleUrl: './login.scss'
