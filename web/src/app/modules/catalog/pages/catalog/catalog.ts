@@ -48,6 +48,9 @@ import { languageName } from '../../language-names';
 
 const PAGE_SIZE = 24;
 
+/** Запас защитника ленты: догружаем, когда до низа списка осталось меньше. */
+const SENTINEL_ROOT_MARGIN_PX = 600;
+
 const SORT_OPTIONS = [
   { value: 'relevance:desc', labelKey: 'catalog.sort.relevance' },
   { value: 'title:asc', labelKey: 'catalog.sort.titleAsc' },
@@ -288,10 +291,34 @@ export class CatalogPage {
             this.loadMore();
           }
         },
-        { rootMargin: '600px' }
+        { rootMargin: `${SENTINEL_ROOT_MARGIN_PX}px` }
       );
       observer.observe(el);
       onCleanup(() => observer.disconnect());
+    });
+
+    // Страховка IntersectionObserver: он стреляет только на СМЕНЕ пересечения.
+    // Защитник рендерится во время первой загрузки и стартовый колбэк
+    // наблюдателя может проглотить loading() в guard loadMore; если после
+    // отрисовки порции защитник остался в зоне видимости (высокий экран,
+    // короткая выдача), повторного события не будет и лента «застрянет».
+    // Поэтому при каждом завершении загрузки проверяем позицию вручную.
+    effect((onCleanup) => {
+      if (!this.infinite() || this.loading() || this.loadingMore() || this.moreError() || !this.hasMore()) {
+        return;
+      }
+      const el = this.sentinel()?.nativeElement;
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
+      // Порция уже в signals, но DOM мог ещё не переложиться — меряем на
+      // следующем кадре, когда браузер посчитает layout.
+      const frame = requestAnimationFrame(() => {
+        if (el.getBoundingClientRect().top <= window.innerHeight + SENTINEL_ROOT_MARGIN_PX) {
+          this.loadMore();
+        }
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
     });
 
     // Тень/рамка тулбара — только в «прилипшем» состоянии: сентинел над

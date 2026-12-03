@@ -223,4 +223,62 @@ describe('CatalogPage cursor pagination', () => {
 
     http.verify();
   });
+
+  it('auto-loads the next portion when the sentinel stays in the viewport after a load', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+
+    // Воспроизводим гонку ленты: сентинел рендерится ещё во время первой
+    // загрузки, стартовый колбэк IntersectionObserver проглатывается guard'ом
+    // loading(), а после отрисовки порции сентинел остаётся в зоне видимости —
+    // смены пересечения нет, наблюдатель молчит. Лента обязана догрузиться сама.
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    );
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    // Сентинел «в зоне видимости»: его верх в пределах вьюпорта + rootMargin.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    // Первая порция: hasMore, но сентинел остался на экране — ждём автодогрузку.
+    const first = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    first.flush({ items: [{ id: 'p1' }], page: 1, pageSize: 24, hasMore: true, nextCursor: 'cursor-2' });
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+    await tick();
+
+    const second = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(second.request.url).toContain('cursor=cursor-2');
+    second.flush({ items: [{ id: 'p2' }], page: 2, pageSize: 24, hasMore: false });
+    fixture.detectChanges();
+    await tick();
+
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.map((item) => item.id)).toEqual(['p1', 'p2']);
+
+    http.verify();
+  });
 });
