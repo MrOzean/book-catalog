@@ -40,4 +40,5 @@ npx ng test --watch=false          # в web/: тесты UI
 - **OIDC-идентичности — таблица `user_identities` (users.sqlite), а не колонки users**: у пользователя может быть несколько привязок `(issuer, subject)`.
 - **В REST API нет path-параметров с идентификаторами** (`/users/{id}` — нельзя): чтение — GET с query (`?fileId=`), мутации — POST/PATCH с идентификатором в теле (`POST /api/v1/users/delete` с `{"userId": ...}`, как `POST /api/v1/libraries/delete`).
 - Фильтры выдачи публикаций (`/api/v1/search/publications`, `/api/v1/libraries/publications`) — списки: параметр повторяется (`format=fb2&format=epub`), значения группы объединяются OR по умолчанию; для author/series/genre/keyword есть `<name>Operation=and|or`. Годы: точный `year` несовместим с диапазоном `yearMin`/`yearMax` (400). Лимит — 20 значений на фильтр (`MaxPublicationFilterValues`).
+- **TXT и Markdown — книжные форматы с серверной конвертацией в FB2**: индексируются folder-сканером (без парсера, заголовок из имени файла) и INPX (EXT=txt/md); в браузере читаются через `GET /api/v1/publications/file?fileId=…&format=txt|md&convert=fb2`
 - Логи и комментарии в коде — на русском, это норма проекта.

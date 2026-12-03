@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,122 @@ func TestHandleDownloadPublicationFileStreamedArchiveEntry(t *testing.T) {
 	if length := response.Header().Get("Content-Length"); length != "13" {
 		t.Errorf("Content-Length = %q, want 13", length)
 	}
+}
+
+func txtTestFile() content.File {
+	reader := strings.NewReader("Глава 1\r\n\r\nТекст & <книги>.")
+	return content.File{
+		Reader:  io.NopCloser(reader),
+		Seeker:  reader,
+		Name:    "war_and_peace.txt",
+		Format:  "txt",
+		Size:    int64(reader.Len()),
+		ModTime: time.Now().UTC(),
+	}
+}
+
+func TestHandleDownloadPublicationFileConvertsTXTToFB2(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Content: fakeContentService{file: txtTestFile()},
+	}).Handler()
+
+	target := "/api/v1/publications/file?fileId=" + uuid.Must(uuid.NewV7()).String() + "&format=txt&convert=fb2"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if contentType := response.Header().Get("Content-Type"); contentType != "application/xml" {
+		t.Errorf("Content-Type = %q", contentType)
+	}
+	if disposition := response.Header().Get("Content-Disposition"); !strings.Contains(disposition, "war_and_peace.fb2") {
+		t.Errorf("Content-Disposition = %q", disposition)
+	}
+	body := response.Body.String()
+	if length := response.Header().Get("Content-Length"); length != strconv.Itoa(len(body)) {
+		t.Errorf("Content-Length = %q, want %d", length, len(body))
+	}
+	for _, want := range []string{
+		"<FictionBook",
+		"<book-title>war and peace</book-title>",
+		"<title><p>Глава 1</p></title>",
+		"<p>Текст &amp; &lt;книги&gt;.</p>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("converted body has no %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestHandleDownloadPublicationFileConvertsMarkdownToFB2(t *testing.T) {
+	t.Parallel()
+
+	reader := strings.NewReader("# Глава 1\n\nТекст с **жирным**.")
+	handler := New(testLogger(), Dependencies{
+		Content: fakeContentService{file: content.File{
+			Reader:  io.NopCloser(reader),
+			Seeker:  reader,
+			Name:    "notes.md",
+			Format:  "md",
+			Size:    int64(reader.Len()),
+			ModTime: time.Now().UTC(),
+		}},
+	}).Handler()
+
+	target := "/api/v1/publications/file?fileId=" + uuid.Must(uuid.NewV7()).String() + "&format=md&convert=fb2"
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	for _, want := range []string{
+		"<book-title>notes</book-title>",
+		"<title><p>Глава 1</p></title>",
+		"<p>Текст с <strong>жирным</strong>.</p>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("converted body has no %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestHandleDownloadPublicationFileValidatesConvert(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unknown target format", func(t *testing.T) {
+		t.Parallel()
+		handler := New(testLogger(), Dependencies{
+			Content: fakeContentService{file: txtTestFile()},
+		}).Handler()
+		target := "/api/v1/publications/file?fileId=" + uuid.Must(uuid.NewV7()).String() + "&format=txt&convert=pdf"
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400", response.Code)
+		}
+	})
+
+	t.Run("unsupported source format", func(t *testing.T) {
+		t.Parallel()
+		handler := New(testLogger(), Dependencies{
+			Content: fakeContentService{file: okTestFile()},
+		}).Handler()
+		target := "/api/v1/publications/file?fileId=" + uuid.Must(uuid.NewV7()).String() + "&format=fb2&convert=fb2"
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("status = %d, want 400", response.Code)
+		}
+	})
 }
 
 type fakeMaintenance struct {

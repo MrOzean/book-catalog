@@ -318,8 +318,12 @@ modules/                     — смысловые блоки = lazy chunks
            листание страниц — нет): стрелки ←/→ в шапке всегда на месте,
            disabled по onHistoryChange; крестик в шапке закрывает читалку
            (на страницу публикации). readable-formats.ts — форматы,
-           открываемые в браузере (fb2, epub); используется и страницей
-           публикации (кнопка «Читать»)
+           открываемые в браузере (fb2, epub, txt, md); используется и
+           страницей публикации (кнопка «Читать»). TXT/Markdown
+           (SERVER_CONVERTED_FORMATS) открываются через серверную
+           конвертацию (downloadUrl с convert=fb2): движок, OPFS-ключ
+           (<fileId>.fb2) и CFI-позиции работают с форматом результата
+           (book.fb2), а не с исходным файлом
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            catalog-query.ts — модель состояния каталога из query-параметров URL

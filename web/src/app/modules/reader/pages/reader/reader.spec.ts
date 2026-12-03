@@ -170,6 +170,20 @@ describe('ReaderPage', () => {
     expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('unsupported');
   });
 
+  it.each(['txt', 'md'])('requests server-side conversion for %s and opens the result as fb2', async (format) => {
+    const fixture = await setup({ format });
+    await settle();
+    const request = http.expectOne(`/api/v1/publications/file?fileId=file-1&format=${format}&convert=fb2`);
+    request.flush(new Blob(['<FictionBook/>']));
+    await settle();
+    fixture.detectChanges();
+
+    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('ready');
+    // Движок определяет FB2 по расширению, поэтому файл открывается как book.fb2.
+    const file = engine.open.mock.calls[0][1] as File;
+    expect(file.name).toBe('book.fb2');
+  });
+
   it('maps 404/410 to the missing state', async () => {
     const fixture = await setup();
     await settle();

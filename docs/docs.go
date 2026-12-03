@@ -1654,6 +1654,12 @@ const docTemplate = `{
                         "description": "Ожидаемый формат; должен совпадать с форматом файла",
                         "name": "format",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Конвертация на лету: fb2 (пока поддерживается только из txt и md)",
+                        "name": "convert",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -1677,6 +1683,12 @@ const docTemplate = `{
                     },
                     "410": {
                         "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }

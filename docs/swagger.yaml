@@ -1915,6 +1915,11 @@ paths:
         in: query
         name: format
         type: string
+      - description: 'Конвертация на лету: fb2 (пока поддерживается только из txt
+          и md)'
+        in: query
+        name: convert
+        type: string
       produces:
       - application/octet-stream
       responses:
@@ -1932,6 +1937,10 @@ paths:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "410":
           description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":

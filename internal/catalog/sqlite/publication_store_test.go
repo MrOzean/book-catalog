@@ -54,7 +54,7 @@ func TestFolderImportPublishesAndPreservesPublicationIdentity(t *testing.T) {
 
 	writeFile(t, filepath.Join(library.RootPath, "First_Book.fb2"), "one")
 	writeFile(t, filepath.Join(library.RootPath, "nested", "Second Book.epub"), "two")
-	writeFile(t, filepath.Join(library.RootPath, "ignored.txt"), "ignore")
+	writeFile(t, filepath.Join(library.RootPath, "ignored.doc"), "ignore")
 
 	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
 	firstResult, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})

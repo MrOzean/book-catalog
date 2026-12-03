@@ -724,10 +724,10 @@ type ImportOptions struct {
 }
 
 // DefaultImportOptions возвращает опции импорта по умолчанию: форматы
-// «fb2» и «epub», обход подкаталогов включён.
+// «fb2», «epub», «txt» и «md», обход подкаталогов включён.
 func DefaultImportOptions() ImportOptions {
 	return ImportOptions{
-		Formats:               []string{"fb2", "epub"},
+		Formats:               []string{"fb2", "epub", "txt", "md"},
 		IncludeSubdirectories: true,
 	}
 }
@@ -744,8 +744,8 @@ func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 		seen := make(map[string]struct{}, len(request.Options.Formats))
 		for _, format := range request.Options.Formats {
 			format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".")
-			if format != "fb2" && format != "epub" {
-				return ImportOptions{}, ValidationError("formats currently support only \"fb2\" and \"epub\"")
+			if format != "fb2" && format != "epub" && format != "txt" && format != "md" {
+				return ImportOptions{}, ValidationError("formats currently support only \"fb2\", \"epub\", \"txt\" and \"md\"")
 			}
 			if _, duplicate := seen[format]; duplicate {
 				continue

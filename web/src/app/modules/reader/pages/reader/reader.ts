@@ -46,7 +46,7 @@ import {
   ReaderPrefsService
 } from '../../reader-prefs';
 import { ReaderPositionService } from '../../reader-position';
-import { isReadableFormat } from '../../readable-formats';
+import { isReadableFormat, SERVER_CONVERTED_FORMATS } from '../../readable-formats';
 import type {
   Location as ReaderLocation,
   RendererRelocateDetail,
@@ -278,7 +278,11 @@ export class ReaderPage {
   private async load(host: HTMLElement): Promise<void> {
     const fileId = this.route.snapshot.paramMap.get('fileId') ?? '';
     const format = (this.route.snapshot.queryParamMap.get('format') ?? '').toLowerCase() || 'fb2';
-    const url = downloadUrl(fileId, format);
+    // TXT/Markdown читаются через серверную конвертацию в FB2: движок,
+    // OPFS-ключ (<fileId>.fb2) и CFI-позиции работают с форматом результата.
+    const convert = SERVER_CONVERTED_FORMATS.includes(format) ? 'fb2' : undefined;
+    const bookFormat = convert ?? format;
+    const url = downloadUrl(fileId, format, convert);
     if (!fileId || !url) {
       this.state.set('missing');
       return;
@@ -290,11 +294,11 @@ export class ReaderPage {
     this.fileId = fileId;
 
     // Зависший/недоступный OPFS не должен мешать открытию по сети.
-    const cached = await withTimeout(this.bookFiles.get(fileId, format), OPFS_TIMEOUT_MS, 'чтение OPFS-кэша').catch(
+    const cached = await withTimeout(this.bookFiles.get(fileId, bookFormat), OPFS_TIMEOUT_MS, 'чтение OPFS-кэша').catch(
       () => null
     );
     if (cached) {
-      await this.openBook(host, cached, format);
+      await this.openBook(host, cached, bookFormat);
       return;
     }
     this.http
@@ -303,8 +307,8 @@ export class ReaderPage {
       .subscribe({
         next: (blob) => {
           // Кэш пишется фоном: открытию книги он не нужен.
-          void this.bookFiles.put(fileId, format, blob);
-          void this.openBook(host, blob, format);
+          void this.bookFiles.put(fileId, bookFormat, blob);
+          void this.openBook(host, blob, bookFormat);
         },
         error: (err: unknown) => {
           const status = err instanceof HttpErrorResponse ? err.status : 0;

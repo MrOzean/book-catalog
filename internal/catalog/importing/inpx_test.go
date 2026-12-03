@@ -183,7 +183,8 @@ func TestOSINPXScannerSkipsDeletedAndFiltersFormats(t *testing.T) {
 
 	inp := "Автор,Первый,:\x04sf:\x04Удалённая\x04\x04\x041\x04100\x041\x041\x04fb2\x042010-01-02\x040\x04ru\x04\x04\x04\x04flibusta\x04\r\n" +
 		"Автор,Второй,:\x04sf:\x04Живая\x04\x04\x042\x04200\x042\x040\x04fb2\x042010-01-03\x041\x04ru\x04\x04\x04\x04flibusta\x04\r\n" +
-		"Автор,Третий,:\x04sf:\x04EPUB-книга\x04\x04\x043\x04300\x043\x040\x04epub\x042010-01-04\x042\x04ru\x04\x04\x04\x04flibusta\x04\r\n"
+		"Автор,Третий,:\x04sf:\x04EPUB-книга\x04\x04\x043\x04300\x043\x040\x04epub\x042010-01-04\x042\x04ru\x04\x04\x04\x04flibusta\x04\r\n" +
+		"Автор,Четвёртый,:\x04sf:\x04Текстовая\x04\x04\x044\x04400\x044\x040\x04txt\x042010-01-05\x043\x04ru\x04\x04\x04\x04flibusta\x04\r\n"
 	inpxPath := buildINPX(t, map[string]string{
 		"structure.info":        testStructureFlibusta,
 		"fb2-000000-000999.inp": inp,
@@ -191,10 +192,10 @@ func TestOSINPXScannerSkipsDeletedAndFiltersFormats(t *testing.T) {
 
 	result := scanINPX(t, inpxPath, root)
 
-	// DEL=1 пропущена, epub отфильтрован дефолтными опциями? Нет: fb2 и epub
-	// входят в дефолтные форматы, поэтому ожидаем 2 записи и один пропуск.
-	if len(result.publications) != 2 {
-		t.Errorf("publications = %d, want 2", len(result.publications))
+	// DEL=1 пропущена; fb2, epub и txt входят в дефолтные форматы,
+	// поэтому ожидаем 3 записи и один пропуск.
+	if len(result.publications) != 3 {
+		t.Errorf("publications = %d, want 3", len(result.publications))
 	}
 	if result.summary.Skipped != 1 {
 		t.Errorf("skipped = %d, want 1", result.summary.Skipped)
@@ -202,6 +203,11 @@ func TestOSINPXScannerSkipsDeletedAndFiltersFormats(t *testing.T) {
 	book := findPublication(t, result.publications, "inpx:flibusta:libid=2:ext=fb2")
 	if book.File.ContainerKind != "zip" || book.File.ArchivePath != "fb2-000000-000999.zip" {
 		t.Errorf("book file locator = %+v", book.File)
+	}
+	// EXT=txt проходит фильтр форматов наравне с fb2/epub.
+	txtBook := findPublication(t, result.publications, "inpx:flibusta:libid=4:ext=txt")
+	if txtBook.File.Format != "txt" {
+		t.Errorf("txt book file locator = %+v", txtBook.File)
 	}
 }
 

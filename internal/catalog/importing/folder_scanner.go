@@ -17,6 +17,8 @@ import (
 // OSFolderScanner сканирует folder-источник напрямую по файловой системе.
 // Метаданные книг читаются из самих файлов (FB2/EPUB); файлы без метаданных
 // не пропускаются — запись импортируется с заголовком из имени файла.
+// TXT и Markdown индексируются без парсера (встроенных метаданных нет),
+// в браузере читаются через серверную конвертацию в FB2 (convert=fb2).
 type OSFolderScanner struct{}
 
 // Scan обходит rootPath через os.DirFS и публикует каждый файл поддерживаемого
@@ -171,6 +173,11 @@ func readFileMetadata(filesystem fs.FS, path string, format string, size int64) 
 	switch format {
 	case "fb2":
 		return metadata.ParseFB2(file)
+	case "txt", "md":
+		// У TXT/Markdown нет встроенных метаданных и парсера: заголовок
+		// возьмётся из имени файла (fallback в Scan), кодировка и разметка —
+		// при конвертации в FB2.
+		return metadata.Metadata{}, nil
 	case "epub":
 		if readerAt, ok := file.(io.ReaderAt); ok {
 			return metadata.ParseEPUB(readerAt, size)

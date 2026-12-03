@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/convert"
 	"bookcatalog/internal/covers"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
@@ -733,10 +735,12 @@ func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request
 //	@Produce		octet-stream
 //	@Param			fileId	query	string	true	"UUID media-файла из publication.file.id"
 //	@Param			format	query	string	false	"Ожидаемый формат; должен совпадать с форматом файла"
+//	@Param			convert	query	string	false	"Конвертация на лету: fb2 (пока поддерживается только из txt и md)"
 //	@Success		200	{file}	binary	"Содержимое файла"
 //	@Failure		400	{object}	ErrorResponse
 //	@Failure		404	{object}	ErrorResponse
 //	@Failure		410	{object}	ErrorResponse
+//	@Failure		413	{object}	ErrorResponse
 //	@Failure		500	{object}	ErrorResponse
 //	@Router			/api/v1/publications/file [get]
 func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Request) {
@@ -748,6 +752,11 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	fileID, err := uuid.Parse(rawFileID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId must be a valid UUID"})
+		return
+	}
+	convertTo := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("convert")))
+	if convertTo != "" && convertTo != "fb2" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert currently supports only \"fb2\""})
 		return
 	}
 
@@ -772,8 +781,14 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	s.logger.Debug("serve publication file",
 		"file_id", fileID,
 		"format", file.Format,
+		"convert", convertTo,
 		"range", r.Header.Get("Range"),
 	)
+
+	if convertTo == "fb2" {
+		s.serveConvertedFB2(w, fileID, file)
+		return
+	}
 
 	contentType := "application/octet-stream"
 	switch file.Format {
@@ -799,6 +814,55 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	if _, err := io.Copy(w, file.Reader); err != nil {
 		s.logger.Error("stream publication file", "file_id", fileID, "error", err)
 	}
+}
+
+// serveConvertedFB2 отдаёт TXT/Markdown-публикацию как FB2, сконвертированный
+// на лету (читалка foliate-js не открывает эти форматы). Конвертация идёт
+// целиком в память, поэтому ответ получает честный Content-Length, а
+// детерминированный выход конвертера сохраняет стабильные CFI-позиции чтения.
+func (s *Server) serveConvertedFB2(w http.ResponseWriter, fileID uuid.UUID, file content.File) {
+	data, err := io.ReadAll(io.LimitReader(file.Reader, convert.MaxInputBytes+1))
+	if err != nil {
+		s.writeCatalogError(w, err, "read publication file for conversion")
+		return
+	}
+	if len(data) > convert.MaxInputBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file is too large to convert"})
+		return
+	}
+	title := convertedBookTitle(file.Name)
+	var book []byte
+	switch file.Format {
+	case "txt":
+		book, err = convert.TXTToFB2(data, title)
+	case "md":
+		book, err = convert.MDToFB2(data, title)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert=fb2 supports only txt and md files"})
+		return
+	}
+	if err != nil {
+		s.writeCatalogError(w, err, "convert publication file")
+		return
+	}
+	name := strings.TrimSuffix(file.Name, path.Ext(file.Name)) + ".fb2"
+	w.Header().Set("Content-Type", "application/xml")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(book)))
+	if _, err := w.Write(book); err != nil {
+		s.logger.Error("stream converted publication file", "file_id", fileID, "error", err)
+	}
+}
+
+// convertedBookTitle выводит заголовок книги из имени файла: без расширения,
+// подчёркивания заменяются пробелами (как titleFromFileName сканера).
+func convertedBookTitle(name string) string {
+	title := strings.TrimSpace(strings.TrimSuffix(name, path.Ext(name)))
+	title = strings.ReplaceAll(title, "_", " ")
+	if title == "" {
+		return name
+	}
+	return title
 }
 
 // handleDownloadCover отдаёт обложку публикации: встроенную в FB2/EPUB или

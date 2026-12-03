@@ -24,14 +24,20 @@ export function coverUrl(fileId?: string): string | null {
   return fileId ? `/api/v1/publications/cover?fileId=${encodeURIComponent(fileId)}` : null;
 }
 
-/** URL скачивания файла публикации. */
-export function downloadUrl(fileId?: string, format?: string): string | null {
+/**
+ * URL скачивания файла публикации. convert — серверная конвертация на лету
+ * (пока только txt→fb2 для читалки).
+ */
+export function downloadUrl(fileId?: string, format?: string, convert?: string): string | null {
   if (!fileId) {
     return null;
   }
   const params = new URLSearchParams({ fileId });
   if (format) {
     params.set('format', format);
+  }
+  if (convert) {
+    params.set('convert', convert);
   }
   return `/api/v1/publications/file?${params.toString()}`;
 }

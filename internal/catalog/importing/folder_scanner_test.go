@@ -15,7 +15,9 @@ func TestOSFolderScannerFindsBookFilesOnly(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "Book_One.FB2"), "one")
 	writeTestFile(t, filepath.Join(root, "nested", "book_two.epub"), "two")
-	writeTestFile(t, filepath.Join(root, "ignore.txt"), "ignore")
+	writeTestFile(t, filepath.Join(root, "Plain_Text.Book.txt"), "three")
+	writeTestFile(t, filepath.Join(root, "Markdown Book.md"), "four")
+	writeTestFile(t, filepath.Join(root, "ignore.doc"), "ignore")
 
 	publications := make([]catalog.Publication, 0)
 	err := OSFolderScanner{}.Scan(
@@ -31,8 +33,8 @@ func TestOSFolderScannerFindsBookFilesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan() error = %v", err)
 	}
-	if len(publications) != 2 {
-		t.Fatalf("publications = %d, want 2: %+v", len(publications), publications)
+	if len(publications) != 4 {
+		t.Fatalf("publications = %d, want 4: %+v", len(publications), publications)
 	}
 
 	byKey := make(map[string]catalog.Publication, len(publications))
@@ -55,7 +57,17 @@ func TestOSFolderScannerFindsBookFilesOnly(t *testing.T) {
 	if two.Title != "book two" || two.File.Format != "epub" {
 		t.Errorf("nested book = %+v", two)
 	}
-	if _, ignored := byKey["ignore.txt"]; ignored {
+
+	// TXT/Markdown индексируются без парсера: заголовок — из имени файла.
+	three := byKey["Plain_Text.Book.txt"]
+	if three.Title != "Plain Text.Book" || three.File.Format != "txt" {
+		t.Errorf("txt book = %+v", three)
+	}
+	four := byKey["Markdown Book.md"]
+	if four.Title != "Markdown Book" || four.File.Format != "md" {
+		t.Errorf("md book = %+v", four)
+	}
+	if _, ignored := byKey["ignore.doc"]; ignored {
 		t.Error("non-book file was scanned")
 	}
 }
