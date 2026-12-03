@@ -128,7 +128,7 @@
 | Search | Bleve как основной кандидат; SQLite FTS5 как benchmark/fallback |
 | Client local state | SignalDB + IndexedDB |
 | Большие offline-файлы | Отдельный DownloadManager + OPFS |
-| Readers | Оценка foliate-js; PDF.js; специализированный comic reader при необходимости |
+| Readers | foliate-js (вендорится, EPUB/FB2 — реализовано); PDF.js для PDF; специализированный comic reader при необходимости |
 | Sync | SignalDB SyncManager поверх собственного cursor-based REST API |
 | Realtime | WebSocket/SSE только как ускоритель pull, не как гарантия доставки |
 | Развёртывание | Один standalone-бинарник или один Docker-контейнер |
@@ -1031,22 +1031,18 @@ Prepare(locator, targetCache)
 
 ## 16. Читалки
 
-### 16.1 Кандидаты
+### 16.1 Движки
 
-- foliate-js оценивается как общий engine для EPUB/FB2/CBZ;
-- PDF.js для PDF;
-- специализированный ComicReader добавляется, если foliate-js не закрывает требования;
-- безопасный FB2-to-HTML остаётся возможным fallback.
+- **foliate-js — выбран и реализован** как общий engine для EPUB/FB2 (CBZ — с комиксами M5). Вендорится в `web/src/app/modules/reader/vendor/foliate-js` (npm-пакет публикует третья сторона — не использовать) с локальными патчами режима прокрутки (см. VENDORED.md): честный fraction/seek от прокручиваемого диапазона, `atStart`/`atEnd` в relocate, scrollBy без клампа. Проверен на реальных FB2/EPUB-коллекциях.
+- PDF.js для PDF — планируется (M2).
+- Специализированный ComicReader добавляется, если foliate-js не закроет требования комиксов (M5).
+- Безопасный FB2-to-HTML fallback не понадобился: FB2 парсится foliate-js напрямую (включая CP1251 по XML-декларации).
+
+Реализация web-читалки (M2): страница `/read/:fileId` поверх `<foliate-view>`; файл открывается из OPFS-кэша либо скачивается потоково; позиции чтения (CFI + fraction) и настройки читалки хранятся per-user/per-device в SignalDB/IndexedDB (модель готова к cursor-sync M3); сноски — попапом через foliate-js FootnoteHandler либо переходом (настройка); история переходов — `view.history` движка.
 
 ### 16.2 Что проверить в reader prototype
 
-- EPUB CSS и layout;
-- CFI и восстановление позиции;
-- FB2 footnotes/images;
-- CBZ large pages;
-- local Blob offline;
-- Android memory;
-- одинаковое поведение online и offline.
+Проверено на реальных файлах (M2): EPUB CSS и layout, CFI и восстановление позиции, FB2 footnotes/images, открытие из local Blob (OPFS-кэш). Остаётся: CBZ large pages (M5), Android memory и одинаковое поведение online/offline в PWA (M3).
 
 ### 16.3 Общий Reader API
 

@@ -44,6 +44,9 @@ export class App {
   /** На странице входа кнопка «Войти» бессмысленна — прячем её. */
   protected readonly isLoginPage = signal(this.router.url.startsWith('/login'));
 
+  /** Читалка занимает весь вьюпорт: shell переключается в full-bleed. */
+  protected readonly isReaderPage = signal(this.router.url.startsWith('/read'));
+
   constructor() {
     // Периодически сверяем сборку с серверной: при расхождении покажем баннер.
     this.versionCheck.start();
@@ -53,7 +56,10 @@ export class App {
         filter((event): event is NavigationEnd => event instanceof NavigationEnd),
         takeUntilDestroyed()
       )
-      .subscribe((event) => this.isLoginPage.set(event.urlAfterRedirects.startsWith('/login')));
+      .subscribe((event) => {
+        this.isLoginPage.set(event.urlAfterRedirects.startsWith('/login'));
+        this.isReaderPage.set(event.urlAfterRedirects.startsWith('/read'));
+      });
 
     // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.
     void this.authStore.ensureLoaded().then(async () => {

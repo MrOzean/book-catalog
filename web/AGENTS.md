@@ -10,7 +10,11 @@ app.ts|html|scss|spec        — корневой shell (topbar, язык, по�
                                кнопка «Войти» скрыта на /login; после загрузки сессии
                                применяет язык из профиля (user-settings); запускает
                                VersionCheckService и показывает баннер «доступна новая
-                               версия UI» между topbar и контентом
+                               версия UI» между topbar и контентом; на /read shell
+                               переключается в full-bleed (класс shell--reader:
+                               flex-колонка на 100dvh без полей, контент тянется
+                               flex'ом), а topbar не рендерится вовсе — у читалки
+                               свой хром
 app.config.ts                — провайдеры: http+interceptor, router, zorro icons/i18n, transloco
 app.routes.ts                — lazy loadChildren по модулям; защищённые роуты под authGuard
 
@@ -21,10 +25,40 @@ api/generated/               — swagger-gen клиенты. НЕ РЕДАКТИ
 services/                    — публичные сервисы приложения
   auth/                      — auth-store (signals), auth.guard, admin.guard (только роль admin),
                                auth.interceptor (401 → /login)
-  settings/                  — user-settings.service: персональные настройки (язык ui.language,
-                               позже читалка). Первая ступень sync-архитектуры M3 на SignalDB v2:
-                               коллекция settings (документ на userId) с write-through в
-                               IndexedDB (@signaldb/indexeddb, база bookcatalog), локальные
+  local-db.ts                — ЕДИНАЯ локальная БД (SignalDB + @signaldb/indexeddb,
+                               база bookcatalog): все object stores объявляются только
+                               здесь (settings, readerPrefs, readerPositions) — адаптер
+                               при открытии удаляет сторы вне schema, а два
+                               prepareIndexedDB с разными схемами на одну БД ломают
+                               друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
+                               createLocalCollection(name) — коллекция с write-through
+                               в IndexedDB; в тестах (нет indexedDB) — в памяти
+  device/                    — device.service: идентичность устройства (стабильный
+                               deviceId в localStorage — нужен синхронно и до БД;
+                               потерял localStorage = новое устройство) + имя
+                               «браузер · ОС» (своя эвристика по UA, iPad-маскарад
+                               под Macintosh разруливается тачем; имена —
+                               локаль-нейтральные бренды, НЕ через i18n: имя
+                               хранится в документах и едет в sync, язык UI
+                               может смениться) + класс устройства
+                               (formFactor desktop/mobile/tablet, touch). formFactor —
+                               для дефолтов и данных; адаптивная вёрстка — на
+                               CSS-медиазапросах. deviceId пишется в документы
+                               readerPrefs/readerPositions — задел sync M3
+                               (серверный ключ настроек станет (userId, deviceId))
+  error-handler.ts           — AppErrorHandler: гасит безобидный спам «ResizeObserver
+                               loop…» от пагинатора читалки (в dev он летит сотнями
+                               через provideBrowserGlobalErrorListeners и топит
+                               реальные ошибки); остальные ошибки — как обычно
+  books/                     — book-file-store: кэш файлов книг в OPFS (каталог books,
+                               имя `<fileId>.<format>` — расширение нужно движку).
+                               Читалка открывает книгу из кэша без сети; запись фоном,
+                               сбои quota глотаются (кэш опционален). Задел
+                               DownloadManager'а M3 (resume/checksum/quota — там)
+  settings/                  — user-settings.service: персональные настройки (язык ui.language).
+                               Первая ступень sync-архитектуры M3 на SignalDB v2:
+                               коллекция settings (документ на userId) из общей
+                               локальной БД (local-db.ts), локальные
                                правки мгновенны, на сервер (PUT /api/v1/settings) уезжают фоном:
                                debounce SETTINGS_PUSH_DEBOUNCE_MS, retry SETTINGS_PUSH_RETRY_MS,
                                flush по событию online; конфликт — last-writer-wins по
@@ -171,6 +205,121 @@ modules/                     — смысловые блоки = lazy chunks
            защищает: self-delete 400, последний admin 409); серверный текст
            ошибки показывается как есть
            Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
+  reader/  reader.routes.ts + pages/reader/      — читалка (/read/:fileId?format=&publication=):
+           движок — вендоренный foliate-js (vendor/foliate-js, коммит и правила
+           обновления — в VENDORED.md; pdf.js заменён заглушкой, типы — наш
+           view.d.ts; в npm пакет foliate-js публикует третья сторона — не
+           использовать). reader-engine.ts — тонкая обёртка над <foliate-view>
+           (динамический import: движок в lazy chunks view/paginator/epub/fb2/…,
+           в тестах страница мокает engine через overrideComponent); страница:
+           загрузка файла blob'ом через HttpClient с OPFS-кэшем (BookFileStore)
+           до сети, TOC-дровер (рекурсивный ng-template), дровер настроек
+           (тема light/sepia/dark/custom — у custom свои цвета фона/текста
+           (нативный input type=color) и фон-картинка по URL или файлом
+           (dataURL в настройках, лимит READER_CUSTOM_IMAGE_MAX_CHARS,
+           санитайзер imageOf вычищает CSS-опасные символы) с режимами
+           imageMode tile/cover. Картинка рисуется НЕ в документе книги,
+           а на контейнере читалки (chromeVars, лонгхенды background-* —
+           шорткат под ngStyle сносил бы соседние свойства): внутри
+           iframe-ленты текстура скроллится вместе со страницами
+           («ползёт» при листании), а cover растягивался бы на всю ленту;
+           на контейнере она неподвижна, а документ книги в этом случае
+           прозрачный (book-styles); режим
+           страницы/прокрутка; страниц в развороте 1/2 (max-column-count
+           пагинатора); шрифт serif/sans/mono (READER_FONTS); размер шрифта,
+           интерлиньяж; поля (margin) и ширина текста (max-inline-size);
+           вид шапки и прогресса; окраска панелей chrome app/book/
+           transparent (+ chromeColor/chromeAccent — переопределения
+           текста и акцента панелей, пусто = авто из палитры книги;
+           страница выставляет CSS-переменные --reader-chrome-* через
+           ngStyle, scss панелей держит фолбэки на токены приложения,
+           слайдер в футере перекрашен от --reader-chrome-accent через
+           локальный --ant-primary-* — иначе на сепии акцент приложения
+           нечитаем; дроверы живут в body и остаются в app-теме);
+           чекбоксы листания clickTurn/wheelTurn/
+           swipeTurn с подписями, зависящими от режима (в постраничном —
+           «страницы», в прокрутке — «главы»/«прокрутка»); свайп —
+           pointerdown/up на документе секции: горизонталь ≥60px с
+           доминантой 1.5 над вертикалью и ≤600 мс, ссылки пропускаются,
+           pointercancel (нативный drag картинок) сбрасывает жест; выделение
+           текста отменяет свайп, КРОМЕ быстрого флика (≤300 мс — на
+           десктопе любой drag по тексту выделяет, без послабления мышиный
+           свайп мёртв; случайное выделение снимается); клик после drag
+           мышью гасится (suppressClick); тач в постраничном режиме
+           обработчику не принадлежит — там drag+snap встроены в
+           пагинатор). Хром читалки:
+           шапка full/compact/hidden
+           (hidden — hot-зона сверху + overlay-шапка, прячется по
+           mouseleave/кнопке; % прогресса при не-full футере переезжает в
+           шапку), прогресс full (seek-слайдер + кнопки)/bar (тонкая
+           полоса)/off. Ввод внутри книги: обработчики вешаются на документ
+           КАЖДОЙ секции через onLoad движка (события через границу iframe
+           не всплывают!): клик по краям 25% листает (goLeft/goRight с
+           учётом RTL; ссылки и выделение текста пропускаются; координата
+           клика переводится во вьюпорт РОДИТЕЛЯ через frameElement —
+           в постраничном режиме iframe шириной со всю книгу-ленту и
+           clientX/innerWidth внутри документа даёт позицию в ленте,
+           а не на видимой странице). Поля страницы — ВНЕ iframe (grid-
+           полосы пагинатора), их клики до документа книги не доходят:
+           отдельный обработчик на stage в родителе (onStageClick) закрывает
+           зоны вплоть до краёв экрана; двойного срабатывания нет — клики
+           внутри iframe до stage не всплывают. Колесо в
+           постраничном режиме листает (порог + cooldown), в режиме
+           прокрутки крутит контейнер движка через engine.scrollBy
+           (deltaMode строк Firefox нормализуется). Режим прокрутки опирается
+           на ПАТЧ вендоренного paginator.js (см. VENDORED.md,
+           `PATCH(book-catalog)`): scrollBy без клампа к #scrollBounds
+           (апстримный кламп ±экран ломал колесо), atStart/atEnd в detail
+           relocate и fraction/seek от прокручиваемого диапазона (апстрим
+           делил на высоту контента — процент в конце главы не достигал
+           конца и скакал на стыках). Пагинатор держит одну секцию,
+           нативный скролл в её конце упирается; АВТОперехода на краю НЕТ
+           намеренно (он «выдёргивал» до прочтения последнего абзаца) —
+           onRendererRelocate только ЗАПОМИНАЕТ края, а переход осознанный:
+           ещё один тик колеса на краю (с cooldown от инерции) или
+           вертикальный свайп «за край» (на краю нативный скролл жест не
+           потребляет — pointer-события доходят до нас; в середине браузер
+           забирает жест скроллом через pointercancel), плюс клик-зоны и
+           клавиатура; глава в один экран приходит с atStart+atEnd сразу
+           и листается теми же жестами),
+           клавиатура (←/→/PgUp/PgDn/
+           пробел, не срабатывает при открытом дровере), позиция — CFI с
+           debounce 500 мс. Каждый шаг открытия (OPFS, позиция, движок) обёрнут
+           withTimeout со сторожем: молчаливый вечный спиннер невозможен —
+           таймаут даёт error-состояние с retry и console.error с именем шага
+           (типичный сценарий зависания — upgrade IndexedDB, заблокированный
+           второй вкладкой со старой версией приложения; OPFS/позиция при
+           таймауте деградируют молча, книга открывается без них). book-styles.ts — палитры тем и CSS, инжектируемый
+           движком в документ книги (это НЕ стили компонентов, hex допустим;
+           paginator форсирует свои layout-свойства через !important — их не
+           трогаем). reader-prefs.ts — настройки per-device в SignalDB
+           (коллекция readerPrefs, документ на userId, гость — 'guest';
+            в документе deviceId/deviceName; дефолт flow зависит от
+            formFactor — на телефоне лента);
+           reader-position.ts — позиции CFI+fraction в SignalDB (readerPositions,
+           id `<userId>:<fileId>`, deviceId последнего изменения) — модель
+            готова к cursor-sync M3.
+           Сноски — вендоренный footnotes.js: клик по ссылке-сноске
+           (EPUB-семантика или эвристика superscript) перехватывается
+           движком, фрагмент рендерится ОТДЕЛЬНЫМ попап-вью в нижнем листе;
+           режим footnoteMode popup/navigate — в navigate перехват выключен
+           (navigateFootnotes-колбэк движка), сноска — обычный переход
+           (назад — историей). Оверлей постоянно в DOM (скрыт классом),
+           а попап-вью вставляется в host в before-render — ДО goTo
+           движка: detached iframe не грузится, а пересоздание/перенос
+           перезагружает его и роняет пагинатор попапа (contentDocument
+           === null); лист красится палитрой книги + фон-картинкой
+           (footnoteVars, документ попапа прозрачен при картинке), шапка
+           листа — на chrome-переменных (ведёт себя как шапка читалки),
+           overflow: hidden на листе — иначе шапка перекрывает скругление;
+           ссылки внутри сноски — переход в основном виде с закрытием,
+           кнопка «К сноске» — goTo к её месту (скрыта для aside).
+           История переходов — view.history движка (goTo пушит,
+           листание страниц — нет): стрелки ←/→ в шапке всегда на месте,
+           disabled по onHistoryChange; крестик в шапке закрывает читалку
+           (на страницу публикации). readable-formats.ts — форматы,
+           открываемые в браузере (fb2, epub); используется и страницей
+           публикации (кнопка «Читать»)
   catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            catalog-query.ts — модель состояния каталога из query-параметров URL
@@ -302,7 +451,7 @@ npx ng test --watch=false # тесты одним прогоном
 - **Эмиттеры zorro чувствительны к регистру:** у дерева `nzCheckboxChange`, а не `nzCheckBoxChange` . Внутри оверлеев (модалки) не искать контролы через viewChild — брать данные из событий (`nzCheckedKeysChange` отдаёт весь список ключей с каскадом).
 - **Позиция дропдауна CDK** считается до применения `nzDropdownStyle` (меряет неограниченную высоту, ставит «наверх», верх обрезается вьюпортом). Для больших списков — не дропдаун, а модалка (bc-genre-select).
 - **`cdk-global-scrollblock`** (BlockScrollStrategy дроверов/модалок) рисует нерабочий скроллбар-заглушку — прячем `overflow-y: hidden !important` в styles.scss.
-- **Hover-рамки zorro** идут через палитру `--ant-primary-5/7` (дефолт голубой) — мост в styles.scss обязан переопределять их, не только `--ant-primary-color-hover`.
+- **Hover-рамки zorro** идут через палитру `--ant-primary-5/7`, трек и ручка nz-slider — через `--ant-primary-3/4`, фокус-кольца (ручка слайдера, радиокнопки) и прочие акценты — через `--ant-primary-color(-active)-deprecated-*` (t/l/f/d-варианты; дефолт голубой) — мост в styles.scss обязан переопределять всю эту семью, не только `--ant-primary-color-hover`.
 - **Плавающий лейбл, детект заполнения:** nz-select — `:has(.ant-select-selection-item)`; input — `:placeholder-shown`, поэтому у инпута внутри `bc-input` обязателен `placeholder` (хотя бы `" "`). Плейсхолдер у оборачиваемого контрола не задаём — дубль с лейблом.
 - **nz-badge со счётчиком:** центр бейджа ставим на угол (`[nzOffset]="[0, 0]"`), отступ резервируем на ХОСТЕ nz-badge (`margin-right`), не на кнопке внутри — иначе бейдж якорится к углу пустого места.
 

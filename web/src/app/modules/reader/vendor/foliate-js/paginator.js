@@ -794,6 +794,13 @@ export class Paginator extends HTMLElement {
         const delta = this.#vertical ? dy : dx
         const element = this.#container
         const { scrollProp } = this
+        // PATCH(book-catalog): в режиме прокрутки clamp к #scrollBounds
+        // (±экран от последнего scrollTo) ломает колесо мыши — границы
+        // скроллбраузер применяет сам по реальному содержимому.
+        if (this.scrolled) {
+            element[scrollProp] = element[scrollProp] + delta
+            return
+        }
         const [offset, a, b] = this.#scrollBounds
         const rtl = this.#rtl
         const min = rtl ? offset - b : offset - a
@@ -933,7 +940,10 @@ export class Paginator extends HTMLElement {
         }
         // if anchor is a fraction
         if (this.scrolled) {
-            await this.#scrollTo(anchor * this.viewSize, reason)
+            // PATCH(book-catalog): якорь-доля — от прокручиваемого диапазона
+            // (согласовано с расчётом fraction в #afterScroll), иначе seek
+            // приземляется глубже цели на высоту вьюпорта.
+            await this.#scrollTo(anchor * Math.max(0, this.viewSize - this.size), reason)
             return
         }
         const { pages } = this
@@ -959,7 +969,17 @@ export class Paginator extends HTMLElement {
 
         const index = this.#index
         const detail = { reason, range, index }
-        if (this.scrolled) detail.fraction = this.start / this.viewSize
+        if (this.scrolled) {
+            // PATCH(book-catalog): доля секции — от ПРОКРУЧИВАЕМОГО диапазона
+            // (контент минус вьюпорт), иначе в конце секции доля не достигает
+            // 1 (апстрим делил на высоту контента) и прогресс книги врёт.
+            const scrollable = this.viewSize - this.size
+            detail.fraction = scrollable > 0 ? this.start / scrollable : 1
+            // Края прокрутки секции — потребитель по ним подгружает соседнюю
+            // секцию (auto-advance глав в режиме прокрутки).
+            detail.atStart = this.start <= 0
+            detail.atEnd = this.viewSize - this.end <= 2
+        }
         else if (this.pages > 0) {
             const { page, pages } = this
             this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'

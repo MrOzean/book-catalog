@@ -40,6 +40,20 @@ export interface Book {
     isExternal?: (href: string) => boolean
 }
 
+/**
+ * Сырое событие relocate рендерера (paginator), до обработки View:
+ * содержит причину и, в режиме прокрутки, края секции (патч book-catalog).
+ */
+export interface RendererRelocateDetail {
+    /** 'page' | 'snap' | 'scroll' | 'navigation' | 'anchor' | 'selection'. */
+    reason?: string
+    fraction?: number
+    index?: number
+    /** Край секции в режиме прокрутки (патч book-catalog). */
+    atStart?: boolean
+    atEnd?: boolean
+}
+
 /** Позиция чтения из события relocate и lastLocation. */
 export interface Location {
     /** Общий прогресс книги 0..1 (по размерам секций). */
@@ -57,11 +71,23 @@ export interface Renderer extends HTMLElement {
     /** Инжектирует CSS в документ книги; [before, after] — два слоя. */
     setStyles(styles: string | [string, string]): void
     getContents(): Array<{ index: number; doc: Document }>
+    /** Прокрутка контейнера на дельту (используется колесом мыши). */
+    scrollBy(dx: number, dy: number): void
+}
+
+/** История переходов внутри книги (goTo пушит, листание — нет). */
+export interface ViewHistory extends EventTarget {
+    readonly canGoBack: boolean
+    readonly canGoForward: boolean
+    back(): void
+    forward(): void
+    clear(): void
 }
 
 export class View extends HTMLElement {
     book: Book
     renderer: Renderer
+    history: ViewHistory
     lastLocation: Location | null
     isFixedLayout: boolean
     open(book: Blob | File | string): Promise<void>

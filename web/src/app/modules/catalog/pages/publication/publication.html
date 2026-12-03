@@ -109,12 +109,25 @@
             </div>
           }
 
-          @if (download(); as url) {
-            <a nz-button nzType="primary" class="publication__download" [href]="url" download>
-              <span nz-icon nzType="download"></span>
-              {{ 'publication.download' | transloco }}
-            </a>
-          }
+          <div class="publication__actions">
+            @if (readLink(); as read) {
+              <a
+                nz-button
+                nzType="primary"
+                [routerLink]="read.commands"
+                [queryParams]="read.queryParams"
+              >
+                <span nz-icon nzType="read"></span>
+                {{ 'publication.read' | transloco }}
+              </a>
+            }
+            @if (download(); as url) {
+              <a nz-button [nzType]="readLink() ? 'default' : 'primary'" [href]="url" download>
+                <span nz-icon nzType="download"></span>
+                {{ 'publication.download' | transloco }}
+              </a>
+            }
+          </div>
         </div>
       </div>
     }

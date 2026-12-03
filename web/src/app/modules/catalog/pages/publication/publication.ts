@@ -16,6 +16,7 @@ import { PublicationsService } from '@app/api/generated/services/PublicationsSer
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { downloadUrl, formatBytes } from '@app/services/format';
 import { Cover } from '@app/ui/cover/cover';
+import { isReadableFormat } from '@app/modules/reader/readable-formats';
 import { GenreDictionary } from '../../genre-dictionary';
 
 @Component({
@@ -54,6 +55,19 @@ export class PublicationPage {
       return null;
     }
     return downloadUrl(file?.id, file?.format);
+  });
+
+  /** Ссылка на читалку, если формат файла читается в браузере (fb2/epub). */
+  protected readonly readLink = computed(() => {
+    const publication = this.publication();
+    const file = publication?.file;
+    if (!publication?.id || !file?.id || file.availability === 'missing' || !isReadableFormat(file.format)) {
+      return null;
+    }
+    return {
+      commands: ['/read', file.id],
+      queryParams: { format: file.format, publication: publication.id }
+    };
   });
 
   /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */

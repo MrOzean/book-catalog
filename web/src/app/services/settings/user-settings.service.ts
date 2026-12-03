@@ -1,12 +1,11 @@
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
-import { Collection, DefaultDataAdapter } from '@signaldb/core';
-import angularReactivityAdapter from '@signaldb/angular';
-import prepareIndexedDB from '@signaldb/indexeddb';
+import { Collection } from '@signaldb/core';
 
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { createLocalCollection } from '@app/services/local-db';
 
 /**
  * Персональные настройки пользователя: единый JSON-документ (язык интерфейса,
@@ -38,23 +37,8 @@ interface SettingsDoc {
 }
 
 function createCollection(): Collection<SettingsDoc, string> {
-  // В тестах (jsdom) IndexedDB нет — коллекция работает в памяти.
-  const storage =
-    typeof indexedDB === 'undefined'
-      ? undefined
-      : prepareIndexedDB({
-          databaseName: 'bookcatalog',
-          version: 1,
-          schema: { settings: [] }
-        })<SettingsDoc, string>('settings');
-  const dataAdapter = new DefaultDataAdapter({
-    storage: () => storage,
-    // Сбой персистентности не должен ронять приложение: живём в памяти.
-    onError: () => undefined
-  });
-  return new Collection<SettingsDoc, string>('settings', dataAdapter, {
-    reactivity: angularReactivityAdapter
-  });
+  // Стор 'settings' общей локальной БД (см. local-db.ts).
+  return createLocalCollection<SettingsDoc>('settings');
 }
 
 function timestampOf(data: Record<string, unknown>): string {

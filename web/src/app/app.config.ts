@@ -1,6 +1,7 @@
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import {
   ApplicationConfig,
+  ErrorHandler,
   isDevMode,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection
@@ -10,6 +11,7 @@ import { provideRouter } from '@angular/router';
 import { provideTransloco } from '@jsverse/transloco';
 import {
   ClearOutline,
+  CloseCircleFill,
   CloseOutline,
   ColumnHeightOutline,
   ColumnWidthOutline,
@@ -29,6 +31,7 @@ import {
   PlayCircleOutline,
   PlusOutline,
   QuestionCircleOutline,
+  ReadOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,
@@ -36,7 +39,8 @@ import {
   StopOutline,
   SyncOutline,
   TableOutline,
-  UpOutline
+  UpOutline,
+  WarningFill
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { en_US, provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
@@ -44,6 +48,7 @@ import { en_US, provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { OpenAPI } from './api/generated';
 import { routes } from './app.routes';
 import { authInterceptor } from './services/auth/auth.interceptor';
+import { AppErrorHandler } from './services/error-handler';
 import { AVAILABLE_LANGUAGES, detectLanguage } from './services/i18n/language.service';
 import { TranslocoHttpLoader } from './services/i18n/transloco-loader';
 import { timeoutInterceptor } from './services/timeout.interceptor';
@@ -52,8 +57,10 @@ import { timeoutInterceptor } from './services/timeout.interceptor';
 // cookie-сессии, dev-proxy и раздача UI из Go-бинарника без CORS.
 OpenAPI.BASE = '';
 
+// CloseCircleFill/WarningFill нужны nz-result (статусы error/warning читалки).
 const APP_ICONS = [
   ClearOutline,
+  CloseCircleFill,
   CloseOutline,
   ColumnHeightOutline,
   ColumnWidthOutline,
@@ -73,6 +80,7 @@ const APP_ICONS = [
   PlayCircleOutline,
   PlusOutline,
   QuestionCircleOutline,
+  ReadOutline,
   ReloadOutline,
   RightOutline,
   SearchOutline,
@@ -80,7 +88,8 @@ const APP_ICONS = [
   StopOutline,
   SyncOutline,
   TableOutline,
-  UpOutline
+  UpOutline,
+  WarningFill
 ];
 
 const initialLanguage = detectLanguage();
@@ -88,6 +97,8 @@ const initialLanguage = detectLanguage();
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
+    // Гасит безобидный спам «ResizeObserver loop» от пагинатора читалки.
+    { provide: ErrorHandler, useClass: AppErrorHandler },
     provideZonelessChangeDetection(),
     provideHttpClient(withFetch(), withInterceptors([timeoutInterceptor, authInterceptor])),
     provideRouter(routes),

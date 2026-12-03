@@ -1,4 +1,6 @@
-<div class="shell">
+<div class="shell" [class.shell--reader]="isReaderPage()">
+  <!-- В режиме читалки topbar скрыт: у читалки свой хром, место дороже. -->
+  @if (!isReaderPage()) {
   <header class="topbar">
     <a class="topbar__brand" routerLink="/">Book Catalog</a>
 
@@ -49,6 +51,7 @@
       }
     </div>
   </header>
+  }
 
   @if (versionCheck.updateAvailable()) {
     <div class="update-banner" role="status">

@@ -1,0 +1,331 @@
+// Хост растягивается flex'ом в full-bleed shell (см. shell--reader в app.scss).
+:host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.reader {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+// Панели читалки красятся переменными --reader-chrome-* (выставляет страница
+// по настройке «Панели»); без них — токены приложения.
+.reader__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--reader-chrome-bg, var(--color-surface));
+  border-bottom: 1px solid var(--reader-chrome-border, var(--color-border));
+  color: var(--reader-chrome-text, var(--color-text));
+
+  // Кнопки-иконки и название наследуют цвет панели; hover — в акцент.
+  .ant-btn {
+    color: inherit;
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+
+  &--compact {
+    padding: 0 8px;
+
+    .reader__title {
+      font-size: 0.85rem;
+    }
+  }
+
+  // Режим header=hidden: шапка всплывает поверх книги из hot-зоны.
+  &--overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  }
+}
+
+// Невидимая кромка сверху: hover/тап показывает скрытую шапку.
+.reader__hotzone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  z-index: 10;
+  cursor: pointer;
+}
+
+.reader__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-family: var(--font-display);
+}
+
+.reader__bar-progress {
+  color: var(--reader-chrome-muted, var(--color-muted));
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.reader__stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  // Клиппим содержимое движка: скроллбары от переполнения меняли бы размер
+  // контейнера и подкармливали петлю ResizeObserver в пагинаторе.
+  overflow: hidden;
+}
+
+.reader__stage {
+  position: absolute;
+  inset: 0;
+
+  &--hidden {
+    visibility: hidden;
+  }
+}
+
+.reader__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-background);
+}
+
+.reader__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--reader-chrome-bg, var(--color-surface));
+  border-top: 1px solid var(--reader-chrome-border, var(--color-border));
+  color: var(--reader-chrome-text, var(--color-text));
+
+  .ant-btn {
+    color: inherit;
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+
+  // Слайдер внутри панели — от акцента панелей (иначе на сепии/тёмной
+  // теме книги акцент приложения слабо различим).
+  --ant-primary-color: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-3: color-mix(in srgb, var(--reader-chrome-accent, var(--color-accent)) 45%, transparent);
+  --ant-primary-4: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-color-deprecated-t-20: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-color-deprecated-f-12: color-mix(
+    in srgb,
+    var(--reader-chrome-accent, var(--color-accent)) 20%,
+    transparent
+  );
+
+  // Рельс слайдера у zorro захардкожен — красим в бордер панели.
+  ::ng-deep .ant-slider-rail {
+    background-color: var(--reader-chrome-border, var(--color-border));
+  }
+}
+
+.reader__seek {
+  flex: 1;
+}
+
+.reader__progress {
+  min-width: 44px;
+  text-align: right;
+  color: var(--reader-chrome-muted, var(--color-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+// Компактный вид прогресса: тонкая полоса у нижней кромки.
+.reader__progressbar {
+  height: 3px;
+  background: var(--reader-chrome-border, var(--color-border));
+}
+
+.reader__progressbar-fill {
+  height: 100%;
+  background: var(--reader-chrome-accent, var(--color-accent));
+  transition: width 0.2s ease;
+}
+
+// Попап сноски: нижний лист поверх книги (телефонный сценарий — основной).
+// Всегда в DOM (в нём живёт попап-вью движка), видимость — классом.
+.reader__footnote-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(0 0 0 / 30%);
+
+  &--open {
+    display: flex;
+  }
+}
+
+// Цвета листа — инлайн из палитры книги (footnoteVars), токены — фолбэк.
+.reader__footnote {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: 50%;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  // Клип детей по скруглению: шапка листа с собственным фоном (chrome)
+  // иначе перекрывает скруглённые углы прямоугольником.
+  overflow: hidden;
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 20%);
+}
+
+// Шапка листа сноски ведёт себя как шапка читалки: те же chrome-переменные
+// (настройка «Панели»: app/book/transparent + свои цвета).
+.reader__footnote-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--reader-chrome-bg, var(--color-surface));
+  color: var(--reader-chrome-text, var(--color-text));
+  border-bottom: 1px solid var(--reader-chrome-border, var(--color-border));
+
+  .ant-btn {
+    color: inherit;
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+}
+
+.reader__footnote-title {
+  flex: 1;
+  font-family: var(--font-display);
+}
+
+.reader__footnote-body {
+  height: 30vh;
+}
+
+.reader__toc {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reader__toc-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-text);
+  border-radius: var(--radius-card);
+
+  &:hover {
+    background: var(--color-code);
+  }
+
+  &--active {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+}
+
+.reader__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.reader__setting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reader__setting-label {
+  color: var(--color-muted);
+}
+
+.reader__font-size {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reader__font-size-value {
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__custom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reader__custom-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text);
+
+  input[type='color'] {
+    width: 40px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-field);
+    cursor: pointer;
+  }
+}
+
+.reader__custom-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reader__custom-file {
+  color: var(--color-accent);
+  cursor: pointer;
+
+  input[type='file'] {
+    display: none;
+  }
+}
+
+// На узких экранах подпись кнопки «назад» прячем, остаётся иконка.
+@media (max-width: 576px) {
+  .reader__back-text {
+    display: none;
+  }
+}

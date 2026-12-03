@@ -38,10 +38,24 @@
   --ant-primary-1: color-mix(in srgb, var(--color-accent) 8%, #fff);
   --ant-primary-2: color-mix(in srgb, var(--color-accent) 16%, #fff);
   // Ступени палитры: hover-рамки инпутов/селектов/пикеров идут через
-  // primary-5/7 (кнопки — через primary-color-hover выше), без переопределения
-  // остаются голубыми дефолтами zorro.
+  // primary-5/7 (кнопки — через primary-color-hover выше), трек и ручка
+  // слайдера — через primary-3/4; без переопределения остаются голубыми
+  // дефолтами zorro.
+  --ant-primary-3: color-mix(in srgb, var(--color-accent) 40%, #fff);
+  --ant-primary-4: color-mix(in srgb, var(--color-accent) 60%, #fff);
   --ant-primary-5: var(--ant-primary-color-hover);
   --ant-primary-7: var(--ant-primary-color-active);
+  // «Deprecated»-переменные variable-сборки zorro (t = tint к белому,
+  // l = lighten, f = прозрачность, d = shade): фокус-кольцо ручки слайдера
+  // и радиокнопок (t-20 + f-12), активные точки слайдера (t-50), range-hover
+  // датапикера (l-35), выделенная строка таблицы (d-02) — иначе синие.
+  --ant-primary-color-deprecated-t-20: color-mix(in srgb, var(--color-accent) 80%, #fff);
+  --ant-primary-color-deprecated-t-50: color-mix(in srgb, var(--color-accent) 50%, #fff);
+  --ant-primary-color-deprecated-l-20: color-mix(in srgb, var(--color-accent) 55%, #fff);
+  --ant-primary-color-deprecated-l-35: color-mix(in srgb, var(--color-accent) 25%, #fff);
+  --ant-primary-color-deprecated-f-12: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --ant-primary-color-active-deprecated-f-30: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --ant-primary-color-active-deprecated-d-02: var(--ant-primary-1);
 }
 
 * {

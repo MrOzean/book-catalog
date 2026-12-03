@@ -175,7 +175,100 @@
     "stateAvailable": "file available",
     "stateMissing": "file missing",
     "path": "Path",
-    "download": "Download file"
+    "download": "Download file",
+    "read": "Read"
+  },
+  "reader": {
+    "back": "Close",
+    "loading": "Opening the book…",
+    "missing": "The book file was not found or has been deleted.",
+    "unsupported": "This format cannot be read in the browser yet.",
+    "loadError": "Failed to open the book.",
+    "toc": "Table of contents",
+    "tocUntitled": "Untitled",
+    "settings": "Reading settings",
+    "prevPage": "Previous page",
+    "nextPage": "Next page",
+    "theme": {
+      "title": "Theme",
+      "light": "Light",
+      "sepia": "Sepia",
+      "dark": "Dark",
+      "custom": "Custom"
+    },
+    "custom": {
+      "background": "Background color",
+      "color": "Text color",
+      "imageUrl": "Background image URL",
+      "imageFile": "Choose file…",
+      "imageClear": "Remove image",
+      "imageTile": "Tile",
+      "imageCover": "Cover the screen"
+    },
+    "flow": {
+      "title": "Mode",
+      "paginated": "Pages",
+      "scrolled": "Scrolling"
+    },
+    "columns": {
+      "title": "Pages per spread",
+      "one": "One",
+      "two": "Two"
+    },
+    "font": {
+      "title": "Font",
+      "serif": "Serif",
+      "sans": "Sans-serif",
+      "mono": "Monospace"
+    },
+    "fontSize": "Font size",
+    "fontSizeUp": "Larger",
+    "fontSizeDown": "Smaller",
+    "lineHeight": "Line height",
+    "margin": "Page margins",
+    "inlineSize": "Text width",
+    "header": {
+      "title": "Header",
+      "full": "Full",
+      "compact": "Compact",
+      "hidden": "Hidden"
+    },
+    "headerShow": "Show header",
+    "headerHide": "Hide header",
+    "historyBack": "Back to previous position",
+    "historyForward": "Forward to next position",
+    "footnote": {
+      "title": "Footnote",
+      "go": "Go to note",
+      "close": "Close footnote",
+      "modeTitle": "Footnotes",
+      "modePopup": "Popup",
+      "modeNavigate": "Navigate"
+    },
+    "chrome": {
+      "title": "Panels",
+      "app": "App theme",
+      "book": "Match the reader",
+      "transparent": "Transparent",
+      "color": "Panel text",
+      "accent": "Panel accent",
+      "auto": "Auto"
+    },
+    "input": {
+      "title": "Page turning",
+      "clickPaginated": "Click page edges — pages",
+      "clickScrolled": "Click edges — chapters",
+      "wheelPaginated": "Mouse wheel — pages",
+      "wheelScrolled": "Mouse wheel — scrolling",
+      "swipePaginated": "Mouse drag (touch swipe is built into the engine)",
+      "swipeScrolled": "Swipe / drag — chapters"
+    },
+    "footer": {
+      "title": "Progress",
+      "full": "Slider",
+      "bar": "Bar",
+      "off": "Hidden"
+    }
   },
   "admin": {
     "nav": {

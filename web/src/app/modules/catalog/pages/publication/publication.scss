@@ -97,9 +97,14 @@ nz-spin {
   }
 }
 
-.publication__download {
+.publication__actions {
+  display: flex;
+  gap: 8px;
   align-self: flex-start;
-  text-decoration: none;
+
+  a {
+    text-decoration: none;
+  }
 }
 
 @media (max-width: 720px) {

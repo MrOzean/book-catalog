@@ -1,0 +1,628 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import {
+  CloseCircleFill,
+  CloseOutline,
+  LeftOutline,
+  MenuOutline,
+  MinusOutline,
+  PlusOutline,
+  RightOutline,
+  SettingOutline,
+  WarningFill
+} from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
+
+import { ReaderEngine } from '../../reader-engine';
+import { ReaderPositionService } from '../../reader-position';
+import { ReaderPage } from './reader';
+
+/** Несколько циклов микрозадач: openBook ждёт движок и SignalDB. */
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+};
+
+interface EngineMock {
+  open: ReturnType<typeof vi.fn>;
+  init: ReturnType<typeof vi.fn>;
+  setStyles: ReturnType<typeof vi.fn>;
+  setFlow: ReturnType<typeof vi.fn>;
+  setColumns: ReturnType<typeof vi.fn>;
+  setMargin: ReturnType<typeof vi.fn>;
+  setMaxInlineSize: ReturnType<typeof vi.fn>;
+  next: ReturnType<typeof vi.fn>;
+  prev: ReturnType<typeof vi.fn>;
+  goLeft: ReturnType<typeof vi.fn>;
+  goRight: ReturnType<typeof vi.fn>;
+  scrollBy: ReturnType<typeof vi.fn>;
+  goTo: ReturnType<typeof vi.fn>;
+  historyBack: ReturnType<typeof vi.fn>;
+  historyForward: ReturnType<typeof vi.fn>;
+  goToFraction: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+}
+
+function createEngineMock(): EngineMock {
+  return {
+    open: vi.fn(async () => ({
+      metadata: { title: 'Война и мир' },
+      toc: [
+        { label: 'Часть первая', href: 'part1', subitems: [{ label: 'Глава 1', href: 'part1-ch1' }] }
+      ]
+    })),
+    init: vi.fn(async () => undefined),
+    setStyles: vi.fn(),
+    setFlow: vi.fn(),
+    setColumns: vi.fn(),
+    setMargin: vi.fn(),
+    setMaxInlineSize: vi.fn(),
+    next: vi.fn(),
+    prev: vi.fn(),
+    goLeft: vi.fn(),
+    goRight: vi.fn(),
+    scrollBy: vi.fn(),
+    goTo: vi.fn(),
+    historyBack: vi.fn(),
+    historyForward: vi.fn(),
+    goToFraction: vi.fn(),
+    destroy: vi.fn()
+  };
+}
+
+describe('ReaderPage', () => {
+  let http: HttpTestingController;
+  let engine: EngineMock;
+
+  async function setup(queryParams: Record<string, string> = { format: 'fb2', publication: 'pub-1' }) {
+    engine = createEngineMock();
+    await TestBed.configureTestingModule({
+      imports: [
+        ReaderPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzI18n(ru_RU),
+        provideNzIcons([
+          CloseCircleFill,
+          CloseOutline,
+          LeftOutline,
+          MenuOutline,
+          MinusOutline,
+          PlusOutline,
+          RightOutline,
+          SettingOutline,
+          WarningFill
+        ]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              paramMap: convertToParamMap({ fileId: 'file-1' }),
+              queryParamMap: convertToParamMap(queryParams)
+            }
+          }
+        }
+      ]
+    })
+      .overrideComponent(ReaderPage, {
+        set: { providers: [{ provide: ReaderEngine, useValue: engine }] }
+      })
+      .compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(ReaderPage);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  /** Доводит happy path до состояния ready. */
+  async function openBook(fixture: { detectChanges: () => void }): Promise<void> {
+    await settle();
+    const request = http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2');
+    request.flush(new Blob(['<FictionBook/>']));
+    await settle();
+    fixture.detectChanges();
+  }
+
+  afterEach(() => {
+    http.verify();
+  });
+
+  it('opens the book: fetches the file, shows title and initial position', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    const page = fixture.componentInstance as unknown as { state: () => string; title: () => string };
+    expect(page.state()).toBe('ready');
+    expect(page.title()).toBe('Война и мир');
+    expect(engine.init).toHaveBeenCalledWith(null);
+    expect(engine.setFlow).toHaveBeenCalledWith('paginated');
+
+    const title: HTMLElement | null = fixture.nativeElement.querySelector('.reader__title');
+    expect(title?.textContent).toContain('Война и мир');
+  });
+
+  it('restores the saved reading position', async () => {
+    const fixture = await setup();
+    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-saved', 0.3);
+    await openBook(fixture);
+
+    expect(engine.init).toHaveBeenCalledWith('cfi-saved');
+  });
+
+  it('shows unsupported state for non-readable formats without requesting the file', async () => {
+    const fixture = await setup({ format: 'pdf' });
+    await settle();
+    http.expectNone((r) => r.url.includes('/api/v1/publications/file'));
+    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('unsupported');
+  });
+
+  it('maps 404/410 to the missing state', async () => {
+    const fixture = await setup();
+    await settle();
+    const request = http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2');
+    request.flush(new Blob(['gone']), { status: 410, statusText: 'Gone' });
+    await settle();
+    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('missing');
+  });
+
+  it('turns pages with the keyboard', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    expect(engine.next).toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    expect(engine.prev).toHaveBeenCalled();
+  });
+
+  it('seeks by fraction and navigates by TOC', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      onSeek: (value: number) => void;
+      goToTocItem: (item: { href?: string }) => void;
+    };
+
+    page.onSeek(50);
+    expect(engine.goToFraction).toHaveBeenCalledWith(0.5);
+
+    page.goToTocItem({ href: 'part1-ch1' });
+    expect(engine.goTo).toHaveBeenCalledWith('part1-ch1');
+  });
+
+  it('turns pages by clicks near the edges of the book document', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    // onLoad-колбэк движка: документ секции книги внутри iframe.
+    const onLoad = engine.open.mock.calls[0]?.[2].onLoad as (doc: Document) => void;
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    doc.body.innerHTML = '<p>текст</p><a href="#x">ссылка</a>';
+    onLoad(doc);
+
+    const width = iframe.contentWindow!.innerWidth;
+    const click = (x: number, target: Element = doc.body) =>
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x }));
+
+    click(1);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+    click(width - 1);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+    // Центр — не листает; ссылка — обрабатывает движок.
+    click(Math.floor(width / 2));
+    click(width - 1, doc.querySelector('a')!);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+
+    // Постраничный режим: iframe шириной со всю книгу, видимая страница —
+    // «окно» контейнера (iframe смещён влево на ширину прочитанного).
+    // Зоны считаются по видимой странице, а не по ленте книги.
+    vi.spyOn(iframe, 'getBoundingClientRect').mockReturnValue({ left: -4000 } as DOMRect);
+    click(4050); // левый край видимой страницы (x ≈ 50px во вьюпорте)
+    expect(engine.goLeft).toHaveBeenCalledTimes(2);
+    click(4000 + width - 1); // правый край видимой страницы
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    // Настройка «листать кликом» выключена — зоны не срабатывают.
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+    };
+    page.prefsService.update({ clickTurn: false });
+    click(1);
+    click(width - 1);
+    expect(engine.goLeft).toHaveBeenCalledTimes(2);
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    iframe.remove();
+  });
+
+  it('turns pages with the wheel in paginated mode and scrolls the engine in scrolled mode', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+    };
+
+    const onLoad = engine.open.mock.calls[0]?.[2].onLoad as (doc: Document) => void;
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    onLoad(doc);
+    const wheel = (deltaY: number) =>
+      doc.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY, cancelable: true }));
+
+    wheel(60);
+    expect(engine.next).toHaveBeenCalledTimes(1);
+
+    // В режиме прокрутки колесо крутит контейнер движка (патч paginator).
+    page.prefsService.update({ flow: 'scrolled' });
+    wheel(40);
+    expect(engine.scrollBy).toHaveBeenCalledWith(40);
+
+    // Настройка «листать колесом» выключена — колесо не перехватывается.
+    page.prefsService.update({ wheelTurn: false });
+    const event = new WheelEvent('wheel', { bubbles: true, deltaY: 40, cancelable: true });
+    doc.body.dispatchEvent(event);
+    expect(engine.scrollBy).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(false);
+
+    iframe.remove();
+  });
+
+  it('advances chapters at scroll edges only deliberately: extra wheel tick or vertical swipe', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+      onDocWheel: (event: WheelEvent) => void;
+    };
+    const callbacks = engine.open.mock.calls[0]?.[2] as {
+      onLoad: (doc: Document) => void;
+      onRendererRelocate: (detail: object) => void;
+    };
+    page.prefsService.update({ flow: 'scrolled' });
+    const wheel = (deltaY: number) => page.onDocWheel(new WheelEvent('wheel', { deltaY, cancelable: true }));
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 210));
+
+    // Доскроллили до конца главы — перехода НЕТ: последний абзац читается
+    // спокойно. Края при этом запоминаются.
+    callbacks.onRendererRelocate({ reason: 'scroll', atStart: false, atEnd: true });
+    expect(engine.next).not.toHaveBeenCalled();
+
+    // Ещё один тик колеса на краю — переход; инерция (cooldown) — нет.
+    wheel(40);
+    expect(engine.next).toHaveBeenCalledTimes(1);
+    wheel(40);
+    expect(engine.next).toHaveBeenCalledTimes(1);
+    await pause();
+    wheel(-40);
+    // atStart не выставлен — колесо вверх крутит контейнер, а не листает.
+    expect(engine.prev).not.toHaveBeenCalled();
+    expect(engine.scrollBy).toHaveBeenCalledWith(-40);
+
+    // Вертикальный свайп «за край» — тоже переход (жест тача на краю:
+    // нативный скролл его не потребляет).
+    const onLoad = callbacks.onLoad;
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    onLoad(doc);
+    const pointer = (type: string, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: 300, clientY: y });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, isPrimary: { value: true } });
+      doc.body.dispatchEvent(event);
+    };
+
+    callbacks.onRendererRelocate({ reason: 'navigation', atStart: false, atEnd: true });
+    pointer('pointerdown', 500);
+    pointer('pointerup', 100); // свайп вверх в конце главы
+    expect(engine.next).toHaveBeenCalledTimes(2);
+
+    callbacks.onRendererRelocate({ reason: 'navigation', atStart: true, atEnd: false });
+    pointer('pointerdown', 100);
+    pointer('pointerup', 500); // свайп вниз в начале главы
+    expect(engine.prev).toHaveBeenCalledTimes(1);
+
+    // Вертикальный свайп в середине главы — не переход.
+    callbacks.onRendererRelocate({ reason: 'navigation', atStart: false, atEnd: false });
+    pointer('pointerdown', 500);
+    pointer('pointerup', 100);
+    expect(engine.next).toHaveBeenCalledTimes(2);
+
+    // В середине главы колесо снова крутит контейнер движка.
+    await pause();
+    wheel(40);
+    expect(engine.scrollBy).toHaveBeenCalledWith(40);
+    expect(engine.next).toHaveBeenCalledTimes(2);
+
+    iframe.remove();
+  });
+
+  it('turns pages by mouse swipe, skips touch in paginated mode and honors the toggle', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+    };
+
+    const onLoad = engine.open.mock.calls[0]?.[2].onLoad as (doc: Document) => void;
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    onLoad(doc);
+
+    const pointer = (type: string, x: number, pointerType = 'mouse') => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 });
+      Object.defineProperties(event, {
+        pointerType: { value: pointerType },
+        isPrimary: { value: true }
+      });
+      doc.body.dispatchEvent(event);
+    };
+    const click = (x: number) =>
+      doc.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x }));
+    const width = iframe.contentWindow!.innerWidth;
+
+    // Свайп мыши влево — вперёд, вправо — назад.
+    pointer('pointerdown', 500);
+    pointer('pointerup', 100);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+    pointer('pointerdown', 100);
+    pointer('pointerup', 500);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+
+    // Клик, порождённый свайпом мыши, погашен — второго листания нет.
+    click(width - 1);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve));
+    click(width - 1);
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    // Вертикальное протаскивание — не свайп.
+    pointer('pointerdown', 500);
+    pointer('pointerup', 480);
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    // Тач в постраничном режиме обрабатывает пагинатор — наш обработчик молчит.
+    pointer('pointerdown', 500, 'touch');
+    pointer('pointerup', 100, 'touch');
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    // Настройка «свайпом» выключена.
+    page.prefsService.update({ swipeTurn: false });
+    pointer('pointerdown', 500);
+    pointer('pointerup', 100);
+    expect(engine.goRight).toHaveBeenCalledTimes(2);
+
+    iframe.remove();
+  });
+
+  it('keeps slow drags as selection but treats fast flicks as swipes', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    const onLoad = engine.open.mock.calls[0]?.[2].onLoad as (doc: Document) => void;
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    onLoad(doc);
+
+    let now = 10_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    // Драг по тексту на десктопе всегда выделяет — эмулируем выделение.
+    const selection = { isCollapsed: false, removeAllRanges: vi.fn() };
+    const selectionSpy = vi
+      .spyOn(iframe.contentWindow!, 'getSelection')
+      .mockReturnValue(selection as unknown as Selection);
+
+    const pointer = (type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 });
+      Object.defineProperties(event, {
+        pointerType: { value: 'mouse' },
+        isPrimary: { value: true }
+      });
+      doc.body.dispatchEvent(event);
+    };
+    const drag = (from: number, to: number, ms: number) => {
+      pointer('pointerdown', from);
+      now += ms;
+      pointer('pointerup', to);
+    };
+
+    // Медленное протаскивание с выделением — остаётся выделением.
+    drag(500, 100, 400);
+    expect(engine.goRight).not.toHaveBeenCalled();
+    expect(selection.removeAllRanges).not.toHaveBeenCalled();
+
+    // Быстрый флик — свайп: случайное выделение снимается, страница листается.
+    now += 1000;
+    drag(500, 100, 100);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+    expect(selection.removeAllRanges).toHaveBeenCalledTimes(1);
+
+    nowSpy.mockRestore();
+    selectionSpy.mockRestore();
+    iframe.remove();
+  });
+
+  it('computes panel colors by chrome mode', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      chromeVars: () => Record<string, string>;
+      prefsService: { update: (patch: object) => void };
+    };
+
+    // app: панели на токенах приложения, переопределений нет — только фон книги.
+    expect(page.chromeVars()['background-color']).toBeTruthy();
+    expect(page.chromeVars()['--reader-chrome-bg']).toBeUndefined();
+
+    // book: палитра темы книги (sepia) — и акцент из неё, а не приложения.
+    page.prefsService.update({ chrome: 'book', theme: 'sepia' });
+    expect(page.chromeVars()['--reader-chrome-bg']).toBe('#f7eeda');
+    expect(page.chromeVars()['--reader-chrome-text']).toBe('#4b3a26');
+    expect(page.chromeVars()['--reader-chrome-accent']).toBe('#8a5a2b');
+
+    // transparent + ручной акцент.
+    page.prefsService.update({ chrome: 'transparent', chromeAccent: '#112233' });
+    expect(page.chromeVars()['--reader-chrome-bg']).toBe('transparent');
+    expect(page.chromeVars()['--reader-chrome-accent']).toBe('#112233');
+
+    // Фон-картинка живёт на контейнере читалки: tile мостится, cover — на экран.
+    page.prefsService.update({
+      theme: 'custom',
+      custom: { background: '#101010', color: '#eeeeee', image: 'https://x/bg.png', imageMode: 'tile' }
+    });
+    expect(page.chromeVars()['background-image']).toBe('url("https://x/bg.png")');
+    expect(page.chromeVars()['background-repeat']).toBe('repeat');
+    expect(page.chromeVars()['background-color']).toBe('#101010');
+
+    page.prefsService.update({
+      custom: { background: '#101010', color: '#eeeeee', image: 'https://x/bg.png', imageMode: 'cover' }
+    });
+    expect(page.chromeVars()['background-repeat']).toBe('no-repeat');
+    expect(page.chromeVars()['background-size']).toBe('cover');
+
+    // Лист попапа сноски — та же палитра и картинка (документ попапа прозрачен).
+    const footnoteVars = (page as unknown as { footnoteVars: () => Record<string, string> }).footnoteVars();
+    expect(footnoteVars['background-color']).toBe('#101010');
+    expect(footnoteVars['color']).toBe('#eeeeee');
+    expect(footnoteVars['background-image']).toBe('url("https://x/bg.png")');
+    expect(footnoteVars['background-size']).toBe('cover');
+  });
+
+  it('turns pages by clicks on the page margins outside the book iframe', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+    };
+
+    // Поля страницы — вне iframe; их клики приходят на stage родителя.
+    const stage = fixture.nativeElement.querySelector('.reader__stage') as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 1000 } as DOMRect);
+    const click = (x: number) =>
+      stage.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x }));
+
+    click(10);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+    click(990);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+    click(500);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+    expect(engine.goRight).toHaveBeenCalledTimes(1);
+
+    page.prefsService.update({ clickTurn: false });
+    click(10);
+    expect(engine.goLeft).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows footnotes in a popup and navigates back through history', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      prefsService: { update: (patch: object) => void };
+    };
+    const callbacks = engine.open.mock.calls[0]?.[2] as {
+      onFootnoteBeforeRender: (view: unknown) => void;
+      onFootnote: (detail: object) => void;
+      onHistoryChange: (canGoBack: boolean, canGoForward: boolean) => void;
+      navigateFootnotes: () => boolean;
+    };
+
+    // Режим «переходом»: движок не перехватывает сноски (обычный goTo).
+    expect(callbacks.navigateFootnotes()).toBe(false);
+    page.prefsService.update({ footnoteMode: 'navigate' });
+    expect(callbacks.navigateFootnotes()).toBe(true);
+    page.prefsService.update({ footnoteMode: 'popup' });
+
+    // Попап сноски: before-render настраивает вью движка (прокрутка, тема)
+    // и СРАЗУ вставляет его в DOM (оверлей постоянно в разметке) — detached
+    // iframe не грузится и перезагружается при вставке.
+    const popup = document.createElement('div') as unknown as HTMLElement & {
+      renderer: { setAttribute: ReturnType<typeof vi.fn>; setStyles: ReturnType<typeof vi.fn> };
+      close: () => void;
+    };
+    popup.close = vi.fn();
+    popup.renderer = { setAttribute: vi.fn(), setStyles: vi.fn() };
+    callbacks.onFootnoteBeforeRender(popup);
+    expect(popup.renderer.setAttribute).toHaveBeenCalledWith('flow', 'scrolled');
+    expect(popup.renderer.setStyles).toHaveBeenCalled();
+    expect(popup.parentElement?.classList.contains('reader__footnote-body')).toBe(true);
+
+    // render — оверлей открывается.
+    callbacks.onFootnote({ view: popup, href: 'notes#n1', type: 'footnote', hidden: false });
+    fixture.detectChanges();
+    const overlay = fixture.nativeElement.querySelector('.reader__footnote') as HTMLElement;
+    expect(overlay).toBeTruthy();
+    expect(
+      (fixture.nativeElement.querySelector('.reader__footnote-backdrop') as HTMLElement).classList.contains(
+        'reader__footnote-backdrop--open'
+      )
+    ).toBe(true);
+
+    // «К сноске» — обычный переход в книге с закрытием попапа.
+    const goButton = overlay.querySelector('.reader__footnote-head button') as HTMLButtonElement;
+    goButton.click();
+    expect(engine.goTo).toHaveBeenCalledWith('notes#n1');
+    expect(popup.close).toHaveBeenCalled();
+    fixture.detectChanges();
+    expect(
+      (fixture.nativeElement.querySelector('.reader__footnote-backdrop') as HTMLElement).classList.contains(
+        'reader__footnote-backdrop--open'
+      )
+    ).toBe(false);
+
+    // История переходов: стрелки всегда в шапке, активность — по сигналу движка.
+    const backButton = fixture.nativeElement.querySelector(
+      '[aria-label="reader.historyBack"]'
+    ) as HTMLButtonElement;
+    const forwardButton = fixture.nativeElement.querySelector(
+      '[aria-label="reader.historyForward"]'
+    ) as HTMLButtonElement;
+    expect(backButton.disabled).toBe(true);
+    expect(forwardButton.disabled).toBe(true);
+
+    callbacks.onHistoryChange(true, false);
+    fixture.detectChanges();
+    expect(backButton.disabled).toBe(false);
+    expect(forwardButton.disabled).toBe(true);
+    backButton.click();
+    expect(engine.historyBack).toHaveBeenCalled();
+
+    callbacks.onHistoryChange(true, true);
+    fixture.detectChanges();
+    forwardButton.click();
+    expect(engine.historyForward).toHaveBeenCalled();
+  });
+
+  it('saves the position after relocate (debounced)', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    // Эмулируем relocate от движка и ждём срабатывания debounce (500 мс).
+    const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
+    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    const position = await TestBed.inject(ReaderPositionService).positionOf('file-1');
+    expect(position).toMatchObject({ cfi: 'cfi-new', fraction: 0.25 });
+    expect((fixture.componentInstance as unknown as { progress: () => number }).progress()).toBe(25);
+  });
+});
