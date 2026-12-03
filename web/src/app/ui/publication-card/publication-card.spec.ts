@@ -22,6 +22,9 @@ describe('PublicationCard', () => {
   let http: HttpTestingController;
 
   beforeEach(async () => {
+    // Эти тесты проверяют карточку, а не lazy-загрузку: без observer bc-cover
+    // запрашивает обложку сразу независимо от окружения и порядка тестовых файлов.
+    vi.stubGlobal('IntersectionObserver', undefined);
     await TestBed.configureTestingModule({
       imports: [
         PublicationCard,
@@ -38,6 +41,7 @@ describe('PublicationCard', () => {
 
   afterEach(() => {
     http.verify();
+    vi.unstubAllGlobals();
   });
 
   it('renders title, authors, series and format', async () => {

@@ -83,6 +83,13 @@ describe('CatalogPage cursor pagination', () => {
     }).compileComponents();
   });
 
+  afterEach(() => {
+    // Angular запускает Vitest без изоляции файлов: не оставляем стабы и spy
+    // следующему набору тестов в том же worker.
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('requests the next page by cursor from nextCursor and resets on filter change', async () => {
     const fixture = TestBed.createComponent(CatalogPage);
     await fixture.whenStable();
