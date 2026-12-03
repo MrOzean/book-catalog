@@ -28,3 +28,17 @@
   line-height: 1.5;
 }
 
+// OIDC-вход — вторичное действие рядом с акцентной primary-кнопкой:
+// приглушённая заливка. !important — hover-правила zorro для default-кнопки
+// специфичнее одиночного класса.
+.login__oidc {
+  background: var(--color-code) !important;
+  border-color: var(--color-border) !important;
+
+  &:hover:not(:disabled) {
+    color: var(--color-accent) !important;
+    border-color: var(--color-accent) !important;
+    background: var(--color-code) !important;
+  }
+}
+
