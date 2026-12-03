@@ -50,6 +50,26 @@
     </div>
   </header>
 
+  @if (versionCheck.updateAvailable()) {
+    <div class="update-banner" role="status">
+      <span nz-icon nzType="sync"></span>
+      <span class="update-banner__text">{{ 'update.available' | transloco }}</span>
+      <button nz-button nzType="primary" nzSize="small" type="button" (click)="versionCheck.reload()">
+        {{ 'update.reload' | transloco }}
+      </button>
+      <button
+        nz-button
+        nzType="text"
+        nzSize="small"
+        type="button"
+        [attr.aria-label]="'update.dismiss' | transloco"
+        (click)="versionCheck.dismiss()"
+      >
+        <span nz-icon nzType="close"></span>
+      </button>
+    </div>
+  }
+
   <main class="content">
     <router-outlet />
   </main>

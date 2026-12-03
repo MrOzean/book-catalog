@@ -13,6 +13,7 @@ import { AuthStore } from './services/auth/auth-store';
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
+import { VersionCheckService } from './services/version-check.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,12 +38,16 @@ export class App {
   // Инжекция при старте: сервис применяет сохранённую плотность к <html>.
   protected readonly density = inject(DensityService);
   private readonly userSettings = inject(UserSettingsService);
+  protected readonly versionCheck = inject(VersionCheckService);
   private readonly router = inject(Router);
 
   /** На странице входа кнопка «Войти» бессмысленна — прячем её. */
   protected readonly isLoginPage = signal(this.router.url.startsWith('/login'));
 
   constructor() {
+    // Периодически сверяем сборку с серверной: при расхождении покажем баннер.
+    this.versionCheck.start();
+
     this.router.events
       .pipe(
         filter((event): event is NavigationEnd => event instanceof NavigationEnd),

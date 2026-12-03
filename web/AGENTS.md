@@ -8,7 +8,9 @@ Angular 22 (standalone, signals, zoneless) + NG-ZORRO + Transloco. Собран�
 app.ts|html|scss|spec        — корневой shell (topbar, язык, пользователь, router-outlet);
                                навигация только для authenticated (гостю — логотип и язык),
                                кнопка «Войти» скрыта на /login; после загрузки сессии
-                               применяет язык из профиля (user-settings)
+                               применяет язык из профиля (user-settings); запускает
+                               VersionCheckService и показывает баннер «доступна новая
+                               версия UI» между topbar и контентом
 app.config.ts                — провайдеры: http+interceptor, router, zorro icons/i18n, transloco
 app.routes.ts                — lazy loadChildren по модулям; защищённые роуты под authGuard
 
@@ -37,6 +39,11 @@ services/                    — публичные сервисы прилож�
                                через user-settings (приоритет над localStorage при входе)
   density.service.ts         — глобальная плотность таблиц (comfortable/compact, localStorage,
                                data-density на <html>; отступы — токены в styles.scss)
+  version-check.service.ts   — механизм «доступна новая версия UI»: postbuild пишет
+                               version.json со списком хешированных ассетов из index.html
+                               (webui отдаёт его с no-cache), сервис периодически
+                               (VERSION_CHECK_INTERVAL_MS, setTimeout-цепочка) сверяет его
+                               со своими script/link-тегами 
   format.ts                  — formatBytes, coverUrl, downloadUrl
   timeout.interceptor.ts     — клиентский backstop-таймаут (45 с) для /api/-запросов:
                                сервер отвечает 503 по своему дедлайну (30 с) раньше,
@@ -263,6 +270,7 @@ modules/                     — смысловые блоки = lazy chunks
 ```bash
 npm start                 # dev-server :4200, proxy /api → 127.0.0.1:8080 (нужен запущенный Go backend)
 npm run build             # api:generate + production build + sync в ../internal/webui/dist (go:embed)
+                          # + генерация version.json (идентификатор сборки для VersionCheckService)
 npm run api:generate      # перегенерация клиента из ../docs/swagger.json
 npx ng test --watch=false # тесты одним прогоном
 ```

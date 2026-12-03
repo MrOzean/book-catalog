@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { DownOutline, LogoutOutline } from '@ant-design/icons-angular/icons';
+import { CloseOutline, DownOutline, LogoutOutline, SyncOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
@@ -12,6 +12,7 @@ import { OpenAPI } from './api/generated';
 import { App } from './app';
 import { LanguageService } from './services/i18n/language.service';
 import { SETTINGS_PUSH_DEBOUNCE_MS } from './services/settings/user-settings.service';
+import { VersionCheckService } from './services/version-check.service';
 
 /** Сгенерированный клиент отправляет HTTP-запрос после резолва промисов — даём микротаску выполниться. */
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -20,7 +21,8 @@ const TEST_LANGS = {
   ru: {
     nav: { home: 'Главная', catalog: 'Каталог' },
     action: { login: 'Войти', logout: 'Выйти' },
-    topbar: { mainNav: 'Основная навигация', language: 'Язык интерфейса' }
+    topbar: { mainNav: 'Основная навигация', language: 'Язык интерфейса' },
+    update: { available: 'Доступна новая версия интерфейса.', reload: 'Обновить', dismiss: 'Скрыть' }
   },
   en: {}
 };
@@ -44,7 +46,7 @@ describe('App', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         // Без зарегистрированных иконок NzIconService дёргает HTTP за svg-файлами.
-        provideNzIcons([DownOutline, LogoutOutline]),
+        provideNzIcons([CloseOutline, DownOutline, LogoutOutline, SyncOutline]),
         provideNzI18n(ru_RU)
       ]
     }).compileComponents();
@@ -169,5 +171,32 @@ describe('App', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.topbar__login')?.textContent).toContain('Войти');
+  });
+
+  it('should show an update banner when the server build differs', async () => {
+    const fixture = TestBed.createComponent(App);
+    await tick();
+    http
+      .expectOne('/api/v1/auth/me')
+      .flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+    await tick();
+
+    // В jsdom нет своих хешированных ассетов: любой непустой манифест — другая сборка.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ assets: ['main-NEWBUILD1.js'] }), { status: 200 }))
+    );
+    try {
+      await TestBed.inject(VersionCheckService).check();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.querySelector('.update-banner')?.textContent).toContain(
+        'Доступна новая версия интерфейса.'
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -71,6 +71,22 @@
   font-weight: 600;
 }
 
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+
+  &__text {
+    flex: 1;
+  }
+}
+
 .content {
   min-height: 60vh;
 }

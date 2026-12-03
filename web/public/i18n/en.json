@@ -29,6 +29,11 @@
     "mainNav": "Main navigation",
     "language": "Interface language"
   },
+  "update": {
+    "available": "A new version of the interface is available.",
+    "reload": "Reload",
+    "dismiss": "Dismiss"
+  },
   "home": {
     "description": "Books and comics in one catalog. Choose a library or open the full catalog.",
     "loading": "Loading libraries…",
