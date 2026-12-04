@@ -3704,6 +3704,10 @@ const docTemplate = `{
         "catalog.Publication": {
             "type": "object",
             "properties": {
+                "annotation": {
+                    "description": "Annotation — аннотация из метаданных файла (FB2 title-info/annotation,\nEPUB dc:description), урезанная до разумного объёма при импорте.\nУ записей INPX-источников аннотации нет.",
+                    "type": "string"
+                },
                 "authors": {
                     "type": "array",
                     "items": {
