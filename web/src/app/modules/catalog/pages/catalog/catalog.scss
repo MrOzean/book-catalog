@@ -2,6 +2,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  // Точка отсчёта для абсолютного сентинела тулбара.
+  position: relative;
 }
 
 // Компактный закреплённый тулбар: поиск, сортировка, быстрые фильтры,
@@ -15,7 +17,11 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  padding: 8px 0;
+  // Верхнего padding нет: контент каталога должен начинаться на одной
+  // линии с другими разделами (авторы/серии/чтение), иначе при переходе
+  // заметен вертикальный скачок. Запас под парящие лейблы в прилипшем
+  // состоянии даёт --stuck (padding-top: 14px).
+  padding: 0 0 8px;
   background: var(--color-background);
   // Рамка и тень — только в «прилипшем» состоянии (см. .catalog__toolbar--stuck):
   // тулбар в потоке остаётся чистым, при прокрутке отделяется от контента.
@@ -74,12 +80,32 @@
   }
 }
 
+// Чекбоксы-переключатели («Скрывать дубликаты/прочитанное») на панели —
+// колонкой: пара занимает одну ячейку тулбара и не расползается при
+// переносах ни на широком, ни на узком экране.
+.catalog__toggles {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+
+  label[nz-checkbox] {
+    margin: 0;
+    line-height: 1.3;
+  }
+}
+
 .catalog__search {
   flex: 1 1 260px;
 }
 
-// Сентинел над тулбаром (1px): ушёл из вьюпорта вверх — тулбар прилип.
+// Сентинел sticky-тулбара (1px): ушёл из вьюпорта вверх — тулбар прилип.
+// Абсолютный, чтобы не создавать в потоке лишнюю высоту и gap перед тулбаром.
 .catalog__toolbar-sentinel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 1px;
 }
 
@@ -246,26 +272,105 @@ nz-empty {
   }
 }
 
+// Настройки вида (компактная панель, режим листания) отделены от списка
+// быстрых фильтров.
+.catalog__panel-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
 .catalog__panel-hint {
   margin: 0 0 4px;
   color: var(--color-muted);
 }
 
-@media (max-width: 640px) {
+// Планшет/телефон: поиск занимает всю строку тулбара, селекты делят
+// оставшуюся ширину поровну.
+@media (max-width: 768px) {
+  // Вертикальные интервалы страницы компактнее — место дороже.
+  .catalog {
+    gap: 8px;
+  }
+
   .catalog__toolbar {
+    // Парящие лейблы выступают над рамкой поля ~10px: при рядах внахлёст
+    // (gap 8px) лейбл ложится на поле ряда выше — разводим ряды.
+    row-gap: 14px;
+
     .catalog__search {
       flex-basis: 100%;
     }
 
+    // flex — строго прямым детям тулбара (обёрткам контролов): nz-select
+    // внутри bc-select живёт в column-флексе обёртки, и flex-basis там
+    // задаёт ВЫСОТУ поля, а не ширину.
+    > nz-select,
+    > nz-tree-select,
+    > bc-select,
+    > bc-genre-select {
+      flex: 1 1 130px;
+      min-width: 0;
+    }
+
+    > bc-suggest-input {
+      flex: 1 1 160px;
+    }
+
+    // Десктопный min-width внутренних селектов на узкой панели распирает
+    // обёртку (её flex-basis меньше) — сбрасываем.
     nz-select,
     nz-tree-select {
-      flex: 1 1 130px;
+      min-width: 0;
+    }
+  }
+}
+
+// Узкий телефон: карточки мельче, чтобы сетка держала 2–3 колонки.
+@media (max-width: 576px) {
+  .catalog__grid {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 12px;
+  }
+}
+
+// Компактная панель (настройка catalog.panel.compact): без выбранных
+// быстрых фильтров всё помещается в одну строку — поиск делит ширину
+// с урезанной сортировкой, кнопка «Фильтры» без подписи. Блок стоит после
+// медиазапросов: при равной специфичности выигрывает порядком (перебивает
+// мобильный flex-basis поиска и ширины селектов).
+.catalog__toolbar--compact {
+  row-gap: 8px;
+
+  .catalog__search {
+    flex: 1 1 100px;
+  }
+
+  .catalog__sort {
+    flex: 0 1 104px;
+    min-width: 0;
+
+    // Десктопный min-width внутреннего селекта распирал бы узкую обёртку.
+    nz-select {
       min-width: 0;
     }
   }
 
-  .catalog__grid {
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-    gap: 12px;
+  .catalog__filters-text {
+    display: none;
+  }
+}
+
+// Список сортировки в модалке (телефон + компактная панель): кнопки столбцом,
+// текст по левому краю, активная — primary.
+.catalog__sort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  button {
+    justify-content: flex-start;
   }
 }

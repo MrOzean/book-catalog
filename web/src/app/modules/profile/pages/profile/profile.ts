@@ -6,9 +6,11 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCardComponent } from 'ng-zorro-antd/card';
+import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
+import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
@@ -17,7 +19,14 @@ import type { users_Identity } from '@app/api/generated/models/users_Identity';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { DensityService } from '@app/services/density.service';
+import { LanguageCode, LanguageService } from '@app/services/i18n/language.service';
+import { UserSettingsService } from '@app/services/settings/user-settings.service';
+import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.service';
+import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
+import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { Input } from '@app/ui/input/input';
+import { Select } from '@app/ui/select/select';
 
 /** Личный профиль: учётная запись, способы входа (пароль и OIDC-привязки). */
 @Component({
@@ -29,11 +38,15 @@ import { Input } from '@app/ui/input/input';
     NzAlertComponent,
     NzButtonComponent,
     NzCardComponent,
+    NzCheckboxComponent,
     NzIconDirective,
     NzInputDirective,
+    NzOptionComponent,
     NzPopconfirmDirective,
+    NzSelectComponent,
     NzTagComponent,
-    Input
+    Input,
+    Select
   ],
   templateUrl: './profile.html',
   styleUrl: './profile.scss'
@@ -47,6 +60,22 @@ export class ProfilePage {
 
   protected readonly user = this.authStore.user;
   protected readonly isOpenMode = this.authStore.isOpenMode;
+
+  /** Настройки вида (localStorage, per-device) — секция «Интерфейс». */
+  protected readonly catalogPrefs = inject(CatalogPrefs);
+  protected readonly readingPrefs = inject(ReadingPrefs);
+  protected readonly language = inject(LanguageService);
+  protected readonly theme = inject(ThemeService);
+  protected readonly density = inject(DensityService);
+  private readonly userSettings = inject(UserSettingsService);
+
+  /** Поля пользовательской темы: ключ → подпись. */
+  protected readonly customThemeFields: ReadonlyArray<{ key: keyof CustomThemeColors; labelKey: string }> = [
+    { key: 'background', labelKey: 'theme.customBackground' },
+    { key: 'surface', labelKey: 'theme.customSurface' },
+    { key: 'text', labelKey: 'theme.customText' },
+    { key: 'accent', labelKey: 'theme.customAccent' }
+  ];
 
   protected displayName = '';
   protected readonly nameSaving = signal(false);
@@ -102,6 +131,25 @@ export class ProfilePage {
           this.nameError.set(this.transloco.translate('profile.nameFailed'));
         }
       });
+  }
+
+  /** Язык: мгновенно локально, авторизованному — фоном в профиль на сервере. */
+  protected onLanguageChange(lang: string): void {
+    this.language.setLanguage(lang as LanguageCode);
+    void this.userSettings.saveUiLanguage(lang);
+  }
+
+  protected onThemeChange(name: string): void {
+    this.theme.set(name as ThemeName);
+  }
+
+  protected onDensityToggle(compact: boolean): void {
+    this.density.set(compact ? 'compact' : 'comfortable');
+  }
+
+  /** Цвет своей темы: применяется сразу, хранится локально. */
+  protected onCustomColor(key: keyof CustomThemeColors, value: string): void {
+    this.theme.setCustom({ ...this.theme.custom(), [key]: value });
   }
 
   /** Имя провайдера для тега — hostname issuer'а (https://idp.local → idp.local). */

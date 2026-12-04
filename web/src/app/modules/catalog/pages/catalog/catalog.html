@@ -1,7 +1,11 @@
 <section class="catalog">
   <!-- Сентинел sticky-тулбара: ушёл из вьюпорта — тулбар «прилип», показываем тень. -->
   <div #toolbarSentinel class="catalog__toolbar-sentinel" aria-hidden="true"></div>
-  <div class="catalog__toolbar" [class.catalog__toolbar--stuck]="toolbarStuck()">
+  <div
+    class="catalog__toolbar"
+    [class.catalog__toolbar--stuck]="toolbarStuck()"
+    [class.catalog__toolbar--compact]="compactPanel()"
+  >
     <bc-search-input
       class="catalog__search"
       [value]="query().q"
@@ -10,17 +14,32 @@
       (valueChange)="onSearch($event)"
     />
 
-    <bc-select [label]="'catalog.sort.aria' | transloco">
-      <nz-select
-        [ngModel]="sortValue()"
+    @if (sortAsButton()) {
+      <!-- Телефон + компактная панель: сортировка — иконка, выбор в модалке. -->
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        class="catalog__sort-btn"
         [attr.aria-label]="'catalog.sort.aria' | transloco"
-        (ngModelChange)="onSortChange($event)"
+        [title]="'catalog.sort.aria' | transloco"
+        (click)="sortOpen.set(true)"
       >
-        @for (option of sortOptions; track option.value) {
-          <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
-        }
-      </nz-select>
-    </bc-select>
+        <span nz-icon nzType="sort-ascending"></span>
+      </button>
+    } @else {
+      <bc-select class="catalog__sort" [label]="'catalog.sort.aria' | transloco">
+        <nz-select
+          [ngModel]="sortValue()"
+          [attr.aria-label]="'catalog.sort.aria' | transloco"
+          (ngModelChange)="onSortChange($event)"
+        >
+          @for (option of sortOptions; track option.value) {
+            <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
+          }
+        </nz-select>
+      </bc-select>
+    }
 
     <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
     @for (key of quickFilters(); track key) {
@@ -59,10 +78,23 @@
           <ng-container *ngTemplateOutlet="tplRating" />
         }
         @case ('hideDuplicates') {
-          <ng-container *ngTemplateOutlet="tplHideDuplicates" />
+          <!-- Чекбоксы-переключатели — одной колонкой (одна ячейка тулбара,
+               не расползаются при переносах). hideRead рисуется здесь же,
+               если включён: канонический порядок — hideDuplicates раньше. -->
+          <div class="catalog__toggles">
+            <ng-container *ngTemplateOutlet="tplHideDuplicates" />
+            @if (quickFilters().includes('hideRead')) {
+              <ng-container *ngTemplateOutlet="tplHideRead" />
+            }
+          </div>
         }
         @case ('hideRead') {
-          <ng-container *ngTemplateOutlet="tplHideRead" />
+          <!-- Только когда hideDuplicates выключен, иначе уже отрисован выше. -->
+          @if (!quickFilters().includes('hideDuplicates')) {
+            <div class="catalog__toggles">
+              <ng-container *ngTemplateOutlet="tplHideRead" />
+            </div>
+          }
         }
       }
     }
@@ -82,7 +114,7 @@
         (click)="filtersOpen.set(true)"
       >
         <span nz-icon nzType="filter"></span>
-        {{ 'common.filters' | transloco }}
+        <span class="catalog__filters-text">{{ 'common.filters' | transloco }}</span>
       </button>
     </nz-badge>
 
@@ -97,17 +129,6 @@
       <span nz-icon nzType="setting"></span>
     </button>
 
-    <button
-      nz-button
-      nzType="default"
-      type="button"
-      [attr.aria-pressed]="infinite()"
-      [attr.aria-label]="'catalog.mode.toggle' | transloco"
-      [title]="(infinite() ? 'catalog.mode.infinite' : 'catalog.mode.pager') | transloco"
-      (click)="onModeToggle()"
-    >
-      <span nz-icon [nzType]="infinite() ? 'menu' : 'table'"></span>
-    </button>
   </div>
 
   @if (chips().length > 0) {
@@ -186,6 +207,30 @@
     </nz-spin>
   }
 
+  <!-- Выбор сортировки на телефоне в компактном режиме — стандартная модалка. -->
+  <nz-modal
+    [nzVisible]="sortOpen()"
+    [nzTitle]="'catalog.sort.aria' | transloco"
+    [nzFooter]="null"
+    nzCentered
+    (nzOnCancel)="sortOpen.set(false)"
+  >
+    <ng-container *nzModalContent>
+      <div class="catalog__sort-list">
+        @for (option of sortOptions; track option.value) {
+          <button
+            nz-button
+            type="button"
+            [nzType]="option.value === sortValue() ? 'primary' : 'text'"
+            (click)="onSortPick(option.value)"
+          >
+            {{ option.labelKey | transloco }}
+          </button>
+        }
+      </div>
+    </ng-container>
+  </nz-modal>
+
   <!-- Дровер со всеми фильтрами: изменения применяются сразу, состояние — в URL. -->
   <nz-drawer
     [nzVisible]="filtersOpen()"
@@ -249,6 +294,14 @@
   >
     <ng-container *nzDrawerContent>
       <div class="catalog__panel">
+        <div class="catalog__panel-settings">
+          <label nz-checkbox [ngModel]="compactPanel()" (ngModelChange)="onCompactToggle($event)">
+            {{ 'catalog.panel.compact' | transloco }}
+          </label>
+          <label nz-checkbox [ngModel]="infinite()" (ngModelChange)="onInfiniteChange($event)">
+            {{ 'common.infiniteScroll' | transloco }}
+          </label>
+        </div>
         <p class="catalog__panel-hint">{{ 'catalog.panel.hint' | transloco }}</p>
         @for (option of quickOptions; track option.key) {
           <label

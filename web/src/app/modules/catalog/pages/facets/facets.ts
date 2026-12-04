@@ -67,7 +67,6 @@ export class FacetsPage {
   private readonly searchService = inject(SearchService);
 
   protected readonly facet: FacetKind = this.route.snapshot.data['facet'] ?? 'authors';
-  protected readonly titleKey = `nav.${this.facet === 'authors' ? 'authors' : 'series'}`;
   protected readonly placeholderKey = `facet.${this.facet}.placeholder`;
   protected readonly alphabet = ALPHABET;
   protected readonly limit = LIMIT;

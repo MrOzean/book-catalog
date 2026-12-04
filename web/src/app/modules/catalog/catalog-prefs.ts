@@ -1,5 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 
+import { detectFormFactor } from '@app/services/device/device.service';
+
 /** Быстрые фильтры панели каталога — настраиваемое подмножество всех фильтров. */
 export const QUICK_FILTER_KEYS = [
   'library',
@@ -24,6 +26,7 @@ const DEFAULT_QUICK_FILTERS: QuickFilterKey[] = ['language', 'availability'];
 
 const QUICK_STORAGE_KEY = 'bookcatalog.catalog.quickFilters';
 const INFINITE_STORAGE_KEY = 'bookcatalog.catalog.infiniteScroll';
+const COMPACT_STORAGE_KEY = 'bookcatalog.catalog.compactPanel';
 
 /** localStorage может отсутствовать (тесты) — не падаем. */
 function storage(): Storage | null {
@@ -57,6 +60,22 @@ function loadInfiniteScroll(): boolean {
 }
 
 /**
+ * Дефолт компактной панели — телефон. DeviceService не инжектим: prefs
+ * создают и вне DI-контекста (тесты), а detectFormFactor — чистая функция.
+ */
+function defaultCompactPanel(): boolean {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+  return detectFormFactor(ua, touch) === 'mobile';
+}
+
+/** Сохранённый выбор компактной панели; нет записи — дефолт по устройству. */
+function loadCompactPanel(): boolean {
+  const raw = storage()?.getItem(COMPACT_STORAGE_KEY);
+  return raw === null || raw === undefined ? defaultCompactPanel() : raw === 'true';
+}
+
+/**
  * Предпочтения каталога: набор быстрых фильтров панели и режим листания
  * (пейджер / бесконечная лента). Хранятся в localStorage, позже переедут
  * в профиль пользователя на сервере (как плотность таблиц).
@@ -65,6 +84,8 @@ function loadInfiniteScroll(): boolean {
 export class CatalogPrefs {
   readonly quickFilters = signal<QuickFilterKey[]>(loadQuickFilters());
   readonly infiniteScroll = signal<boolean>(loadInfiniteScroll());
+  /** Компактная панель (всё в одну строку); дефолт — телефон. */
+  readonly compactPanel = signal<boolean>(loadCompactPanel());
 
   setQuickFilters(filters: QuickFilterKey[]): void {
     storage()?.setItem(QUICK_STORAGE_KEY, JSON.stringify(filters));
@@ -80,5 +101,10 @@ export class CatalogPrefs {
   setInfiniteScroll(value: boolean): void {
     storage()?.setItem(INFINITE_STORAGE_KEY, String(value));
     this.infiniteScroll.set(value);
+  }
+
+  setCompactPanel(value: boolean): void {
+    storage()?.setItem(COMPACT_STORAGE_KEY, String(value));
+    this.compactPanel.set(value);
   }
 }

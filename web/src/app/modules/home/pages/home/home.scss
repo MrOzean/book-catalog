@@ -198,6 +198,24 @@ nz-spin {
   min-height: 120px;
 }
 
+// Узкий телефон: карточки мельче, иначе auto-fill даёт одну колонку
+// с гигантскими обложками.
+@media (max-width: 576px) {
+  .home__recent {
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 10px;
+  }
+
+  .home__continue {
+    grid-auto-columns: minmax(108px, 124px);
+    gap: 10px;
+  }
+
+  .home__grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+}
+
 code {
   padding: 2px 5px;
   border-radius: 4px;

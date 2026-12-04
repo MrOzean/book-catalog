@@ -235,12 +235,6 @@ export class ReadingPage {
     });
   }
 
-  /** Переключение пейджер/лента: предпочтение сохраняется, список перезагружается. */
-  protected onModeToggle(): void {
-    this.prefs.setInfiniteScroll(!this.infinite());
-    this.load();
-  }
-
   /** Первая порция текущей вкладки (пейджер — страница из URL, лента — с начала). */
   protected load(): void {
     this.activeRequest?.unsubscribe();

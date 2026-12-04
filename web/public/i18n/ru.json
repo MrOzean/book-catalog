@@ -43,7 +43,7 @@
     "prevPage": "← Назад",
     "nextPage": "Вперёд →",
     "pageLabel": "Страница {{page}}",
-    "densityToggle": "Плотность таблиц",
+    "infiniteScroll": "Бесконечная лента",
     "filters": "Фильтры",
     "filtersAria": "Активные фильтры",
     "apply": "Применить",
@@ -120,6 +120,7 @@
     },
     "panel": {
       "title": "Панель фильтров",
+      "compact": "Компактная панель (всё в одну строку)",
       "hint": "Отметьте фильтры, которые будут показаны на панели рядом со строкой поиска."
     },
     "mode": {
@@ -500,8 +501,27 @@
     "errorOidcLoginTaken": "Пользователь с таким логином уже существует. Войдите по паролю и привяжите OIDC в профиле — или попросите администратора перенести привязку.",
     "errorGeneric": "Не удалось выполнить вход. Проверьте, что сервер доступен."
   },
+  "theme": {
+    "white": "Белая",
+    "sepia": "Сепия",
+    "dark": "Тёмная",
+    "black": "Чёрная (OLED)",
+    "custom": "Своя",
+    "customBackground": "Фон",
+    "customSurface": "Поверхность",
+    "customText": "Текст",
+    "customAccent": "Акцент"
+  },
   "profile": {
     "title": "Профиль",
+    "interfaceTitle": "Интерфейс",
+    "interfaceHint": "Настройки отображения хранятся на этом устройстве.",
+    "interfaceLanguage": "Язык интерфейса",
+    "interfaceTheme": "Тема оформления",
+    "interfaceCompactPanel": "Компактная панель каталога",
+    "interfaceInfiniteCatalog": "Бесконечная лента в каталоге",
+    "interfaceInfiniteReading": "Бесконечная лента в «Моём чтении»",
+    "interfaceDensity": "Компактные таблицы",
     "infoTitle": "Учётная запись",
     "loginLabel": "Логин",
     "roleLabel": "Роль",

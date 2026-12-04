@@ -31,7 +31,8 @@
             ],
             "styles": [
               "node_modules/ng-zorro-antd/ng-zorro-antd.variable.min.css",
-              "src/styles.scss"
+              "src/styles.scss",
+              "src/themes.scss"
             ]
           },
           "configurations": {
@@ -48,7 +49,15 @@
                   "maximumError": "8kB"
                 }
               ],
-              "outputHashing": "all"
+              "outputHashing": "all",
+              "optimization": {
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "scripts": true,
+                "fonts": true
+              }
             },
             "development": {
               "optimization": false,

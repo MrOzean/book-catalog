@@ -101,6 +101,7 @@ nz-spin {
   display: flex;
   gap: 8px;
   align-self: flex-start;
+  flex-wrap: wrap;
 
   a {
     text-decoration: none;
@@ -136,5 +137,27 @@ nz-spin {
 
   .publication__cover {
     max-width: 240px;
+  }
+}
+
+// Узкий телефон: радиогруппа статуса («Хочу прочитать/Читаю/Прочитано»)
+// шире колонки — разрешаем перенос. Соединённые рамки zorro при переносе
+// выглядят сломанными, поэтому кнопки разъединяем в отдельные «чипы».
+@media (max-width: 576px) {
+  // Селектор с классом: голый элемент проигрывает .ant-radio-group zorro.
+  .publication__reading-row ::ng-deep nz-radio-group.ant-radio-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+
+    .ant-radio-button-wrapper {
+      border-inline-start-width: 1px !important;
+      border-radius: 6px !important;
+
+      // Разделительная чёрточка между соединёнными кнопками не нужна.
+      &::before {
+        display: none;
+      }
+    }
   }
 }

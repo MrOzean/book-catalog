@@ -58,6 +58,9 @@ export class PublicationPage {
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
 
+  /** Колонки nz-descriptions по брейкпоинтам: на телефоне — одна. */
+  protected readonly descriptionColumns = { xxl: 2, xl: 2, lg: 2, md: 2, sm: 2, xs: 1 };
+
   /** Личные данные чтения: статус публикации и позиции по форматам. */
   protected readonly readingEnabled = this.reading.enabled;
   protected readonly status = signal<reading_Status>('none');

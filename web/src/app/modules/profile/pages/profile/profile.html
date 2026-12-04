@@ -161,4 +161,70 @@
       </form>
     </nz-card>
   }
+
+  <!-- Настройки вида — per-device (localStorage), поэтому видны и в open mode.
+       Исключение — язык: у авторизованного дополнительно сохраняется в профиль. -->
+  <nz-card class="profile__card" [nzTitle]="'profile.interfaceTitle' | transloco">
+    <p class="profile__interface-hint">{{ 'profile.interfaceHint' | transloco }}</p>
+    <div class="profile__interface-selects">
+      <bc-select [label]="'profile.interfaceLanguage' | transloco">
+        <nz-select [ngModel]="language.current()" (ngModelChange)="onLanguageChange($event)">
+          @for (lang of language.languages; track lang.code) {
+            <nz-option [nzValue]="lang.code" [nzLabel]="lang.label" />
+          }
+        </nz-select>
+      </bc-select>
+      <bc-select [label]="'profile.interfaceTheme' | transloco">
+        <nz-select [ngModel]="theme.current()" (ngModelChange)="onThemeChange($event)">
+          @for (name of theme.themes; track name) {
+            <nz-option [nzValue]="name" [nzLabel]="('theme.' + name) | transloco" />
+          }
+        </nz-select>
+      </bc-select>
+    </div>
+    @if (theme.current() === 'custom') {
+      <div class="profile__custom-theme">
+        @for (field of customThemeFields; track field.key) {
+          <label class="profile__custom-color">
+            <input
+              type="color"
+              [ngModel]="theme.custom()[field.key]"
+              (ngModelChange)="onCustomColor(field.key, $event)"
+            />
+            {{ field.labelKey | transloco }}
+          </label>
+        }
+      </div>
+    }
+    <div class="profile__interface">
+      <label
+        nz-checkbox
+        [ngModel]="catalogPrefs.compactPanel()"
+        (ngModelChange)="catalogPrefs.setCompactPanel($event)"
+      >
+        {{ 'profile.interfaceCompactPanel' | transloco }}
+      </label>
+      <label
+        nz-checkbox
+        [ngModel]="catalogPrefs.infiniteScroll()"
+        (ngModelChange)="catalogPrefs.setInfiniteScroll($event)"
+      >
+        {{ 'profile.interfaceInfiniteCatalog' | transloco }}
+      </label>
+      <label
+        nz-checkbox
+        [ngModel]="readingPrefs.infiniteScroll()"
+        (ngModelChange)="readingPrefs.setInfiniteScroll($event)"
+      >
+        {{ 'profile.interfaceInfiniteReading' | transloco }}
+      </label>
+      <label
+        nz-checkbox
+        [ngModel]="density.current() === 'compact'"
+        (ngModelChange)="onDensityToggle($event)"
+      >
+        {{ 'profile.interfaceDensity' | transloco }}
+      </label>
+    </div>
+  </nz-card>
 </main>

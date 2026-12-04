@@ -18,6 +18,7 @@ export function isReaderUrl(url: string): boolean {
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
+import { ThemeService } from './services/theme.service';
 import { VersionCheckService } from './services/version-check.service';
 
 @Component({
@@ -42,6 +43,8 @@ export class App {
   protected readonly language = inject(LanguageService);
   // Инжекция при старте: сервис применяет сохранённую плотность к <html>.
   protected readonly density = inject(DensityService);
+  // То же для темы: дублирует раннее применение инлайн-скриптом index.html.
+  protected readonly theme = inject(ThemeService);
   private readonly userSettings = inject(UserSettingsService);
   protected readonly versionCheck = inject(VersionCheckService);
   private readonly router = inject(Router);

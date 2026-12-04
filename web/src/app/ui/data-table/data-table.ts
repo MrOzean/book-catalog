@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, input, output } from '@angular/core';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
@@ -9,11 +9,10 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzTableModule } from 'ng-zorro-antd/table';
 
-import { DensityService } from '@app/services/density.service';
-
 /**
- * Единая таблица приложения: заголовок с действиями и переключателем плотности,
- * состояния error/empty, слот фильтров и пагинация трёх режимов:
+ * Единая таблица приложения: заголовок с действиями, состояния error/empty,
+ * слот фильтров и пагинация трёх режимов (плотность переключается в профиле,
+ * секция «Интерфейс», применяется через data-density на <html>):
  *  - total != null → полный nz-pagination (номера страниц, переход на последнюю);
  *  - только hasMore → компактный «Назад/Вперёд» (для списков, где count дорог);
  *  - ни того ни другого → без пагинации.
@@ -46,8 +45,6 @@ import { DensityService } from '@app/services/density.service';
   styleUrl: './data-table.scss'
 })
 export class DataTable<T> {
-  protected readonly density = inject(DensityService);
-
   readonly titleKey = input.required<string>();
   readonly headingLevel = input<1 | 2>(2);
   readonly items = input.required<T[]>();

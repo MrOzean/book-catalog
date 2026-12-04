@@ -61,6 +61,24 @@
   font-size: 0.9rem;
 }
 
+// Иконка профиля в open mode — в стиле пунктов навигации.
+.topbar__profile {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--color-muted);
+
+  &:hover {
+    color: var(--color-text);
+  }
+
+  &.is-active {
+    background: var(--color-code);
+    color: var(--color-text);
+  }
+}
+
 .topbar__lang {
   width: 110px;
 }
@@ -108,13 +126,67 @@
   }
 }
 
-@media (max-width: 640px) {
-  .shell {
+// Планшет/телефон: навигация переезжает на вторую строку и скроллится
+// горизонтально (пунктов много, в одну строку с пользователем не влезают),
+// зона пользователя сжимается.
+@media (max-width: 768px) {
+  // :not обязателен: правило идёт по файлу позже .shell--reader при той же
+  // специфичности и перебивало бы full-bleed читалки боковыми полями.
+  .shell:not(.shell--reader) {
     width: min(100% - 32px, 2400px);
   }
 
+  // Шапка компактнее: на телефоне каждый пиксель по вертикали на счету.
   .topbar {
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 2px 12px;
+    padding: 8px 0;
+    margin-bottom: 8px;
+  }
+
+  .topbar__brand {
+    font-size: 1.1rem;
+  }
+
+  .topbar__nav {
+    order: 3;
+    flex-basis: 100%;
+    overflow-x: auto;
+    // Скроллбар под навигацией не нужен: жест прокрутки очевиден по обрезанному пункту.
+    scrollbar-width: none;
+    // Отступы под focus-outline ссылок, чтобы его не срезал overflow.
+    padding: 2px 4px;
+    margin: 0 -4px;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    a {
+      padding: 6px 10px;
+      white-space: nowrap;
+    }
+  }
+
+  .topbar__user {
+    gap: 8px;
+  }
+
+  .topbar__username {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+// Узкий телефон: кнопка выхода — только иконка, селект языка компактнее.
+@media (max-width: 576px) {
+  .topbar__logout-text {
+    display: none;
+  }
+
+  .topbar__lang {
+    width: 92px;
   }
 }

@@ -7,6 +7,49 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Self-hosted каталог книг и комиксов">
     <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <script>
+      // Сохранённая тема применяется до первой отрисовки (анти-FOUC).
+      // Логика дублирует theme.service.ts (apply) — держать синхронно.
+      (() => {
+        try {
+          const name = localStorage.getItem('bookcatalog.theme');
+          if (!name) return;
+          const root = document.documentElement;
+          root.dataset.theme = name;
+          let dark = name === 'dark' || name === 'black';
+          // Фон <html> инлайн — закрашивает страницу до прихода CSS,
+          // иначе на тёмной теме первая отрисовка белая (вспышка).
+          const backgrounds = { white: '#f5f3ee', sepia: '#f1e8d4', dark: '#15171c', black: '#000000' };
+          if (backgrounds[name]) root.style.background = backgrounds[name];
+          if (name === 'custom') {
+            const c = JSON.parse(localStorage.getItem('bookcatalog.theme.custom') || 'null') || {};
+            const bg = c.background || '#f5f3ee';
+            const surface = c.surface || '#fbfaf7';
+            const text = c.text || '#20241f';
+            const accent = c.accent || '#8d4f35';
+            const m = /^#?([0-9a-f]{6})$/i.exec(bg);
+            if (m) {
+              const v = parseInt(m[1], 16);
+              dark = (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255 < 0.5;
+            }
+            const s = root.style;
+            s.background = bg;
+            s.colorScheme = dark ? 'dark' : 'light';
+            s.setProperty('--color-background', bg);
+            s.setProperty('--color-surface', surface);
+            s.setProperty('--color-field', surface);
+            s.setProperty('--color-text', text);
+            s.setProperty('--color-muted', `color-mix(in srgb, ${text} 62%, ${bg})`);
+            s.setProperty('--color-accent', accent);
+            s.setProperty('--color-border', `color-mix(in srgb, ${text} 16%, ${bg})`);
+            s.setProperty('--color-code', `color-mix(in srgb, ${text} 7%, ${bg})`);
+          }
+          root.dataset.themeScheme = dark ? 'dark' : 'light';
+        } catch {
+          /* битое хранилище — остаётся тема по умолчанию */
+        }
+      })();
+    </script>
   </head>
   <body>
     <bc-root></bc-root>

@@ -43,7 +43,7 @@
     "prevPage": "← Back",
     "nextPage": "Next →",
     "pageLabel": "Page {{page}}",
-    "densityToggle": "Table density",
+    "infiniteScroll": "Infinite scroll",
     "filters": "Filters",
     "filtersAria": "Active filters",
     "apply": "Apply",
@@ -120,6 +120,7 @@
     },
     "panel": {
       "title": "Filter panel",
+      "compact": "Compact panel (everything in one row)",
       "hint": "Select the filters to show on the panel next to the search box."
     },
     "mode": {
@@ -499,8 +500,27 @@
     "errorOidcLoginTaken": "A user with this login already exists. Sign in with a password and link OIDC in your profile — or ask an administrator to move the link.",
     "errorGeneric": "Sign-in failed. Check that the server is reachable."
   },
+  "theme": {
+    "white": "White",
+    "sepia": "Sepia",
+    "dark": "Dark",
+    "black": "Black (OLED)",
+    "custom": "Custom",
+    "customBackground": "Background",
+    "customSurface": "Surface",
+    "customText": "Text",
+    "customAccent": "Accent"
+  },
   "profile": {
     "title": "Profile",
+    "interfaceTitle": "Interface",
+    "interfaceHint": "View settings are stored on this device.",
+    "interfaceLanguage": "Interface language",
+    "interfaceTheme": "Theme",
+    "interfaceCompactPanel": "Compact catalog panel",
+    "interfaceInfiniteCatalog": "Infinite scroll in the catalog",
+    "interfaceInfiniteReading": "Infinite scroll in Reading",
+    "interfaceDensity": "Compact tables",
     "infoTitle": "Account",
     "loginLabel": "Login",
     "roleLabel": "Role",

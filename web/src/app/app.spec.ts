@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { CloseOutline, DownOutline, LogoutOutline, SyncOutline } from '@ant-design/icons-angular/icons';
+import { CloseOutline, DownOutline, LogoutOutline, SyncOutline, UserOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
@@ -46,7 +46,7 @@ describe('App', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         // Без зарегистрированных иконок NzIconService дёргает HTTP за svg-файлами.
-        provideNzIcons([CloseOutline, DownOutline, LogoutOutline, SyncOutline]),
+        provideNzIcons([CloseOutline, DownOutline, LogoutOutline, SyncOutline, UserOutline]),
         provideNzI18n(ru_RU)
       ]
     }).compileComponents();

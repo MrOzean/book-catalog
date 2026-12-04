@@ -9,12 +9,21 @@
   gap: 4px;
   border-bottom: 1px solid var(--color-border);
   padding-bottom: 12px;
+  // На узком экране пункты не переносим — скроллим горизонтально,
+  // как навигацию topbar.
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 
   a {
     padding: 7px 12px;
     border-radius: 8px;
     color: var(--color-muted);
     text-decoration: none;
+    white-space: nowrap;
 
     &:hover {
       color: var(--color-text);

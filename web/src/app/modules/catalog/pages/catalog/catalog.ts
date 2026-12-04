@@ -24,6 +24,7 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputNumberComponent } from 'ng-zorro-antd/input-number';
 import { NzMessageService } from 'ng-zorro-antd/message';
+import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
@@ -31,6 +32,7 @@ import { SearchService } from '@app/api/generated/services/SearchService';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { DeviceService } from '@app/services/device/device.service';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
@@ -113,6 +115,7 @@ function backendErrorMessage(err: unknown): string | null {
     NzEmptyComponent,
     NzIconDirective,
     NzInputNumberComponent,
+    NzModalModule,
     NzSelectComponent,
     NzOptionComponent,
     NzSpinComponent,
@@ -136,6 +139,7 @@ export class CatalogPage {
   private readonly facetValues = inject(CatalogFacetValues);
   private readonly genres = inject(GenreDictionary);
   private readonly prefs = inject(CatalogPrefs);
+  private readonly device = inject(DeviceService);
   private readonly message = inject(NzMessageService);
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
@@ -219,6 +223,12 @@ export class CatalogPage {
   protected readonly quickOptions = QUICK_OPTIONS;
   protected readonly quickFilters = computed(() => this.prefs.quickFilters());
   protected readonly infinite = computed(() => this.prefs.infiniteScroll());
+  protected readonly compactPanel = computed(() => this.prefs.compactPanel());
+  /** Телефон + компактная панель: сортировка — иконка-кнопка с модалкой. */
+  protected readonly sortAsButton = computed(
+    () => this.device.formFactor === 'mobile' && this.compactPanel()
+  );
+  protected readonly sortOpen = signal(false);
   protected readonly filtersOpen = signal(false);
   protected readonly panelOpen = signal(false);
 
@@ -371,11 +381,14 @@ export class CatalogPage {
     this.prefs.toggleQuickFilter(key, checked);
   }
 
-  /** Переключение пейджер/лента; в ленте номер страницы из URL не используется. */
-  protected onModeToggle(): void {
-    const next = !this.prefs.infiniteScroll();
-    this.prefs.setInfiniteScroll(next);
-    if (next && this.query().page > 1) {
+  protected onCompactToggle(checked: boolean): void {
+    this.prefs.setCompactPanel(checked);
+  }
+
+  /** Режим листания (чекбокс в настройках панели); в ленте номер страницы из URL не используется. */
+  protected onInfiniteChange(checked: boolean): void {
+    this.prefs.setInfiniteScroll(checked);
+    if (checked && this.query().page > 1) {
       this.updateParams({ page: null });
     }
   }
@@ -393,6 +406,14 @@ export class CatalogPage {
   protected onSortChange(value: string): void {
     const [sort, order] = value.split(':');
     this.updateParams({ sort, order, page: null });
+  }
+
+  /** Выбор сортировки в модалке (телефон + компактная панель). */
+  protected onSortPick(value: string): void {
+    this.sortOpen.set(false);
+    if (value !== this.sortValue()) {
+      this.onSortChange(value);
+    }
   }
 
   protected onFormatChange(values: string[]): void {

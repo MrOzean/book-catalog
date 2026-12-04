@@ -36,10 +36,12 @@ import {
   RightOutline,
   SearchOutline,
   SettingOutline,
+  SortAscendingOutline,
   StopOutline,
   SyncOutline,
   TableOutline,
   UpOutline,
+  UserOutline,
   WarningFill
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
@@ -85,10 +87,12 @@ const APP_ICONS = [
   RightOutline,
   SearchOutline,
   SettingOutline,
+  SortAscendingOutline,
   StopOutline,
   SyncOutline,
   TableOutline,
   UpOutline,
+  UserOutline,
   WarningFill
 ];
 

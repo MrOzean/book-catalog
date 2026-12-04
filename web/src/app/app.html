@@ -23,17 +23,21 @@
     }
 
     <div class="topbar__user">
-      <nz-select
-        class="topbar__lang"
-        nzSize="small"
-        [ngModel]="language.current()"
-        [attr.aria-label]="'topbar.language' | transloco"
-        (ngModelChange)="onLanguageChange($event)"
-      >
-        @for (lang of language.languages; track lang.code) {
-          <nz-option [nzValue]="lang.code" [nzLabel]="lang.label" />
-        }
-      </nz-select>
+      <!-- Переключатель языка для гостей (в т.ч. на странице входа);
+           авторизованные меняют язык в профиле, секция «Интерфейс». -->
+      @if (authStore.state() !== 'authenticated') {
+        <nz-select
+          class="topbar__lang"
+          nzSize="small"
+          [ngModel]="language.current()"
+          [attr.aria-label]="'topbar.language' | transloco"
+          (ngModelChange)="onLanguageChange($event)"
+        >
+          @for (lang of language.languages; track lang.code) {
+            <nz-option [nzValue]="lang.code" [nzLabel]="lang.label" />
+          }
+        </nz-select>
+      }
 
       @if (authStore.user(); as user) {
         @if (!authStore.isOpenMode()) {
@@ -42,8 +46,20 @@
           </a>
           <button nz-button nzType="default" type="button" (click)="logout()">
             <span nz-icon nzType="logout"></span>
-            {{ 'action.logout' | transloco }}
+            <span class="topbar__logout-text">{{ 'action.logout' | transloco }}</span>
           </button>
+        } @else {
+          <!-- Open mode: учётной записи нет, но профиль с настройками
+               интерфейса доступен — иначе до него не добраться. -->
+          <a
+            class="topbar__profile"
+            routerLink="/profile"
+            routerLinkActive="is-active"
+            [attr.aria-label]="'profile.title' | transloco"
+            [title]="'profile.title' | transloco"
+          >
+            <span nz-icon nzType="user"></span>
+          </a>
         }
       } @else if (authStore.state() === 'guest' && !isLoginPage()) {
         <a nz-button nzType="primary" class="topbar__login" routerLink="/login">

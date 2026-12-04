@@ -1,22 +1,11 @@
 <section class="reading">
+  <!-- Режим листания (пейджер/лента) переключается в профиле, секция «Интерфейс». -->
   <div class="reading__bar">
     <nz-tabs [nzSelectedIndex]="tabs.indexOf(tab())" (nzSelectedIndexChange)="selectTab($event)">
       @for (tabItem of tabs; track tabItem) {
         <nz-tab [nzTitle]="'reading.tabs.' + tabItem | transloco" />
       }
     </nz-tabs>
-    <button
-      nz-button
-      nzType="default"
-      type="button"
-      class="reading__mode"
-      [attr.aria-pressed]="infinite()"
-      [attr.aria-label]="'catalog.mode.toggle' | transloco"
-      [title]="(infinite() ? 'catalog.mode.infinite' : 'catalog.mode.pager') | transloco"
-      (click)="onModeToggle()"
-    >
-      <span nz-icon [nzType]="infinite() ? 'menu' : 'table'"></span>
-    </button>
   </div>
 
   @if (error()) {

@@ -57,4 +57,20 @@ describe('CatalogPrefs', () => {
     expect(prefs.infiniteScroll()).toBe(true);
     expect(new CatalogPrefs().infiniteScroll()).toBe(true);
   });
+
+  it('defaults compact panel by device form factor', () => {
+    // Тестовый UA — десктопный (без touch): компактный режим выключен.
+    expect(new CatalogPrefs().compactPanel()).toBe(false);
+  });
+
+  it('persists compact panel choice over the device default', () => {
+    const prefs = new CatalogPrefs();
+    prefs.setCompactPanel(true);
+
+    expect(prefs.compactPanel()).toBe(true);
+    expect(new CatalogPrefs().compactPanel()).toBe(true);
+
+    prefs.setCompactPanel(false);
+    expect(new CatalogPrefs().compactPanel()).toBe(false);
+  });
 });

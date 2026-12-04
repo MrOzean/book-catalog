@@ -11,18 +11,6 @@
       <div class="data-table__actions-slot">
         <ng-content select="[dataTableActions]" />
       </div>
-      <button
-        nz-button
-        nzType="default"
-        type="button"
-        class="data-table__density"
-        [attr.aria-label]="'common.densityToggle' | transloco"
-        [attr.aria-pressed]="density.current() === 'compact'"
-        [title]="'common.densityToggle' | transloco"
-        (click)="density.toggle()"
-      >
-        <span nz-icon nzType="column-height"></span>
-      </button>
     </div>
   </header>
 

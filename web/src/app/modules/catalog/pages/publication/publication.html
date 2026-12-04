@@ -32,7 +32,7 @@
             </p>
           }
 
-          <nz-descriptions [nzColumn]="2" nzSize="small" nzBordered>
+          <nz-descriptions [nzColumn]="descriptionColumns" nzSize="small" nzBordered>
             @if (book.seriesName) {
               <nz-descriptions-item [nzTitle]="'publication.series' | transloco">
                 <a [routerLink]="['/catalog']" [queryParams]="{ series: book.seriesName }">{{

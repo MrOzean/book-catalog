@@ -270,12 +270,14 @@ describe('ReadingPage', () => {
     const page = fixture.componentInstance as unknown as {
       rows: () => { key: string }[];
       hasMore: () => boolean;
-      onModeToggle: () => void;
+      load: () => void;
       loadMore: () => void;
     };
+    const prefs = TestBed.inject(ReadingPrefs);
 
-    // Включаем ленту: список перезагружается первой порцией с курсором.
-    page.onModeToggle();
+    // Включаем ленту (настройка в профиле): список перезагружается первой порцией с курсором.
+    prefs.setInfiniteScroll(true);
+    page.load();
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush({
       ...SHELF_RESPONSE,
@@ -314,7 +316,8 @@ describe('ReadingPage', () => {
 
     // Обратно в пейджер: снова page-режим (строка pub-1 переиспользуется
     // по track-ключу, обложка не перезапрашивается).
-    page.onModeToggle();
+    prefs.setInfiniteScroll(false);
+    page.load();
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush(SHELF_RESPONSE);
     await tick();
