@@ -46,6 +46,11 @@ describe('parseJobsFilters', () => {
       kind: 'search.reindex',
       libraryId: 'lib-1'
     });
+    expect(parseJobsFilters(convertToParamMap({ kind: 'library.hash_files' }))).toEqual({
+      status: '',
+      kind: 'library.hash_files',
+      libraryId: ''
+    });
     expect(parseJobsFilters(convertToParamMap({ status: 'nope', kind: 'nope' }))).toEqual({
       status: '',
       kind: '',

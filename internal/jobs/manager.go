@@ -113,22 +113,28 @@ type SubmitOptions struct {
 	// обычно "kind:libraryId".
 	Key string
 	// Exclusive сериализует выполнение задачи с остальными: эксклюзивная
-	// задача ждёт в очереди завершения всех активных, а пока активна
-	// эксклюзивная, не стартует никто. Нужно операциям, меняющим поисковый
-	// индекс (импорт, удаление библиотеки, реиндекс): движок поиска
-	// обслуживает одну синхронизацию библиотеки за раз.
+	// задача ждёт в очереди завершения всех активных зависимых задач, а пока
+	// активна эксклюзивная, не стартует никто, кроме Independent. Нужно
+	// операциям, меняющим поисковый индекс (импорт, удаление библиотеки,
+	// реиндекс): движок поиска обслуживает одну синхронизацию библиотеки за раз.
 	Exclusive bool
+	// Independent выводит задачу из ограничений эксклюзивности: она запускается
+	// сразу, не ждёт другие задачи и не задерживает эксклюзивные. Подходит
+	// только для операций, безопасных при параллельном изменении каталога —
+	// например, возобновляемого хэширования файлов с защищённой записью.
+	Independent bool
 	// Run выполняет работу. Возвращаемое значение попадает в Job.Result.
 	Run func(ctx context.Context) (any, error)
 }
 
 // record — внутреннее состояние задачи.
 type record struct {
-	job       Job
-	ctx       context.Context
-	cancel    context.CancelFunc
-	dedupKey  string
-	exclusive bool
+	job         Job
+	ctx         context.Context
+	cancel      context.CancelFunc
+	dedupKey    string
+	exclusive   bool
+	independent bool
 	// seq — порядковый номер постановки, задаёт FIFO-порядок очереди.
 	seq uint64
 	run func(ctx context.Context) (any, error)
@@ -201,12 +207,13 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 
 	manager.nextSeq++
 	record := &record{
-		ctx:       ctx,
-		cancel:    cancel,
-		dedupKey:  options.Key,
-		exclusive: options.Exclusive,
-		seq:       manager.nextSeq,
-		run:       options.Run,
+		ctx:         ctx,
+		cancel:      cancel,
+		dedupKey:    options.Key,
+		exclusive:   options.Exclusive,
+		independent: options.Independent,
+		seq:         manager.nextSeq,
+		run:         options.Run,
 	}
 	record.job = Job{
 		ID:        id,
@@ -225,7 +232,28 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 	manager.pruneLocked()
 	manager.logger.Info("job submitted",
 		"job_id", id, "kind", options.Kind, "status", record.job.Status)
+	if record.job.Status == StatusQueued {
+		// Диагностика очереди: снимок позволяет сопоставить внутреннее состояние
+		// менеджера с тем, что в этот момент показывает UI.
+		manager.logger.Info("job waiting in queue",
+			"job_id", id, "kind", options.Kind, "active_jobs", manager.activeJobsLocked())
+	}
 	return record.snapshot(), nil
+}
+
+// activeJobsLocked возвращает компактный снимок активных задач для диагностики
+// очереди. Вызывается под mutex менеджера.
+func (manager *Manager) activeJobsLocked() []string {
+	active := make([]string, 0)
+	for _, record := range manager.jobs {
+		if record.job.Status != StatusQueued && record.job.Status != StatusRunning {
+			continue
+		}
+		active = append(active, fmt.Sprintf("%s kind=%s status=%s",
+			record.job.ID, record.job.Kind, record.job.Status))
+	}
+	sort.Strings(active)
+	return active
 }
 
 // snapshot возвращает текущее состояние задачи. Вызывается под mutex
@@ -235,10 +263,11 @@ func (record *record) snapshot() Job {
 }
 
 // dispatchLocked запускает ожидающие задачи в порядке постановки (FIFO).
-// Неэксклюзивная задача стартует, если не выполняется эксклюзивная;
-// эксклюзивная — только когда не выполняется ничего. Первая несовместимая
-// задача останавливает раздачу, чтобы поздние задачи не обгоняли ранние,
-// а эксклюзивные не голодали. Вызывается под mutex менеджера.
+// Неэксклюзивная зависимая задача стартует, если не выполняется эксклюзивная;
+// эксклюзивная — только когда не выполняется ни одной зависимой задачи.
+// Independent не участвует в этих ограничениях и может обогнать очередь.
+// Первая несовместимая зависимая задача останавливает их раздачу, чтобы поздние
+// задачи не обгоняли ранние, а эксклюзивные не голодали. Вызывается под mutex.
 func (manager *Manager) dispatchLocked() {
 	running := 0
 	runningExclusive := false
@@ -246,8 +275,10 @@ func (manager *Manager) dispatchLocked() {
 	for _, record := range manager.jobs {
 		switch record.job.Status {
 		case StatusRunning:
-			running++
-			runningExclusive = runningExclusive || record.exclusive
+			if !record.independent {
+				running++
+				runningExclusive = runningExclusive || record.exclusive
+			}
 		case StatusQueued:
 			queued = append(queued, record)
 		}
@@ -259,14 +290,16 @@ func (manager *Manager) dispatchLocked() {
 		return queued[i].seq < queued[j].seq
 	})
 	for _, record := range queued {
-		if runningExclusive || (record.exclusive && running > 0) {
+		if !record.independent && (runningExclusive || (record.exclusive && running > 0)) {
 			break
 		}
 		record.job.Status = StatusRunning
 		startedAt := time.Now().UTC()
 		record.job.StartedAt = &startedAt
-		running++
-		runningExclusive = runningExclusive || record.exclusive
+		if !record.independent {
+			running++
+			runningExclusive = runningExclusive || record.exclusive
+		}
 		manager.wg.Add(1)
 		go manager.run(record)
 	}

@@ -447,6 +447,7 @@
         "library.delete": "Library deletion",
         "library.cleanup": "Library cleanup",
         "library.refresh_availability": "Availability refresh",
+        "library.hash_files": "Book content checksums",
         "search.reindex": "Index rebuild"
       },
       "status": {

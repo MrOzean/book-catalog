@@ -535,6 +535,76 @@ func TestPruneKeepsOnlyRecentCompletedJobs(t *testing.T) {
 	}
 }
 
+func TestExclusiveJobDoesNotWaitForIndependent(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	releaseHash := make(chan struct{})
+	hash, err := manager.Submit(SubmitOptions{
+		Kind:        KindLibraryHashFiles,
+		Independent: true,
+		Run: func(ctx context.Context) (any, error) {
+			<-releaseHash
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit(hash) error = %v", err)
+	}
+	waitForStatus(t, manager, hash.ID, StatusRunning, 5*time.Second)
+
+	deletion, err := manager.Submit(SubmitOptions{
+		Kind:      KindLibraryDelete,
+		Exclusive: true,
+		Run:       func(ctx context.Context) (any, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatalf("Submit(delete) error = %v", err)
+	}
+	final := waitForJob(t, manager, deletion.ID, 5*time.Second)
+	if final.Status != StatusSucceeded {
+		t.Fatalf("delete status = %q, want succeeded; error = %q", final.Status, final.Error)
+	}
+
+	close(releaseHash)
+	waitForJob(t, manager, hash.ID, 5*time.Second)
+}
+
+func TestIndependentJobRunsDuringExclusive(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	releaseImport := make(chan struct{})
+	importJob, err := manager.Submit(SubmitOptions{
+		Kind:      KindLibraryImport,
+		Exclusive: true,
+		Run: func(ctx context.Context) (any, error) {
+			<-releaseImport
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit(import) error = %v", err)
+	}
+	waitForStatus(t, manager, importJob.ID, StatusRunning, 5*time.Second)
+
+	hash, err := manager.Submit(SubmitOptions{
+		Kind:        KindLibraryHashFiles,
+		Independent: true,
+		Run:         func(ctx context.Context) (any, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatalf("Submit(hash) error = %v", err)
+	}
+	final := waitForJob(t, manager, hash.ID, 5*time.Second)
+	if final.Status != StatusSucceeded {
+		t.Fatalf("hash status = %q, want succeeded; error = %q", final.Status, final.Error)
+	}
+
+	close(releaseImport)
+	waitForJob(t, manager, importJob.ID, 5*time.Second)
+}
+
 func waitForJob(t *testing.T, manager *Manager, id uuid.UUID, timeout time.Duration) Job {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

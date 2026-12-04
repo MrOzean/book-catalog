@@ -448,6 +448,7 @@
         "library.delete": "Удаление библиотеки",
         "library.cleanup": "Очистка библиотеки",
         "library.refresh_availability": "Обновление доступности",
+        "library.hash_files": "Контрольные суммы содержимого книг",
         "search.reindex": "Перестроение индекса"
       },
       "status": {

@@ -143,6 +143,31 @@ func TestServiceStopWaitsForRun(t *testing.T) {
 	}
 }
 
+func TestBackgroundMaintenanceDoesNotWaitForActiveWriter(t *testing.T) {
+	t.Parallel()
+
+	database := openTestDB(t)
+	tx, err := database.Writer().BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("BeginTx() error = %v", err)
+	}
+	// DDL гарантированно переводит транзакцию в режим записи и держит
+	// writer-lock до Rollback. Фоновый PASSIVE-чекпоинт обязан просто
+	// сообщить busy=1, а не ждать освобождения записи, как FULL/TRUNCATE.
+	if _, err := tx.ExecContext(context.Background(), "CREATE TABLE maintenance_lock_test (id INTEGER)"); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("acquire writer lock: %v", err)
+	}
+	defer tx.Rollback()
+
+	service := NewService(database, time.Hour, time.Minute, testLogger())
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := service.checkpoint(ctx, checkpointPassive); err != nil {
+		t.Fatalf("passive checkpoint waited for active writer: %v", err)
+	}
+}
+
 func TestStatusIncludesErrorOnFailure(t *testing.T) {
 	t.Parallel()
 

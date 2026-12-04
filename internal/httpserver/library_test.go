@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/filehash"
 	"bookcatalog/internal/jobs"
 )
 
@@ -275,6 +276,70 @@ func TestDeleteLibraryEndpoint(t *testing.T) {
 	}
 }
 
+func TestDeleteLibraryDoesNotWaitForFileHashing(t *testing.T) {
+	t.Parallel()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	maintenance := &fakeMaintenanceRepository{}
+	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID, Name: "Empty"}}}
+	service := catalog.NewService(repository, maintenance)
+	jobsManager := jobs.NewManager(testLogger(), 0)
+	hasher := &blockingFileHasher{started: make(chan struct{}), release: make(chan struct{})}
+	handler := New(testLogger(), Dependencies{
+		Catalog:    service,
+		Jobs:       jobsManager,
+		FileHasher: hasher,
+	}).Handler()
+
+	hashResponse := httptest.NewRecorder()
+	hashRequest := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/hash", bytes.NewReader(
+		[]byte(`{"libraryId":"`+libraryID.String()+`"}`),
+	))
+	handler.ServeHTTP(hashResponse, hashRequest)
+	if hashResponse.Code != http.StatusAccepted {
+		t.Fatalf("hash status = %d, want %d", hashResponse.Code, http.StatusAccepted)
+	}
+	var hashJob jobs.Job
+	if err := json.NewDecoder(hashResponse.Body).Decode(&hashJob); err != nil {
+		t.Fatalf("decode hash response: %v", err)
+	}
+	select {
+	case <-hasher.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hash job did not start")
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(hasher.release)
+		}
+	}()
+
+	deleteResponse := httptest.NewRecorder()
+	deleteRequest := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/delete", bytes.NewReader(
+		[]byte(`{"libraryId":"`+libraryID.String()+`","confirm":"Empty"}`),
+	))
+	handler.ServeHTTP(deleteResponse, deleteRequest)
+	if deleteResponse.Code != http.StatusAccepted {
+		t.Fatalf("delete status = %d, want %d", deleteResponse.Code, http.StatusAccepted)
+	}
+	var deleteJob jobs.Job
+	if err := json.NewDecoder(deleteResponse.Body).Decode(&deleteJob); err != nil {
+		t.Fatalf("decode delete response: %v", err)
+	}
+	final := waitForHTTPJob(t, jobsManager, deleteJob.ID)
+	if final.Status != jobs.StatusSucceeded {
+		t.Fatalf("delete job status = %q, want succeeded; error = %q", final.Status, final.Error)
+	}
+	if maintenance.deletedLibraryID != libraryID {
+		t.Errorf("deleted library ID = %s, want %s", maintenance.deletedLibraryID, libraryID)
+	}
+
+	close(hasher.release)
+	released = true
+	waitForHTTPJob(t, jobsManager, hashJob.ID)
+}
+
 func TestDeleteLibraryRequiresLibraryNameConfirmation(t *testing.T) {
 	t.Parallel()
 
@@ -294,6 +359,21 @@ func TestDeleteLibraryRequiresLibraryNameConfirmation(t *testing.T) {
 
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+type blockingFileHasher struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (hasher *blockingFileHasher) HashLibrary(ctx context.Context, _ uuid.UUID) (filehash.Result, error) {
+	close(hasher.started)
+	select {
+	case <-hasher.release:
+		return filehash.Result{}, nil
+	case <-ctx.Done():
+		return filehash.Result{}, ctx.Err()
 	}
 }
 

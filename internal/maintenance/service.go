@@ -28,6 +28,19 @@ type Status struct {
 	NextRunAt    string `json:"nextRunAt,omitempty"`
 }
 
+// checkpointMode — режим WAL-чекпоинта. Значения фиксированы в коде и никогда
+// не приходят извне, поэтому безопасно подставляются в PRAGMA.
+type checkpointMode string
+
+const (
+	// checkpointPassive не ждёт активные читатели/писатели и не блокирует новые
+	// записи. Используется во всех фоновых циклах при работающем сервере.
+	checkpointPassive checkpointMode = "PASSIVE"
+	// checkpointTruncate дополнительно обрезает WAL, но ждёт читатели и
+	// блокирует новые записи. Допустим только синхронно на старте процесса.
+	checkpointTruncate checkpointMode = "TRUNCATE"
+)
+
 // Service — периодическое обслуживание SQLite: чекпоинт WAL и optimize.
 // Первый прогон выполняется синхронно в Start (чекпоинт WAL, оставшийся
 // после некорректного завершения), далее работает ticker-цикл.
@@ -41,8 +54,8 @@ type Service struct {
 	wg     sync.WaitGroup
 
 	// runMu сериализует прогоны: внеочередной (TriggerAsync) и плановый
-	// не должны пересекаться — иначе второй TRUNCATE-чекпоинт ждёт лок
-	// первого и логирует пустой прогон с большой длительностью.
+	// не должны пересекаться — иначе второй чекпоинт и optimize конкурировали
+	// бы с первым прогоном и искажали бы его длительность.
 	runMu sync.Mutex
 
 	mu        sync.Mutex
@@ -82,7 +95,9 @@ func (service *Service) Start(ctx context.Context) {
 	service.startedAt = time.Now().UTC()
 	service.mu.Unlock()
 
-	service.runOnce(ctx)
+	// На старте конкурентной работы ещё нет: можно не только перенести WAL,
+	// но и обрезать его. В работающем сервере TRUNCATE был бы блокировщиком.
+	service.runOnce(ctx, checkpointTruncate)
 
 	ctx, service.cancel = context.WithCancel(ctx)
 	service.mu.Lock()
@@ -118,7 +133,7 @@ func (service *Service) TriggerAsync() {
 			service.triggered = false
 			service.mu.Unlock()
 		}()
-		service.runOnce(ctx)
+		service.runOnce(ctx, checkpointPassive)
 	}()
 }
 
@@ -141,7 +156,7 @@ func (service *Service) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			service.runOnce(ctx)
+			service.runOnce(ctx, checkpointPassive)
 		}
 	}
 }
@@ -149,12 +164,12 @@ func (service *Service) loop(ctx context.Context) {
 // runOnce выполняет один цикл обслуживания и обновляет статистику. Каждый
 // прогон логируется: Info при успехе (duration), Error при ошибке.
 // Параллельный прогон (плановый против внеочередного) ждёт на runMu.
-func (service *Service) runOnce(ctx context.Context) {
+func (service *Service) runOnce(ctx context.Context, checkpoint checkpointMode) {
 	service.runMu.Lock()
 	defer service.runMu.Unlock()
 
 	started := time.Now()
-	err := service.maintain(ctx)
+	err := service.maintain(ctx, checkpoint)
 	duration := time.Since(started)
 
 	service.mu.Lock()
@@ -165,52 +180,62 @@ func (service *Service) runOnce(ctx context.Context) {
 	service.nextRunAt = started.Add(service.interval).UTC()
 	if err != nil {
 		service.lastErr = err.Error()
-		service.logger.Error("maintenance run failed", "error", err, "duration", duration)
+		service.logger.Error("maintenance run failed",
+			"error", err, "duration", duration, "checkpoint_mode", checkpoint)
 		return
 	}
 	service.lastErr = ""
-	service.logger.Info("maintenance run complete", "duration", duration)
+	service.logger.Info("maintenance run complete", "duration", duration, "checkpoint_mode", checkpoint)
 }
 
-// maintain выполняет один цикл обслуживания. Оба шага идемпотентны и
-// безопасны при конкурентных читателях; busy_timeout пула разрешает
-// кратковременное ожидание активных снапшотов читателей.
-//
-// Чекпоинт выполняется через reader-пул, а не writer: это не пишущая
-// транзакция, но на большом WAL (после импорта) копирование кадров занимает
-// десятки секунд, и всё это время единственное writer-соединение простаивало
-// бы, блокируя пользовательские записи. optimize пишет статистику и потому
-// остаётся на writer-пуле.
-func (service *Service) maintain(ctx context.Context) error {
+// checkpoint переносит доступные WAL-кадры в основную базу. PASSIVE возвращает
+// busy=1 при активной записи/чтении, не ожидая их завершения: следующий цикл
+// продолжит работу. TRUNCATE используется только на старте.
+func (service *Service) checkpoint(ctx context.Context, mode checkpointMode) error {
+	started := time.Now()
+	// Все режимы возвращают строку (busy, log, checkpointed).
+	rows, err := service.db.Reader().QueryContext(ctx, "PRAGMA wal_checkpoint("+string(mode)+")")
+	if err != nil {
+		return fmt.Errorf("wal checkpoint %s: %w", mode, err)
+	}
+	var busy, logFrames, checkpointed int
+	if rows.Next() {
+		if err := rows.Scan(&busy, &logFrames, &checkpointed); err != nil {
+			rows.Close()
+			return fmt.Errorf("read checkpoint result: %w", err)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("wal checkpoint iterate: %w", err)
+	}
+	attrs := []any{
+		"mode", mode,
+		"log_frames", logFrames,
+		"checkpointed", checkpointed,
+		"duration", time.Since(started),
+	}
+	if busy != 0 {
+		service.logger.Warn("wal checkpoint incomplete: database is busy", attrs...)
+	} else {
+		service.logger.Info("wal checkpoint complete", attrs...)
+	}
+	return nil
+}
+
+// maintain выполняет один цикл обслуживания. Чекпоинт идёт через reader-пул:
+// на большом WAL копирование кадров не занимает единственное writer-соединение
+// приложения. При этом режим принципиален: FULL/RESTART/TRUNCATE блокируют новые
+// SQLite-записи, несмотря на reader-пул. Поэтому фоном разрешён только PASSIVE;
+// TRUNCATE выполняется лишь синхронно на старте, до запуска остальных воркеров.
+// optimize пишет статистику и сериализуется с остальными записями writer-пулом.
+func (service *Service) maintain(ctx context.Context, checkpoint checkpointMode) error {
 	// Ограничиваем время одного цикла, чтобы не копить WAL при тяжёлом чекпоинте.
 	ctx, cancel := context.WithTimeout(ctx, service.runTimeout)
 	defer cancel()
 
-	checkpointStarted := time.Now()
-	// wal_checkpoint(TRUNCATE) возвращает строку (busy, log, checkpointed).
-	checkpointRows, err := service.db.Reader().QueryContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
-	if err != nil {
-		return fmt.Errorf("wal checkpoint: %w", err)
-	}
-	var busy, logFrames, checkpointed int
-	if checkpointRows.Next() {
-		if err := checkpointRows.Scan(&busy, &logFrames, &checkpointed); err != nil {
-			checkpointRows.Close()
-			return fmt.Errorf("read checkpoint result: %w", err)
-		}
-	}
-	checkpointRows.Close()
-	if err := checkpointRows.Err(); err != nil {
-		return fmt.Errorf("wal checkpoint iterate: %w", err)
-	}
-	if busy != 0 {
-		service.logger.Warn("wal checkpoint incomplete: readers hold old snapshots",
-			"log_frames", logFrames, "checkpointed", checkpointed,
-			"duration", time.Since(checkpointStarted))
-	} else {
-		service.logger.Info("wal checkpoint complete",
-			"log_frames", logFrames, "checkpointed", checkpointed,
-			"duration", time.Since(checkpointStarted))
+	if err := service.checkpoint(ctx, checkpoint); err != nil {
+		return err
 	}
 
 	// optimize обновляет sqlite_stat1 только для таблиц, изменившихся

@@ -225,6 +225,26 @@ func run() error {
 	}
 	logger.Info("databases opened", "dataDir", cfg.DataDir)
 
+	// Стартовый TRUNCATE-чекпоинт должен завершиться до любых фоновых
+	// воркеров: в отличие от последующих PASSIVE-прогонов он ждёт читателей
+	// и блокирует новые SQLite-записи. Дальше сервис только планово/после
+	// импорта переносит WAL без остановки записей.
+	maintenanceInterval := cfg.MaintenanceInterval
+	if !cfg.MaintenanceEnabled {
+		maintenanceInterval = 0
+	}
+	maintenanceService := maintenance.NewService(
+		databases.Catalog,
+		maintenanceInterval,
+		cfg.MaintenanceRunTimeout,
+		logger,
+	)
+	maintenanceService.Start(context.Background())
+	defer maintenanceService.Stop()
+	if maintenanceInterval > 0 {
+		logger.Info("maintenance started", "interval", maintenanceInterval)
+	}
+
 	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
 	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
 	publicationStore.SetImportChunkSize(cfg.ImportChunkSize)
@@ -324,24 +344,9 @@ func run() error {
 		logger.Info("OIDC login disabled")
 	}
 
-	maintenanceInterval := cfg.MaintenanceInterval
-	if !cfg.MaintenanceEnabled {
-		maintenanceInterval = 0
-	}
-	maintenanceService := maintenance.NewService(
-		databases.Catalog,
-		maintenanceInterval,
-		cfg.MaintenanceRunTimeout,
-		logger,
-	)
 	// После импорта WAL чекпоинтится сразу, не дожидаясь расписания:
 	// авточекпоинт на коммитах отключён (замедлял чанкованный импорт).
 	importer.SetCheckpointTrigger(maintenanceService.TriggerAsync)
-	maintenanceService.Start(context.Background())
-	defer maintenanceService.Stop()
-	if maintenanceInterval > 0 {
-		logger.Info("maintenance started", "interval", maintenanceInterval)
-	}
 
 	// Фоновые задачи (импорт, удаление, очистка библиотек, реиндекс):
 	// HTTP-эндпоинты только ставят задачи, работа идёт здесь.

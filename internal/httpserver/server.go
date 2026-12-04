@@ -643,13 +643,15 @@ func (s *Server) handleHashLibraryFiles(w http.ResponseWriter, r *http.Request) 
 }
 
 // submitHashJob ставит задачу library.hash_files для библиотеки.
-// Неэксклюзивная: поисковый индекс не трогает, распаковки ограничены общим
-// лимитером filehash-сервиса.
+// Независимая: поисковый индекс не трогает, распаковки ограничены общим
+// лимитером filehash-сервиса, а защищённая запись хэшей допускает параллельный
+// импорт/удаление. Долгое хэширование не должно держать очередь эксклюзивных задач.
 func (s *Server) submitHashJob(libraryID uuid.UUID) (jobs.Job, error) {
 	return s.deps.Jobs.Submit(jobs.SubmitOptions{
-		Kind:      jobs.KindLibraryHashFiles,
-		LibraryID: libraryID,
-		Key:       libraryJobKey(jobs.KindLibraryHashFiles, libraryID),
+		Kind:        jobs.KindLibraryHashFiles,
+		LibraryID:   libraryID,
+		Key:         libraryJobKey(jobs.KindLibraryHashFiles, libraryID),
+		Independent: true,
 		Run: func(ctx context.Context) (any, error) {
 			return s.deps.FileHasher.HashLibrary(ctx, libraryID)
 		},
