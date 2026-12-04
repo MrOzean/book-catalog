@@ -73,4 +73,16 @@ describe('CatalogPrefs', () => {
     prefs.setCompactPanel(false);
     expect(new CatalogPrefs().compactPanel()).toBe(false);
   });
+
+  it('defaults to grid view and persists the list view choice', () => {
+    const prefs = new CatalogPrefs();
+    expect(prefs.listView()).toBe(false);
+
+    prefs.setListView(true);
+    expect(prefs.listView()).toBe(true);
+    expect(new CatalogPrefs().listView()).toBe(true);
+
+    prefs.setListView(false);
+    expect(new CatalogPrefs().listView()).toBe(false);
+  });
 });

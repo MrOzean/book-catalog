@@ -85,6 +85,13 @@ nz-spin {
   font-size: 1.05rem;
 }
 
+// Аннотация — plain text с абзацами через \n (см. normalizeAnnotation).
+.publication__annotation {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
 .publication__path {
   word-break: break-all;
   font-size: 0.85rem;

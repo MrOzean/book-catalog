@@ -141,6 +141,22 @@ export class AdminLibraryPage {
     );
   }
 
+  protected extractAnnotations(): void {
+    this.launcher.launch(
+      `${this.libraryId}:annotations`,
+      () => this.librariesService.postApiV1LibrariesAnnotations({ request: { libraryId: this.libraryId } }),
+      'admin.library.annotationsQueued'
+    );
+  }
+
+  protected hashFiles(): void {
+    this.launcher.launch(
+      `${this.libraryId}:hash`,
+      () => this.librariesService.postApiV1LibrariesHash({ request: { libraryId: this.libraryId } }),
+      'admin.library.hashQueued'
+    );
+  }
+
   protected cleanupLibrary(): void {
     this.launcher.launch(
       `${this.libraryId}:cleanup`,

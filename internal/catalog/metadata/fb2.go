@@ -25,16 +25,17 @@ type fb2Description struct {
 	PublishInfo fb2PublishInfo `xml:"publish-info"`
 }
 
-// fb2TitleInfo — title-info: жанры, авторы, заголовок, ключевые слова,
-// дата, язык и серии книги.
+// fb2TitleInfo — title-info: жанры, авторы, заголовок, аннотация,
+// ключевые слова, дата, язык и серии книги.
 type fb2TitleInfo struct {
-	Genres    []string      `xml:"genre"`
-	Authors   []fb2Author   `xml:"author"`
-	BookTitle string        `xml:"book-title"`
-	Keywords  string        `xml:"keywords"`
-	Date      fb2Date       `xml:"date"`
-	Language  string        `xml:"lang"`
-	Sequences []fb2Sequence `xml:"sequence"`
+	Genres     []string      `xml:"genre"`
+	Authors    []fb2Author   `xml:"author"`
+	BookTitle  string        `xml:"book-title"`
+	Annotation []string      `xml:"annotation>p"`
+	Keywords   string        `xml:"keywords"`
+	Date       fb2Date       `xml:"date"`
+	Language   string        `xml:"lang"`
+	Sequences  []fb2Sequence `xml:"sequence"`
 }
 
 // fb2Author — автор книги (или создатель документа): ФИО по частям либо
@@ -107,8 +108,11 @@ func ParseFB2(reader io.Reader) (Metadata, error) {
 		Title:    strings.TrimSpace(titleInfo.BookTitle),
 		Language: strings.TrimSpace(titleInfo.Language),
 		Genres:   append([]string(nil), titleInfo.Genres...),
-		Keywords: splitKeywordString(titleInfo.Keywords),
-		Year:     parseYear(titleInfo.Date.text()),
+		// normalizeAnnotation (общая с ParseFB2Details) склеивает абзацы
+		// и урезает аннотацию до maxAnnotationLength.
+		Annotation: normalizeAnnotation(titleInfo.Annotation),
+		Keywords:   splitKeywordString(titleInfo.Keywords),
+		Year:       parseYear(titleInfo.Date.text()),
 	}
 
 	for _, author := range titleInfo.Authors {

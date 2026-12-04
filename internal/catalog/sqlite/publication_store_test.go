@@ -180,6 +180,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
       <genre>sf_action</genre>
       <author><first-name>Иван</first-name><last-name>Петров</last-name></author>
       <book-title>Книга метаданных</book-title>
+      <annotation><p>Аннотация книги</p><p>Второй абзац.</p></annotation>
       <date>2020-01-01</date>
       <keywords>тест, metadata</keywords>
       <lang>ru</lang>
@@ -204,6 +205,9 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 	publication := page.Items[0]
 	if publication.Title != "Книга метаданных" || publication.Language != "ru" || publication.Year != 2020 {
 		t.Errorf("metadata = %+v", publication)
+	}
+	if publication.Annotation != "Аннотация книги\nВторой абзац." {
+		t.Errorf("annotation = %q", publication.Annotation)
 	}
 	if publication.ISBN != "9785171234567" || publication.SeriesName != "Серия метаданных" || publication.SeriesNumber != "1" {
 		t.Errorf("identifiers/series = %+v", publication)

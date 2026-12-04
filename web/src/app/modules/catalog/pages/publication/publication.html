@@ -32,6 +32,13 @@
             </p>
           }
 
+          @if (book.annotation) {
+            <div class="publication__annotation-block">
+              <h2>{{ 'publication.annotation' | transloco }}</h2>
+              <p class="publication__annotation">{{ book.annotation }}</p>
+            </div>
+          }
+
           <nz-descriptions [nzColumn]="descriptionColumns" nzSize="small" nzBordered>
             @if (book.seriesName) {
               <nz-descriptions-item [nzTitle]="'publication.series' | transloco">

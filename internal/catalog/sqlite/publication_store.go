@@ -618,15 +618,23 @@ func prepareImportStatements(ctx context.Context, tx *sql.Tx) (*importStatements
 	insertPublication, err := tx.PrepareContext(ctx, `
 		INSERT INTO publications (
 			id, library_id, generation_id, source_item_key,
-			title, sort_title, language, publication_type,
+			title, sort_title, annotation, annotation_checked, language, publication_type,
 			year, rating, isbn, series_name, sort_series_name, series_number,
 			genres, keywords, libid, raw_data, deleted, available_format,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, '', ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, '', ?, ?)
 		ON CONFLICT (library_id, source_item_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			title = excluded.title,
 			sort_title = excluded.sort_title,
+			-- Аннотация: свежий разбор метаданных (folder-импорт, checked=1)
+			-- перезаписывает; запись без разбора (INPX, checked=0) сохраняет
+			-- аннотацию, извлечённую фоновой задачей library.annotations.
+			annotation = CASE
+				WHEN excluded.annotation_checked = 1 THEN excluded.annotation
+				ELSE publications.annotation
+			END,
+			annotation_checked = MAX(publications.annotation_checked, excluded.annotation_checked),
 			language = excluded.language,
 			publication_type = excluded.publication_type,
 			year = excluded.year,
@@ -905,6 +913,8 @@ func (session *publicationImportSession) writePublication(
 		publication.SourceItemKey,
 		publication.Title,
 		publication.SortTitle,
+		publication.Annotation,
+		publication.AnnotationChecked,
 		publication.Language,
 		"",
 		yearValue,
@@ -1699,7 +1709,7 @@ func (store *PublicationStore) ListPublications(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT
 			p.id, p.library_id, p.generation_id,
-			p.source_item_key, p.title, p.sort_title,
+			p.source_item_key, p.title, p.sort_title, p.annotation,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
 			p.genres, p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.archive_path,
@@ -2141,7 +2151,7 @@ func (store *PublicationStore) ListPublicationsByIDs(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT
 			p.id, p.library_id, p.generation_id,
-			p.source_item_key, p.title, p.sort_title,
+			p.source_item_key, p.title, p.sort_title, p.annotation,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
 			p.genres, p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.archive_path,
@@ -2758,6 +2768,7 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		&publication.SourceItemKey,
 		&publication.Title,
 		&publication.SortTitle,
+		&publication.Annotation,
 		&publication.Language,
 		&year,
 		&rating,

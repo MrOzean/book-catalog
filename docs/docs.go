@@ -547,6 +547,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/libraries/annotations": {
+            "post": {
+                "description": "Ставит фоновую задачу library.annotations: догоняет аннотации публикаций, чьи метаданные импорт не разбирал (записи INPX, старые импорты). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Извлечь аннотации из файлов",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ExtractLibraryAnnotationsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/libraries/cleanup": {
             "post": {
                 "description": "Ставит фоновую задачу library.cleanup: удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются. Результат — через /api/v1/jobs.",
@@ -4056,6 +4102,14 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.ExtractLibraryAnnotationsRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.HashLibraryFilesRequest": {
             "type": "object",
             "properties": {
@@ -4408,6 +4462,7 @@ const docTemplate = `{
                 "library.cleanup",
                 "library.refresh_availability",
                 "library.hash_files",
+                "library.annotations",
                 "search.reindex"
             ],
             "x-enum-varnames": [
@@ -4416,6 +4471,7 @@ const docTemplate = `{
                 "KindLibraryCleanup",
                 "KindLibraryRefreshAvailability",
                 "KindLibraryHashFiles",
+                "KindLibraryAnnotations",
                 "KindSearchReindex"
             ]
         },

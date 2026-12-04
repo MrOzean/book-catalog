@@ -162,6 +162,15 @@ type Publication struct {
 	SourceItemKey string        `json:"sourceItemKey"`
 	Title         string        `json:"title"`
 	SortTitle     string        `json:"sortTitle"`
+	// Annotation — аннотация из метаданных файла (FB2 title-info/annotation,
+	// EPUB dc:description), урезанная до разумного объёма при импорте.
+	// У записей INPX-источников аннотации нет.
+	Annotation string `json:"annotation,omitempty"`
+	// AnnotationChecked — метаданные файла уже разбирались на предмет
+	// аннотации (импорт folder-источника или фоновая задача
+	// library.annotations): отличает «аннотации нет» от «ещё не
+	// извлекалась». В JSON не сериализуется.
+	AnnotationChecked bool `json:"-"`
 	Authors       []Contributor `json:"authors,omitempty"`
 	Language      string        `json:"language,omitempty"`
 	Genres        []string      `json:"genres,omitempty"`

@@ -150,10 +150,10 @@
       @if (!loading() && items().length === 0) {
         <nz-empty [nzNotFoundContent]="'catalog.empty' | transloco" />
       } @else {
-        <ul class="catalog__grid">
+        <ul class="catalog__grid" [class.catalog__grid--list]="listView()">
           @for (publication of items(); track publication.id) {
             <li>
-              <bc-publication-card [publication]="publication" />
+              <bc-publication-card [publication]="publication" [layout]="listView() ? 'list' : 'grid'" />
             </li>
           }
         </ul>

@@ -213,6 +213,13 @@
       </label>
       <label
         nz-checkbox
+        [ngModel]="catalogPrefs.listView()"
+        (ngModelChange)="catalogPrefs.setListView($event)"
+      >
+        {{ 'profile.interfaceListView' | transloco }}
+      </label>
+      <label
+        nz-checkbox
         [ngModel]="readingPrefs.infiniteScroll()"
         (ngModelChange)="readingPrefs.setInfiniteScroll($event)"
       >

@@ -1,4 +1,4 @@
-<a class="card" [routerLink]="['/catalog', publication().id]">
+<a class="card" [class.card--list]="layout() === 'list'" [routerLink]="['/catalog', publication().id]">
   <div class="card__cover">
     <bc-cover
       [fileId]="publication().file?.id"
@@ -21,6 +21,12 @@
           · {{ 'card.seriesNumber' | transloco: { number: publication().seriesNumber } }}
         }
       </p>
+    }
+    @if (genresLine()) {
+      <p class="card__genres">{{ genresLine() }}</p>
+    }
+    @if (publication().annotation) {
+      <p class="card__annotation">{{ publication().annotation }}</p>
     }
     <p class="card__meta">
       @if (publication().file?.format) {

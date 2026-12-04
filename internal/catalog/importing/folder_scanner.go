@@ -124,6 +124,10 @@ func (OSFolderScanner) Scan(
 			ISBN:          bookMetadata.ISBN,
 			SeriesName:    bookMetadata.SeriesName,
 			SeriesNumber:  bookMetadata.SeriesNumber,
+			Annotation:    bookMetadata.Annotation,
+			// Метаданные файла разобраны (или парсера нет — txt/md):
+			// фоновой задаче извлечения аннотаций эта запись не нужна.
+			AnnotationChecked: true,
 			File: &catalog.MediaFile{
 				SourceItemKey: relativePath,
 				RelativePath:  relativePath,

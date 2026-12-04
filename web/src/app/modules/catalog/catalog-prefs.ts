@@ -27,6 +27,7 @@ const DEFAULT_QUICK_FILTERS: QuickFilterKey[] = ['language', 'availability'];
 const QUICK_STORAGE_KEY = 'bookcatalog.catalog.quickFilters';
 const INFINITE_STORAGE_KEY = 'bookcatalog.catalog.infiniteScroll';
 const COMPACT_STORAGE_KEY = 'bookcatalog.catalog.compactPanel';
+const LIST_VIEW_STORAGE_KEY = 'bookcatalog.catalog.listView';
 
 /** localStorage может отсутствовать (тесты) — не падаем. */
 function storage(): Storage | null {
@@ -75,9 +76,15 @@ function loadCompactPanel(): boolean {
   return raw === null || raw === undefined ? defaultCompactPanel() : raw === 'true';
 }
 
+/** Сохранённый вид каталога; нет записи — сетка карточек. */
+function loadListView(): boolean {
+  return storage()?.getItem(LIST_VIEW_STORAGE_KEY) === 'true';
+}
+
 /**
- * Предпочтения каталога: набор быстрых фильтров панели и режим листания
- * (пейджер / бесконечная лента). Хранятся в localStorage, позже переедут
+ * Предпочтения каталога: набор быстрых фильтров панели, режим листания
+ * (пейджер / бесконечная лента) и вид списка (сетка карточек / широкие
+ * карточки списком). Хранятся в localStorage, позже переедут
  * в профиль пользователя на сервере (как плотность таблиц).
  */
 @Injectable({ providedIn: 'root' })
@@ -86,6 +93,8 @@ export class CatalogPrefs {
   readonly infiniteScroll = signal<boolean>(loadInfiniteScroll());
   /** Компактная панель (всё в одну строку); дефолт — телефон. */
   readonly compactPanel = signal<boolean>(loadCompactPanel());
+  /** Вид каталога: false — сетка карточек, true — список широких карточек. */
+  readonly listView = signal<boolean>(loadListView());
 
   setQuickFilters(filters: QuickFilterKey[]): void {
     storage()?.setItem(QUICK_STORAGE_KEY, JSON.stringify(filters));
@@ -106,5 +115,10 @@ export class CatalogPrefs {
   setCompactPanel(value: boolean): void {
     storage()?.setItem(COMPACT_STORAGE_KEY, String(value));
     this.compactPanel.set(value);
+  }
+
+  setListView(value: boolean): void {
+    storage()?.setItem(LIST_VIEW_STORAGE_KEY, String(value));
+    this.listView.set(value);
   }
 }

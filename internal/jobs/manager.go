@@ -42,6 +42,10 @@ const (
 	// KindLibraryHashFiles — фоновое вычисление контентных хэшей файлов
 	// библиотеки (второй слой идентичности личных данных чтения).
 	KindLibraryHashFiles Kind = "library.hash_files"
+	// KindLibraryAnnotations — фоновое извлечение аннотаций из файлов
+	// книг (догоняет каталоги, импортированные до появления аннотаций,
+	// и записи INPX, у которых аннотации в описании источника нет).
+	KindLibraryAnnotations Kind = "library.annotations"
 	// KindSearchReindex — перестроение поискового индекса.
 	KindSearchReindex Kind = "search.reindex"
 )

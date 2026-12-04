@@ -41,6 +41,7 @@ const KINDS: jobs_Kind[] = [
   'library.cleanup',
   'library.refresh_availability',
   'library.hash_files',
+  'library.annotations',
   'search.reindex'
 ];
 

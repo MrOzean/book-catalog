@@ -1,11 +1,15 @@
 import { UpperCasePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { Cover } from '@app/ui/cover/cover';
+
+/** Раскладка карточки: grid — вертикальная плитка, list — широкая строка списка. */
+export type PublicationCardLayout = 'grid' | 'list';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -16,6 +20,9 @@ import { Cover } from '@app/ui/cover/cover';
 })
 export class PublicationCard {
   readonly publication = input.required<catalog_Publication>();
+  readonly layout = input<PublicationCardLayout>('grid');
+
+  private readonly genres = inject(GenreDictionary);
 
   /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */
   protected readonly fileGone = signal(false);
@@ -43,6 +50,11 @@ export class PublicationCard {
     const authors = this.publication().authors ?? [];
     return authors.map((author) => author.name).filter(Boolean).join(', ');
   });
+
+  /** Жанры человеческими названиями (справочник i18n); в grid-раскладке не показываются. */
+  protected readonly genresLine = computed(() =>
+    (this.publication().genres ?? []).map((code) => this.genres.name(code)).join(' · ')
+  );
 
   protected readonly initials = computed(() => {
     const title = this.publication().title ?? '';

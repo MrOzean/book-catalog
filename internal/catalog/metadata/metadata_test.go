@@ -73,6 +73,9 @@ func TestParseFB2(t *testing.T) {
 	if result.SeriesName != "Тестовая серия" || result.SeriesNumber != "2.5" {
 		t.Errorf("Series = %q/%q", result.SeriesName, result.SeriesNumber)
 	}
+	if result.Annotation != "Описание" {
+		t.Errorf("Annotation = %q", result.Annotation)
+	}
 }
 
 func TestParseFB2Windows1251(t *testing.T) {
@@ -169,6 +172,9 @@ func TestParseEPUB(t *testing.T) {
 	if len(result.Keywords) != 2 || result.Keywords[1] != "epub" {
 		t.Errorf("Keywords = %+v", result.Keywords)
 	}
+	if result.Annotation != "Первый абзац & описания.\nВторой абзац." {
+		t.Errorf("Annotation = %q", result.Annotation)
+	}
 }
 
 func createTestEPUB(t *testing.T) string {
@@ -198,6 +204,7 @@ func createTestEPUB(t *testing.T) string {
     <dc:date>2021-11-20</dc:date>
     <dc:subject>Fiction</dc:subject>
     <dc:subject>Adventure</dc:subject>
+    <dc:description><p>Первый абзац &amp; описания.</p><p>Второй <b>абзац</b>.</p></dc:description>
     <dc:language>en</dc:language>
     <meta name="calibre:series" content="Digital Series"/>
     <meta name="calibre:series_index" content="3"/>

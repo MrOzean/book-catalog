@@ -33,6 +33,7 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import { DeviceService } from '@app/services/device/device.service';
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
@@ -45,7 +46,6 @@ import { CatalogFacetValues } from '../../catalog-facet-values';
 import { CatalogPrefs, QuickFilterKey } from '../../catalog-prefs';
 import { activeFilterChips, parseCatalogQuery, CatalogQuery, FilterChipKey } from '../../catalog-query';
 import { GenreSelect } from '../../genre-select/genre-select';
-import { GenreDictionary } from '../../genre-dictionary';
 import { languageName } from '../../language-names';
 
 const PAGE_SIZE = 24;
@@ -224,6 +224,8 @@ export class CatalogPage {
   protected readonly quickFilters = computed(() => this.prefs.quickFilters());
   protected readonly infinite = computed(() => this.prefs.infiniteScroll());
   protected readonly compactPanel = computed(() => this.prefs.compactPanel());
+  /** Вид каталога: список широких карточек вместо сетки (настройка в профиле). */
+  protected readonly listView = computed(() => this.prefs.listView());
   /** Телефон + компактная панель: сортировка — иконка-кнопка с модалкой. */
   protected readonly sortAsButton = computed(
     () => this.device.formFactor === 'mobile' && this.compactPanel()

@@ -14,7 +14,10 @@ const TEST_LANGS = {
       noTitle: 'Без названия',
       missing: 'нет файла',
       seriesNumber: '№{{number}}'
-    }
+    },
+    genreTree: [
+      { code: 'sf', name: 'Научная фантастика', genres: [{ code: 'sf_action', name: 'Боевая фантастика' }] }
+    ]
   }
 };
 
@@ -120,5 +123,50 @@ describe('PublicationCard', () => {
     await fixture.whenStable();
 
     expect(compiled.querySelector('.card__badge--missing')?.textContent).toContain('нет файла');
+  });
+
+  it('renders genres and annotation in the list layout', async () => {
+    const fixture = TestBed.createComponent(PublicationCard);
+    fixture.componentRef.setInput('layout', 'list');
+    fixture.componentRef.setInput('publication', {
+      id: 'pub-5',
+      title: 'Солярис',
+      genres: ['sf_action', 'unknown_genre'],
+      annotation: 'Первый абзац.\nВторой абзац.',
+      file: { id: 'file-5', format: 'fb2', availability: 'available' }
+    });
+    fixture.detectChanges();
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-5')
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('a')?.classList).toContain('card--list');
+    // Известный код жанра локализуется справочником, неизвестный — как есть.
+    expect(compiled.querySelector('.card__genres')?.textContent).toContain('Боевая фантастика');
+    expect(compiled.querySelector('.card__genres')?.textContent).toContain('unknown_genre');
+    expect(compiled.querySelector('.card__annotation')?.textContent).toContain('Первый абзац.');
+  });
+
+  it('shows genres and annotation in the grid layout too', async () => {
+    const fixture = TestBed.createComponent(PublicationCard);
+    fixture.componentRef.setInput('publication', {
+      id: 'pub-6',
+      title: 'Солярис',
+      genres: ['sf_action'],
+      annotation: 'Аннотация',
+      file: { id: 'file-6', format: 'fb2', availability: 'available' }
+    });
+    fixture.detectChanges();
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-6')
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('a')?.classList).not.toContain('card--list');
+    expect(compiled.querySelector('.card__genres')?.textContent).toContain('Боевая фантастика');
+    expect(compiled.querySelector('.card__annotation')?.textContent).toContain('Аннотация');
   });
 });

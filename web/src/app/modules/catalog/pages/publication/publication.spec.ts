@@ -18,6 +18,7 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 const PUBLICATION: catalog_Publication = {
   id: 'pub-1',
   title: 'Война и мир',
+  annotation: 'Первый абзац.\nВторой абзац.',
   file: { id: 'file-1', format: 'fb2', availability: 'available', size: 1024 }
 };
 
@@ -76,6 +77,14 @@ describe('PublicationPage', () => {
     const fixture = await openPage();
     http.expectNone((r) => r.url.includes('/api/v1/reading/'));
     expect((fixture.nativeElement as HTMLElement).querySelector('.publication__reading')).toBeNull();
+  });
+
+  it('renders the annotation block', async () => {
+    await setup();
+    const fixture = await openPage();
+    const annotation = (fixture.nativeElement as HTMLElement).querySelector('.publication__annotation');
+    expect(annotation?.textContent).toContain('Первый абзац.');
+    expect(annotation?.textContent).toContain('Второй абзац.');
   });
 
   it('loads status and progress for an authenticated user', async () => {

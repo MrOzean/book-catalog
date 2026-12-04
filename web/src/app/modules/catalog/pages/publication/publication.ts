@@ -21,10 +21,10 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import type { reading_Progress } from '@app/api/generated/models/reading_Progress';
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { downloadUrl, formatBytes } from '@app/services/format';
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { Cover } from '@app/ui/cover/cover';
 import { isReadableFormat } from '@app/modules/reader/readable-formats';
-import { GenreDictionary } from '../../genre-dictionary';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,

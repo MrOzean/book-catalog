@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
+	"bookcatalog/internal/annotation"
 	"bookcatalog/internal/backup"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
@@ -327,6 +328,11 @@ func run() error {
 	// делят общий лимитер с обложками и ресурсами.
 	fileHashService := filehash.NewService(publicationStore, libraryStore, extractLimiter)
 
+	// Фоновое извлечение аннотаций: записи INPX приходят без них, а старые
+	// каталоги импортировались до появления аннотаций. Тот же лимитер
+	// распаковок, что у хэшей и обложек.
+	annotationService := annotation.NewService(publicationStore, libraryStore, extractLimiter)
+
 	var oidcClient *oidc.Client
 	if cfg.OIDC.Issuer != "" {
 		oidcClient = oidc.NewClient(oidc.Config{
@@ -375,6 +381,7 @@ func run() error {
 			Maintenance:          maintenanceService,
 			ReadingState:         readingStateService,
 			FileHasher:           fileHashService,
+			AnnotationExtractor:  annotationService,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},
 			SwaggerUI:            httpSwagger.WrapHandler,

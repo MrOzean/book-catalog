@@ -134,9 +134,10 @@ func ParseEPUBDetails(readerAt io.ReaderAt, size int64) (EPUBDetails, error) {
 	return details, nil
 }
 
-// normalizeDescription объединяет и урезает описание до разумного объёма.
-func normalizeDescription(values []string) string {
-	joined := strings.TrimSpace(strings.Join(values, "\n"))
+// normalizeDescription переводит сырой dc:description OPF в простой текст
+// (разметка вычищается htmlToText) и урезает его до разумного объёма.
+func normalizeDescription(values []opfDescription) string {
+	joined := htmlToText(joinDescriptions(values))
 	if len(joined) > maxDescriptionLength {
 		joined = joined[:maxDescriptionLength] + "…"
 	}

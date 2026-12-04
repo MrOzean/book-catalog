@@ -37,15 +37,32 @@ type opfPackage struct {
 // dc:, но encoding/xml сопоставляет их по локальному имени — в тегах
 // префикс не нужен.
 type opfMetadata struct {
-	Titles       []string        `xml:"title"`
-	Creators     []string        `xml:"creator"`
-	Contributors []string        `xml:"contributor"`
-	Subjects     []string        `xml:"subject"`
-	Description  []string        `xml:"description"`
-	Identifiers  []opfIdentifier `xml:"identifier"`
-	Dates        []string        `xml:"date"`
-	Languages    []string        `xml:"language"`
-	Meta         []opfMeta       `xml:"meta"`
+	Titles       []string         `xml:"title"`
+	Creators     []string         `xml:"creator"`
+	Contributors []string         `xml:"contributor"`
+	Subjects     []string         `xml:"subject"`
+	Description  []opfDescription `xml:"description"`
+	Identifiers  []opfIdentifier  `xml:"identifier"`
+	Dates        []string         `xml:"date"`
+	Languages    []string         `xml:"language"`
+	Meta         []opfMeta        `xml:"meta"`
+}
+
+// opfDescription — dc:description. Содержимое нередко размечено XHTML
+// (<p>, <b>, <br>), а строковое поле encoding/xml собирает только прямой
+// chardata и теряет вложенную разметку — поэтому содержимое захватывается
+// сырым XML (innerxml), а простой текст из него извлекает htmlToText.
+type opfDescription struct {
+	Inner string `xml:",innerxml"`
+}
+
+// joinDescriptions склеивает сырые dc:description OPF в одну строку.
+func joinDescriptions(values []opfDescription) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		parts = append(parts, value.Inner)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // opfIdentifier — идентификатор Dublin Core: атрибут scheme (ISBN, UUID и т.п.)
@@ -110,6 +127,10 @@ func ParseEPUB(reader io.ReaderAt, size int64) (Metadata, error) {
 		Language: firstNonEmpty(metadata.Languages...),
 		Genres:   append([]string(nil), metadata.Subjects...),
 		Authors:  append([]string(nil), metadata.Creators...),
+		// Описание OPF бывает с HTML-разметкой — в аннотацию каталога
+		// идёт plain text; normalizeAnnotation (общая с FB2) урезает
+		// результат до maxAnnotationLength.
+		Annotation: normalizeAnnotation([]string{htmlToText(joinDescriptions(metadata.Description))}),
 	}
 	if result.Title == "" {
 		// Документ без обязательного dc:title валиден формально редко,

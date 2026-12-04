@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/annotation"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
@@ -82,6 +83,12 @@ type FileHasher interface {
 	HashLibrary(ctx context.Context, libraryID uuid.UUID) (filehash.Result, error)
 }
 
+// AnnotationExtractor извлекает аннотации из файлов книг библиотеки
+// (задача library.annotations).
+type AnnotationExtractor interface {
+	ExtractLibrary(ctx context.Context, libraryID uuid.UUID) (annotation.Result, error)
+}
+
 // PublicationSearcher выполняет полнотекстовый поиск и выдачу фильтров.
 type PublicationSearcher interface {
 	Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
@@ -132,6 +139,10 @@ type Dependencies struct {
 	// nil — маршруты /api/v1/reading/* не регистрируются.
 	ReadingState    *reading.Service
 	FileHasher      FileHasher
+	// AnnotationExtractor — задача library.annotations; nil — endpoint
+	// /api/v1/libraries/annotations не регистрируется и после импорта
+	// задача не ставится.
+	AnnotationExtractor AnnotationExtractor
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
@@ -288,6 +299,9 @@ func (s *Server) routes() {
 	}
 	if s.deps.FileHasher != nil && s.deps.Jobs != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/hash", s.requireAdmin(s.handleHashLibraryFiles))
+	}
+	if s.deps.AnnotationExtractor != nil && s.deps.Jobs != nil {
+		s.mux.HandleFunc("POST /api/v1/libraries/annotations", s.requireAdmin(s.handleExtractLibraryAnnotations))
 	}
 	if s.deps.ReadingState != nil && s.deps.Importer != nil && s.deps.Users != nil {
 		// Личные данные чтения: прогресс по ReaderLocator, статусы,
@@ -591,6 +605,15 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 						"library_id", request.LibraryID, "error", hashErr)
 				}
 			}
+			// Догоняющее извлечение аннотаций — по той же схеме: записи
+			// INPX приходят без аннотаций, их метаданные разбирает фон.
+			if s.deps.AnnotationExtractor != nil {
+				if _, annotationErr := s.submitAnnotationJob(request.LibraryID); annotationErr != nil &&
+					!errors.Is(annotationErr, jobs.ErrJobAlreadyRunning) {
+					s.logger.Warn("annotations job submit after import failed",
+						"library_id", request.LibraryID, "error", annotationErr)
+				}
+			}
 			return result, nil
 		},
 	})
@@ -654,6 +677,61 @@ func (s *Server) submitHashJob(libraryID uuid.UUID) (jobs.Job, error) {
 		Independent: true,
 		Run: func(ctx context.Context) (any, error) {
 			return s.deps.FileHasher.HashLibrary(ctx, libraryID)
+		},
+	})
+}
+
+// ExtractLibraryAnnotationsRequest — тело запроса на извлечение аннотаций.
+type ExtractLibraryAnnotationsRequest struct {
+	LibraryID uuid.UUID `json:"libraryId"`
+}
+
+// handleExtractLibraryAnnotations ставит фоновую задачу library.annotations:
+// извлечение аннотаций из файлов книг, чьи метаданные ещё не разбирались
+// (записи INPX, каталоги, импортированные до появления аннотаций). Архивы
+// обрабатываются блочно — один архив открывается один раз. Задача
+// идемпотентна и возобновляема: обработанные записи выпадают из выборок.
+//
+//	@Summary		Извлечь аннотации из файлов
+//	@Description	Ставит фоновую задачу library.annotations: догоняет аннотации публикаций, чьи метаданные импорт не разбирал (записи INPX, старые импорты). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.
+//	@Tags			libraries
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		ExtractLibraryAnnotationsRequest	true	"UUID библиотеки"
+//	@Success		202		{object}	jobs.Job
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/libraries/annotations [post]
+func (s *Server) handleExtractLibraryAnnotations(w http.ResponseWriter, r *http.Request) {
+	var request ExtractLibraryAnnotationsRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if request.LibraryID == uuid.Nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
+		return
+	}
+	job, err := s.submitAnnotationJob(request.LibraryID)
+	if err != nil {
+		s.writeJobSubmitError(w, err, "extract library annotations")
+		return
+	}
+	s.logger.Info("annotations job submitted", "library_id", request.LibraryID, "job_id", job.ID)
+	writeJSON(w, http.StatusAccepted, job)
+}
+
+// submitAnnotationJob ставит задачу library.annotations для библиотеки.
+// Независимая, как и хэширование: индекс не трогает, распаковки ограничены
+// общим лимитером, защищённая запись допускает параллельный импорт.
+func (s *Server) submitAnnotationJob(libraryID uuid.UUID) (jobs.Job, error) {
+	return s.deps.Jobs.Submit(jobs.SubmitOptions{
+		Kind:        jobs.KindLibraryAnnotations,
+		LibraryID:   libraryID,
+		Key:         libraryJobKey(jobs.KindLibraryAnnotations, libraryID),
+		Independent: true,
+		Run: func(ctx context.Context) (any, error) {
+			return s.deps.AnnotationExtractor.ExtractLibrary(ctx, libraryID)
 		},
 	})
 }

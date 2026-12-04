@@ -8,8 +8,10 @@ import {
   ClearOutline,
   ColumnHeightOutline,
   DeleteOutline,
+  KeyOutline,
   PlayCircleOutline,
   QuestionCircleOutline,
+  ReadOutline,
   ReloadOutline,
   SyncOutline
 } from '@ant-design/icons-angular/icons';
@@ -51,8 +53,10 @@ describe('AdminLibraryPage', () => {
         provideNzIcons([ColumnHeightOutline, 
           ClearOutline,
           DeleteOutline,
+          KeyOutline,
           PlayCircleOutline,
           QuestionCircleOutline,
+          ReadOutline,
           ReloadOutline,
           SyncOutline
         ]),

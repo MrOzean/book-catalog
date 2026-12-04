@@ -172,6 +172,13 @@
   list-style: none;
 }
 
+// Вид «список»: широкие карточки — одна колонка на узком экране,
+// две на широком (min() не даёт minmax распереть контейнер).
+.catalog__grid--list {
+  grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr));
+  gap: 12px;
+}
+
 nz-spin {
   display: block;
   min-height: 200px;
@@ -329,8 +336,9 @@ nz-empty {
 }
 
 // Узкий телефон: карточки мельче, чтобы сетка держала 2–3 колонки.
+// Список не трогаем: у него своя колоночная раскладка.
 @media (max-width: 576px) {
-  .catalog__grid {
+  .catalog__grid:not(.catalog__grid--list) {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
     gap: 12px;
   }

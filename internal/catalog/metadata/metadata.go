@@ -21,6 +21,9 @@ type Metadata struct {
 	ISBN         string
 	SeriesName   string
 	SeriesNumber string
+	// Annotation — аннотация книги простым текстом (без разметки),
+	// урезанная до maxAnnotationLength.
+	Annotation string
 }
 
 // normalize приводит метаданные к каноническому виду: обрезает пробелы
@@ -34,6 +37,7 @@ func (metadata *Metadata) normalize() {
 	metadata.ISBN = strings.TrimSpace(metadata.ISBN)
 	metadata.SeriesName = strings.TrimSpace(metadata.SeriesName)
 	metadata.SeriesNumber = strings.TrimSpace(metadata.SeriesNumber)
+	metadata.Annotation = strings.TrimSpace(metadata.Annotation)
 	metadata.Authors = uniqueNonEmpty(metadata.Authors)
 	metadata.Genres = uniqueNonEmpty(metadata.Genres)
 	metadata.Keywords = uniqueNonEmpty(metadata.Keywords)
