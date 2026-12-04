@@ -4,7 +4,31 @@
     "catalog": "Catalog",
     "authors": "Authors",
     "series": "Series",
+    "reading": "My reading",
     "admin": "Administration"
+  },
+  "reading": {
+    "title": "My reading",
+    "progress": "{{percent}}% read",
+    "status": {
+      "want": "Want to read",
+      "reading": "Reading",
+      "done": "Finished",
+      "clear": "Clear status"
+    },
+    "continueTitle": "Continue reading",
+    "continueError": "Could not load the continue reading list.",
+    "showAll": "Show all →",
+    "emptyShelf": "This shelf is empty so far.",
+    "emptyHistory": "No reading history yet.",
+    "lastRead": "Last read: {{date}}",
+    "statusSince": "On the shelf since {{date}}",
+    "tabs": {
+      "reading": "Reading",
+      "want": "Want to read",
+      "done": "Finished",
+      "history": "History"
+    }
   },
   "action": {
     "login": "Sign in",
@@ -79,6 +103,7 @@
       "missing": "File missing"
     },
     "hideDuplicates": "Hide duplicates",
+    "hideRead": "Hide finished books",
     "yearMode": {
       "toggle": "Toggle year mode",
       "toExact": "Exact year",
@@ -123,6 +148,7 @@
     "format": "Format",
     "availability": "Availability",
     "hideDuplicates": "Hide duplicates",
+    "hideRead": "Hide finished books",
     "author": "Author",
     "series": "Series",
     "genre": "Genre",

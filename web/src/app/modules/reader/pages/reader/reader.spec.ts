@@ -18,6 +18,8 @@ import {
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
+import { OpenAPI } from '@app/api/generated';
+import { AuthStore } from '@app/services/auth/auth-store';
 import { ReaderEngine } from '../../reader-engine';
 import { ReaderPositionService } from '../../reader-position';
 import { ReaderPage } from './reader';
@@ -81,6 +83,7 @@ describe('ReaderPage', () => {
   let engine: EngineMock;
 
   async function setup(queryParams: Record<string, string> = { format: 'fb2', publication: 'pub-1' }) {
+    OpenAPI.BASE = '';
     engine = createEngineMock();
     await TestBed.configureTestingModule({
       imports: [
@@ -638,5 +641,141 @@ describe('ReaderPage', () => {
     const position = await TestBed.inject(ReaderPositionService).positionOf('file-1');
     expect(position).toMatchObject({ cfi: 'cfi-new', fraction: 0.25 });
     expect((fixture.componentInstance as unknown as { progress: () => number }).progress()).toBe(25);
+  });
+
+  /** Аутентифицирует пользователя: включает серверную синхронизацию позиции. */
+  function authenticate(): void {
+    const authStore = TestBed.inject(AuthStore);
+    authStore.state.set('authenticated');
+    authStore.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
+  }
+
+  const PROGRESS_GET = (r: { url: string; method: string }): boolean =>
+    r.url.startsWith('/api/v1/reading/progress') && r.method === 'GET';
+  const PROGRESS_PUT = (r: { url: string; method: string }): boolean =>
+    r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT';
+
+  it('restores the newer server position for an authenticated user', async () => {
+    const fixture = await setup();
+    authenticate();
+    const positions = TestBed.inject(ReaderPositionService);
+    await positions.save('file-1', 'cfi-local', 0.3, '2026-12-04T10:00:00.000Z');
+    await settle();
+    http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
+    await settle();
+    http.expectOne(PROGRESS_GET).flush({
+      progress: {
+        fileId: 'file-1',
+        fraction: 0.8,
+        locator: { type: 'cfi', cfi: 'cfi-server' },
+        updatedAt: '2026-12-04T12:00:00.000Z'
+      },
+      applied: true
+    });
+    await settle();
+    fixture.detectChanges();
+
+    expect(engine.init).toHaveBeenCalledWith('cfi-server');
+    // Локальная запись схлопнута к серверной с ИСХОДНОЙ LWW-меткой.
+    const position = await positions.positionOf('file-1');
+    expect(position).toMatchObject({ cfi: 'cfi-server', fraction: 0.8, updatedAt: '2026-12-04T12:00:00.000Z' });
+  });
+
+  it('keeps the local position when it is newer than the server one', async () => {
+    const fixture = await setup();
+    authenticate();
+    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-local', 0.3, '2026-12-04T13:00:00.000Z');
+    await settle();
+    http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
+    await settle();
+    http.expectOne(PROGRESS_GET).flush({
+      progress: {
+        fileId: 'file-1',
+        fraction: 0.8,
+        locator: { type: 'cfi', cfi: 'cfi-server' },
+        updatedAt: '2026-12-04T12:00:00.000Z'
+      },
+      applied: true
+    });
+    await settle();
+    fixture.detectChanges();
+
+    expect(engine.init).toHaveBeenCalledWith('cfi-local');
+  });
+
+  it('ignores a broken server locator and opens from the local position', async () => {
+    const fixture = await setup();
+    authenticate();
+    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-local', 0.3);
+    await settle();
+    http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
+    await settle();
+    http.expectOne(PROGRESS_GET).flush({
+      progress: { fileId: 'file-1', fraction: 0.8, locator: { page: 42 }, updatedAt: '2999-12-04T12:00:00.000Z' },
+      applied: true
+    });
+    await settle();
+    fixture.detectChanges();
+
+    expect(engine.init).toHaveBeenCalledWith('cfi-local');
+  });
+
+  it('pushes the position to the server on page leave', async () => {
+    const fixture = await setup();
+    authenticate();
+    await openBook(fixture);
+    // Позиции на сервере нет (404) — открытие с начала.
+    http.expectOne(PROGRESS_GET).flush({ error: 'not found' }, { status: 404, statusText: 'Not Found' });
+    await settle();
+
+    const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
+    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    // Локальный debounce (500 мс) прошёл, серверный (5 с) — ещё нет.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    http.expectNone(PROGRESS_PUT);
+
+    // Уход со страницы дожимает push немедленно.
+    fixture.destroy();
+    await settle();
+    const push = http.expectOne(PROGRESS_PUT);
+    const body = JSON.parse(push.request.body as string) as Record<string, unknown>;
+    expect(body['fileId']).toBe('file-1');
+    expect(body['locator']).toEqual({ type: 'cfi', cfi: 'cfi-new' });
+    expect(body['fraction']).toBe(0.25);
+    expect(typeof body['deviceId']).toBe('string');
+    expect(typeof body['updatedAt']).toBe('string');
+    push.flush({ progress: { fileId: 'file-1', fraction: 0.25 }, applied: true });
+    await settle();
+  });
+
+  it('converges the local record to the server position when push loses LWW', async () => {
+    const fixture = await setup();
+    authenticate();
+    await openBook(fixture);
+    http.expectOne(PROGRESS_GET).flush({ error: 'not found' }, { status: 404, statusText: 'Not Found' });
+    await settle();
+
+    const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
+    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    fixture.destroy();
+    await settle();
+    const push = http.expectOne(PROGRESS_PUT);
+    // Другое устройство записало более свежую позицию — LWW отклонил нашу.
+    push.flush({
+      progress: {
+        fileId: 'file-1',
+        fraction: 0.9,
+        locator: { type: 'cfi', cfi: 'cfi-other-device' },
+        updatedAt: '2999-12-04T12:00:00.000Z'
+      },
+      applied: false
+    });
+    await settle();
+
+    // Открытую книгу не двигали, но локальная запись сошлась к серверной.
+    const position = await TestBed.inject(ReaderPositionService).positionOf('file-1');
+    expect(position).toMatchObject({ cfi: 'cfi-other-device', fraction: 0.9 });
   });
 });

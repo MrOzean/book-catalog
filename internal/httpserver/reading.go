@@ -24,7 +24,7 @@ import (
 // конфликтов; сервер отвечает эффективной позицией.
 type PutReadingProgressRequest struct {
 	FileID    uuid.UUID       `json:"fileId"`
-	Locator   json.RawMessage `json:"locator"`
+	Locator   json.RawMessage `json:"locator" swaggertype:"object"`
 	Fraction  float64         `json:"fraction"`
 	UpdatedAt *time.Time      `json:"updatedAt,omitempty"`
 	DeviceID  string          `json:"deviceId,omitempty"`
@@ -83,6 +83,9 @@ type ReadingContinueResponse struct {
 type ReadingStatusShelfItem struct {
 	Status      reading.StatusRecord `json:"status"`
 	Publication *catalog.Publication `json:"publication"`
+	// Progress — последняя позиция пользователя в этой публикации
+	// (null — книга ещё не читалась).
+	Progress *reading.Progress `json:"progress"`
 }
 
 // ReadingStatusShelfResponse — страница полки по статусу.
@@ -114,7 +117,7 @@ type ReadingHistoryResponse struct {
 // handlePutReadingProgress сохраняет позицию чтения файла.
 //
 //	@Summary		Сохранить позицию чтения
-//	@Description	LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Ответ — эффективная серверная позиция и признак применения записи.
+//	@Description	LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Принятая запись проставляет автостатус публикации: none/want → reading, fraction ≥ 0.98 → done (явный done не понижается). Ответ — эффективная серверная позиция и признак применения записи.
 //	@Tags			reading
 //	@Accept			json
 //	@Produce		json
@@ -334,7 +337,7 @@ func (s *Server) handleGetReadingStatus(w http.ResponseWriter, r *http.Request) 
 // («Читаю», «Хочу прочитать», «Прочитано»).
 //
 //	@Summary		Полка по статусу чтения
-//	@Description	Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.
+//	@Description	Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.
 //	@Tags			reading
 //	@Produce		json
 //	@Param			status		query		string	true	"Статус полки"	Enums(want,reading,done)
@@ -360,13 +363,25 @@ func (s *Server) handleListReadingStatuses(w http.ResponseWriter, r *http.Reques
 		s.writeReadingError(w, err, "list reading statuses")
 		return
 	}
-	publications := s.publicationsByIDs(r, statusPublicationIDs(pageResult.Items))
+	ids := statusPublicationIDs(pageResult.Items)
+	publications := s.publicationsByIDs(r, ids)
+	// Последние позиции — одним batch-запросом на страницу; их сбой не
+	// роняет полку (прогресс просто отсутствует, как у непрочитанных).
+	progressByPublication, err := s.deps.ReadingState.LastProgressByPublications(r.Context(), user.ID, ids)
+	if err != nil {
+		s.logger.Warn("enrich reading shelf progress failed", "error", err)
+		progressByPublication = nil
+	}
 	items := make([]ReadingStatusShelfItem, 0, len(pageResult.Items))
 	for _, record := range pageResult.Items {
-		items = append(items, ReadingStatusShelfItem{
+		item := ReadingStatusShelfItem{
 			Status:      record,
 			Publication: publications[record.PublicationID],
-		})
+		}
+		if progress, ok := progressByPublication[record.PublicationID]; ok {
+			item.Progress = &progress
+		}
+		items = append(items, item)
 	}
 	writeJSON(w, http.StatusOK, ReadingStatusShelfResponse{
 		Items:      items,

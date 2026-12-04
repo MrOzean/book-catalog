@@ -27,6 +27,7 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { downloadUrl } from '@app/services/format';
+import { ReadingStateService, cfiFromLocator, pickFresher } from '@app/services/reading/reading.service';
 import { metadataText } from '../../book-metadata';
 import { bookStyles, themePalette } from '../../book-styles';
 import { FootnoteDetail, ReaderEngine } from '../../reader-engine';
@@ -45,7 +46,7 @@ import {
   READER_MARGIN_STEP,
   ReaderPrefsService
 } from '../../reader-prefs';
-import { ReaderPositionService } from '../../reader-position';
+import { ReaderPosition, ReaderPositionService } from '../../reader-position';
 import { isReadableFormat, SERVER_CONVERTED_FORMATS } from '../../readable-formats';
 import type {
   Location as ReaderLocation,
@@ -59,6 +60,13 @@ type ReaderState = 'loading' | 'ready' | 'missing' | 'unsupported' | 'error';
 
 /** Задержка сохранения позиции: relocate стреляет на каждый скролл. */
 const POSITION_SAVE_DEBOUNCE_MS = 500;
+/**
+ * Задержка серверного push позиции: локальная запись мгновенна (500 мс),
+ * на сервер серия листаний уезжает одной записью. Flush — при уходе
+ * со страницы. Retry-очередь не нужна: best-effort, схождение по LWW
+ * при следующем открытии (полноценный outbox — cursor-sync M3).
+ */
+const SERVER_PUSH_DEBOUNCE_MS = 5_000;
 
 /** Лимиты шагов открытия: вместо вечного спиннера — диагностика и retry. */
 const OPFS_TIMEOUT_MS = 5_000;
@@ -127,6 +135,7 @@ export class ReaderPage {
   private readonly destroyRef = inject(DestroyRef);
   private readonly bookFiles = inject(BookFileStore);
   private readonly positions = inject(ReaderPositionService);
+  private readonly reading = inject(ReadingStateService);
   protected readonly engine = inject(ReaderEngine);
   protected readonly prefsService = inject(ReaderPrefsService);
 
@@ -184,6 +193,11 @@ export class ReaderPage {
   private fileId = '';
   private started = false;
   private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Последняя позиция из relocate — для flush при уходе со страницы. */
+  private lastPosition: { cfi: string; fraction: number } | null = null;
+  private pushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Ожидающая серверного push позиция (updatedAt — метка LWW локальной записи). */
+  private pendingPush: { cfi: string; fraction: number; updatedAt: string } | null = null;
   private wheelAccum = 0;
   private wheelCooldownUntil = 0;
   /** Края текущей секции из последнего relocate рендерера (режим прокрутки). */
@@ -207,7 +221,15 @@ export class ReaderPage {
     this.destroyRef.onDestroy(() => {
       if (this.positionSaveTimer !== null) {
         clearTimeout(this.positionSaveTimer);
+        this.positionSaveTimer = null;
       }
+      if (this.pushTimer !== null) {
+        clearTimeout(this.pushTimer);
+        this.pushTimer = null;
+      }
+      // Уход со страницы — не повод терять позицию: дожимаем локальную
+      // запись и серверный push немедленно (запрос переживает компонент).
+      void this.flushPosition();
       this.closeFootnote();
       this.engine.destroy();
     });
@@ -337,9 +359,7 @@ export class ReaderPage {
           }),
           // Позиция грузится параллельно с движком; её сбой (например,
           // заблокированный upgrade IndexedDB) не должен мешать открытию.
-          withTimeout(this.positions.positionOf(this.fileId), POSITION_TIMEOUT_MS, 'загрузка позиции').catch(
-            () => null
-          )
+          this.savedPosition()
         ]),
         ENGINE_TIMEOUT_MS,
         'открытие книги'
@@ -354,6 +374,32 @@ export class ReaderPage {
       console.error('reader: не удалось открыть книгу', err);
       this.state.set(err instanceof ReaderStepTimeoutError ? 'error' : 'unsupported');
     }
+  }
+
+  /**
+   * Позиция для открытия книги: локальная (SignalDB) и серверная сходятся
+   * по LWW — чтение на другом устройстве подхватывается автоматически.
+   * Победившая серверная позиция фиксируется локально с ИСХОДНЫМ updatedAt
+   * (перезапись свежей меткой сломала бы LWW). Любой сбой (IndexedDB,
+   * сеть, таймаут) — не препятствие: книга открывается с начала.
+   */
+  private async savedPosition(): Promise<ReaderPosition | null> {
+    const [local, server] = await Promise.all([
+      withTimeout(this.positions.positionOf(this.fileId), POSITION_TIMEOUT_MS, 'загрузка позиции').catch(() => null),
+      this.reading.progressOf(this.fileId)
+    ]);
+    const serverCfi = server ? cfiFromLocator(server.locator) : null;
+    const serverPosition: ReaderPosition | null =
+      server && serverCfi && server.updatedAt
+        ? { cfi: serverCfi, fraction: server.fraction ?? 0, updatedAt: server.updatedAt }
+        : null;
+    const winner = pickFresher(local, serverPosition);
+    if (winner && winner === serverPosition) {
+      await this.positions
+        .save(this.fileId, serverPosition.cfi, serverPosition.fraction, serverPosition.updatedAt)
+        .catch(() => null);
+    }
+    return winner;
   }
 
   /**
@@ -382,11 +428,71 @@ export class ReaderPage {
         clearTimeout(this.positionSaveTimer);
       }
       const cfi = location.cfi;
+      this.lastPosition = { cfi, fraction };
       this.positionSaveTimer = setTimeout(() => {
         this.positionSaveTimer = null;
-        void this.positions.save(this.fileId, cfi, fraction);
+        void this.savePosition(cfi, fraction);
       }, POSITION_SAVE_DEBOUNCE_MS);
     }
+  }
+
+  /**
+   * Локальная запись мгновенна (SignalDB), серверный push — отдельным
+   * длинным debounce: серия листаний схлопывается в один PUT.
+   */
+  private async savePosition(cfi: string, fraction: number): Promise<void> {
+    const saved = await this.positions.save(this.fileId, cfi, fraction).catch(() => null);
+    if (saved) {
+      this.schedulePush({ cfi, fraction, updatedAt: saved.updatedAt });
+    }
+  }
+
+  private schedulePush(position: { cfi: string; fraction: number; updatedAt: string }): void {
+    if (!this.reading.enabled()) {
+      return;
+    }
+    this.pendingPush = position;
+    if (this.pushTimer !== null) {
+      clearTimeout(this.pushTimer);
+    }
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null;
+      void this.flushPush();
+    }, SERVER_PUSH_DEBOUNCE_MS);
+  }
+
+  /** Немедленная отправка ожидающей позиции на сервер (таймер/уход со страницы). */
+  private async flushPush(): Promise<void> {
+    const pending = this.pendingPush;
+    this.pendingPush = null;
+    if (!pending) {
+      return;
+    }
+    const result = await this.reading.pushProgress(this.fileId, pending.cfi, pending.fraction, pending.updatedAt);
+    if (result && !result.applied) {
+      // LWW отклонил запись: на другом устройстве позиция свежее. Открытую
+      // книгу не дёргаем (читатель на месте), но локальную запись сходим к
+      // серверной — при следующем открытии возьмётся она.
+      const cfi = cfiFromLocator(result.progress.locator);
+      if (cfi && result.progress.updatedAt) {
+        await this.positions
+          .save(this.fileId, cfi, result.progress.fraction ?? 0, result.progress.updatedAt)
+          .catch(() => null);
+      }
+    }
+  }
+
+  /** Flush позиции при уничтожении страницы: локальная запись + push по цепочке. */
+  private async flushPosition(): Promise<void> {
+    if (this.lastPosition) {
+      const { cfi, fraction } = this.lastPosition;
+      this.lastPosition = null;
+      const saved = await this.positions.save(this.fileId, cfi, fraction).catch(() => null);
+      if (saved) {
+        this.pendingPush = { cfi, fraction, updatedAt: saved.updatedAt };
+      }
+    }
+    await this.flushPush();
   }
 
   /**

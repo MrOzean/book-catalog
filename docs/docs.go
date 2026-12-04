@@ -2006,7 +2006,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Ответ — эффективная серверная позиция и признак применения записи.",
+                "description": "LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId. Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге легален (max(fraction) не используется). Принятая запись проставляет автостатус публикации: none/want → reading, fraction ≥ 0.98 → done (явный done не понижается). Ответ — эффективная серверная позиция и признак применения записи.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2204,7 +2204,7 @@ const docTemplate = `{
         },
         "/api/v1/reading/statuses": {
             "get": {
-                "description": "Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.",
+                "description": "Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.",
                 "produces": [
                     "application/json"
                 ],
@@ -4117,10 +4117,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "locator": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
+                    "type": "object"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -4249,6 +4246,14 @@ const docTemplate = `{
         "httpserver.ReadingStatusShelfItem": {
             "type": "object",
             "properties": {
+                "progress": {
+                    "description": "Progress — последняя позиция пользователя в этой публикации\n(null — книга ещё не читалась).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/reading.Progress"
+                        }
+                    ]
+                },
                 "publication": {
                     "$ref": "#/definitions/catalog.Publication"
                 },
@@ -4501,10 +4506,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "locator": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
+                    "type": "object"
                 },
                 "publicationId": {
                     "type": "string"

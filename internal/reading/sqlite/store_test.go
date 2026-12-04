@@ -97,6 +97,107 @@ func TestSaveProgressLWWSemantics(t *testing.T) {
 	}
 }
 
+func TestSaveProgressAutoStatus(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	userID := uuid.Must(uuid.NewV7())
+	fileID := uuid.Must(uuid.NewV7())
+	publicationID := uuid.Must(uuid.NewV7())
+	base := time.Now().UTC().Truncate(time.Millisecond)
+	gap := 30 * time.Minute
+
+	save := func(fraction float64, at time.Time) reading.SaveProgressResult {
+		t.Helper()
+		result, err := store.SaveProgress(ctx, userID, testProgress(fileID, publicationID, fraction, at, "device-a"), gap, base)
+		if err != nil {
+			t.Fatalf("SaveProgress(%v) error = %v", fraction, err)
+		}
+		return result
+	}
+	statusOf := func() reading.StatusRecord {
+		t.Helper()
+		record, err := store.GetStatus(ctx, userID, publicationID)
+		if err != nil {
+			t.Fatalf("GetStatus() error = %v", err)
+		}
+		return record
+	}
+
+	// Первая принятая позиция ставит статус «читаю» с меткой времени позиции.
+	if result := save(0.5, base); !result.Applied {
+		t.Fatal("first save not applied")
+	}
+	if record := statusOf(); record.Status != reading.StatusReading || !record.UpdatedAt.Equal(base) {
+		t.Fatalf("status after first save = %q at %v, want reading at %v", record.Status, record.UpdatedAt, base)
+	}
+
+	// Продолжение чтения не дёргает статус: updated_at остаётся от перехода.
+	if result := save(0.6, base.Add(time.Minute)); !result.Applied {
+		t.Fatal("second save not applied")
+	}
+	if record := statusOf(); record.Status != reading.StatusReading || !record.UpdatedAt.Equal(base) {
+		t.Fatalf("status after continue = %q at %v, want reading at %v (unchanged)", record.Status, record.UpdatedAt, base)
+	}
+
+	// Порог прочитанности переводит в «прочитано».
+	if result := save(reading.ReadDoneFraction, base.Add(2*time.Minute)); !result.Applied {
+		t.Fatal("done save not applied")
+	}
+	if record := statusOf(); record.Status != reading.StatusDone {
+		t.Fatalf("status at threshold = %q, want done", record.Status)
+	}
+
+	// Возврат назад по книге явный done не понижает.
+	if result := save(0.3, base.Add(3*time.Minute)); !result.Applied {
+		t.Fatal("back save not applied")
+	}
+	if record := statusOf(); record.Status != reading.StatusDone {
+		t.Fatalf("status after re-read = %q, want done (no downgrade)", record.Status)
+	}
+
+	// Отклонённая stale-запись автостатус не меняет.
+	stale := save(0.99, base.Add(-time.Hour))
+	if stale.Applied {
+		t.Fatal("stale save applied, want rejected")
+	}
+	if record := statusOf(); record.Status != reading.StatusDone || !record.UpdatedAt.Equal(base.Add(2*time.Minute)) {
+		t.Fatalf("status after stale = %q at %v, want done at %v", record.Status, record.UpdatedAt, base.Add(2*time.Minute))
+	}
+}
+
+func TestSaveProgressAutoStatusUpgradesWant(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	userID := uuid.Must(uuid.NewV7())
+	fileID := uuid.Must(uuid.NewV7())
+	publicationID := uuid.Must(uuid.NewV7())
+	base := time.Now().UTC().Truncate(time.Millisecond)
+
+	// Явное «хочу прочитать» при старте чтения превращается в «читаю».
+	if _, err := store.SetStatus(ctx, userID, reading.StatusRecord{
+		PublicationID: publicationID,
+		Status:        reading.StatusWant,
+		UpdatedAt:     base,
+		DeviceID:      "device-a",
+	}); err != nil {
+		t.Fatalf("SetStatus(want) error = %v", err)
+	}
+	if _, err := store.SaveProgress(ctx, userID, testProgress(fileID, publicationID, 0.1, base.Add(time.Minute), "device-a"), 30*time.Minute, base); err != nil {
+		t.Fatalf("SaveProgress() error = %v", err)
+	}
+	record, err := store.GetStatus(ctx, userID, publicationID)
+	if err != nil {
+		t.Fatalf("GetStatus() error = %v", err)
+	}
+	if record.Status != reading.StatusReading {
+		t.Fatalf("status after progress over want = %q, want reading", record.Status)
+	}
+}
+
 func TestSaveProgressCoalescesEvents(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -193,36 +294,23 @@ func TestReadMarkLifecycle(t *testing.T) {
 	}
 	assertMark(true, "fraction >= threshold")
 
-	// Возврат назад по свежей записи снимает отметку (fraction-проекция).
+	// Возврат назад по свежей записи отметку НЕ снимает: порог уже перевёл
+	// статус в done (автостатус), а его fraction-проекция не понижает.
 	result, err = store.SaveProgress(ctx, userID,
 		testProgress(fileID, publicationID, 0.3, base.Add(2*time.Minute), "d"), gap, base)
 	if err != nil {
 		t.Fatalf("SaveProgress(back) error = %v", err)
 	}
-	if !result.MarkChanged {
-		t.Fatal("MarkChanged = false on backward move, want true")
+	if result.MarkChanged {
+		t.Fatal("MarkChanged = true on backward move, want false (auto done status holds the mark)")
 	}
-	assertMark(false, "backward move")
-
-	// Статус done создаёт отметку независимо от прогресса.
-	change, err := store.SetStatus(ctx, userID, reading.StatusRecord{
-		PublicationID: publicationID,
-		Status:        reading.StatusDone,
-		UpdatedAt:     base.Add(3 * time.Minute),
-	})
-	if err != nil {
-		t.Fatalf("SetStatus(done) error = %v", err)
-	}
-	if !change.MarkChanged {
-		t.Fatal("MarkChanged = false on done status, want true")
-	}
-	assertMark(true, "done status")
+	assertMark(true, "backward move with auto done status")
 
 	// Смена статуса на reading при fraction ниже порога снимает отметку.
-	change, err = store.SetStatus(ctx, userID, reading.StatusRecord{
+	change, err := store.SetStatus(ctx, userID, reading.StatusRecord{
 		PublicationID: publicationID,
 		Status:        reading.StatusReading,
-		UpdatedAt:     base.Add(4 * time.Minute),
+		UpdatedAt:     base.Add(3 * time.Minute),
 	})
 	if err != nil {
 		t.Fatalf("SetStatus(reading) error = %v", err)
@@ -232,7 +320,21 @@ func TestReadMarkLifecycle(t *testing.T) {
 	}
 	assertMark(false, "reading status")
 
-	// Статус none удаляет запись статуса.
+	// Статус done создаёт отметку независимо от прогресса.
+	change, err = store.SetStatus(ctx, userID, reading.StatusRecord{
+		PublicationID: publicationID,
+		Status:        reading.StatusDone,
+		UpdatedAt:     base.Add(4 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("SetStatus(done) error = %v", err)
+	}
+	if !change.MarkChanged {
+		t.Fatal("MarkChanged = false on done status, want true")
+	}
+	assertMark(true, "done status")
+
+	// Статус none удаляет запись статуса и отметку (fraction ниже порога).
 	if _, err := store.SetStatus(ctx, userID, reading.StatusRecord{
 		PublicationID: publicationID,
 		Status:        reading.StatusNone,
@@ -243,6 +345,7 @@ func TestReadMarkLifecycle(t *testing.T) {
 	if _, err := store.GetStatus(ctx, userID, publicationID); !errors.Is(err, reading.ErrStatusNotFound) {
 		t.Fatalf("GetStatus() error = %v, want ErrStatusNotFound", err)
 	}
+	assertMark(false, "none status")
 }
 
 func TestDeleteProgressRecomputesMark(t *testing.T) {
@@ -258,6 +361,15 @@ func TestDeleteProgressRecomputesMark(t *testing.T) {
 	if _, err := store.SaveProgress(ctx, userID,
 		testProgress(fileID, publicationID, 0.99, base, "d"), 30*time.Minute, base); err != nil {
 		t.Fatalf("SaveProgress() error = %v", err)
+	}
+	// Автостатус done удерживал бы отметку и после сброса позиции — снимаем
+	// его явным reading, чтобы проверить именно fraction-проекцию.
+	if _, err := store.SetStatus(ctx, userID, reading.StatusRecord{
+		PublicationID: publicationID,
+		Status:        reading.StatusReading,
+		UpdatedAt:     base.Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("SetStatus(reading) error = %v", err)
 	}
 
 	change, err := store.DeleteProgress(ctx, userID, fileID)
@@ -360,6 +472,52 @@ func TestListContinueGroupsByPublication(t *testing.T) {
 	}
 	if len(second.Items) != 1 || second.Items[0].PublicationID != publicationB || second.HasMore {
 		t.Fatalf("cursor page 2 = %+v hasMore %v, want publication B and no more", second.Items, second.HasMore)
+	}
+}
+
+func TestLastProgressByPublications(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	userID := uuid.Must(uuid.NewV7())
+	publicationA := uuid.Must(uuid.NewV7())
+	publicationB := uuid.Must(uuid.NewV7())
+	publicationC := uuid.Must(uuid.NewV7()) // без прогресса
+	fileA1 := uuid.Must(uuid.NewV7())
+	fileA2 := uuid.Must(uuid.NewV7())
+	fileB := uuid.Must(uuid.NewV7())
+	base := time.Now().UTC().Truncate(time.Millisecond)
+
+	save := func(fileID, publicationID uuid.UUID, fraction float64, at time.Time) {
+		t.Helper()
+		if _, err := store.SaveProgress(ctx, userID, testProgress(fileID, publicationID, fraction, at, "d"), 30*time.Minute, at); err != nil {
+			t.Fatalf("SaveProgress() error = %v", err)
+		}
+	}
+	save(fileA1, publicationA, 0.1, base)
+	save(fileB, publicationB, 0.5, base.Add(time.Minute))
+	// Более свежая позиция второго файла публикации A — она и должна вернуться.
+	save(fileA2, publicationA, 0.9, base.Add(2*time.Minute))
+
+	result, err := store.LastProgressByPublications(ctx, userID, []uuid.UUID{publicationA, publicationB, publicationC})
+	if err != nil {
+		t.Fatalf("LastProgressByPublications() error = %v", err)
+	}
+	if len(result) != 2 {
+		t.Fatalf("last progress = %d entries, want 2 (publication C без прогресса)", len(result))
+	}
+	if got := result[publicationA]; got.FileID != fileA2 || got.Fraction != 0.9 {
+		t.Fatalf("publication A progress = %+v, want file A2 fraction 0.9", got)
+	}
+	if got := result[publicationB]; got.FileID != fileB || got.Fraction != 0.5 {
+		t.Fatalf("publication B progress = %+v, want file B fraction 0.5", got)
+	}
+
+	// Пустой вход — пустой результат без запросов.
+	empty, err := store.LastProgressByPublications(ctx, userID, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty input = %v, %v; want empty map", empty, err)
 	}
 }
 

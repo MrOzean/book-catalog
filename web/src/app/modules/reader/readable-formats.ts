@@ -16,3 +16,19 @@ export const SERVER_CONVERTED_FORMATS: readonly string[] = ['txt', 'md'];
 export function isReadableFormat(format?: string | null): boolean {
   return !!format && READABLE_FORMATS.includes(format.toLowerCase());
 }
+
+/**
+ * Ссылка на читалку для файла; null — формат не читается в браузере.
+ * Единая точка построения /read-ссылок (главная, полки, история).
+ */
+export function readerLink(
+  fileId: string | undefined,
+  format: string | undefined,
+  publicationId: string | undefined
+): { commands: string[]; queryParams: Record<string, string> } | null {
+  const normalized = (format ?? '').toLowerCase();
+  if (!fileId || !publicationId || !isReadableFormat(normalized)) {
+    return null;
+  }
+  return { commands: ['/read', fileId], queryParams: { format: normalized, publication: publicationId } };
+}

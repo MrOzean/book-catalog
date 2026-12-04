@@ -5,6 +5,56 @@
     <p class="home__description">{{ 'home.description' | transloco }}</p>
   </header>
 
+  @if (readingEnabled() && (continueLoading() || continueError() || continueItems().length > 0)) {
+    <section class="home__section">
+      <div class="home__section-head">
+        <h2>{{ 'reading.continueTitle' | transloco }}</h2>
+        <a class="home__more" routerLink="/reading">{{ 'reading.showAll' | transloco }}</a>
+      </div>
+
+      @if (continueError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="'reading.continueError' | transloco">
+          <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadContinue()">
+            {{ 'common.retry' | transloco }}
+          </button>
+        </nz-alert>
+      } @else {
+        <nz-spin [nzSpinning]="continueLoading()" [nzTip]="'catalog.loading' | transloco">
+          <ul class="home__continue">
+            @for (item of continueItems(); track item.progress?.fileId) {
+              <li>
+                @if (continueLink(item); as link) {
+                  <a class="continue-card" [routerLink]="link.commands" [queryParams]="link.queryParams">
+                    <div class="continue-card__cover-wrap">
+                      <bc-cover
+                        class="continue-card__cover"
+                        [fileId]="item.publication?.file?.id"
+                        [alt]="'publication.coverAlt' | transloco: { title: item.publication?.title ?? '' }"
+                      >
+                        <div class="continue-card__placeholder" aria-hidden="true">
+                          {{ 'publication.noCover' | transloco }}
+                        </div>
+                      </bc-cover>
+                      <!-- Прогресс — на нижней кромке обложки: не зависит от
+                           длины названия и не «плавает» между карточками. -->
+                      <nz-progress
+                        class="continue-card__progress"
+                        [nzPercent]="continuePercent(item)"
+                        [nzShowInfo]="false"
+                        nzSize="small"
+                      />
+                    </div>
+                    <span class="continue-card__title">{{ item.publication?.title }}</span>
+                  </a>
+                }
+              </li>
+            }
+          </ul>
+        </nz-spin>
+      }
+    </section>
+  }
+
   <section class="home__section">
     <div class="home__section-head">
       <h2>{{ 'home.recentTitle' | transloco }}</h2>

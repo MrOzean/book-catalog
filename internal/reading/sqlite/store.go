@@ -39,7 +39,8 @@ func NewStore(db *sqlite.DB) *Store {
 }
 
 // SaveProgress выполняет LWW-upsert позиции одной транзакцией вместе с
-// коалесценцией события истории и пересчётом read_marks.
+// коалесценцией события истории, автостатусом (reading/done от прогресса)
+// и пересчётом read_marks.
 func (store *Store) SaveProgress(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -108,6 +109,11 @@ func (store *Store) SaveProgress(
 		// Событие истории пишется только по принятой записи: отклонённая
 		// stale-позиция не должна создавать фантомные сессии.
 		if err := coalesceEvent(ctx, tx, userID, stored, sessionGap); err != nil {
+			return reading.SaveProgressResult{}, err
+		}
+		// Автостатус — тоже только по принятой записи (stale-позиция с
+		// другого устройства не должна перекрашивать полки).
+		if err := autoStatusFromProgress(ctx, tx, userID, stored); err != nil {
 			return reading.SaveProgressResult{}, err
 		}
 	}
@@ -193,6 +199,44 @@ func coalesceEvent(
 		progress.DeviceID,
 	); err != nil {
 		return fmt.Errorf("insert reading event: %w", err)
+	}
+	return nil
+}
+
+// autoStatusFromProgress проставляет автостатус по принятой позиции:
+// none/want → reading, fraction ≥ ReadDoneFraction → done (тот же порог,
+// что у проекции read_marks и фильтра hideRead). Явный done не понижается
+// возвратом назад по книге (WHERE отсекает), а неизменный статус не
+// переписывается — updated_at/device_id статуса не должны дёргаться на
+// каждой перелистанной странице.
+func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, progress reading.Progress) error {
+	target := reading.StatusReading
+	if progress.Fraction >= reading.ReadDoneFraction {
+		target = reading.StatusDone
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO reading_status (
+			user_id, publication_id, status, content_hash, updated_at, device_id
+		) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, publication_id) DO UPDATE SET
+			status = excluded.status,
+			content_hash = CASE
+				WHEN excluded.content_hash != '' THEN excluded.content_hash
+				ELSE reading_status.content_hash
+			END,
+			updated_at = excluded.updated_at,
+			device_id = excluded.device_id
+		WHERE reading_status.status != 'done'
+			AND reading_status.status != excluded.status
+	`,
+		sqlite.EncodeUUID(userID),
+		sqlite.EncodeUUID(progress.PublicationID),
+		string(target),
+		progress.ContentHash,
+		progress.UpdatedAt.UnixNano(),
+		progress.DeviceID,
+	); err != nil {
+		return fmt.Errorf("auto reading status: %w", err)
 	}
 	return nil
 }
@@ -720,6 +764,60 @@ func (store *Store) ReadUsersByPublications(
 		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("iterate read users: %w", err)
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
+// LastProgressByPublications возвращает последнюю (по updated_at) позицию
+// пользователя в каждой из публикаций — обогащение полок прогрессом.
+// IN-списки чанкуются, как в ReadUsersByPublications.
+func (store *Store) LastProgressByPublications(
+	ctx context.Context,
+	userID uuid.UUID,
+	publicationIDs []uuid.UUID,
+) (map[uuid.UUID]reading.Progress, error) {
+	result := make(map[uuid.UUID]reading.Progress, len(publicationIDs))
+	for start := 0; start < len(publicationIDs); start += readSetChunkSize {
+		chunk := publicationIDs[start:min(start+readSetChunkSize, len(publicationIDs))]
+		placeholders := strings.Repeat("?,", len(chunk))
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, sqlite.EncodeUUID(userID))
+		for _, id := range chunk {
+			args = append(args, sqlite.EncodeUUID(id))
+		}
+		// Tie по updated_at между файлами публикации разруливается
+		// детерминированно тем же порядком, что и LWW (больший device_id).
+		rows, err := store.db.Reader().QueryContext(ctx, `
+			SELECT p.file_id, p.publication_id, p.format, p.locator, p.fraction, p.version,
+				p.content_hash, p.updated_at, p.device_id
+			FROM reading_progress p
+			JOIN (
+				SELECT publication_id, MAX(updated_at) AS max_updated
+				FROM reading_progress
+				WHERE user_id = ? AND publication_id IN (`+placeholders[:len(placeholders)-1]+`)
+				GROUP BY publication_id
+			) latest ON latest.publication_id = p.publication_id AND latest.max_updated = p.updated_at
+			WHERE p.user_id = ?
+			ORDER BY p.device_id
+		`, append(args, sqlite.EncodeUUID(userID))...)
+		if err != nil {
+			return nil, fmt.Errorf("query last progress by publications: %w", err)
+		}
+		for rows.Next() {
+			progress, err := scanProgress(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan last progress: %w", err)
+			}
+			// ORDER BY device_id + перезапись: при полном tie остаётся
+			// строка с большим device_id (детерминированно).
+			result[progress.PublicationID] = progress
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate last progress: %w", err)
 		}
 		rows.Close()
 	}

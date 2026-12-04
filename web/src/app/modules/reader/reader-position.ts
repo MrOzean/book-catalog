@@ -47,7 +47,14 @@ export class ReaderPositionService {
     return doc ? { cfi: doc.cfi, fraction: doc.fraction, updatedAt: doc.updatedAt } : null;
   }
 
-  async save(fileId: string, cfi: string, fraction: number): Promise<void> {
+  /**
+   * Сохраняет позицию и возвращает записанный документ (updatedAt нужен
+   * вызывающему для серверного push — LWW метка обязана совпадать).
+   * Явный updatedAt — при схлопывании серверной позиции в локальную:
+   * перезаписывать чужую LWW-метку свежей нельзя, иначе устаревшая
+   * позиция станет «новее» реальной.
+   */
+  async save(fileId: string, cfi: string, fraction: number, updatedAt?: string): Promise<ReaderPosition> {
     const userId = this.ownerId();
     const id = `${userId}:${fileId}`;
     const patch = {
@@ -56,7 +63,7 @@ export class ReaderPositionService {
       cfi,
       fraction,
       deviceId: this.device.id,
-      updatedAt: new Date().toISOString()
+      updatedAt: updatedAt ?? new Date().toISOString()
     };
     // upsert в SignalDB v2 не создаёт документ из селектора — update, а при
     // отсутствии insert; гонка параллельных insert безопасна (см. user-settings).
@@ -68,5 +75,6 @@ export class ReaderPositionService {
         await this.collection.updateOne({ id }, { $set: patch });
       }
     }
+    return { cfi, fraction, updatedAt: patch.updatedAt };
   }
 }

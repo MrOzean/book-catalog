@@ -61,6 +61,9 @@
         @case ('hideDuplicates') {
           <ng-container *ngTemplateOutlet="tplHideDuplicates" />
         }
+        @case ('hideRead') {
+          <ng-container *ngTemplateOutlet="tplHideRead" />
+        }
       }
     }
 
@@ -201,6 +204,7 @@
           <ng-container *ngTemplateOutlet="tplLanguage" />
           <ng-container *ngTemplateOutlet="tplFormat" />
           <ng-container *ngTemplateOutlet="tplHideDuplicates" />
+          <ng-container *ngTemplateOutlet="tplHideRead" />
         </section>
         <section class="catalog__drawer-group">
           <h3>{{ 'catalog.groups.meta' | transloco }}</h3>
@@ -449,6 +453,16 @@
       (ngModelChange)="onHideDuplicatesChange($event)"
     >
       {{ 'catalog.hideDuplicates' | transloco }}
+    </label>
+  </ng-template>
+
+  <ng-template #tplHideRead>
+    <label
+      nz-checkbox
+      [ngModel]="query().hideRead"
+      (ngModelChange)="onHideReadChange($event)"
+    >
+      {{ 'filter.hideRead' | transloco }}
     </label>
   </ng-template>
 </section>

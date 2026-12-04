@@ -1,0 +1,136 @@
+.reading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reading__bar {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+
+  nz-tabs {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+// Кнопка режима листания визуально на одной линии с ярлыками вкладок.
+.reading__mode {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+nz-spin {
+  display: block;
+  min-height: 160px;
+}
+
+.reading__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.reading__row {
+  display: grid;
+  grid-template-columns: 56px 1fr minmax(200px, auto);
+  gap: 14px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.reading__cover {
+  display: block;
+  width: 56px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  background: var(--color-code);
+  overflow: hidden;
+}
+
+.reading__cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--color-muted);
+  font-size: 0.65rem;
+  text-align: center;
+}
+
+.reading__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+
+  nz-progress {
+    max-width: 320px;
+  }
+}
+
+.reading__title {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+
+  &:hover {
+    color: var(--color-accent);
+  }
+}
+
+.reading__authors {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+.reading__meta {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+
+// Действия — колонкой: крупная кнопка чтения сверху, статусы под ней.
+.reading__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+
+  a {
+    text-decoration: none;
+  }
+}
+
+.reading__read {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.reading__sentinel {
+  height: 1px;
+}
+
+.reading__more-spin {
+  min-height: 40px;
+}
+
+@media (max-width: 720px) {
+  .reading__row {
+    grid-template-columns: 56px 1fr;
+  }
+
+  .reading__actions {
+    grid-column: 1 / -1;
+  }
+}

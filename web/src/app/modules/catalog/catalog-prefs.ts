@@ -13,7 +13,8 @@ export const QUICK_FILTER_KEYS = [
   'isbn',
   'year',
   'rating',
-  'hideDuplicates'
+  'hideDuplicates',
+  'hideRead'
 ] as const;
 
 export type QuickFilterKey = (typeof QUICK_FILTER_KEYS)[number];

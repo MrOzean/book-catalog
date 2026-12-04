@@ -44,6 +44,10 @@ func (store *fakeStore) ListContinue(_ context.Context, _ uuid.UUID, page PageRe
 	return ProgressPage{}, nil
 }
 
+func (store *fakeStore) LastProgressByPublications(context.Context, uuid.UUID, []uuid.UUID) (map[uuid.UUID]Progress, error) {
+	return nil, nil
+}
+
 func (store *fakeStore) SetStatus(_ context.Context, _ uuid.UUID, record StatusRecord) (MarkChange, error) {
 	return MarkChange{MarkChanged: record.Status == StatusDone, PublicationID: record.PublicationID}, nil
 }

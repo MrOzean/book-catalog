@@ -107,6 +107,28 @@ nz-spin {
   }
 }
 
+.publication__reading {
+  h2 {
+    margin: 0 0 8px;
+    font-size: 0.85rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+}
+
+.publication__reading-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.publication__reading-progress {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
 @media (max-width: 720px) {
   .publication__layout {
     grid-template-columns: 1fr;

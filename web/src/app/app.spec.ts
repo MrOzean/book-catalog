@@ -9,7 +9,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
 import { OpenAPI } from './api/generated';
-import { App } from './app';
+import { App, isReaderUrl } from './app';
 import { LanguageService } from './services/i18n/language.service';
 import { SETTINGS_PUSH_DEBOUNCE_MS } from './services/settings/user-settings.service';
 import { VersionCheckService } from './services/version-check.service';
@@ -198,5 +198,16 @@ describe('App', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('isReaderUrl', () => {
+  it('matches only the reader route /read/:fileId', () => {
+    expect(isReaderUrl('/read/file-1?format=fb2')).toBe(true);
+    expect(isReaderUrl('/read/file-1')).toBe(true);
+    // «Моё чтение» — не читалка: topbar и обычная вёрстка остаются.
+    expect(isReaderUrl('/reading')).toBe(false);
+    expect(isReaderUrl('/reading?tab=done')).toBe(false);
+    expect(isReaderUrl('/catalog')).toBe(false);
   });
 });

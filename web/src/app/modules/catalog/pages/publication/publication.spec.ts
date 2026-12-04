@@ -1,0 +1,147 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { of } from 'rxjs';
+
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import { CloseOutline, DownloadOutline, ReadOutline } from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+
+import { OpenAPI } from '@app/api/generated';
+import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { PublicationPage } from './publication';
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+
+const PUBLICATION: catalog_Publication = {
+  id: 'pub-1',
+  title: 'Война и мир',
+  file: { id: 'file-1', format: 'fb2', availability: 'available', size: 1024 }
+};
+
+describe('PublicationPage', () => {
+  let http: HttpTestingController;
+
+  async function setup() {
+    OpenAPI.BASE = '';
+    await TestBed.configureTestingModule({
+      imports: [
+        PublicationPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzIcons([CloseOutline, DownloadOutline, ReadOutline]),
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(convertToParamMap({ id: 'pub-1' })) }
+        }
+      ]
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+  }
+
+  function authenticate(): void {
+    const authStore = TestBed.inject(AuthStore);
+    authStore.state.set('authenticated');
+    authStore.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
+  }
+
+  /** Создаёт компонент и доводит загрузку публикации до конца. */
+  async function openPage() {
+    const fixture = TestBed.createComponent(PublicationPage);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications') && r.method === 'GET').flush(PUBLICATION);
+    await tick();
+    // Обложка грузится eager — отвечаем «нет обложки» (пустое тело).
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  afterEach(() => http.verify());
+
+  it('hides the reading block for guests and makes no reading requests', async () => {
+    await setup();
+    const fixture = await openPage();
+    http.expectNone((r) => r.url.includes('/api/v1/reading/'));
+    expect((fixture.nativeElement as HTMLElement).querySelector('.publication__reading')).toBeNull();
+  });
+
+  it('loads status and progress for an authenticated user', async () => {
+    await setup();
+    authenticate();
+    const fixturePromise = openPage();
+    const fixture = await fixturePromise;
+    http
+      .expectOne((r) => r.urlWithParams === '/api/v1/reading/status?publicationId=pub-1')
+      .flush({ status: { publicationId: 'pub-1', status: 'reading' } });
+    http
+      .expectOne((r) => r.urlWithParams === '/api/v1/reading/progress?publicationId=pub-1')
+      .flush({ items: [{ fileId: 'file-1', fraction: 0.42 }] });
+    await tick();
+    fixture.detectChanges();
+
+    const page = fixture.componentInstance as unknown as {
+      status: () => string;
+      progressPercent: () => number | null;
+    };
+    expect(page.status()).toBe('reading');
+    expect(page.progressPercent()).toBe(42);
+    expect((fixture.nativeElement as HTMLElement).querySelector('.publication__reading')).not.toBeNull();
+  });
+
+  it('updates the status optimistically and keeps it on success', async () => {
+    await setup();
+    authenticate();
+    const fixture = await openPage();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'GET')
+      .flush({ status: { publicationId: 'pub-1', status: 'none' } });
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/progress')).flush({ items: [] });
+    await tick();
+
+    const page = fixture.componentInstance as unknown as { setStatus: (s: string) => void; status: () => string };
+    page.setStatus('done');
+    expect(page.status()).toBe('done');
+
+    await tick();
+    const put = http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT');
+    const body = JSON.parse(put.request.body as string) as Record<string, unknown>;
+    expect(body['publicationId']).toBe('pub-1');
+    expect(body['status']).toBe('done');
+    put.flush({ status: { publicationId: 'pub-1', status: 'done' } });
+    await tick();
+    expect(page.status()).toBe('done');
+  });
+
+  it('rolls the status back when saving fails', async () => {
+    await setup();
+    authenticate();
+    const fixture = await openPage();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'GET')
+      .flush({ status: { publicationId: 'pub-1', status: 'want' } });
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/progress')).flush({ items: [] });
+    await tick();
+
+    const page = fixture.componentInstance as unknown as { setStatus: (s: string) => void; status: () => string };
+    page.setStatus('reading');
+    expect(page.status()).toBe('reading');
+
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT')
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    await tick();
+    expect(page.status()).toBe('want');
+  });
+});

@@ -1,0 +1,126 @@
+<section class="reading">
+  <div class="reading__bar">
+    <nz-tabs [nzSelectedIndex]="tabs.indexOf(tab())" (nzSelectedIndexChange)="selectTab($event)">
+      @for (tabItem of tabs; track tabItem) {
+        <nz-tab [nzTitle]="'reading.tabs.' + tabItem | transloco" />
+      }
+    </nz-tabs>
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      class="reading__mode"
+      [attr.aria-pressed]="infinite()"
+      [attr.aria-label]="'catalog.mode.toggle' | transloco"
+      [title]="(infinite() ? 'catalog.mode.infinite' : 'catalog.mode.pager') | transloco"
+      (click)="onModeToggle()"
+    >
+      <span nz-icon [nzType]="infinite() ? 'menu' : 'table'"></span>
+    </button>
+  </div>
+
+  @if (error()) {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+      <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
+        {{ 'common.retry' | transloco }}
+      </button>
+    </nz-alert>
+  } @else {
+    <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
+      @if (!loading() && rows().length === 0) {
+        <nz-empty
+          [nzNotFoundContent]="
+            (tab() === 'history' ? 'reading.emptyHistory' : 'reading.emptyShelf') | transloco
+          "
+        />
+      } @else {
+        <ul class="reading__list">
+          @for (row of rows(); track row.key) {
+            <li class="reading__row">
+              <bc-cover
+                class="reading__cover"
+                [fileId]="row.publication.file?.id"
+                [alt]="'publication.coverAlt' | transloco: { title: row.publication.title ?? '' }"
+              >
+                <div class="reading__cover-placeholder" aria-hidden="true">
+                  {{ 'publication.noCover' | transloco }}
+                </div>
+              </bc-cover>
+
+              <div class="reading__info">
+                <a class="reading__title" [routerLink]="['/catalog', row.publication.id]">
+                  {{ row.publication.title || ('publication.noTitle' | transloco) }}
+                </a>
+                @if (authorsLine(row)) {
+                  <p class="reading__authors">{{ authorsLine(row) }}</p>
+                }
+                <p class="reading__meta">
+                  @if (row.statusUpdatedAt) {
+                    {{ 'reading.statusSince' | transloco: { date: row.statusUpdatedAt | date: 'dd.MM.yyyy' } }}
+                  }
+                  @if (row.sessionAt) {
+                    {{ 'reading.lastRead' | transloco: { date: row.sessionAt | date: 'dd.MM.yyyy HH:mm' } }}
+                  }
+                </p>
+                @if (row.fraction !== undefined || row.sessionFraction !== undefined) {
+                  <nz-progress [nzPercent]="rowPercent(row)" nzSize="small" />
+                }
+              </div>
+
+              <div class="reading__actions">
+                @if (readLink(row); as link) {
+                  <a
+                    nz-button
+                    nzType="primary"
+                    class="reading__read"
+                    [routerLink]="link.commands"
+                    [queryParams]="link.queryParams"
+                  >
+                    <span nz-icon nzType="read"></span>
+                    {{ readLabelKey() | transloco }}
+                  </a>
+                }
+                @if (tab() !== 'history') {
+                  <nz-radio-group
+                    [ngModel]="row.status"
+                    (ngModelChange)="setStatus(row, $event)"
+                    nzSize="small"
+                  >
+                    <label nz-radio-button nzValue="want">{{ 'reading.status.want' | transloco }}</label>
+                    <label nz-radio-button nzValue="reading">{{ 'reading.status.reading' | transloco }}</label>
+                    <label nz-radio-button nzValue="done">{{ 'reading.status.done' | transloco }}</label>
+                  </nz-radio-group>
+                }
+              </div>
+            </li>
+          }
+        </ul>
+
+        @if (!infinite() && total() > pageSize) {
+          <nz-pagination
+            [nzTotal]="total()"
+            [nzPageIndex]="page()"
+            [nzPageSize]="pageSize"
+            [nzShowSizeChanger]="false"
+            (nzPageIndexChange)="selectPage($event)"
+            [attr.aria-label]="'common.paginationAria' | transloco"
+          />
+        }
+
+        @if (infinite()) {
+          @if (moreError()) {
+            <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+              <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadMore()">
+                {{ 'common.retry' | transloco }}
+              </button>
+            </nz-alert>
+          }
+          @if (loadingMore()) {
+            <nz-spin [nzSpinning]="true" class="reading__more-spin" />
+          }
+          <div #sentinel class="reading__sentinel" aria-hidden="true"></div>
+        }
+      }
+    </nz-spin>
+  }
+</section>

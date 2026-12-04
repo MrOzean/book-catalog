@@ -1,0 +1,323 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { BehaviorSubject } from 'rxjs';
+
+import { TranslocoTestingModule } from '@jsverse/transloco';
+import { MenuOutline, ReadOutline, TableOutline } from '@ant-design/icons-angular/icons';
+import { provideNzIcons } from 'ng-zorro-antd/icon';
+
+import { OpenAPI } from '@app/api/generated';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { ReadingPage, parseReadingQuery } from './reading';
+import { ReadingPrefs } from '../../reading-prefs';
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+
+describe('parseReadingQuery', () => {
+  it('defaults to the reading shelf and first page', () => {
+    expect(parseReadingQuery(convertToParamMap({}))).toEqual({ tab: 'reading', page: 1 });
+  });
+
+  it('parses a valid tab and page', () => {
+    expect(parseReadingQuery(convertToParamMap({ tab: 'done', page: '3' }))).toEqual({ tab: 'done', page: 3 });
+    expect(parseReadingQuery(convertToParamMap({ tab: 'history' }))).toEqual({ tab: 'history', page: 1 });
+  });
+
+  it('ignores unknown tabs and broken pages', () => {
+    expect(parseReadingQuery(convertToParamMap({ tab: 'nope', page: '-2' }))).toEqual({ tab: 'reading', page: 1 });
+    expect(parseReadingQuery(convertToParamMap({ page: 'abc' }))).toEqual({ tab: 'reading', page: 1 });
+  });
+});
+
+describe('ReadingPage', () => {
+  let http: HttpTestingController;
+  let params$: BehaviorSubject<ParamMap>;
+
+  const SHELF_RESPONSE = {
+    items: [
+      {
+        status: { publicationId: 'pub-1', status: 'reading', updatedAt: '2026-12-01T10:00:00Z' },
+        publication: {
+          id: 'pub-1',
+          title: 'Война и мир',
+          authors: [{ id: 'a1', name: 'Толстой Лев' }],
+          file: { id: 'file-1', format: 'fb2', availability: 'available' }
+        },
+        progress: { fileId: 'file-1', format: 'fb2', fraction: 0.42 }
+      },
+      // Книга исчезла из каталога — строка пропускается.
+      { status: { publicationId: 'pub-2', status: 'reading' }, publication: null, progress: null }
+    ],
+    page: 1,
+    pageSize: 20,
+    hasMore: false,
+    total: 2
+  };
+
+  async function setup(initialParams: Record<string, string> = {}) {
+    OpenAPI.BASE = '';
+    params$ = new BehaviorSubject(convertToParamMap(initialParams));
+    await TestBed.configureTestingModule({
+      imports: [
+        ReadingPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzIcons([MenuOutline, ReadOutline, TableOutline]),
+        { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } }
+      ]
+    }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
+    const authStore = TestBed.inject(AuthStore);
+    authStore.state.set('authenticated');
+    authStore.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
+    // Режим листания — per-test, localStorage в тестах может отсутствовать.
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(false);
+  }
+
+  /** Загружает полку «Читаю» по умолчанию. */
+  async function flushShelf(): Promise<void> {
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading')).flush(SHELF_RESPONSE);
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+  }
+
+  afterEach(() => http.verify());
+
+  it('loads the default shelf with progress, continue button and no page heading', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    // Заголовка «Моё чтение» нет — только вкладки.
+    expect(element.querySelector('h1')).toBeNull();
+
+    const rows = element.querySelectorAll('.reading__row');
+    expect(rows.length).toBe(1);
+    expect(rows[0].textContent).toContain('Война и мир');
+    expect(rows[0].textContent).toContain('Толстой Лев');
+    // Прогресс полки рендерится прогресс-баром.
+    expect(rows[0].querySelector('nz-progress')).not.toBeNull();
+    // Кнопка «Продолжить чтение» ведёт в файл последней позиции.
+    const readLink = rows[0].querySelector('a.reading__read');
+    expect(readLink?.getAttribute('href')).toContain('/read/file-1');
+    expect(readLink?.textContent).toContain('reading.continueTitle');
+  });
+
+  it('labels the button «Читать» on the want shelf', async () => {
+    await setup({ tab: 'want' });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=want')).flush({
+      items: [
+        {
+          status: { publicationId: 'pub-1', status: 'want', updatedAt: '2026-12-01T10:00:00Z' },
+          publication: { id: 'pub-1', title: 'Война и мир', file: { id: 'file-1', format: 'fb2' } },
+          progress: null
+        }
+      ],
+      page: 1,
+      pageSize: 20,
+      hasMore: false,
+      total: 1
+    });
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const readLink = element.querySelector('a.reading__read');
+    expect(readLink?.textContent).toContain('publication.read');
+    // Без позиции прогресс-бара нет.
+    expect(element.querySelector('nz-progress')).toBeNull();
+  });
+
+  it('loads history sessions on the history tab', async () => {
+    await setup({ tab: 'history' });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/history')).flush({
+      items: [
+        {
+          event: {
+            id: 'e1',
+            publicationId: 'pub-1',
+            fileId: 'file-1',
+            startFraction: 0.3,
+            endFraction: 0.45,
+            updatedAt: '2026-12-03T20:00:00Z'
+          },
+          publication: { id: 'pub-1', title: 'Война и мир', file: { id: 'file-1', format: 'fb2' } }
+        }
+      ],
+      page: 1,
+      pageSize: 20,
+      hasMore: false,
+      total: 1
+    });
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    fixture.detectChanges();
+
+    const row = (fixture.nativeElement as HTMLElement).querySelector('.reading__row');
+    expect(row?.textContent).toContain('Война и мир');
+    const page = fixture.componentInstance as unknown as {
+      rows: () => { sessionFraction?: number }[];
+      rowPercent: (row: { sessionFraction?: number }) => number;
+    };
+    expect(page.rows()[0].sessionFraction).toBe(0.45);
+    expect(page.rowPercent(page.rows()[0])).toBe(45);
+    // На истории нет радиогруппы статусов.
+    expect(row?.querySelector('nz-radio-group')).toBeNull();
+  });
+
+  it('navigates on tab and page changes', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    (fixture.componentInstance as unknown as { selectTab: (i: number) => void }).selectTab(3);
+    expect(navigate).toHaveBeenCalledWith(['/reading'], { queryParams: { tab: 'history', page: null } });
+
+    (fixture.componentInstance as unknown as { selectPage: (p: number) => void }).selectPage(2);
+    expect(navigate).toHaveBeenCalledWith(['/reading'], { queryParams: { tab: 'reading', page: 2 } });
+  });
+
+  it('removes the row from the shelf after a successful status change', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+
+    const page = fixture.componentInstance as unknown as {
+      rows: () => { key: string }[];
+      total: () => number;
+      setStatus: (row: unknown, status: string) => void;
+    };
+    const row = page.rows()[0];
+    page.setStatus(row, 'done');
+    await tick();
+    const put = http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT');
+    put.flush({ status: { publicationId: 'pub-1', status: 'done' } });
+    await tick();
+
+    expect(page.rows().length).toBe(0);
+    expect(page.total()).toBe(1);
+  });
+
+  it('keeps the row when the status change fails', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+
+    const page = fixture.componentInstance as unknown as {
+      rows: () => { key: string }[];
+      setStatus: (row: unknown, status: string) => void;
+    };
+    page.setStatus(page.rows()[0], 'done');
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT')
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    await tick();
+
+    expect(page.rows().length).toBe(1);
+  });
+
+  it('shows an error state with retry when loading fails', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/statuses'))
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    await tick();
+    fixture.detectChanges();
+
+    expect((fixture.componentInstance as unknown as { error: () => boolean }).error()).toBe(true);
+    expect((fixture.nativeElement as HTMLElement).querySelector('nz-alert')).not.toBeNull();
+  });
+
+  it('accumulates portions by cursor in the infinite mode', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+
+    const page = fixture.componentInstance as unknown as {
+      rows: () => { key: string }[];
+      hasMore: () => boolean;
+      onModeToggle: () => void;
+      loadMore: () => void;
+    };
+
+    // Включаем ленту: список перезагружается первой порцией с курсором.
+    page.onModeToggle();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush({
+      ...SHELF_RESPONSE,
+      hasMore: true,
+      nextCursor: 'cursor-1'
+    });
+    await tick();
+    // Список пересоздан — обложка запрошена заново новым компонентом.
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    expect(page.rows().length).toBe(1);
+    expect(page.hasMore()).toBe(true);
+
+    // Догрузка идёт курсором без номера страницы и накапливает строки.
+    page.loadMore();
+    await tick();
+    const more = http.expectOne((r) => r.url.includes('cursor=cursor-1'));
+    expect(more.request.url).not.toContain('page=');
+    more.flush({
+      items: [
+        {
+          status: { publicationId: 'pub-3', status: 'reading', updatedAt: '2026-11-30T10:00:00Z' },
+          publication: { id: 'pub-3', title: 'Анна Каренина', file: { id: 'file-3', format: 'fb2' } },
+          progress: { fileId: 'file-3', format: 'fb2', fraction: 0.1 }
+        }
+      ],
+      pageSize: 20,
+      hasMore: false
+    });
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+
+    expect(page.rows().length).toBe(2);
+    expect(page.hasMore()).toBe(false);
+
+    // Обратно в пейджер: снова page-режим (строка pub-1 переиспользуется
+    // по track-ключу, обложка не перезапрашивается).
+    page.onModeToggle();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush(SHELF_RESPONSE);
+    await tick();
+    expect(page.rows().length).toBe(1);
+  });
+});

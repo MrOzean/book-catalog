@@ -72,7 +72,8 @@ const QUICK_OPTIONS: ReadonlyArray<{ key: QuickFilterKey; labelKey: string }> = 
   { key: 'isbn', labelKey: 'filter.isbn' },
   { key: 'year', labelKey: 'filter.year' },
   { key: 'rating', labelKey: 'filter.ratingMin' },
-  { key: 'hideDuplicates', labelKey: 'catalog.hideDuplicates' }
+  { key: 'hideDuplicates', labelKey: 'catalog.hideDuplicates' },
+  { key: 'hideRead', labelKey: 'filter.hideRead' }
 ];
 
 type CatalogError = 'search' | 'load' | '';
@@ -474,6 +475,10 @@ export class CatalogPage {
     this.updateParams({ hideDuplicates: checked ? true : null, page: null });
   }
 
+  protected onHideReadChange(checked: boolean): void {
+    this.updateParams({ hideRead: checked ? true : null, page: null });
+  }
+
   /** Сброс всех фильтров дровера разом; поиск (q) и сортировка не фильтры — не трогаем. */
   protected resetAllFilters(): void {
     this.updateParams({
@@ -490,6 +495,7 @@ export class CatalogPage {
       yearMax: null,
       ratingMin: null,
       hideDuplicates: null,
+      hideRead: null,
       page: null
     });
   }
@@ -545,7 +551,8 @@ export class CatalogPage {
         page: cursor ? undefined : nextPage,
         cursor: cursor || undefined,
         query: query.q || undefined,
-        hideDuplicates: query.hideDuplicates || undefined
+        hideDuplicates: query.hideDuplicates || undefined,
+        hideRead: query.hideRead || undefined
       })
       .subscribe({
         next: (page) => {
@@ -619,7 +626,8 @@ export class CatalogPage {
         page: cursor ? undefined : pageNumber,
         cursor: cursor || undefined,
         query: query.q || undefined,
-        hideDuplicates: query.hideDuplicates || undefined
+        hideDuplicates: query.hideDuplicates || undefined,
+        hideRead: query.hideRead || undefined
       })
       .subscribe({
         next: (page) => {

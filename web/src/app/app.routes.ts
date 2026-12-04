@@ -28,6 +28,10 @@ export const routes: Routes = [
         loadChildren: () => import('./modules/reader/reader.routes').then((m) => m.READER_ROUTES)
       },
       {
+        path: 'reading',
+        loadChildren: () => import('./modules/reading/reading.routes').then((m) => m.READING_ROUTES)
+      },
+      {
         path: 'profile',
         loadChildren: () => import('./modules/profile/profile.routes').then((m) => m.PROFILE_ROUTES)
       },

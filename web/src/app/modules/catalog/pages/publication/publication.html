@@ -128,6 +128,39 @@
               </a>
             }
           </div>
+
+          @if (readingEnabled()) {
+            <div class="publication__reading">
+              <h2>{{ 'reading.title' | transloco }}</h2>
+              <div class="publication__reading-row">
+                <nz-radio-group
+                  [ngModel]="status()"
+                  (ngModelChange)="setStatus($event)"
+                  [nzDisabled]="statusSaving()"
+                >
+                  <label nz-radio-button nzValue="want">{{ 'reading.status.want' | transloco }}</label>
+                  <label nz-radio-button nzValue="reading">{{ 'reading.status.reading' | transloco }}</label>
+                  <label nz-radio-button nzValue="done">{{ 'reading.status.done' | transloco }}</label>
+                </nz-radio-group>
+                @if (status() !== 'none') {
+                  <button
+                    nz-button
+                    nzType="text"
+                    [nzTooltipTitle]="'reading.status.clear' | transloco"
+                    nz-tooltip
+                    (click)="setStatus('none')"
+                  >
+                    <span nz-icon nzType="close"></span>
+                  </button>
+                }
+                @if (progressPercent(); as percent) {
+                  <span class="publication__reading-progress">
+                    {{ 'reading.progress' | transloco: { percent } }}
+                  </span>
+                }
+              </div>
+            </div>
+          }
         </div>
       </div>
     }

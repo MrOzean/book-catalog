@@ -10,6 +10,11 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { AuthStore } from './services/auth/auth-store';
+
+/** Страница читалки — роут /read/:fileId; '/reading' («Моё чтение») сюда не входит. */
+export function isReaderUrl(url: string): boolean {
+  return url.startsWith('/read/');
+}
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
@@ -44,8 +49,10 @@ export class App {
   /** На странице входа кнопка «Войти» бессмысленна — прячем её. */
   protected readonly isLoginPage = signal(this.router.url.startsWith('/login'));
 
-  /** Читалка занимает весь вьюпорт: shell переключается в full-bleed. */
-  protected readonly isReaderPage = signal(this.router.url.startsWith('/read'));
+  // Читалка занимает весь вьюпорт: shell переключается в full-bleed.
+  // Префикс — именно '/read/' (роут /read/:fileId): голое '/read' ловило
+  // бы и '/reading' («Моё чтение»), пряча topbar и ломая вёрстку.
+  protected readonly isReaderPage = signal(isReaderUrl(this.router.url));
 
   constructor() {
     // Периодически сверяем сборку с серверной: при расхождении покажем баннер.
@@ -58,7 +65,7 @@ export class App {
       )
       .subscribe((event) => {
         this.isLoginPage.set(event.urlAfterRedirects.startsWith('/login'));
-        this.isReaderPage.set(event.urlAfterRedirects.startsWith('/read'));
+        this.isReaderPage.set(isReaderUrl(event.urlAfterRedirects));
       });
 
     // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.

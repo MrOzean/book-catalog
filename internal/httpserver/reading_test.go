@@ -184,6 +184,55 @@ func TestReadingContinueToleratesMissingPublication(t *testing.T) {
 	}
 }
 
+func TestReadingAutoStatusFromProgress(t *testing.T) {
+	t.Parallel()
+	handler, _, publication := newReadingTestServer(t, "auto")
+
+	statusOf := func() reading.Status {
+		t.Helper()
+		body := doJSON(t, handler, http.MethodGet, "/api/v1/reading/status?publicationId="+publication.ID.String(), nil, http.StatusOK)
+		var response ReadingStatusResponse
+		if err := json.Unmarshal(body, &response); err != nil {
+			t.Fatalf("decode status response: %v", err)
+		}
+		return response.Status.Status
+	}
+
+	// Принятая позиция ставит «читаю» — полка reading наполняется без
+	// ручной установки статуса.
+	doJSON(t, handler, http.MethodPut, "/api/v1/reading/progress", map[string]any{
+		"fileId":   publication.File.ID,
+		"locator":  map[string]any{"type": "cfi", "cfi": "/6/2"},
+		"fraction": 0.4,
+	}, http.StatusOK)
+	if status := statusOf(); status != reading.StatusReading {
+		t.Fatalf("status after progress = %q, want reading", status)
+	}
+
+	// Порог прочитанности переводит в «прочитано».
+	doJSON(t, handler, http.MethodPut, "/api/v1/reading/progress", map[string]any{
+		"fileId":   publication.File.ID,
+		"locator":  map[string]any{"type": "cfi", "cfi": "/6/9"},
+		"fraction": 0.99,
+	}, http.StatusOK)
+	if status := statusOf(); status != reading.StatusDone {
+		t.Fatalf("status at threshold = %q, want done", status)
+	}
+
+	// Полка прочитанного наполнилась автоматически и несёт последнюю позицию.
+	body := doJSON(t, handler, http.MethodGet, "/api/v1/reading/statuses?status=done", nil, http.StatusOK)
+	var shelfResponse ReadingStatusShelfResponse
+	if err := json.Unmarshal(body, &shelfResponse); err != nil {
+		t.Fatalf("decode shelf response: %v", err)
+	}
+	if len(shelfResponse.Items) != 1 || shelfResponse.Items[0].Publication == nil {
+		t.Fatalf("done shelf = %+v, want 1 enriched item", shelfResponse)
+	}
+	if progress := shelfResponse.Items[0].Progress; progress == nil || progress.Fraction != 0.99 {
+		t.Fatalf("shelf progress = %+v, want fraction 0.99", progress)
+	}
+}
+
 func TestReadingStatusFlow(t *testing.T) {
 	t.Parallel()
 	handler, _, publication := newReadingTestServer(t, "auto")

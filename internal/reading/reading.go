@@ -76,7 +76,7 @@ type Progress struct {
 	FileID        uuid.UUID       `json:"fileId"`
 	PublicationID uuid.UUID       `json:"publicationId"`
 	Format        string          `json:"format,omitempty"`
-	Locator       json.RawMessage `json:"locator"`
+	Locator       json.RawMessage `json:"locator" swaggertype:"object"`
 	Fraction      float64         `json:"fraction"`
 	// Version инкрементируется каждой принятой записью — base version
 	// для cursor-sync M3.
@@ -230,6 +230,9 @@ type Store interface {
 	// ListContinue возвращает последнюю позицию каждой публикации
 	// (группировка по publication_id), свежие первыми.
 	ListContinue(ctx context.Context, userID uuid.UUID, page PageRequest) (ProgressPage, error)
+	// LastProgressByPublications возвращает последнюю позицию пользователя
+	// в каждой из публикаций (обогащение полок прогрессом).
+	LastProgressByPublications(ctx context.Context, userID uuid.UUID, publicationIDs []uuid.UUID) (map[uuid.UUID]Progress, error)
 
 	// SetStatus записывает статус (upsert) либо удаляет его (StatusNone)
 	// с пересчётом read_marks.
@@ -278,9 +281,10 @@ func NewService(store Store, notifier ReadChangeNotifier, sessionGap time.Durati
 const DefaultSessionGap = 30 * time.Minute
 
 // PutProgress сохраняет позицию чтения: LWW-upsert + событие истории +
-// пересчёт read_marks. Возвращает эффективную позицию и признак принятия
-// записи (false — отклонена LWW как устаревшая; позиция в ответе — актуальная
-// серверная, клиент сходится по ней).
+// автостатус (none/want → reading, fraction ≥ ReadDoneFraction → done;
+// явный done не понижается) + пересчёт read_marks. Возвращает эффективную
+// позицию и признак принятия записи (false — отклонена LWW как устаревшая;
+// позиция в ответе — актуальная серверная, клиент сходится по ней).
 func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input ProgressInput) (Progress, bool, error) {
 	if input.FileID == uuid.Nil {
 		return Progress{}, false, ValidationError("fileId is required")
@@ -362,6 +366,15 @@ func (service *Service) ListContinue(ctx context.Context, userID uuid.UUID, page
 		return ProgressPage{}, err
 	}
 	return service.store.ListContinue(ctx, userID, page)
+}
+
+// LastProgressByPublications возвращает последние позиции пользователя
+// в перечисленных публикациях (обогащение полок; пустой вход — пустая map).
+func (service *Service) LastProgressByPublications(ctx context.Context, userID uuid.UUID, publicationIDs []uuid.UUID) (map[uuid.UUID]Progress, error) {
+	if len(publicationIDs) == 0 {
+		return map[uuid.UUID]Progress{}, nil
+	}
+	return service.store.LastProgressByPublications(ctx, userID, publicationIDs)
 }
 
 // PutStatus записывает статус чтения публикации; StatusNone удаляет его.

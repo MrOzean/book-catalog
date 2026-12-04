@@ -29,6 +29,8 @@ export interface CatalogQuery {
   order: 'asc' | 'desc';
   page: number;
   hideDuplicates: boolean;
+  /** Скрыть прочитанное текущим пользователем (статус done или fraction ≥ 0.98). */
+  hideRead: boolean;
 }
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
@@ -48,7 +50,8 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   sort: 'title',
   order: 'asc',
   page: 1,
-  hideDuplicates: false
+  hideDuplicates: false,
+  hideRead: false
 };
 
 /** Повторяемый query-параметр → список непустых значений (API принимает OR-списки). */
@@ -103,7 +106,8 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
     // Релевантность всегда по убыванию скора — другого направления у неё нет.
     order: effectiveSort === 'relevance' ? 'desc' : order === 'desc' ? 'desc' : 'asc',
     page: Number.isInteger(page) && page > 1 ? page : 1,
-    hideDuplicates: params.get('hideDuplicates') === 'true'
+    hideDuplicates: params.get('hideDuplicates') === 'true',
+    hideRead: params.get('hideRead') === 'true'
   };
 }
 
@@ -127,6 +131,7 @@ export type FilterChipKey =
   | 'format'
   | 'availability'
   | 'hideDuplicates'
+  | 'hideRead'
   | 'author'
   | 'series'
   | 'genre'
@@ -165,6 +170,9 @@ export function activeFilterChips(query: CatalogQuery): FilterChip[] {
   }
   if (query.hideDuplicates) {
     chips.push({ id: 'hideDuplicates', key: 'hideDuplicates', value: '' });
+  }
+  if (query.hideRead) {
+    chips.push({ id: 'hideRead', key: 'hideRead', value: '' });
   }
   list('author', query.authors);
   list('series', query.series);

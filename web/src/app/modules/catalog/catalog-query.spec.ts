@@ -25,7 +25,8 @@ describe('parseCatalogQuery', () => {
         sort: 'createdAt',
         order: 'desc',
         page: '3',
-        hideDuplicates: 'true'
+        hideDuplicates: 'true',
+        hideRead: 'true'
       })
     );
 
@@ -47,7 +48,8 @@ describe('parseCatalogQuery', () => {
       sort: 'createdAt',
       order: 'desc',
       page: 3,
-      hideDuplicates: true
+      hideDuplicates: true,
+      hideRead: true
     });
   });
 
@@ -126,6 +128,12 @@ describe('parseCatalogQuery', () => {
     expect(query.sort).toBe('relevance');
     expect(query.order).toBe('desc');
   });
+
+  it('parses hideRead only from an explicit true', () => {
+    expect(parseCatalogQuery(convertToParamMap({})).hideRead).toBe(false);
+    expect(parseCatalogQuery(convertToParamMap({ hideRead: 'false' })).hideRead).toBe(false);
+    expect(parseCatalogQuery(convertToParamMap({ hideRead: 'true' })).hideRead).toBe(true);
+  });
 });
 
 describe('activeFilterChips', () => {
@@ -171,5 +179,14 @@ describe('activeFilterChips', () => {
     const query = parseCatalogQuery(convertToParamMap({ year: '2006' }));
 
     expect(activeFilterChips(query)).toEqual([{ id: 'year', key: 'year', value: '2006' }]);
+  });
+
+  it('emits chips for hideDuplicates and hideRead', () => {
+    const query = parseCatalogQuery(convertToParamMap({ hideDuplicates: 'true', hideRead: 'true' }));
+
+    expect(activeFilterChips(query)).toEqual([
+      { id: 'hideDuplicates', key: 'hideDuplicates', value: '' },
+      { id: 'hideRead', key: 'hideRead', value: '' }
+    ]);
   });
 });

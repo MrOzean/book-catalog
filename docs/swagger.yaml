@@ -629,9 +629,7 @@ definitions:
       fraction:
         type: number
       locator:
-        items:
-          type: integer
-        type: array
+        type: object
       updatedAt:
         type: string
     type: object
@@ -716,6 +714,12 @@ definitions:
     type: object
   httpserver.ReadingStatusShelfItem:
     properties:
+      progress:
+        allOf:
+        - $ref: '#/definitions/reading.Progress'
+        description: |-
+          Progress — последняя позиция пользователя в этой публикации
+          (null — книга ещё не читалась).
       publication:
         $ref: '#/definitions/catalog.Publication'
       status:
@@ -893,9 +897,7 @@ definitions:
       fraction:
         type: number
       locator:
-        items:
-          type: integer
-        type: array
+        type: object
       publicationId:
         type: string
       updatedAt:
@@ -2371,10 +2373,11 @@ paths:
     put:
       consumes:
       - application/json
-      description: LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId.
+      description: 'LWW-upsert позиции чтения (ReaderLocator + fraction 0..1) по fileId.
         Конфликт решается по updatedAt с tie-break по deviceId; возврат назад по книге
-        легален (max(fraction) не используется). Ответ — эффективная серверная позиция
-        и признак применения записи.
+        легален (max(fraction) не используется). Принятая запись проставляет автостатус
+        публикации: none/want → reading, fraction ≥ 0.98 → done (явный done не понижается).
+        Ответ — эффективная серверная позиция и признак применения записи.'
       parameters:
       - description: Позиция чтения
         in: body
@@ -2507,7 +2510,8 @@ paths:
     get:
       description: 'Возвращает публикации пользователя с заданным статусом, свежие
         первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total).
-        Карточки публикаций прилагаются; publication=null — книга исчезла из каталога.'
+        Карточки публикаций и последняя позиция чтения прилагаются; publication=null
+        — книга исчезла из каталога, progress=null — книга не читалась.'
       parameters:
       - description: Статус полки
         enum:
