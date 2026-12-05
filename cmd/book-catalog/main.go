@@ -25,6 +25,7 @@ import (
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
+	"bookcatalog/internal/cpulimit"
 	"bookcatalog/internal/covers"
 	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/httpserver"
@@ -329,7 +330,12 @@ func run() error {
 	// Пул воркеров собственный (BOOKCATALOG_ENRICH_ARCHIVE_WORKERS) и
 	// отделён от интерактивного лимитера обложек: выдача картинок не ждёт
 	// фоновую распаковку.
-	enrichService := enrich.NewService(publicationStore, libraryStore, cfg.EnrichArchiveWorkers)
+	enrichService := enrich.NewService(
+		publicationStore,
+		libraryStore,
+		cfg.EnrichArchiveWorkers,
+		cpulimit.New(cfg.BackgroundMaxCPUPercent),
+	)
 
 	var oidcClient *oidc.Client
 	if cfg.OIDC.Issuer != "" {

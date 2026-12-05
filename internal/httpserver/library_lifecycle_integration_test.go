@@ -120,7 +120,7 @@ func newLibraryLifecycleHarness(t *testing.T) *libraryLifecycleHarness {
 		Catalog:    catalog.NewService(libraryStore, publicationStore),
 		Importer:   importer,
 		Search:     searchService,
-		Enricher:   enrich.NewService(publicationStore, libraryStore, 1),
+		Enricher:   enrich.NewService(publicationStore, libraryStore, 1, nil),
 		Jobs:       jobsManager,
 	}).Handler()
 	t.Cleanup(func() {

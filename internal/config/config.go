@@ -24,10 +24,11 @@ const (
 	defaultMaintenanceRunTimeout = 5 * time.Minute
 	defaultSessionTTL            = 180 * 24 * time.Hour
 	defaultAPITimeout            = 30 * time.Second
-	defaultExtractTimeout        = 60 * time.Second
-	defaultExtractMaxParallel    = 2
-	defaultEnrichArchiveWorkers  = 4
-	defaultImportChunkSize       = 5000
+	defaultExtractTimeout          = 60 * time.Second
+	defaultExtractMaxParallel      = 2
+	defaultEnrichArchiveWorkers    = 4
+	defaultBackgroundMaxCPUPercent = 25
+	defaultImportChunkSize         = 5000
 	defaultSlowRequestThreshold  = 5 * time.Second
 )
 
@@ -68,6 +69,15 @@ type Config struct {
 	// не ждут фон. Для HDD стоит снизить до 2 (конкурентные чтения дёргают
 	// головку), для SSD можно поднять до 6–8.
 	EnrichArchiveWorkers int
+
+	// BackgroundMaxCPUPercent — потолок потребления CPU всем процессом для
+	// тяжёлых фоновых операций, в процентах от всей мощности машины: при
+	// превышении фоновые воркеры притормаживают (см. internal/cpulimit).
+	// Лимит по фактическому CPU, а не по числу воркеров: на двухъядерном
+	// NAS даже один тяжёлый поток — половина машины. Побочный эффект —
+	// фон уступает CPU интерактивной нагрузке (отдаче контента).
+	// 0 отключает ограничение.
+	BackgroundMaxCPUPercent int
 
 	// ImportChunkSize — сколько записей импорта накапливается в одной
 	// транзакции staging-сессии: чанкованные коммиты освобождают writer
@@ -143,9 +153,10 @@ func load(getenv func(string) string) (Config, error) {
 		MaintenanceRunTimeout: defaultMaintenanceRunTimeout,
 		APITimeout:            defaultAPITimeout,
 		ExtractTimeout:        defaultExtractTimeout,
-		ExtractMaxParallel:    defaultExtractMaxParallel,
-		EnrichArchiveWorkers:  defaultEnrichArchiveWorkers,
-		ImportChunkSize:       defaultImportChunkSize,
+		ExtractMaxParallel:      defaultExtractMaxParallel,
+		EnrichArchiveWorkers:    defaultEnrichArchiveWorkers,
+		BackgroundMaxCPUPercent: defaultBackgroundMaxCPUPercent,
+		ImportChunkSize:         defaultImportChunkSize,
 		SlowRequestThreshold:  defaultSlowRequestThreshold,
 		ReadingSessionGap:     reading.DefaultSessionGap,
 	}
@@ -210,6 +221,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS must be a positive number")
 		}
 		cfg.EnrichArchiveWorkers = workers
+	}
+
+	if value := getenv("BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT"); value != "" {
+		percent, err := strconv.Atoi(value)
+		if err != nil || percent < 0 || percent > 100 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT must be a number between 0 (unlimited) and 100")
+		}
+		cfg.BackgroundMaxCPUPercent = percent
 	}
 
 	if value := getenv("BOOKCATALOG_IMPORT_CHUNK_SIZE"); value != "" {
@@ -297,6 +316,7 @@ func load(getenv func(string) string) (Config, error) {
 		"extract_timeout", cfg.ExtractTimeout,
 		"extract_max_parallel", cfg.ExtractMaxParallel,
 		"enrich_archive_workers", cfg.EnrichArchiveWorkers,
+		"background_max_cpu_percent", cfg.BackgroundMaxCPUPercent,
 		"import_chunk_size", cfg.ImportChunkSize,
 		"slow_request_threshold", cfg.SlowRequestThreshold,
 		"maintenance_enabled", cfg.MaintenanceEnabled,

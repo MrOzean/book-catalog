@@ -237,7 +237,7 @@ func TestEnrichLibraryPlainAndArchiveFiles(t *testing.T) {
 		archiveFiles: map[string][]catalog.EnrichFile{"books.zip": {archiveFB2, archiveEPUB}},
 		plainFiles:   []catalog.EnrichFile{plainFB2, plainTXT},
 	}
-	service := NewService(repository, fakeLibraryRepository{library: library}, 2)
+	service := NewService(repository, fakeLibraryRepository{library: library}, 2, nil)
 
 	var progressCalls int
 	var lastTotal int64
@@ -305,7 +305,7 @@ func TestEnrichLibraryNothingToDo(t *testing.T) {
 	repository := &fakeRepository{total: 0}
 	service := NewService(repository, fakeLibraryRepository{
 		library: catalog.Library{ID: uuid.Must(uuid.NewV7()), RootPath: t.TempDir()},
-	}, 1)
+	}, 1, nil)
 
 	result, err := service.EnrichLibrary(context.Background(), uuid.Must(uuid.NewV7()), nil)
 	if err != nil {
@@ -331,7 +331,7 @@ func TestEnrichLibraryCountsRejectedWrites(t *testing.T) {
 		plainFiles:   []catalog.EnrichFile{enrichFile(t, rootPath, "book.fb2", "fb2", true, true)},
 		rejectWrites: true,
 	}
-	service := NewService(repository, fakeLibraryRepository{library: library}, 1)
+	service := NewService(repository, fakeLibraryRepository{library: library}, 1, nil)
 
 	result, err := service.EnrichLibrary(ctx, library.ID, nil)
 	if err != nil {
@@ -360,7 +360,7 @@ func TestEnrichLibraryMissingFileCountsAsFailed(t *testing.T) {
 		NeedAnnotation: true,
 	}
 	repository := &fakeRepository{total: 1, plainFiles: []catalog.EnrichFile{missing}}
-	service := NewService(repository, fakeLibraryRepository{library: library}, 1)
+	service := NewService(repository, fakeLibraryRepository{library: library}, 1, nil)
 
 	result, err := service.EnrichLibrary(context.Background(), library.ID, nil)
 	if err != nil {
@@ -455,7 +455,7 @@ func TestEnrichLibraryNestedBooks(t *testing.T) {
 			"books.zip": {epubFile, fb2File},
 		},
 	}
-	service := NewService(repository, fakeLibraryRepository{library: library}, 1)
+	service := NewService(repository, fakeLibraryRepository{library: library}, 1, nil)
 
 	result, err := service.EnrichLibrary(ctx, library.ID, nil)
 	if err != nil {

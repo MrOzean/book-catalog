@@ -48,6 +48,7 @@ import (
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/metadata"
+	"bookcatalog/internal/cpulimit"
 )
 
 // HashPrefix — префикс алгоритма в сохранённом хэше: смена алгоритма в
@@ -122,14 +123,19 @@ type Service struct {
 	// фоновая нагрузка распаковки. Пул отделён от интерактивного
 	// лимитера обложек: выдача картинок не ждёт фон.
 	workers int
+	// throttle — регулятор CPU (BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT):
+	// воркеры притормаживают, когда процесс выбирает бюджет процессора.
+	// nil — без ограничения.
+	throttle *cpulimit.Monitor
 }
 
-// NewService создаёт сервис обогащения; workers < 1 приводится к 1.
-func NewService(files Repository, libraries LibraryRepository, workers int) *Service {
+// NewService создаёт сервис обогащения; workers < 1 приводится к 1,
+// throttle может быть nil (без CPU-лимита).
+func NewService(files Repository, libraries LibraryRepository, workers int, throttle *cpulimit.Monitor) *Service {
 	if workers < 1 {
 		workers = 1
 	}
-	return &Service{files: files, libraries: libraries, workers: workers}
+	return &Service{files: files, libraries: libraries, workers: workers, throttle: throttle}
 }
 
 // runState — атомарные счётчики прогона, общие для воркеров.
@@ -404,6 +410,11 @@ func (service *Service) enrichArchive(
 			return nil
 		}
 		delete(needed, normalizeEntryName(entry.Name))
+		// Точка троттлинга — перед каждой книгой: декомпрессия записи
+		// занимает заметное время, регулятор успевает среагировать.
+		if err := service.throttle.Throttle(ctx); err != nil {
+			return err
+		}
 		service.enrichOne(ctx, library, file, reader, collector, state)
 		return nil
 	})
@@ -437,6 +448,9 @@ func (service *Service) enrichPlainBatch(
 	collector := &updateCollector{}
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := service.throttle.Throttle(ctx); err != nil {
 			return err
 		}
 		fullPath, err := safeJoin(library.RootPath, file.RelativePath)

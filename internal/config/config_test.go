@@ -53,6 +53,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.EnrichArchiveWorkers != 4 {
 		t.Errorf("EnrichArchiveWorkers = %d, want %d", cfg.EnrichArchiveWorkers, 4)
 	}
+	if cfg.BackgroundMaxCPUPercent != 25 {
+		t.Errorf("BackgroundMaxCPUPercent = %d, want %d", cfg.BackgroundMaxCPUPercent, 25)
+	}
 	if cfg.ImportChunkSize != 5000 {
 		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 5000)
 	}
@@ -78,6 +81,7 @@ func TestLoadCustomValues(t *testing.T) {
 		"BOOKCATALOG_EXTRACT_TIMEOUT":        "0",
 		"BOOKCATALOG_EXTRACT_MAX_PARALLEL":   "4",
 		"BOOKCATALOG_ENRICH_ARCHIVE_WORKERS": "6",
+		"BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT": "0",
 		"BOOKCATALOG_IMPORT_CHUNK_SIZE":      "1000",
 		"BOOKCATALOG_SLOW_REQUEST_THRESHOLD": "0",
 	}
@@ -121,6 +125,9 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.EnrichArchiveWorkers != 6 {
 		t.Errorf("EnrichArchiveWorkers = %d, want %d", cfg.EnrichArchiveWorkers, 6)
+	}
+	if cfg.BackgroundMaxCPUPercent != 0 {
+		t.Errorf("BackgroundMaxCPUPercent = %d, want 0 (limit disabled)", cfg.BackgroundMaxCPUPercent)
 	}
 	if cfg.ImportChunkSize != 1000 {
 		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 1000)
@@ -260,6 +267,22 @@ func TestLoadRejectsInvalidEnrichArchiveWorkers(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid enrich archive workers error")
+	}
+}
+
+func TestLoadRejectsInvalidBackgroundMaxCPUPercent(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"-1", "101", "abc"} {
+		_, err := load(func(key string) string {
+			if key == "BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT" {
+				return value
+			}
+			return ""
+		})
+		if err == nil {
+			t.Fatalf("load() со значением %q: error = nil, want ошибку валидации", value)
+		}
 	}
 }
 
