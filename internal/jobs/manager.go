@@ -39,13 +39,13 @@ const (
 	// KindLibraryRefreshAvailability пересчитывает availability архивных
 	// файлов библиотеки по фактическому набору архивов на диске.
 	KindLibraryRefreshAvailability Kind = "library.refresh_availability"
-	// KindLibraryHashFiles — фоновое вычисление контентных хэшей файлов
-	// библиотеки (второй слой идентичности личных данных чтения).
-	KindLibraryHashFiles Kind = "library.hash_files"
-	// KindLibraryAnnotations — фоновое извлечение аннотаций из файлов
-	// книг (догоняет каталоги, импортированные до появления аннотаций,
-	// и записи INPX, у которых аннотации в описании источника нет).
-	KindLibraryAnnotations Kind = "library.annotations"
+	// KindLibraryEnrich — фоновое обогащение файлов библиотеки одним
+	// проходом: контентные хэши (второй слой идентичности личных данных
+	// чтения) + аннотации из метаданных книг (догоняет каталоги,
+	// импортированные до появления аннотаций, и записи INPX). Заменила
+	// пару library.hash_files + library.annotations, распаковывавшую
+	// каждый архив дважды.
+	KindLibraryEnrich Kind = "library.enrich"
 	// KindSearchReindex — перестроение поискового индекса.
 	KindSearchReindex Kind = "search.reindex"
 )
@@ -71,6 +71,30 @@ var ErrJobNotFound = errors.New("job not found")
 // ошибкой не является — такие задачи ждут своей очереди.
 var ErrJobAlreadyRunning = errors.New("job with the same key is already running")
 
+// Progress — снимок прогресса длительной задачи. Заполняется задачей
+// через ReportProgress; nil — задача прогресс не сообщает.
+type Progress struct {
+	// Processed — выполненная работа (обычно файлы).
+	Processed int64 `json:"processed"`
+	// Total — общий объём работы; 0 — знаменатель неизвестен.
+	Total int64 `json:"total,omitempty"`
+	// Bytes — прочитано байт (для задач, читающих файлы).
+	Bytes int64 `json:"bytes,omitempty"`
+}
+
+// progressReporterKey — ключ контекста с репортером прогресса задачи.
+type progressReporterKey struct{}
+
+// ReportProgress сообщает менеджеру прогресс выполняющейся задачи.
+// Вызывать можно из любой горутины задачи; вне задачи (контекст без
+// репортера) — no-op. Частота вызовов должна быть разумной (раз в
+// секунды, не на каждый файл): каждый вызов берёт mutex менеджера.
+func ReportProgress(ctx context.Context, progress Progress) {
+	if reporter, ok := ctx.Value(progressReporterKey{}).(func(Progress)); ok {
+		reporter(progress)
+	}
+}
+
 // Job — снимок состояния фоновой задачи для API.
 type Job struct {
 	ID     uuid.UUID `json:"id"`
@@ -80,6 +104,9 @@ type Job struct {
 	// (например, полный reindex всех библиотек).
 	LibraryID *uuid.UUID `json:"libraryId,omitempty"`
 	Error     string     `json:"error,omitempty"`
+	// Progress — последний сообщённый задачей прогресс (только у
+	// выполняющихся задач, сообщающих прогресс).
+	Progress *Progress `json:"progress,omitempty"`
 	// Result — JSON-результат завершённой задачи (catalog.ImportResult,
 	// catalog.CleanupResult, search.ReindexResult и т.п.).
 	Result    any        `json:"result,omitempty"`
@@ -318,7 +345,16 @@ func (manager *Manager) run(record *record) {
 	startedAt := *record.job.StartedAt
 	manager.logger.Info("job started", "job_id", record.job.ID, "kind", record.job.Kind)
 
-	result, err := record.run(record.ctx)
+	// Репортер прогресса доступен задаче через контекст (ReportProgress):
+	// сигнатуру Run менять не пришлось, задачи без прогресса не меняются.
+	ctx := context.WithValue(record.ctx, progressReporterKey{}, func(progress Progress) {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+		snapshot := progress
+		record.job.Progress = &snapshot
+	})
+
+	result, err := record.run(ctx)
 
 	manager.mu.Lock()
 	defer manager.mu.Unlock()

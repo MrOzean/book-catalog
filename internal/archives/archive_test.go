@@ -334,6 +334,134 @@ func (writer rawPPMdWriter) Close() error {
 	return nil
 }
 
+func TestWalkEntriesZIP(t *testing.T) {
+	t.Parallel()
+
+	archivePath := filepath.Join(t.TempDir(), "books.zip")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	writer := zip.NewWriter(file)
+	contents := map[string]string{
+		"one.fb2":   "первый",
+		"two.fb2":   "второй",
+		"three.txt": "третий",
+	}
+	order := []string{"one.fb2", "two.fb2", "three.txt"}
+	for _, name := range order {
+		entryWriter, err := writer.Create(name)
+		if err != nil {
+			t.Fatalf("Create(%q) error = %v", name, err)
+		}
+		if _, err := entryWriter.Write([]byte(contents[name])); err != nil {
+			t.Fatalf("Write(%q) error = %v", name, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("zip.Close() error = %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	archive, err := Open(archivePath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer archive.Close()
+
+	var walked []string
+	err = archive.WalkEntries(func(entry Entry, reader io.Reader) error {
+		walked = append(walked, entry.Name)
+		// Первую запись намеренно не читаем: необязательность полного
+		// чтения — часть контракта WalkEntries.
+		if entry.Name == "one.fb2" {
+			return nil
+		}
+		content, err := io.ReadAll(reader)
+		if err != nil {
+			return err
+		}
+		if string(content) != contents[entry.Name] {
+			t.Errorf("entry %q content = %q, want %q", entry.Name, content, contents[entry.Name])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkEntries() error = %v", err)
+	}
+	if len(walked) != len(order) {
+		t.Fatalf("WalkEntries() обошёл %v, want %v", walked, order)
+	}
+	for i, name := range order {
+		if walked[i] != name {
+			t.Fatalf("WalkEntries() порядок %v, want %v", walked, order)
+		}
+	}
+}
+
+func TestWalkEntriesStopsOnHandlerError(t *testing.T) {
+	t.Parallel()
+
+	archivePath := filepath.Join(t.TempDir(), "books.zip")
+	createZIPArchive(t, archivePath, zip.Deflate, []byte("book content"))
+
+	archive, err := Open(archivePath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer archive.Close()
+
+	wantErr := errors.New("stop")
+	err = archive.WalkEntries(func(Entry, io.Reader) error { return wantErr })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("WalkEntries() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestWalkEntriesStream(t *testing.T) {
+	t.Parallel()
+
+	archivePath := filepath.Join(t.TempDir(), "book.fb2.gz")
+	var buffer bytes.Buffer
+	gzipWriter := gzip.NewWriter(&buffer)
+	if _, err := gzipWriter.Write([]byte("book content")); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	if err := os.WriteFile(archivePath, buffer.Bytes(), 0o644); err != nil {
+		t.Fatalf("write gzip: %v", err)
+	}
+
+	archive, err := Open(archivePath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer archive.Close()
+
+	var walked []string
+	err = archive.WalkEntries(func(entry Entry, reader io.Reader) error {
+		walked = append(walked, entry.Name)
+		content, err := io.ReadAll(reader)
+		if err != nil {
+			return err
+		}
+		if string(content) != "book content" {
+			t.Errorf("content = %q", content)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkEntries() error = %v", err)
+	}
+	if len(walked) != 1 || walked[0] != "book.fb2" {
+		t.Fatalf("WalkEntries() обошёл %v, want [book.fb2]", walked)
+	}
+}
+
 func TestDetectFormatFromMagicBytes(t *testing.T) {
 	t.Parallel()
 

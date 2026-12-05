@@ -88,6 +88,16 @@ type Archive interface {
 	Format() Format
 	Entries() []Entry
 	OpenEntry(name string) (io.ReadCloser, error)
+	// WalkEntries последовательно обходит записи в порядке хранения,
+	// передавая обработчику поток каждой записи. Поток валиден только до
+	// возврата обработчика, закрывать его не нужно; необязательно читать
+	// поток до конца (остаток будет пропущен). Ошибка обработчика
+	// прерывает обход. Для потоковых форматов (RAR) это единственный
+	// дешёвый способ прочитать много записей: OpenEntry на каждую запись
+	// заново проходит архив с начала, и обход N записей превращается в
+	// N полных проходов. Фоновые задачи (enrich) обязаны использовать
+	// WalkEntries вместо цикла по OpenEntry.
+	WalkEntries(fn func(entry Entry, reader io.Reader) error) error
 	// EntrySize возвращает распакованный размер записи и признак того,
 	// что он известен (у потоков сжатия без распаковки неизвестен).
 	// Имя нормализуется так же, как в OpenEntry.
@@ -281,6 +291,35 @@ func (archive *zipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// WalkEntries обходит записи ZIP в порядке central directory, открывая
+// и закрывая каждую (записи ZIP независимы, порядок обхода на стоимость
+// не влияет; PPMd-записи идут через кэшированный go-zip-ppmd reader).
+func (archive *zipArchive) WalkEntries(fn func(entry Entry, reader io.Reader) error) error {
+	for _, file := range archive.reader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		reader, err := archive.OpenEntry(file.Name)
+		if err != nil {
+			return err
+		}
+		walkErr := fn(Entry{
+			Name:    normalizeEntryName(file.Name),
+			Size:    int64(file.UncompressedSize64),
+			IsDir:   false,
+			ModTime: file.Modified,
+		}, reader)
+		closeErr := reader.Close()
+		if walkErr != nil {
+			return walkErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
 // EntrySize возвращает распакованный размер записи ZIP по центральному
 // каталогу архива.
 func (archive *zipArchive) EntrySize(name string) (int64, bool) {
@@ -383,6 +422,36 @@ func (archive *sevenZipArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return file.Open()
 }
 
+// WalkEntries обходит записи 7z в порядке архива. Для solid-архивов
+// последовательный обход — дешёвый: пул bodgit/sevenzip переиспользует
+// недочитанный поток папки, и следующая запись открывается с позиции
+// предыдущей без повторной распаковки.
+func (archive *sevenZipArchive) WalkEntries(fn func(entry Entry, reader io.Reader) error) error {
+	for _, file := range archive.reader.File {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		reader, err := archive.OpenEntry(file.Name)
+		if err != nil {
+			return err
+		}
+		walkErr := fn(Entry{
+			Name:    normalizeEntryName(file.Name),
+			Size:    int64(file.UncompressedSize),
+			IsDir:   false,
+			ModTime: file.Modified,
+		}, reader)
+		closeErr := reader.Close()
+		if walkErr != nil {
+			return walkErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
 // EntrySize возвращает распакованный размер записи 7z по заголовкам архива.
 func (archive *sevenZipArchive) EntrySize(name string) (int64, bool) {
 	file, ok := archive.files[normalizeEntryName(name)]
@@ -470,6 +539,41 @@ func (archive *rarArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	}
 }
 
+// WalkEntries — один последовательный проход по RAR: записи читаются прямо
+// из общего потока rardecode, без повторного открытия файла на каждую
+// запись (см. OpenEntry). Непрочитанный обработчиком остаток записи
+// rardecode пропускает при переходе к следующей: для обычных архивов это
+// seek, для solid — неизбежная распаковка, но однократная на весь обход.
+func (archive *rarArchive) WalkEntries(fn func(entry Entry, reader io.Reader) error) error {
+	reader, err := rardecode.OpenReader(archive.filePath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		entry := Entry{
+			Name:    normalizeEntryName(header.Name),
+			Size:    header.UnPackedSize,
+			IsDir:   header.IsDir,
+			ModTime: header.ModificationTime,
+		}
+		if entry.IsDir {
+			continue
+		}
+		if err := fn(entry, reader); err != nil {
+			return err
+		}
+	}
+}
+
 // EntrySize ищет запись в списке, собранном при открытии архива.
 func (archive *rarArchive) EntrySize(name string) (int64, bool) {
 	name = normalizeEntryName(name)
@@ -545,6 +649,20 @@ func (archive *streamArchive) OpenEntry(name string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	return &streamReadCloser{file: file, reader: reader}, nil
+}
+
+// WalkEntries обходит единственную запись потока сжатия.
+func (archive *streamArchive) WalkEntries(fn func(entry Entry, reader io.Reader) error) error {
+	reader, err := archive.OpenEntry(archive.entry.Name)
+	if err != nil {
+		return err
+	}
+	walkErr := fn(archive.entry, reader)
+	closeErr := reader.Close()
+	if walkErr != nil {
+		return walkErr
+	}
+	return closeErr
 }
 
 // EntrySize потока сжатия без распаковки неизвестен.

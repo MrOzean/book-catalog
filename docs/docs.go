@@ -547,52 +547,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/libraries/annotations": {
-            "post": {
-                "description": "Ставит фоновую задачу library.annotations: догоняет аннотации публикаций, чьи метаданные импорт не разбирал (записи INPX, старые импорты). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "libraries"
-                ],
-                "summary": "Извлечь аннотации из файлов",
-                "parameters": [
-                    {
-                        "description": "UUID библиотеки",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ExtractLibraryAnnotationsRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "202": {
-                        "description": "Accepted",
-                        "schema": {
-                            "$ref": "#/definitions/jobs.Job"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ErrorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/libraries/cleanup": {
             "post": {
                 "description": "Ставит фоновую задачу library.cleanup: удаляет неактивные import generations, неактивные и удалённые публикации, старые media files, scan issues и неиспользуемых авторов. Активный каталог и сама библиотека сохраняются. Результат — через /api/v1/jobs.",
@@ -696,6 +650,52 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/libraries/enrich": {
+            "post": {
+                "description": "Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "libraries"
+                ],
+                "summary": "Обогатить файлы библиотеки (хэши + аннотации)",
+                "parameters": [
+                    {
+                        "description": "UUID библиотеки",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.EnrichLibraryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/jobs.Job"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -813,52 +813,6 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/libraries/hash": {
-            "post": {
-                "description": "Ставит фоновую задачу library.hash_files: досчитывает контентные хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "libraries"
-                ],
-                "summary": "Вычислить контентные хэши файлов",
-                "parameters": [
-                    {
-                        "description": "UUID библиотеки",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.HashLibraryFilesRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "202": {
-                        "description": "Accepted",
-                        "schema": {
-                            "$ref": "#/definitions/jobs.Job"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/httpserver.ErrorResponse"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -4094,26 +4048,18 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.EnrichLibraryRequest": {
+            "type": "object",
+            "properties": {
+                "libraryId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.ErrorResponse": {
             "type": "object",
             "properties": {
                 "error": {
-                    "type": "string"
-                }
-            }
-        },
-        "httpserver.ExtractLibraryAnnotationsRequest": {
-            "type": "object",
-            "properties": {
-                "libraryId": {
-                    "type": "string"
-                }
-            }
-        },
-        "httpserver.HashLibraryFilesRequest": {
-            "type": "object",
-            "properties": {
-                "libraryId": {
                     "type": "string"
                 }
             }
@@ -4432,6 +4378,14 @@ const docTemplate = `{
                     "description": "LibraryID nil для операций, не привязанных к одной библиотеке\n(например, полный reindex всех библиотек).",
                     "type": "string"
                 },
+                "progress": {
+                    "description": "Progress — последний сообщённый задачей прогресс (только у\nвыполняющихся задач, сообщающих прогресс).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/jobs.Progress"
+                        }
+                    ]
+                },
                 "result": {
                     "description": "Result — JSON-результат завершённой задачи (catalog.ImportResult,\ncatalog.CleanupResult, search.ReindexResult и т.п.)."
                 },
@@ -4461,8 +4415,7 @@ const docTemplate = `{
                 "library.delete",
                 "library.cleanup",
                 "library.refresh_availability",
-                "library.hash_files",
-                "library.annotations",
+                "library.enrich",
                 "search.reindex"
             ],
             "x-enum-varnames": [
@@ -4470,10 +4423,26 @@ const docTemplate = `{
                 "KindLibraryDelete",
                 "KindLibraryCleanup",
                 "KindLibraryRefreshAvailability",
-                "KindLibraryHashFiles",
-                "KindLibraryAnnotations",
+                "KindLibraryEnrich",
                 "KindSearchReindex"
             ]
+        },
+        "jobs.Progress": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "description": "Bytes — прочитано байт (для задач, читающих файлы).",
+                    "type": "integer"
+                },
+                "processed": {
+                    "description": "Processed — выполненная работа (обычно файлы).",
+                    "type": "integer"
+                },
+                "total": {
+                    "description": "Total — общий объём работы; 0 — знаменатель неизвестен.",
+                    "type": "integer"
+                }
+            }
         },
         "jobs.Status": {
             "type": "string",

@@ -60,21 +60,11 @@
             nz-button
             nzType="default"
             type="button"
-            [nzLoading]="launcher.isLaunching(libraryId + ':annotations')"
-            (click)="extractAnnotations()"
-          >
-            <span nz-icon nzType="read"></span>
-            {{ 'admin.library.extractAnnotations' | transloco }}
-          </button>
-          <button
-            nz-button
-            nzType="default"
-            type="button"
-            [nzLoading]="launcher.isLaunching(libraryId + ':hash')"
-            (click)="hashFiles()"
+            [nzLoading]="launcher.isLaunching(libraryId + ':enrich')"
+            (click)="enrichLibrary()"
           >
             <span nz-icon nzType="key"></span>
-            {{ 'admin.library.hashFiles' | transloco }}
+            {{ 'admin.library.enrich' | transloco }}
           </button>
           <button
             nz-button

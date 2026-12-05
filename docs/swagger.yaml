@@ -588,19 +588,14 @@ definitions:
       userId:
         type: string
     type: object
+  httpserver.EnrichLibraryRequest:
+    properties:
+      libraryId:
+        type: string
+    type: object
   httpserver.ErrorResponse:
     properties:
       error:
-        type: string
-    type: object
-  httpserver.ExtractLibraryAnnotationsRequest:
-    properties:
-      libraryId:
-        type: string
-    type: object
-  httpserver.HashLibraryFilesRequest:
-    properties:
-      libraryId:
         type: string
     type: object
   httpserver.HealthResponse:
@@ -813,6 +808,12 @@ definitions:
           LibraryID nil для операций, не привязанных к одной библиотеке
           (например, полный reindex всех библиотек).
         type: string
+      progress:
+        allOf:
+        - $ref: '#/definitions/jobs.Progress'
+        description: |-
+          Progress — последний сообщённый задачей прогресс (только у
+          выполняющихся задач, сообщающих прогресс).
       result:
         description: |-
           Result — JSON-результат завершённой задачи (catalog.ImportResult,
@@ -835,8 +836,7 @@ definitions:
     - library.delete
     - library.cleanup
     - library.refresh_availability
-    - library.hash_files
-    - library.annotations
+    - library.enrich
     - search.reindex
     type: string
     x-enum-varnames:
@@ -844,9 +844,20 @@ definitions:
     - KindLibraryDelete
     - KindLibraryCleanup
     - KindLibraryRefreshAvailability
-    - KindLibraryHashFiles
-    - KindLibraryAnnotations
+    - KindLibraryEnrich
     - KindSearchReindex
+  jobs.Progress:
+    properties:
+      bytes:
+        description: Bytes — прочитано байт (для задач, читающих файлы).
+        type: integer
+      processed:
+        description: Processed — выполненная работа (обычно файлы).
+        type: integer
+      total:
+        description: Total — общий объём работы; 0 — знаменатель неизвестен.
+        type: integer
+    type: object
   jobs.Status:
     enum:
     - queued
@@ -1363,38 +1374,6 @@ paths:
       summary: Создать библиотеку
       tags:
       - libraries
-  /api/v1/libraries/annotations:
-    post:
-      consumes:
-      - application/json
-      description: 'Ставит фоновую задачу library.annotations: догоняет аннотации
-        публикаций, чьи метаданные импорт не разбирал (записи INPX, старые импорты).
-        Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.'
-      parameters:
-      - description: UUID библиотеки
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/httpserver.ExtractLibraryAnnotationsRequest'
-      produces:
-      - application/json
-      responses:
-        "202":
-          description: Accepted
-          schema:
-            $ref: '#/definitions/jobs.Job'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/httpserver.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/httpserver.ErrorResponse'
-      summary: Извлечь аннотации из файлов
-      tags:
-      - libraries
   /api/v1/libraries/cleanup:
     post:
       consumes:
@@ -1470,6 +1449,38 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Удалить библиотеку
+      tags:
+      - libraries
+  /api/v1/libraries/enrich:
+    post:
+      consumes:
+      - application/json
+      description: 'Ставит фоновую задачу library.enrich: досчитывает контентные хэши
+        файлов и аннотации публикаций одним проходом. Автоматически запускается после
+        каждого импорта. Прогресс и результат — через /api/v1/jobs.'
+      parameters:
+      - description: UUID библиотеки
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.EnrichLibraryRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Обогатить файлы библиотеки (хэши + аннотации)
       tags:
       - libraries
   /api/v1/libraries/generations:
@@ -1552,38 +1563,6 @@ paths:
       summary: Очистить generations
       tags:
       - imports
-  /api/v1/libraries/hash:
-    post:
-      consumes:
-      - application/json
-      description: 'Ставит фоновую задачу library.hash_files: досчитывает контентные
-        хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически
-        запускается после каждого импорта. Результат — через /api/v1/jobs.'
-      parameters:
-      - description: UUID библиотеки
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/httpserver.HashLibraryFilesRequest'
-      produces:
-      - application/json
-      responses:
-        "202":
-          description: Accepted
-          schema:
-            $ref: '#/definitions/jobs.Job'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/httpserver.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/httpserver.ErrorResponse'
-      summary: Вычислить контентные хэши файлов
-      tags:
-      - libraries
   /api/v1/libraries/import:
     post:
       consumes:

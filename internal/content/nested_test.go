@@ -166,6 +166,15 @@ func (archive *stubArchive) OpenEntry(name string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
+func (archive *stubArchive) WalkEntries(fn func(entry archives.Entry, reader io.Reader) error) error {
+	for _, entry := range archive.Entries() {
+		if err := fn(entry, bytes.NewReader(archive.entries[entry.Name])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (archive *stubArchive) EntrySize(name string) (int64, bool) {
 	data, ok := archive.entries[name]
 	if !ok {

@@ -26,6 +26,7 @@ const (
 	defaultAPITimeout            = 30 * time.Second
 	defaultExtractTimeout        = 60 * time.Second
 	defaultExtractMaxParallel    = 2
+	defaultEnrichArchiveWorkers  = 4
 	defaultImportChunkSize       = 5000
 	defaultSlowRequestThreshold  = 5 * time.Second
 )
@@ -56,6 +57,15 @@ type Config struct {
 	// одновременно: лишние запросы ждут слот, не забивая диск.
 	ExtractTimeout     time.Duration
 	ExtractMaxParallel int
+
+	// EnrichArchiveWorkers — сколько архивов фоновая задача library.enrich
+	// (хэши + аннотации) распаковывает одновременно: один воркер = один
+	// открытый архив со своим декомпрессором (LZMA/RAR/PPMd однопоточны,
+	// поэтому параллелизм возможен только между архивами). Фоновый пул
+	// отделён от интерактивного ExtractMaxParallel: обложки не ждут фон.
+	// Для HDD стоит снизить до 2 (конкурентные чтения дёргают головку),
+	// для SSD можно поднять до 6–8.
+	EnrichArchiveWorkers int
 
 	// ImportChunkSize — сколько записей импорта накапливается в одной
 	// транзакции staging-сессии: чанкованные коммиты освобождают writer
@@ -132,6 +142,7 @@ func load(getenv func(string) string) (Config, error) {
 		APITimeout:            defaultAPITimeout,
 		ExtractTimeout:        defaultExtractTimeout,
 		ExtractMaxParallel:    defaultExtractMaxParallel,
+		EnrichArchiveWorkers:  defaultEnrichArchiveWorkers,
 		ImportChunkSize:       defaultImportChunkSize,
 		SlowRequestThreshold:  defaultSlowRequestThreshold,
 		ReadingSessionGap:     reading.DefaultSessionGap,
@@ -189,6 +200,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_EXTRACT_MAX_PARALLEL must be a positive number")
 		}
 		cfg.ExtractMaxParallel = parallel
+	}
+
+	if value := getenv("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS"); value != "" {
+		workers, err := strconv.Atoi(value)
+		if err != nil || workers < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS must be a positive number")
+		}
+		cfg.EnrichArchiveWorkers = workers
 	}
 
 	if value := getenv("BOOKCATALOG_IMPORT_CHUNK_SIZE"); value != "" {
@@ -275,6 +294,7 @@ func load(getenv func(string) string) (Config, error) {
 		"api_timeout", cfg.APITimeout,
 		"extract_timeout", cfg.ExtractTimeout,
 		"extract_max_parallel", cfg.ExtractMaxParallel,
+		"enrich_archive_workers", cfg.EnrichArchiveWorkers,
 		"import_chunk_size", cfg.ImportChunkSize,
 		"slow_request_threshold", cfg.SlowRequestThreshold,
 		"maintenance_enabled", cfg.MaintenanceEnabled,

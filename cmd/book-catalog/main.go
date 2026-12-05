@@ -17,7 +17,6 @@ import (
 	"github.com/google/uuid"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
-	"bookcatalog/internal/annotation"
 	"bookcatalog/internal/backup"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
@@ -27,7 +26,7 @@ import (
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/covers"
-	"bookcatalog/internal/filehash"
+	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/jobs"
@@ -323,15 +322,14 @@ func run() error {
 	// read-set для SQLite-browse и декорация readUsers при индексации.
 	searchService.SetReadSetProvider(readingStateService)
 
-	// Фоновое вычисление контентных хэшей файлов (второй слой идентичности
-	// личных данных: перепривязка после переименования файла). Распаковки
-	// делят общий лимитер с обложками и ресурсами.
-	fileHashService := filehash.NewService(publicationStore, libraryStore, extractLimiter)
-
-	// Фоновое извлечение аннотаций: записи INPX приходят без них, а старые
-	// каталоги импортировались до появления аннотаций. Тот же лимитер
-	// распаковок, что у хэшей и обложек.
-	annotationService := annotation.NewService(publicationStore, libraryStore, extractLimiter)
+	// Фоновое обогащение файлов библиотеки одним проходом: контентные хэши
+	// (второй слой идентичности личных данных: перепривязка после
+	// переименования файла) + аннотации из метаданных книг (записи INPX
+	// приходят без них + старые каталоги импортировались до их появления).
+	// Пул воркеров собственный (BOOKCATALOG_ENRICH_ARCHIVE_WORKERS) и
+	// отделён от интерактивного лимитера обложек: выдача картинок не ждёт
+	// фоновую распаковку.
+	enrichService := enrich.NewService(publicationStore, libraryStore, cfg.EnrichArchiveWorkers)
 
 	var oidcClient *oidc.Client
 	if cfg.OIDC.Issuer != "" {
@@ -380,8 +378,7 @@ func run() error {
 			BookImages:           bookImagesService,
 			Maintenance:          maintenanceService,
 			ReadingState:         readingStateService,
-			FileHasher:           fileHashService,
-			AnnotationExtractor:  annotationService,
+			Enricher:             enrichService,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},
 			SwaggerUI:            httpSwagger.WrapHandler,

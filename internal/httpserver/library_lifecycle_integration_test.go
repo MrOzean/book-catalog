@@ -16,7 +16,7 @@ import (
 	"bookcatalog/internal/catalog/importing"
 	"bookcatalog/internal/catalog/search"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
-	"bookcatalog/internal/filehash"
+	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/storage"
 	storagesqlite "bookcatalog/internal/storage/sqlite"
@@ -120,7 +120,7 @@ func newLibraryLifecycleHarness(t *testing.T) *libraryLifecycleHarness {
 		Catalog:    catalog.NewService(libraryStore, publicationStore),
 		Importer:   importer,
 		Search:     searchService,
-		FileHasher: filehash.NewService(publicationStore, libraryStore, nil),
+		Enricher:   enrich.NewService(publicationStore, libraryStore, 1),
 		Jobs:       jobsManager,
 	}).Handler()
 	t.Cleanup(func() {

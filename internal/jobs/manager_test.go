@@ -541,7 +541,7 @@ func TestExclusiveJobDoesNotWaitForIndependent(t *testing.T) {
 	manager := NewManager(nil, 0)
 	releaseHash := make(chan struct{})
 	hash, err := manager.Submit(SubmitOptions{
-		Kind:        KindLibraryHashFiles,
+		Kind:        KindLibraryEnrich,
 		Independent: true,
 		Run: func(ctx context.Context) (any, error) {
 			<-releaseHash
@@ -589,7 +589,7 @@ func TestIndependentJobRunsDuringExclusive(t *testing.T) {
 	waitForStatus(t, manager, importJob.ID, StatusRunning, 5*time.Second)
 
 	hash, err := manager.Submit(SubmitOptions{
-		Kind:        KindLibraryHashFiles,
+		Kind:        KindLibraryEnrich,
 		Independent: true,
 		Run:         func(ctx context.Context) (any, error) { return nil, nil },
 	})
@@ -603,6 +603,49 @@ func TestIndependentJobRunsDuringExclusive(t *testing.T) {
 
 	close(releaseImport)
 	waitForJob(t, manager, importJob.ID, 5*time.Second)
+}
+
+func TestReportProgressVisibleInJobSnapshot(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	release := make(chan struct{})
+	reported := make(chan struct{})
+	job, err := manager.Submit(SubmitOptions{
+		Kind: KindLibraryEnrich,
+		Run: func(ctx context.Context) (any, error) {
+			ReportProgress(ctx, Progress{Processed: 10, Total: 100, Bytes: 1 << 20})
+			close(reported)
+			<-release
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit() error = %v", err)
+	}
+	<-reported
+
+	snapshot, err := manager.Get(job.ID)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if snapshot.Progress == nil {
+		t.Fatal("Progress = nil, want snapshot")
+	}
+	if snapshot.Progress.Processed != 10 || snapshot.Progress.Total != 100 || snapshot.Progress.Bytes != 1<<20 {
+		t.Fatalf("Progress = %+v, want {10 100 1MiB}", snapshot.Progress)
+	}
+
+	close(release)
+	waitForJob(t, manager, job.ID, 5*time.Second)
+}
+
+// TestReportProgressOutsideJobIsNoop: вызов вне задачи (контекст без
+// репортера) не должен паниковать.
+func TestReportProgressOutsideJobIsNoop(t *testing.T) {
+	t.Parallel()
+
+	ReportProgress(context.Background(), Progress{Processed: 1})
 }
 
 func waitForJob(t *testing.T, manager *Manager, id uuid.UUID, timeout time.Duration) Job {

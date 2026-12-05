@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
-	"bookcatalog/internal/filehash"
+	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/jobs"
 )
 
@@ -284,15 +284,15 @@ func TestDeleteLibraryDoesNotWaitForFileHashing(t *testing.T) {
 	repository := &fakeLibraryRepository{libraries: []catalog.Library{{ID: libraryID, Name: "Empty"}}}
 	service := catalog.NewService(repository, maintenance)
 	jobsManager := jobs.NewManager(testLogger(), 0)
-	hasher := &blockingFileHasher{started: make(chan struct{}), release: make(chan struct{})}
+	hasher := &blockingEnricher{started: make(chan struct{}), release: make(chan struct{})}
 	handler := New(testLogger(), Dependencies{
-		Catalog:    service,
-		Jobs:       jobsManager,
-		FileHasher: hasher,
+		Catalog:  service,
+		Jobs:     jobsManager,
+		Enricher: hasher,
 	}).Handler()
 
 	hashResponse := httptest.NewRecorder()
-	hashRequest := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/hash", bytes.NewReader(
+	hashRequest := httptest.NewRequest(http.MethodPost, "/api/v1/libraries/enrich", bytes.NewReader(
 		[]byte(`{"libraryId":"`+libraryID.String()+`"}`),
 	))
 	handler.ServeHTTP(hashResponse, hashRequest)
@@ -362,18 +362,18 @@ func TestDeleteLibraryRequiresLibraryNameConfirmation(t *testing.T) {
 	}
 }
 
-type blockingFileHasher struct {
+type blockingEnricher struct {
 	started chan struct{}
 	release chan struct{}
 }
 
-func (hasher *blockingFileHasher) HashLibrary(ctx context.Context, _ uuid.UUID) (filehash.Result, error) {
-	close(hasher.started)
+func (enricher *blockingEnricher) EnrichLibrary(ctx context.Context, _ uuid.UUID, _ enrich.ProgressFunc) (enrich.Result, error) {
+	close(enricher.started)
 	select {
-	case <-hasher.release:
-		return filehash.Result{}, nil
+	case <-enricher.release:
+		return enrich.Result{}, nil
 	case <-ctx.Done():
-		return filehash.Result{}, ctx.Err()
+		return enrich.Result{}, ctx.Err()
 	}
 }
 

@@ -14,10 +14,12 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 import type { catalog_ImportStatus } from '@app/api/generated/models/catalog_ImportStatus';
 import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
 import type { jobs_Kind } from '@app/api/generated/models/jobs_Kind';
+import type { jobs_Progress } from '@app/api/generated/models/jobs_Progress';
 import type { jobs_Status } from '@app/api/generated/models/jobs_Status';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { JobsService } from '@app/api/generated/services/JobsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
+import { formatBytes } from '@app/services/format';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
@@ -40,8 +42,7 @@ const KINDS: jobs_Kind[] = [
   'library.delete',
   'library.cleanup',
   'library.refresh_availability',
-  'library.hash_files',
-  'library.annotations',
+  'library.enrich',
   'search.reindex'
 ];
 
@@ -189,6 +190,16 @@ export class AdminJobsPage {
     }
     return this.importProgress().get(job.libraryId) ?? null;
   }
+
+  /** Прогресс обогащения (хэши + аннотации) из снимка задачи. */
+  protected enrichProgressOf(job: jobs_Job): jobs_Progress | null {
+    if (job.kind !== 'library.enrich' || job.status !== 'running') {
+      return null;
+    }
+    return job.progress ?? null;
+  }
+
+  protected formatBytes = formatBytes;
 
   protected cancel(job: jobs_Job): void {
     const jobId = job.id;

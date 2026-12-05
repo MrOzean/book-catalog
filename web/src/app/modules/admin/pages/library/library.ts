@@ -141,19 +141,12 @@ export class AdminLibraryPage {
     );
   }
 
-  protected extractAnnotations(): void {
+  /** Обогащение файлов: хэши + аннотации одной фоновой задачей library.enrich. */
+  protected enrichLibrary(): void {
     this.launcher.launch(
-      `${this.libraryId}:annotations`,
-      () => this.librariesService.postApiV1LibrariesAnnotations({ request: { libraryId: this.libraryId } }),
-      'admin.library.annotationsQueued'
-    );
-  }
-
-  protected hashFiles(): void {
-    this.launcher.launch(
-      `${this.libraryId}:hash`,
-      () => this.librariesService.postApiV1LibrariesHash({ request: { libraryId: this.libraryId } }),
-      'admin.library.hashQueued'
+      `${this.libraryId}:enrich`,
+      () => this.librariesService.postApiV1LibrariesEnrich({ request: { libraryId: this.libraryId } }),
+      'admin.library.enrichQueued'
     );
   }
 

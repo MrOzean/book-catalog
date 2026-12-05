@@ -17,14 +17,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"bookcatalog/internal/annotation"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/search"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/convert"
 	"bookcatalog/internal/covers"
-	"bookcatalog/internal/filehash"
+	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
@@ -77,16 +76,11 @@ type Importer interface {
 	CleanupScanIssues(ctx context.Context, request catalog.ScanIssueCleanupRequest) (int64, error)
 }
 
-// FileHasher вычисляет контентные хэши файлов библиотеки (задача
-// library.hash_files).
-type FileHasher interface {
-	HashLibrary(ctx context.Context, libraryID uuid.UUID) (filehash.Result, error)
-}
-
-// AnnotationExtractor извлекает аннотации из файлов книг библиотеки
-// (задача library.annotations).
-type AnnotationExtractor interface {
-	ExtractLibrary(ctx context.Context, libraryID uuid.UUID) (annotation.Result, error)
+// Enricher обогащает файлы библиотеки одним проходом: контентные хэши +
+// аннотации (задача library.enrich, заменившая пару library.hash_files и
+// library.annotations). progress — колбэк прогресса (может быть nil).
+type Enricher interface {
+	EnrichLibrary(ctx context.Context, libraryID uuid.UUID, progress enrich.ProgressFunc) (enrich.Result, error)
 }
 
 // PublicationSearcher выполняет полнотекстовый поиск и выдачу фильтров.
@@ -137,12 +131,11 @@ type Dependencies struct {
 	Maintenance MaintenanceReporter
 	// ReadingState — личные данные чтения (прогресс, статусы, история);
 	// nil — маршруты /api/v1/reading/* не регистрируются.
-	ReadingState    *reading.Service
-	FileHasher      FileHasher
-	// AnnotationExtractor — задача library.annotations; nil — endpoint
-	// /api/v1/libraries/annotations не регистрируется и после импорта
-	// задача не ставится.
-	AnnotationExtractor AnnotationExtractor
+	ReadingState *reading.Service
+	// Enricher — задача library.enrich (хэши + аннотации); nil — endpoint
+	// /api/v1/libraries/enrich не регистрируется и после импорта задача
+	// не ставится.
+	Enricher        Enricher
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
@@ -297,11 +290,8 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
 	}
-	if s.deps.FileHasher != nil && s.deps.Jobs != nil {
-		s.mux.HandleFunc("POST /api/v1/libraries/hash", s.requireAdmin(s.handleHashLibraryFiles))
-	}
-	if s.deps.AnnotationExtractor != nil && s.deps.Jobs != nil {
-		s.mux.HandleFunc("POST /api/v1/libraries/annotations", s.requireAdmin(s.handleExtractLibraryAnnotations))
+	if s.deps.Enricher != nil && s.deps.Jobs != nil {
+		s.mux.HandleFunc("POST /api/v1/libraries/enrich", s.requireAdmin(s.handleEnrichLibrary))
 	}
 	if s.deps.ReadingState != nil && s.deps.Importer != nil && s.deps.Users != nil {
 		// Личные данные чтения: прогресс по ReaderLocator, статусы,
@@ -594,24 +584,15 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
-			// Догоняющее хэширование файлов — отдельной неэксклюзивной
-			// задачей после публикации поколения: импорт не платит за
-			// полное чтение файлов, а хэши новых файлов появляются сразу,
-			// не дожидаясь ручного запуска.
-			if s.deps.FileHasher != nil {
-				if _, hashErr := s.submitHashJob(request.LibraryID); hashErr != nil &&
-					!errors.Is(hashErr, jobs.ErrJobAlreadyRunning) {
-					s.logger.Warn("hash files job submit after import failed",
-						"library_id", request.LibraryID, "error", hashErr)
-				}
-			}
-			// Догоняющее извлечение аннотаций — по той же схеме: записи
-			// INPX приходят без аннотаций, их метаданные разбирает фон.
-			if s.deps.AnnotationExtractor != nil {
-				if _, annotationErr := s.submitAnnotationJob(request.LibraryID); annotationErr != nil &&
-					!errors.Is(annotationErr, jobs.ErrJobAlreadyRunning) {
-					s.logger.Warn("annotations job submit after import failed",
-						"library_id", request.LibraryID, "error", annotationErr)
+			// Догоняющее обогащение (хэши + аннотации) — отдельной
+			// неэксклюзивной задачей после публикации поколения: импорт не
+			// платит за полное чтение файлов, а хэши и аннотации новых
+			// файлов появляются сразу, не дожидаясь ручного запуска.
+			if s.deps.Enricher != nil {
+				if _, enrichErr := s.submitEnrichJob(request.LibraryID); enrichErr != nil &&
+					!errors.Is(enrichErr, jobs.ErrJobAlreadyRunning) {
+					s.logger.Warn("enrich job submit after import failed",
+						"library_id", request.LibraryID, "error", enrichErr)
 				}
 			}
 			return result, nil
@@ -625,29 +606,28 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-// HashLibraryFilesRequest — тело запроса на вычисление контентных хэшей.
-type HashLibraryFilesRequest struct {
+// EnrichLibraryRequest — тело запроса на обогащение файлов библиотеки.
+type EnrichLibraryRequest struct {
 	LibraryID uuid.UUID `json:"libraryId"`
 }
 
-// handleHashLibraryFiles ставит фоновую задачу library.hash_files:
-// вычисление контентных хэшей (xxh64) доступных файлов библиотеки, у которых
-// хэш ещё не вычислен. Архивы обрабатываются блочно — один архив открывается
-// один раз. Задача идемпотентна и возобновляема: обработанные файлы выпадают
-// из выборок.
+// handleEnrichLibrary ставит фоновую задачу library.enrich: одним проходом
+// по файлам библиотеки досчитываются контентные хэши (xxh64) и извлекаются
+// аннотации из метаданных книг. Задача идемпотентна и возобновляема:
+// обработанные файлы выпадают из выборок.
 //
-//	@Summary		Вычислить контентные хэши файлов
-//	@Description	Ставит фоновую задачу library.hash_files: досчитывает контентные хэши файлов библиотеки (второй слой идентичности личных данных чтения). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.
+//	@Summary		Обогатить файлы библиотеки (хэши + аннотации)
+//	@Description	Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.
 //	@Tags			libraries
 //	@Accept			json
 //	@Produce		json
-//	@Param			request	body		HashLibraryFilesRequest	true	"UUID библиотеки"
+//	@Param			request	body		EnrichLibraryRequest	true	"UUID библиотеки"
 //	@Success		202		{object}	jobs.Job
 //	@Failure		400		{object}	ErrorResponse
 //	@Failure		409		{object}	ErrorResponse
-//	@Router			/api/v1/libraries/hash [post]
-func (s *Server) handleHashLibraryFiles(w http.ResponseWriter, r *http.Request) {
-	var request HashLibraryFilesRequest
+//	@Router			/api/v1/libraries/enrich [post]
+func (s *Server) handleEnrichLibrary(w http.ResponseWriter, r *http.Request) {
+	var request EnrichLibraryRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -656,82 +636,35 @@ func (s *Server) handleHashLibraryFiles(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
 		return
 	}
-	job, err := s.submitHashJob(request.LibraryID)
+	job, err := s.submitEnrichJob(request.LibraryID)
 	if err != nil {
-		s.writeJobSubmitError(w, err, "hash library files")
+		s.writeJobSubmitError(w, err, "enrich library")
 		return
 	}
-	s.logger.Info("hash files job submitted", "library_id", request.LibraryID, "job_id", job.ID)
+	s.logger.Info("enrich job submitted", "library_id", request.LibraryID, "job_id", job.ID)
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-// submitHashJob ставит задачу library.hash_files для библиотеки.
-// Независимая: поисковый индекс не трогает, распаковки ограничены общим
-// лимитером filehash-сервиса, а защищённая запись хэшей допускает параллельный
-// импорт/удаление. Долгое хэширование не должно держать очередь эксклюзивных задач.
-func (s *Server) submitHashJob(libraryID uuid.UUID) (jobs.Job, error) {
+// submitEnrichJob ставит задачу library.enrich для библиотеки.
+// Независимая: поисковый индекс не трогает, распаковки ограничены
+// собственным пулом воркеров enrich-сервиса, а защищённая запись
+// результатов допускает параллельный импорт/удаление. Долгое обогащение
+// не должно держать очередь эксклюзивных задач.
+func (s *Server) submitEnrichJob(libraryID uuid.UUID) (jobs.Job, error) {
 	return s.deps.Jobs.Submit(jobs.SubmitOptions{
-		Kind:        jobs.KindLibraryHashFiles,
+		Kind:        jobs.KindLibraryEnrich,
 		LibraryID:   libraryID,
-		Key:         libraryJobKey(jobs.KindLibraryHashFiles, libraryID),
+		Key:         libraryJobKey(jobs.KindLibraryEnrich, libraryID),
 		Independent: true,
 		Run: func(ctx context.Context) (any, error) {
-			return s.deps.FileHasher.HashLibrary(ctx, libraryID)
-		},
-	})
-}
-
-// ExtractLibraryAnnotationsRequest — тело запроса на извлечение аннотаций.
-type ExtractLibraryAnnotationsRequest struct {
-	LibraryID uuid.UUID `json:"libraryId"`
-}
-
-// handleExtractLibraryAnnotations ставит фоновую задачу library.annotations:
-// извлечение аннотаций из файлов книг, чьи метаданные ещё не разбирались
-// (записи INPX, каталоги, импортированные до появления аннотаций). Архивы
-// обрабатываются блочно — один архив открывается один раз. Задача
-// идемпотентна и возобновляема: обработанные записи выпадают из выборок.
-//
-//	@Summary		Извлечь аннотации из файлов
-//	@Description	Ставит фоновую задачу library.annotations: догоняет аннотации публикаций, чьи метаданные импорт не разбирал (записи INPX, старые импорты). Автоматически запускается после каждого импорта. Результат — через /api/v1/jobs.
-//	@Tags			libraries
-//	@Accept			json
-//	@Produce		json
-//	@Param			request	body		ExtractLibraryAnnotationsRequest	true	"UUID библиотеки"
-//	@Success		202		{object}	jobs.Job
-//	@Failure		400		{object}	ErrorResponse
-//	@Failure		409		{object}	ErrorResponse
-//	@Router			/api/v1/libraries/annotations [post]
-func (s *Server) handleExtractLibraryAnnotations(w http.ResponseWriter, r *http.Request) {
-	var request ExtractLibraryAnnotationsRequest
-	if err := decodeJSON(w, r, &request); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	if request.LibraryID == uuid.Nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "libraryId is required"})
-		return
-	}
-	job, err := s.submitAnnotationJob(request.LibraryID)
-	if err != nil {
-		s.writeJobSubmitError(w, err, "extract library annotations")
-		return
-	}
-	s.logger.Info("annotations job submitted", "library_id", request.LibraryID, "job_id", job.ID)
-	writeJSON(w, http.StatusAccepted, job)
-}
-
-// submitAnnotationJob ставит задачу library.annotations для библиотеки.
-// Независимая, как и хэширование: индекс не трогает, распаковки ограничены
-// общим лимитером, защищённая запись допускает параллельный импорт.
-func (s *Server) submitAnnotationJob(libraryID uuid.UUID) (jobs.Job, error) {
-	return s.deps.Jobs.Submit(jobs.SubmitOptions{
-		Kind:        jobs.KindLibraryAnnotations,
-		LibraryID:   libraryID,
-		Key:         libraryJobKey(jobs.KindLibraryAnnotations, libraryID),
-		Independent: true,
-		Run: func(ctx context.Context) (any, error) {
-			return s.deps.AnnotationExtractor.ExtractLibrary(ctx, libraryID)
+			progress := func(processed, total, bytes int64) {
+				jobs.ReportProgress(ctx, jobs.Progress{
+					Processed: processed,
+					Total:     total,
+					Bytes:     bytes,
+				})
+			}
+			return s.deps.Enricher.EnrichLibrary(ctx, libraryID, progress)
 		},
 	})
 }

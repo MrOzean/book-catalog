@@ -50,6 +50,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ExtractMaxParallel != 2 {
 		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 2)
 	}
+	if cfg.EnrichArchiveWorkers != 4 {
+		t.Errorf("EnrichArchiveWorkers = %d, want %d", cfg.EnrichArchiveWorkers, 4)
+	}
 	if cfg.ImportChunkSize != 5000 {
 		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 5000)
 	}
@@ -74,6 +77,7 @@ func TestLoadCustomValues(t *testing.T) {
 		"BOOKCATALOG_API_TIMEOUT":            "45s",
 		"BOOKCATALOG_EXTRACT_TIMEOUT":        "0",
 		"BOOKCATALOG_EXTRACT_MAX_PARALLEL":   "4",
+		"BOOKCATALOG_ENRICH_ARCHIVE_WORKERS": "6",
 		"BOOKCATALOG_IMPORT_CHUNK_SIZE":      "1000",
 		"BOOKCATALOG_SLOW_REQUEST_THRESHOLD": "0",
 	}
@@ -114,6 +118,9 @@ func TestLoadCustomValues(t *testing.T) {
 	}
 	if cfg.ExtractMaxParallel != 4 {
 		t.Errorf("ExtractMaxParallel = %d, want %d", cfg.ExtractMaxParallel, 4)
+	}
+	if cfg.EnrichArchiveWorkers != 6 {
+		t.Errorf("EnrichArchiveWorkers = %d, want %d", cfg.EnrichArchiveWorkers, 6)
 	}
 	if cfg.ImportChunkSize != 1000 {
 		t.Errorf("ImportChunkSize = %d, want %d", cfg.ImportChunkSize, 1000)
@@ -239,6 +246,20 @@ func TestLoadRejectsInvalidExtractMaxParallel(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("load() error = nil, want an invalid extract parallelism error")
+	}
+}
+
+func TestLoadRejectsInvalidEnrichArchiveWorkers(t *testing.T) {
+	t.Parallel()
+
+	_, err := load(func(key string) string {
+		if key == "BOOKCATALOG_ENRICH_ARCHIVE_WORKERS" {
+			return "0"
+		}
+		return ""
+	})
+	if err == nil {
+		t.Fatal("load() error = nil, want an invalid enrich archive workers error")
 	}
 }
 

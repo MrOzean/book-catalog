@@ -109,6 +109,23 @@
                     issues: progress.issueCount ?? 0
                   }
           }}
+        } @else if (enrichProgressOf(job); as enrichProgress) {
+          @if (enrichProgress.total) {
+            {{
+              'admin.jobs.enrichProgress'
+                | transloco
+                  : {
+                      processed: enrichProgress.processed ?? 0,
+                      total: enrichProgress.total,
+                      bytes: formatBytes(enrichProgress.bytes ?? 0)
+                    }
+            }}
+          } @else {
+            {{
+              'admin.jobs.enrichProgressUnknownTotal'
+                | transloco : { processed: enrichProgress.processed ?? 0, bytes: formatBytes(enrichProgress.bytes ?? 0) }
+            }}
+          }
         } @else {
           —
         }
