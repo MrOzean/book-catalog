@@ -28,6 +28,7 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { downloadUrl } from '@app/services/format';
 import { ReadingStateService, cfiFromLocator, pickFresher } from '@app/services/reading/reading.service';
+import { ColorInput } from '@app/ui/color-input/color-input';
 import { metadataText } from '../../book-metadata';
 import { bookStyles, themePalette } from '../../book-styles';
 import { FootnoteDetail, ReaderEngine } from '../../reader-engine';
@@ -121,7 +122,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, step: string): Promise<
     NzRadioGroupComponent,
     NzResultComponent,
     NzSliderComponent,
-    NzSpinComponent
+    NzSpinComponent,
+    ColorInput
   ],
   templateUrl: './reader.html',
   styleUrl: './reader.scss',

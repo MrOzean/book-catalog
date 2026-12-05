@@ -54,6 +54,21 @@
   }
 }
 
+// Штатный плейсхолдер пустой таблицы скрыт: его colspan не выставляется
+// (thead рендерится через ngTemplateOutlet и не попадает в content-query
+// NzTheadComponent), «пусто» жмётся в первую колонку. Вместо него — свой
+// блок .data-table__empty под таблицей. ::ng-deep: строку рисует внутренний
+// компонент zorro (NzTbodyComponent).
+:host ::ng-deep .ant-table-placeholder {
+  display: none;
+}
+
+// Нижняя рамка замыкает таблицу, как раньше рамка ячейки-плейсхолдера.
+.data-table__empty {
+  padding: 8px 0 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
 .data-table__pagination {
   align-self: flex-end;
 }

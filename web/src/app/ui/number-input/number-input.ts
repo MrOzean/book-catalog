@@ -33,6 +33,13 @@ export class NumberInput implements AfterViewInit {
     // nzPlaceHolder атрибут не выставляет, поэтому ставим сами; его биндинг
     // placeholder перезаписать не сможет — nzPlaceHolder потребитель не
     // задаёт и он не меняется.
-    this.host.nativeElement.querySelector('input')?.setAttribute('placeholder', ' ');
+    const input = this.host.nativeElement.querySelector('input');
+    input?.setAttribute('placeholder', ' ');
+    // nz-input-number рендерит input type="text" без inputmode — на
+    // телефоне/планшете открывается обычная клавиатура. Числовые поля
+    // проекта (год от/до, точный год) целочисленные — просим цифровую
+    // клавиатуру; pattern="[0-9]*" — для старых iOS Safari.
+    input?.setAttribute('inputmode', 'numeric');
+    input?.setAttribute('pattern', '[0-9]*');
   }
 }

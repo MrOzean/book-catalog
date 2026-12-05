@@ -1,10 +1,23 @@
 :host {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+
+// Спиннер — в собственном центрирующем слое, а не голым nz-spin: страницы
+// вешают на хост свои классы (reading__cover, continue-card__cover) и их
+// display: block бьёт :host по специфичности — центровка не должна от него
+// зависеть, иначе спиннер прилипает к верху обложки.
+.cover__spin {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 img {

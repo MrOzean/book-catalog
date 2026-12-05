@@ -12,6 +12,7 @@ import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
+import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
@@ -25,6 +26,7 @@ import { UserSettingsService } from '@app/services/settings/user-settings.servic
 import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.service';
 import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
+import { ColorInput } from '@app/ui/color-input/color-input';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
 
@@ -43,8 +45,11 @@ import { Select } from '@app/ui/select/select';
     NzInputDirective,
     NzOptionComponent,
     NzPopconfirmDirective,
+    NzRadioComponent,
+    NzRadioGroupComponent,
     NzSelectComponent,
     NzTagComponent,
+    ColorInput,
     Input,
     Select
   ],
@@ -143,8 +148,24 @@ export class ProfilePage {
     this.theme.set(name as ThemeName);
   }
 
-  protected onDensityToggle(compact: boolean): void {
-    this.density.set(compact ? 'compact' : 'comfortable');
+  /** Плотность таблиц — радиогруппа «Обычная/Компактная». */
+  protected onDensityChange(value: string): void {
+    this.density.set(value === 'compact' ? 'compact' : 'comfortable');
+  }
+
+  /** Вид ленты каталога: радиогруппа мапится на boolean-предпочтение. */
+  protected onCatalogFeedChange(value: string): void {
+    this.catalogPrefs.setInfiniteScroll(value === 'infinite');
+  }
+
+  /** Вид карточек каталога: сетка/список. */
+  protected onCatalogViewChange(value: string): void {
+    this.catalogPrefs.setListView(value === 'list');
+  }
+
+  /** Вид ленты «Моего чтения». */
+  protected onReadingFeedChange(value: string): void {
+    this.readingPrefs.setInfiniteScroll(value === 'infinite');
   }
 
   /** Цвет своей темы: применяется сразу, хранится локально. */

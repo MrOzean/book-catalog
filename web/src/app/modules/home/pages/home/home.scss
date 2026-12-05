@@ -107,7 +107,8 @@ h1 {
 }
 
 .continue-card__cover {
-  display: block;
+  // display не задаём: класс страницы с _ngcontent побил бы flex-центровку
+  // :host bc-cover — спиннер загрузки прилипал бы к верху обложки.
   width: 100%;
   height: 100%;
 }

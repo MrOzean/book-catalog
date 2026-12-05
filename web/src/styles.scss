@@ -64,7 +64,11 @@
 
 body {
   min-width: 320px;
+  // Пара vh → dvh: одиночный 100vh (большой вьюпорт) на мобильных выше
+  // видимой области при показанной адресной строке — документ становится
+  // «выше» full-bleed читалки (100dvh), снизу появляется пустая полоса.
   min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   background: var(--color-background);
   color: var(--color-text);
@@ -140,10 +144,12 @@ a:focus-visible {
     min-width: 640px;
   }
 
-  // ...кроме пустой: скроллить в ней нечего, а плейсхолдер «нет данных»
-  // центрируется по ширине таблицы — с min-width он уезжает за край
-  // видимой области. ant-table-empty вешает сама zorro при пустом nzData.
-  .ant-table-empty .ant-table-content > table {
+  // ...кроме пустой: скроллить в ней нечего (плейсхолдер zorro скрыт,
+  // пустое состояние bc-data-table рисует под таблицей), а 640px минимума
+  // дают пустой горизонтальный скролл за шапкой. Признак пустоты —
+  // :has(.ant-table-placeholder): строка-плейсхолдер в DOM остаётся
+  // (скрыта стилем), а класс ant-table-empty zorro 22 не ставит.
+  .ant-table:has(.ant-table-placeholder) .ant-table-content > table {
     min-width: 0;
   }
 }

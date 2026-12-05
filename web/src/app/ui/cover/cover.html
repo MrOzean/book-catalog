@@ -1,7 +1,7 @@
 @if (src(); as url) {
   <img [src]="url" [alt]="alt()" decoding="async" (error)="onError()" />
 } @else if (loading()) {
-  <nz-spin nzSize="small" />
+  <div class="cover__spin"><nz-spin nzSize="small" /></div>
 } @else {
   <ng-content />
 }

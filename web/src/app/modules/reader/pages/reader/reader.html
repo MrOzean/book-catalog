@@ -251,22 +251,16 @@
           </nz-radio-group>
           @if (prefsService.prefs().theme === 'custom') {
             <div class="reader__custom">
-              <label class="reader__custom-color">
-                <input
-                  type="color"
-                  [ngModel]="prefsService.prefs().custom.background"
-                  (ngModelChange)="prefsService.updateCustom({ background: $event })"
-                />
-                {{ 'reader.custom.background' | transloco }}
-              </label>
-              <label class="reader__custom-color">
-                <input
-                  type="color"
-                  [ngModel]="prefsService.prefs().custom.color"
-                  (ngModelChange)="prefsService.updateCustom({ color: $event })"
-                />
-                {{ 'reader.custom.color' | transloco }}
-              </label>
+              <bc-color-input
+                [label]="'reader.custom.background' | transloco"
+                [ngModel]="prefsService.prefs().custom.background"
+                (ngModelChange)="prefsService.updateCustom({ background: $event })"
+              />
+              <bc-color-input
+                [label]="'reader.custom.color' | transloco"
+                [ngModel]="prefsService.prefs().custom.color"
+                (ngModelChange)="prefsService.updateCustom({ color: $event })"
+              />
               <input
                 nz-input
                 type="text"
@@ -410,13 +404,11 @@
             <label nz-radio-button nzValue="transparent">{{ 'reader.chrome.transparent' | transloco }}</label>
           </nz-radio-group>
           @if (prefsService.prefs().chrome !== 'app') {
-            <label class="reader__custom-color">
-              <input
-                type="color"
-                [ngModel]="chromeVars()['--reader-chrome-text']"
-                (ngModelChange)="prefsService.update({ chromeColor: $event })"
-              />
-              {{ 'reader.chrome.color' | transloco }}
+            <bc-color-input
+              [label]="'reader.chrome.color' | transloco"
+              [ngModel]="chromeVars()['--reader-chrome-text']"
+              (ngModelChange)="prefsService.update({ chromeColor: $event })"
+            >
               <button
                 nz-button
                 nzType="text"
@@ -427,14 +419,12 @@
               >
                 {{ 'reader.chrome.auto' | transloco }}
               </button>
-            </label>
-            <label class="reader__custom-color">
-              <input
-                type="color"
-                [ngModel]="chromeVars()['--reader-chrome-accent']"
-                (ngModelChange)="prefsService.update({ chromeAccent: $event })"
-              />
-              {{ 'reader.chrome.accent' | transloco }}
+            </bc-color-input>
+            <bc-color-input
+              [label]="'reader.chrome.accent' | transloco"
+              [ngModel]="chromeVars()['--reader-chrome-accent']"
+              (ngModelChange)="prefsService.update({ chromeAccent: $event })"
+            >
               <button
                 nz-button
                 nzType="text"
@@ -445,7 +435,7 @@
               >
                 {{ 'reader.chrome.auto' | transloco }}
               </button>
-            </label>
+            </bc-color-input>
           }
         </div>
 

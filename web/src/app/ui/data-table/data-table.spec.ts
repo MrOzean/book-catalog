@@ -122,4 +122,27 @@ describe('DataTable', () => {
     expect(host.querySelector('nz-pagination')).toBeNull();
     expect(host.querySelector('.data-table__pager')).toBeNull();
   });
+
+  it('renders its own empty state below the table instead of the zorro placeholder', async () => {
+    // Штатный плейсхолдер zorro скрыт стилем: его colspan не выставляется
+    // (thead рендерится через ngTemplateOutlet и не попадает в content-query
+    // NzTheadComponent), «пусто» жалось в первую колонку. Пустое состояние
+    // рисует сам bc-data-table блоком под таблицей.
+    const fixture = await setup();
+    fixture.componentInstance.items = [];
+    await render(fixture);
+
+    const host = fixture.nativeElement as HTMLElement;
+    const empty = host.querySelector('.data-table__empty');
+    expect(empty).not.toBeNull();
+    expect(empty?.querySelector('nz-empty')).not.toBeNull();
+  });
+
+  it('does not render the empty state when there are rows', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = [{ id: '1', name: 'A' }];
+    await render(fixture);
+
+    expect(fixture.nativeElement.querySelector('.data-table__empty')).toBeNull();
+  });
 });

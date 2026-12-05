@@ -247,6 +247,11 @@ nz-empty {
   }
 
   label[nz-checkbox] {
+    // zorro даёт соседним .ant-checkbox-wrapper margin-inline-start: 8px —
+    // ng-container-обёртки шаблонов исчезают при рендере, чекбоксы становятся
+    // соседями и второй сдвигается («елочка»). Как на тулбаре (.catalog__toggles).
+    margin: 0;
+    line-height: 1.3;
     white-space: normal;
   }
 }

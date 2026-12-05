@@ -47,7 +47,8 @@ nz-spin {
 }
 
 .reading__cover {
-  display: block;
+  // display не задаём: он приходит из класса страницы с _ngcontent и ломает
+  // flex-центровку :host bc-cover (спиннер/плейсхолдер уезжает верх).
   width: 56px;
   aspect-ratio: 3 / 4;
   border-radius: 6px;

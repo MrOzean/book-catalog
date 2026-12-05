@@ -41,13 +41,43 @@
   font-size: 12px;
 }
 
+// Тело карточки «Способы входа»: flex-колонка с гэпом — у nz-alert своих
+// отступов нет, без гэпа алерты липли к списку методов и кнопке привязки.
+.profile__methods-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+// Подсекции «Пароль»/«OIDC» — визуально разделены подзаголовками.
+.profile__method-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  h3 {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+}
+
 .profile__methods {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 0 16px;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.profile__method-empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
 }
 
 .profile__method {
@@ -77,19 +107,50 @@
 }
 
 .profile__interface-hint {
-  margin: 0 0 12px;
+  margin: 0;
   color: var(--color-muted);
   font-size: 0.85rem;
 }
 
-.profile__interface {
+// Тело карточки «Интерфейс»: подсказка + группы настроек с единым гэпом.
+.profile__interface-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 20px;
+}
 
-  label[nz-checkbox] {
+// Группы настроек («Общее»/«Каталог»/«Моё чтение») с подзаголовками —
+// оформление как у групп дровера фильтров каталога.
+.profile__group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  h3 {
     margin: 0;
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
+}
+
+// Настройка-переключатель: подпись над радиогруппой.
+.profile__setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.profile__setting-label {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.profile__setting-checkbox {
+  margin: 0;
 }
 
 // Язык и тема — селекты в две колонки (на узком экране складываются).
@@ -97,30 +158,31 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
 }
 
-// Цвета своей темы: нативные color-инпуты с подписями (паттерн читалки).
+// Цвета своей темы — bc-color-input (стили свотча — в компоненте).
 .profile__custom-theme {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 20px;
-  margin-bottom: 14px;
 }
 
-.profile__custom-color {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-text);
+// Узкий телефон: радиогруппы-«прессы» при переносе разъединяем в чипы,
+// как в reading/publication (соединённые рамки zorro выглядят сломанными).
+@media (max-width: 576px) {
+  // Селектор с классом: голый элемент проигрывает .ant-radio-group zorro.
+  .profile__setting ::ng-deep nz-radio-group.ant-radio-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 
-  input[type='color'] {
-    width: 40px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-card);
-    background: var(--color-field);
-    cursor: pointer;
+    .ant-radio-button-wrapper {
+      border-inline-start-width: 1px !important;
+      border-radius: 6px !important;
+
+      &::before {
+        display: none;
+      }
+    }
   }
 }

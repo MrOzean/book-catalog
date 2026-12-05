@@ -35,4 +35,13 @@ describe('NumberInput', () => {
     const input = fixture.nativeElement.querySelector('input');
     expect(input?.getAttribute('placeholder')).toBe(' ');
   });
+
+  it('asks the mobile browser for a numeric keyboard', () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.detectChanges();
+
+    const input = fixture.nativeElement.querySelector('input');
+    expect(input?.getAttribute('inputmode')).toBe('numeric');
+    expect(input?.getAttribute('pattern')).toBe('[0-9]*');
+  });
 });

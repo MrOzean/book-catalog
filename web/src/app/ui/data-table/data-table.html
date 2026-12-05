@@ -31,7 +31,6 @@
       [nzLoading]="loading()"
       [nzShowPagination]="false"
       [nzFrontPagination]="false"
-      [nzNoResult]="emptyTpl"
     >
       <thead>
         <ng-container *ngTemplateOutlet="headTpl()" />
@@ -44,6 +43,17 @@
         }
       </tbody>
     </nz-table>
+
+    <!-- Пустое состояние — СНАРУЖИ таблицы: штатный плейсхолдер zorro скрыт
+         в scss. Его colspan вычисляется по content-query NzTheadComponent,
+         а thead рендерится через ngTemplateOutlet (tr во вложенном
+         embedded-view, query его не видит) — colspan не выставляется и
+         «пусто» жмётся в первую колонку. -->
+    @if (!loading() && items().length === 0) {
+      <div class="data-table__empty">
+        <nz-empty [nzNotFoundContent]="emptyKey() | transloco" />
+      </div>
+    }
 
     @if (paginationMode() === 'total') {
       <nz-pagination
@@ -83,7 +93,3 @@
     }
   }
 </section>
-
-<ng-template #emptyTpl>
-  <nz-empty [nzNotFoundContent]="emptyKey() | transloco" />
-</ng-template>

@@ -1,0 +1,13 @@
+<label class="color-input">
+  <input
+    type="color"
+    [value]="value()"
+    [disabled]="disabled()"
+    (input)="onInput($event)"
+    (blur)="onBlur()"
+  />
+  @if (label()) {
+    <span class="color-input__label">{{ label() }}</span>
+  }
+  <ng-content />
+</label>
