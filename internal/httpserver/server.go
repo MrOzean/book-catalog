@@ -649,13 +649,17 @@ func (s *Server) handleEnrichLibrary(w http.ResponseWriter, r *http.Request) {
 // Независимая: поисковый индекс не трогает, распаковки ограничены
 // собственным пулом воркеров enrich-сервиса, а защищённая запись
 // результатов допускает параллельный импорт/удаление. Долгое обогащение
-// не должно держать очередь эксклюзивных задач.
+// не должно держать очередь эксклюзивных задач. Прогоны для разных
+// библиотек сериализованы Serial-группой: параллельные декомпрессоры
+// нескольких библиотек съедают весь CPU, поэтому задачи считаются друг
+// за другом, как импорты.
 func (s *Server) submitEnrichJob(libraryID uuid.UUID) (jobs.Job, error) {
 	return s.deps.Jobs.Submit(jobs.SubmitOptions{
 		Kind:        jobs.KindLibraryEnrich,
 		LibraryID:   libraryID,
 		Key:         libraryJobKey(jobs.KindLibraryEnrich, libraryID),
 		Independent: true,
+		Serial:      string(jobs.KindLibraryEnrich),
 		Run: func(ctx context.Context) (any, error) {
 			progress := func(processed, total, bytes int64) {
 				jobs.ReportProgress(ctx, jobs.Progress{

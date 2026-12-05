@@ -605,6 +605,65 @@ func TestIndependentJobRunsDuringExclusive(t *testing.T) {
 	waitForJob(t, manager, importJob.ID, 5*time.Second)
 }
 
+func TestSerialGroupRunsJobsSequentially(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil, 0)
+	releaseFirst := make(chan struct{})
+	first, err := manager.Submit(SubmitOptions{
+		Kind:        KindLibraryEnrich,
+		Independent: true,
+		Serial:      string(KindLibraryEnrich),
+		Run: func(ctx context.Context) (any, error) {
+			<-releaseFirst
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit(first) error = %v", err)
+	}
+	waitForStatus(t, manager, first.ID, StatusRunning, 5*time.Second)
+
+	// Вторая задача той же группы ждёт в очереди, несмотря на Independent.
+	second, err := manager.Submit(SubmitOptions{
+		Kind:        KindLibraryEnrich,
+		Independent: true,
+		Serial:      string(KindLibraryEnrich),
+		Run:         func(ctx context.Context) (any, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatalf("Submit(second) error = %v", err)
+	}
+	// Задача другой группы (без Serial) стартует параллельно.
+	other, err := manager.Submit(SubmitOptions{
+		Kind:        KindLibraryRefreshAvailability,
+		Independent: true,
+		Run:         func(ctx context.Context) (any, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatalf("Submit(other) error = %v", err)
+	}
+
+	final := waitForJob(t, manager, other.ID, 5*time.Second)
+	if final.Status != StatusSucceeded {
+		t.Fatalf("other status = %q, want succeeded", final.Status)
+	}
+	snapshot, err := manager.Get(second.ID)
+	if err != nil {
+		t.Fatalf("Get(second) error = %v", err)
+	}
+	if snapshot.Status != StatusQueued {
+		t.Fatalf("second status = %q, want queued, пока первая задача группы выполняется", snapshot.Status)
+	}
+
+	close(releaseFirst)
+	waitForJob(t, manager, first.ID, 5*time.Second)
+	final = waitForJob(t, manager, second.ID, 5*time.Second)
+	if final.Status != StatusSucceeded {
+		t.Fatalf("second status = %q, want succeeded после освобождения группы", final.Status)
+	}
+}
+
 func TestReportProgressVisibleInJobSnapshot(t *testing.T) {
 	t.Parallel()
 

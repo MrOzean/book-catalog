@@ -152,8 +152,15 @@ type SubmitOptions struct {
 	// Independent выводит задачу из ограничений эксклюзивности: она запускается
 	// сразу, не ждёт другие задачи и не задерживает эксклюзивные. Подходит
 	// только для операций, безопасных при параллельном изменении каталога —
-	// например, возобновляемого хэширования файлов с защищённой записью.
+	// например, возобновляемого обогащения файлов с защищённой записью.
 	Independent bool
+	// Serial — ключ группы взаимного исключения: задачи с одинаковым
+	// непустым ключом не выполняются одновременно, вторая ждёт в очереди
+	// завершения первой. В отличие от Exclusive сериализуются только задачи
+	// одной группы — на остальные (и на эксклюзивные) группа не влияет.
+	// Используется тяжёлыми фоновыми задачами (library.enrich), чьи прогоны
+	// для разных библиотек не должны конкурировать за CPU/диск.
+	Serial string
 	// Run выполняет работу. Возвращаемое значение попадает в Job.Result.
 	Run func(ctx context.Context) (any, error)
 }
@@ -166,6 +173,7 @@ type record struct {
 	dedupKey    string
 	exclusive   bool
 	independent bool
+	serial      string
 	// seq — порядковый номер постановки, задаёт FIFO-порядок очереди.
 	seq uint64
 	run func(ctx context.Context) (any, error)
@@ -243,6 +251,7 @@ func (manager *Manager) Submit(options SubmitOptions) (Job, error) {
 		dedupKey:    options.Key,
 		exclusive:   options.Exclusive,
 		independent: options.Independent,
+		serial:      options.Serial,
 		seq:         manager.nextSeq,
 		run:         options.Run,
 	}
@@ -297,11 +306,15 @@ func (record *record) snapshot() Job {
 // Неэксклюзивная зависимая задача стартует, если не выполняется эксклюзивная;
 // эксклюзивная — только когда не выполняется ни одной зависимой задачи.
 // Independent не участвует в этих ограничениях и может обогнать очередь.
-// Первая несовместимая зависимая задача останавливает их раздачу, чтобы поздние
-// задачи не обгоняли ранние, а эксклюзивные не голодали. Вызывается под mutex.
+// Задача с Serial-ключом стартует, только если не выполняется другая задача
+// той же группы, — конфликт группы пропускает задачу (continue), не
+// останавливая раздачу остальных. Первая несовместимая зависимая задача
+// останавливает их раздачу, чтобы поздние задачи не обгоняли ранние, а
+// эксклюзивные не голодали. Вызывается под mutex.
 func (manager *Manager) dispatchLocked() {
 	running := 0
 	runningExclusive := false
+	runningSerial := make(map[string]bool)
 	queued := make([]*record, 0, len(manager.jobs))
 	for _, record := range manager.jobs {
 		switch record.job.Status {
@@ -309,6 +322,9 @@ func (manager *Manager) dispatchLocked() {
 			if !record.independent {
 				running++
 				runningExclusive = runningExclusive || record.exclusive
+			}
+			if record.serial != "" {
+				runningSerial[record.serial] = true
 			}
 		case StatusQueued:
 			queued = append(queued, record)
@@ -321,6 +337,10 @@ func (manager *Manager) dispatchLocked() {
 		return queued[i].seq < queued[j].seq
 	})
 	for _, record := range queued {
+		if record.serial != "" && runningSerial[record.serial] {
+			// Группа занята: задача ждёт, остальные группы раздаются.
+			continue
+		}
 		if !record.independent && (runningExclusive || (record.exclusive && running > 0)) {
 			break
 		}
@@ -330,6 +350,9 @@ func (manager *Manager) dispatchLocked() {
 		if !record.independent {
 			running++
 			runningExclusive = runningExclusive || record.exclusive
+		}
+		if record.serial != "" {
+			runningSerial[record.serial] = true
 		}
 		manager.wg.Add(1)
 		go manager.run(record)
