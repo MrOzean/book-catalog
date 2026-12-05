@@ -5,7 +5,6 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
-import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzTableModule } from 'ng-zorro-antd/table';
 
@@ -37,7 +36,6 @@ import { NzTableModule } from 'ng-zorro-antd/table';
     NzAlertComponent,
     NzButtonComponent,
     NzEmptyComponent,
-    NzIconDirective,
     NzPaginationComponent,
     NzTableModule
   ],
