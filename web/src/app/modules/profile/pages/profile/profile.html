@@ -215,10 +215,14 @@
         }
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.interfaceDensity' | transloco }}</span>
-          <nz-radio-group [ngModel]="density.current()" (ngModelChange)="onDensityChange($event)">
-            <label nz-radio-button nzValue="comfortable">{{ 'profile.densityComfortable' | transloco }}</label>
-            <label nz-radio-button nzValue="compact">{{ 'profile.densityCompact' | transloco }}</label>
-          </nz-radio-group>
+          <bc-radio-group
+            [options]="[
+              { value: 'comfortable', label: 'profile.densityComfortable' | transloco },
+              { value: 'compact', label: 'profile.densityCompact' | transloco }
+            ]"
+            [ngModel]="density.current()"
+            (ngModelChange)="onDensityChange($event)"
+          />
         </div>
       </section>
 
@@ -226,23 +230,25 @@
         <h3>{{ 'profile.groupCatalog' | transloco }}</h3>
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.catalogFeed' | transloco }}</span>
-          <nz-radio-group
+          <bc-radio-group
+            [options]="[
+              { value: 'pages', label: 'profile.feedPages' | transloco },
+              { value: 'infinite', label: 'profile.feedInfinite' | transloco }
+            ]"
             [ngModel]="catalogPrefs.infiniteScroll() ? 'infinite' : 'pages'"
             (ngModelChange)="onCatalogFeedChange($event)"
-          >
-            <label nz-radio-button nzValue="pages">{{ 'profile.feedPages' | transloco }}</label>
-            <label nz-radio-button nzValue="infinite">{{ 'profile.feedInfinite' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.catalogView' | transloco }}</span>
-          <nz-radio-group
+          <bc-radio-group
+            [options]="[
+              { value: 'grid', label: 'profile.viewGrid' | transloco },
+              { value: 'list', label: 'profile.viewList' | transloco }
+            ]"
             [ngModel]="catalogPrefs.listView() ? 'list' : 'grid'"
             (ngModelChange)="onCatalogViewChange($event)"
-          >
-            <label nz-radio-button nzValue="grid">{{ 'profile.viewGrid' | transloco }}</label>
-            <label nz-radio-button nzValue="list">{{ 'profile.viewList' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
         <label
           nz-checkbox
@@ -258,13 +264,14 @@
         <h3>{{ 'profile.groupReading' | transloco }}</h3>
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.readingFeed' | transloco }}</span>
-          <nz-radio-group
+          <bc-radio-group
+            [options]="[
+              { value: 'pages', label: 'profile.feedPages' | transloco },
+              { value: 'infinite', label: 'profile.feedInfinite' | transloco }
+            ]"
             [ngModel]="readingPrefs.infiniteScroll() ? 'infinite' : 'pages'"
             (ngModelChange)="onReadingFeedChange($event)"
-          >
-            <label nz-radio-button nzValue="pages">{{ 'profile.feedPages' | transloco }}</label>
-            <label nz-radio-button nzValue="infinite">{{ 'profile.feedInfinite' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
       </section>
     </div>

@@ -140,15 +140,16 @@
             <div class="publication__reading">
               <h2>{{ 'reading.title' | transloco }}</h2>
               <div class="publication__reading-row">
-                <nz-radio-group
+                <bc-radio-group
+                  [options]="[
+                    { value: 'want', label: 'reading.status.want' | transloco },
+                    { value: 'reading', label: 'reading.status.reading' | transloco },
+                    { value: 'done', label: 'reading.status.done' | transloco }
+                  ]"
                   [ngModel]="status()"
                   (ngModelChange)="setStatus($event)"
-                  [nzDisabled]="statusSaving()"
-                >
-                  <label nz-radio-button nzValue="want">{{ 'reading.status.want' | transloco }}</label>
-                  <label nz-radio-button nzValue="reading">{{ 'reading.status.reading' | transloco }}</label>
-                  <label nz-radio-button nzValue="done">{{ 'reading.status.done' | transloco }}</label>
-                </nz-radio-group>
+                  [disabled]="statusSaving()"
+                />
                 @if (status() !== 'none') {
                   <button
                     nz-button

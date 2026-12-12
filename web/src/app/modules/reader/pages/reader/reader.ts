@@ -21,7 +21,6 @@ import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzModalModule } from 'ng-zorro-antd/modal';
-import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzResultComponent } from 'ng-zorro-antd/result';
 import { NzSliderComponent } from 'ng-zorro-antd/slider';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
@@ -35,6 +34,7 @@ import {
   toLocator
 } from '@app/services/reading/reading.service';
 import { ColorInput } from '@app/ui/color-input/color-input';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Textarea } from '@app/ui/textarea/textarea';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { metadataText } from '../../book-metadata';
@@ -189,12 +189,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, step: string): Promise<
     NzDrawerModule,
     NzIconDirective,
     NzModalModule,
-    NzRadioComponent,
-    NzRadioGroupComponent,
     NzResultComponent,
     NzSliderComponent,
     NzSpinComponent,
     ColorInput,
+    RadioGroup,
     Textarea,
     ReaderAnnotationsDrawer
   ],

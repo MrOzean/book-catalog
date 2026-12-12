@@ -186,7 +186,7 @@ describe('ReadingPage', () => {
     expect(page.rows()[0].sessionFraction).toBe(0.45);
     expect(page.rowPercent(page.rows()[0])).toBe(45);
     // На истории нет радиогруппы статусов.
-    expect(row?.querySelector('nz-radio-group')).toBeNull();
+    expect(row?.querySelector('bc-radio-group')).toBeNull();
   });
 
   it('navigates on tab and page changes', async () => {

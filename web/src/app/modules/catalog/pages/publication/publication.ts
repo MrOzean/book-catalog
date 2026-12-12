@@ -10,7 +10,6 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzDescriptionsComponent, NzDescriptionsItemComponent } from 'ng-zorro-antd/descriptions';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
-import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzResultComponent } from 'ng-zorro-antd/result';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -24,6 +23,7 @@ import { downloadUrl, formatBytes } from '@app/services/format';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { Cover } from '@app/ui/cover/cover';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { isReadableFormat } from '@app/modules/reader/readable-formats';
 
 @Component({
@@ -37,13 +37,12 @@ import { isReadableFormat } from '@app/modules/reader/readable-formats';
     NzDescriptionsComponent,
     NzDescriptionsItemComponent,
     NzIconDirective,
-    NzRadioComponent,
-    NzRadioGroupComponent,
     NzResultComponent,
     NzSpinComponent,
     NzTagComponent,
     NzTooltipDirective,
-    Cover
+    Cover,
+    RadioGroup
   ],
   templateUrl: './publication.html',
   styleUrl: './publication.scss'

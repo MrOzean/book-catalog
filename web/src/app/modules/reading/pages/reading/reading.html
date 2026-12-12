@@ -70,15 +70,16 @@
                   </a>
                 }
                 @if (tab() !== 'history') {
-                  <nz-radio-group
+                  <bc-radio-group
+                    size="small"
+                    [options]="[
+                      { value: 'want', label: 'reading.status.want' | transloco },
+                      { value: 'reading', label: 'reading.status.reading' | transloco },
+                      { value: 'done', label: 'reading.status.done' | transloco }
+                    ]"
                     [ngModel]="row.status"
                     (ngModelChange)="setStatus(row, $event)"
-                    nzSize="small"
-                  >
-                    <label nz-radio-button nzValue="want">{{ 'reading.status.want' | transloco }}</label>
-                    <label nz-radio-button nzValue="reading">{{ 'reading.status.reading' | transloco }}</label>
-                    <label nz-radio-button nzValue="done">{{ 'reading.status.done' | transloco }}</label>
-                  </nz-radio-group>
+                  />
                 }
               </div>
             </li>

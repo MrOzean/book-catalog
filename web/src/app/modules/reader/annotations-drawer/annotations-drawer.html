@@ -9,16 +9,16 @@
     @if (isEmpty()) {
       <p class="drawer__empty">{{ 'reader.annotations.empty' | transloco }}</p>
     } @else {
-      <nz-radio-group
+      <bc-radio-group
         class="drawer__sort"
-        nzButtonStyle="solid"
-        nzSize="small"
+        size="small"
+        [options]="[
+          { value: 'book', label: 'reader.annotations.sortBook' | transloco },
+          { value: 'date', label: 'reader.annotations.sortDate' | transloco }
+        ]"
         [ngModel]="sort()"
         (ngModelChange)="sortChange.emit($event)"
-      >
-        <label nz-radio-button nzValue="book">{{ 'reader.annotations.sortBook' | transloco }}</label>
-        <label nz-radio-button nzValue="date">{{ 'reader.annotations.sortDate' | transloco }}</label>
-      </nz-radio-group>
+      />
     }
     @for (group of groups(); track group.key) {
       <ul class="drawer__list">

@@ -22,7 +22,6 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzProgressComponent } from 'ng-zorro-antd/progress';
-import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTabsComponent, NzTabComponent } from 'ng-zorro-antd/tabs';
 
@@ -33,6 +32,7 @@ import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { ReadingStateService, ShelfStatus } from '@app/services/reading/reading.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { Cover } from '@app/ui/cover/cover';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { ReadingPrefs } from '../../reading-prefs';
 
 /** Вкладки «Моего чтения»: три полки по статусам и история сессий. */
@@ -123,12 +123,11 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
     NzIconDirective,
     NzPaginationComponent,
     NzProgressComponent,
-    NzRadioComponent,
-    NzRadioGroupComponent,
     NzSpinComponent,
     NzTabsComponent,
     NzTabComponent,
-    Cover
+    Cover,
+    RadioGroup
   ],
   templateUrl: './reading.html',
   styleUrl: './reading.scss'

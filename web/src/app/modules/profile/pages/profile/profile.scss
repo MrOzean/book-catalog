@@ -166,23 +166,3 @@
   flex-wrap: wrap;
   gap: 10px 20px;
 }
-
-// Узкий телефон: радиогруппы-«прессы» при переносе разъединяем в чипы,
-// как в reading/publication (соединённые рамки zorro выглядят сломанными).
-@media (max-width: 576px) {
-  // Селектор с классом: голый элемент проигрывает .ant-radio-group zorro.
-  .profile__setting ::ng-deep nz-radio-group.ant-radio-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-
-    .ant-radio-button-wrapper {
-      border-inline-start-width: 1px !important;
-      border-radius: 6px !important;
-
-      &::before {
-        display: none;
-      }
-    }
-  }
-}

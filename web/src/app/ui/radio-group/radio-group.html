@@ -1,0 +1,16 @@
+<nz-radio-group
+  #group
+  nzButtonStyle="solid"
+  [nzSize]="size()"
+  [nzDisabled]="isDisabled()"
+  [attr.aria-label]="ariaLabel() || null"
+  [class.radio-group--wrapped]="wrapped()"
+  [ngModel]="value()"
+  (ngModelChange)="onValueChange($event)"
+>
+  @for (option of options(); track option.value) {
+    <label nz-radio-button [nzValue]="option.value" [nzDisabled]="option.disabled ?? false">
+      {{ option.label }}
+    </label>
+  }
+</nz-radio-group>

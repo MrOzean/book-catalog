@@ -137,29 +137,12 @@ nz-spin {
   }
 }
 
-// Узкий телефон: вкладки компактнее; радиогруппа статуса в действиях
-// шире строки — разрешаем перенос, разъединяя соединённые рамки zorro
-// (при переносе они выглядят сломанными), как на странице публикации.
+// Узкий телефон: вкладки компактнее. Перенос радиогруппы статуса
+// разъединяет кнопки в чипы сам bc-radio-group на любой ширине.
 @media (max-width: 576px) {
   .reading__bar ::ng-deep .ant-tabs-tab {
     margin: 0 16px 0 0;
     padding: 8px 0;
     font-size: 0.9rem;
-  }
-
-  // Селектор с классом: голый элемент проигрывает .ant-radio-group zorro.
-  .reading__actions ::ng-deep nz-radio-group.ant-radio-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-
-    .ant-radio-button-wrapper {
-      border-inline-start-width: 1px !important;
-      border-radius: 6px !important;
-
-      &::before {
-        display: none;
-      }
-    }
   }
 }

@@ -5,8 +5,8 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
-import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../annotation-types';
 
 /** Дровер списка аннотаций: группировка по главам или сортировка по дате. */
@@ -20,8 +20,7 @@ import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../anno
     NzButtonComponent,
     NzDrawerModule,
     NzIconDirective,
-    NzRadioComponent,
-    NzRadioGroupComponent
+    RadioGroup
   ],
   templateUrl: './annotations-drawer.html',
   styleUrl: './annotations-drawer.scss'

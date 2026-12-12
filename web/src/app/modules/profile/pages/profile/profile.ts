@@ -12,7 +12,6 @@ import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
-import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
@@ -28,6 +27,7 @@ import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ColorInput } from '@app/ui/color-input/color-input';
 import { Input } from '@app/ui/input/input';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Select } from '@app/ui/select/select';
 
 /** Личный профиль: учётная запись, способы входа (пароль и OIDC-привязки). */
@@ -45,12 +45,11 @@ import { Select } from '@app/ui/select/select';
     NzInputDirective,
     NzOptionComponent,
     NzPopconfirmDirective,
-    NzRadioComponent,
-    NzRadioGroupComponent,
     NzSelectComponent,
     NzTagComponent,
     ColorInput,
     Input,
+    RadioGroup,
     Select
   ],
   templateUrl: './profile.html',

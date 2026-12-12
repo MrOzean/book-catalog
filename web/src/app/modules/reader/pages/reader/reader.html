@@ -488,16 +488,16 @@
       <div class="reader__settings">
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.theme.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'light', label: 'reader.theme.light' | transloco },
+              { value: 'sepia', label: 'reader.theme.sepia' | transloco },
+              { value: 'dark', label: 'reader.theme.dark' | transloco },
+              { value: 'custom', label: 'reader.theme.custom' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().theme"
             (ngModelChange)="prefsService.update({ theme: $event })"
-          >
-            <label nz-radio-button nzValue="light">{{ 'reader.theme.light' | transloco }}</label>
-            <label nz-radio-button nzValue="sepia">{{ 'reader.theme.sepia' | transloco }}</label>
-            <label nz-radio-button nzValue="dark">{{ 'reader.theme.dark' | transloco }}</label>
-            <label nz-radio-button nzValue="custom">{{ 'reader.theme.custom' | transloco }}</label>
-          </nz-radio-group>
+          />
           @if (prefsService.prefs().theme === 'custom') {
             <div class="reader__custom">
               <bc-color-input
@@ -529,14 +529,14 @@
                 }
               </div>
               @if (prefsService.prefs().custom.image) {
-                <nz-radio-group
-                  nzButtonStyle="solid"
+                <bc-radio-group
+                  [options]="[
+                    { value: 'tile', label: 'reader.custom.imageTile' | transloco },
+                    { value: 'cover', label: 'reader.custom.imageCover' | transloco }
+                  ]"
                   [ngModel]="prefsService.prefs().custom.imageMode"
                   (ngModelChange)="prefsService.updateCustom({ imageMode: $event })"
-                >
-                  <label nz-radio-button nzValue="tile">{{ 'reader.custom.imageTile' | transloco }}</label>
-                  <label nz-radio-button nzValue="cover">{{ 'reader.custom.imageCover' | transloco }}</label>
-                </nz-radio-group>
+                />
               }
             </div>
           }
@@ -544,41 +544,41 @@
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'paginated', label: 'reader.flow.paginated' | transloco },
+              { value: 'scrolled', label: 'reader.flow.scrolled' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().flow"
             (ngModelChange)="prefsService.update({ flow: $event })"
-          >
-            <label nz-radio-button nzValue="paginated">{{ 'reader.flow.paginated' | transloco }}</label>
-            <label nz-radio-button nzValue="scrolled">{{ 'reader.flow.scrolled' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
 
         @if (prefsService.prefs().flow === 'paginated') {
           <div class="reader__setting">
             <span class="reader__setting-label">{{ 'reader.columns.title' | transloco }}</span>
-            <nz-radio-group
-              nzButtonStyle="solid"
+            <bc-radio-group
+              [options]="[
+                { value: 1, label: 'reader.columns.one' | transloco },
+                { value: 2, label: 'reader.columns.two' | transloco }
+              ]"
               [ngModel]="prefsService.prefs().columns"
               (ngModelChange)="prefsService.update({ columns: $event })"
-            >
-              <label nz-radio-button [nzValue]="1">{{ 'reader.columns.one' | transloco }}</label>
-              <label nz-radio-button [nzValue]="2">{{ 'reader.columns.two' | transloco }}</label>
-            </nz-radio-group>
+            />
           </div>
         }
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.font.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'serif', label: 'reader.font.serif' | transloco },
+              { value: 'sans', label: 'reader.font.sans' | transloco },
+              { value: 'mono', label: 'reader.font.mono' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().font"
             (ngModelChange)="prefsService.update({ font: $event })"
-          >
-            <label nz-radio-button nzValue="serif">{{ 'reader.font.serif' | transloco }}</label>
-            <label nz-radio-button nzValue="sans">{{ 'reader.font.sans' | transloco }}</label>
-            <label nz-radio-button nzValue="mono">{{ 'reader.font.mono' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
 
         <div class="reader__setting">
@@ -643,15 +643,15 @@
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.chrome.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'app', label: 'reader.chrome.app' | transloco },
+              { value: 'book', label: 'reader.chrome.book' | transloco },
+              { value: 'transparent', label: 'reader.chrome.transparent' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().chrome"
             (ngModelChange)="prefsService.update({ chrome: $event })"
-          >
-            <label nz-radio-button nzValue="app">{{ 'reader.chrome.app' | transloco }}</label>
-            <label nz-radio-button nzValue="book">{{ 'reader.chrome.book' | transloco }}</label>
-            <label nz-radio-button nzValue="transparent">{{ 'reader.chrome.transparent' | transloco }}</label>
-          </nz-radio-group>
+          />
           @if (prefsService.prefs().chrome !== 'app') {
             <bc-color-input
               [label]="'reader.chrome.color' | transloco"
@@ -712,52 +712,52 @@
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.footnote.modeTitle' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'popup', label: 'reader.footnote.modePopup' | transloco },
+              { value: 'navigate', label: 'reader.footnote.modeNavigate' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().footnoteMode"
             (ngModelChange)="prefsService.update({ footnoteMode: $event })"
-          >
-            <label nz-radio-button nzValue="popup">{{ 'reader.footnote.modePopup' | transloco }}</label>
-            <label nz-radio-button nzValue="navigate">{{ 'reader.footnote.modeNavigate' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'floating', label: 'reader.annotations.popupFloating' | transloco },
+              { value: 'bottom', label: 'reader.annotations.popupBottom' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().annotationPopup"
             (ngModelChange)="prefsService.update({ annotationPopup: $event })"
-          >
-            <label nz-radio-button nzValue="floating">{{ 'reader.annotations.popupFloating' | transloco }}</label>
-            <label nz-radio-button nzValue="bottom">{{ 'reader.annotations.popupBottom' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.header.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'full', label: 'reader.header.full' | transloco },
+              { value: 'compact', label: 'reader.header.compact' | transloco },
+              { value: 'hidden', label: 'reader.header.hidden' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().header"
             (ngModelChange)="prefsService.update({ header: $event })"
-          >
-            <label nz-radio-button nzValue="full">{{ 'reader.header.full' | transloco }}</label>
-            <label nz-radio-button nzValue="compact">{{ 'reader.header.compact' | transloco }}</label>
-            <label nz-radio-button nzValue="hidden">{{ 'reader.header.hidden' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.footer.title' | transloco }}</span>
-          <nz-radio-group
-            nzButtonStyle="solid"
+          <bc-radio-group
+            [options]="[
+              { value: 'full', label: 'reader.footer.full' | transloco },
+              { value: 'bar', label: 'reader.footer.bar' | transloco },
+              { value: 'off', label: 'reader.footer.off' | transloco }
+            ]"
             [ngModel]="prefsService.prefs().footer"
             (ngModelChange)="prefsService.update({ footer: $event })"
-          >
-            <label nz-radio-button nzValue="full">{{ 'reader.footer.full' | transloco }}</label>
-            <label nz-radio-button nzValue="bar">{{ 'reader.footer.bar' | transloco }}</label>
-            <label nz-radio-button nzValue="off">{{ 'reader.footer.off' | transloco }}</label>
-          </nz-radio-group>
+          />
         </div>
       </div>
     </ng-container>
