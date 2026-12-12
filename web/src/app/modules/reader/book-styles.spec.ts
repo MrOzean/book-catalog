@@ -1,5 +1,13 @@
-import { bookStyles, READER_FONTS, READER_THEME_PALETTES, themePalette } from './book-styles';
-import { DEFAULT_READER_PREFS } from './reader-prefs';
+import { bookStyles, fontStack, READER_FONTS, READER_THEME_PALETTES, themePalette } from './book-styles';
+import { DEFAULT_READER_PREFS, ReaderCustomFont } from './reader-prefs';
+
+const CUSTOM_FONT: ReaderCustomFont = {
+  id: 'abc123',
+  name: 'Literata',
+  fileName: 'Literata.woff2',
+  format: 'woff2',
+  data: 'data:font/woff2;base64,d09GMgABAAAA'
+};
 
 describe('themePalette', () => {
   it('returns built-in palettes and user colors for custom', () => {
@@ -22,6 +30,52 @@ describe('bookStyles', () => {
     expect(css).toContain(READER_THEME_PALETTES.sepia.background);
     expect(css).toContain(READER_THEME_PALETTES.sepia.color);
     expect(css).toContain(READER_THEME_PALETTES.sepia.link);
+  });
+
+  it('sets base font weight and keeps bold accents stronger', () => {
+    const normal = bookStyles({ ...DEFAULT_READER_PREFS, fontWeight: 400 });
+    expect(normal).toContain('font-weight: 400 !important');
+    expect(normal).toContain('b, strong {\n  font-weight: 700 !important');
+
+    const bold = bookStyles({ ...DEFAULT_READER_PREFS, fontWeight: 700 });
+    expect(bold).toContain('font-weight: 700 !important');
+    expect(bold).toContain('b, strong {\n  font-weight: 900 !important');
+
+    const light = bookStyles({ ...DEFAULT_READER_PREFS, fontWeight: 300 });
+    expect(light).toContain('b, strong {\n  font-weight: 700 !important');
+  });
+
+  it('controls italics: auto leaves book styles alone, off/on force font-style', () => {
+    expect(bookStyles({ ...DEFAULT_READER_PREFS, italic: 'auto' })).not.toContain('font-style');
+    expect(bookStyles({ ...DEFAULT_READER_PREFS, italic: 'off' })).toContain(
+      'body, body * {\n  font-style: normal !important'
+    );
+    expect(bookStyles({ ...DEFAULT_READER_PREFS, italic: 'on' })).toContain(
+      'body, body * {\n  font-style: italic !important'
+    );
+  });
+
+  it('injects @font-face only for the selected uploaded font', () => {
+    const second: ReaderCustomFont = { ...CUSTOM_FONT, id: 'def456', name: 'PT Serif' };
+    const css = bookStyles({
+      ...DEFAULT_READER_PREFS,
+      font: 'custom:def456',
+      customFonts: [CUSTOM_FONT, second]
+    });
+    expect(css).toContain("font-family: 'PT Serif';");
+    expect(css).toContain("src: url('data:font/woff2;base64,d09GMgABAAAA') format('woff2');");
+    expect(css).toContain('font-weight: 100 900;');
+    expect(css).not.toContain("font-family: 'Literata';");
+    expect(css).toContain("font-family: 'PT Serif', Georgia, serif !important");
+  });
+
+  it('resolves custom font stacks without leaking CSS syntax', () => {
+    expect(fontStack({ font: 'georgia', customFonts: [], systemFontName: '' })).toBe(READER_FONTS.georgia);
+    expect(fontStack({ font: 'system', customFonts: [], systemFontName: 'Comic Sans MS' })).toContain(
+      "'Comic Sans MS'"
+    );
+    // Битая ссылка на удалённый шрифт — фолбэк на serif.
+    expect(fontStack({ font: 'custom:gone', customFonts: [], systemFontName: '' })).toBe(READER_FONTS.serif);
   });
 
   it('sets dark color-scheme only for the dark theme', () => {

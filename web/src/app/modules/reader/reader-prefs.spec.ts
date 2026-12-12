@@ -91,6 +91,38 @@ describe('parseReaderPrefs', () => {
     });
   });
 
+  it('parses font weight, italics and uploaded fonts', () => {
+    const raw = JSON.stringify({
+      font: 'custom:abc',
+      fontWeight: 600,
+      italic: 'off',
+      customFonts: [
+        {
+          id: 'abc',
+          name: 'PT "Serif"',
+          fileName: 'PTSerif.ttf',
+          format: 'truetype',
+          data: 'data:font/ttf;base64,AAEAAA'
+        },
+        // Битая запись без data отбрасывается.
+        { id: 'broken', name: 'Empty' }
+      ]
+    });
+    const prefs = parseReaderPrefs(raw);
+    expect(prefs.font).toBe('custom:abc');
+    expect(prefs.fontWeight).toBe(600);
+    expect(prefs.italic).toBe('off');
+    expect(prefs.customFonts).toHaveLength(1);
+    // Кавычки в имени семейства вычищены.
+    expect(prefs.customFonts[0].name).toBe('PT Serif');
+
+    // Ссылка на несуществующий шрифт и невалидные значения — дефолты.
+    const invalid = parseReaderPrefs('{"font":"custom:missing","fontWeight":123,"italic":"maybe"}');
+    expect(invalid.font).toBe('serif');
+    expect(invalid.fontWeight).toBe(400);
+    expect(invalid.italic).toBe('auto');
+  });
+
   it('sanitizes custom theme values', () => {
     const prefs = parseReaderPrefs(
       '{"theme":"custom","custom":{"background":"red","color":"#12345","image":"x\\")}body{display:none"}}'
@@ -157,6 +189,24 @@ describe('ReaderPrefsService', () => {
   it('clamps updates through parse', () => {
     service.update({ fontSize: 100000 });
     expect(service.prefs().fontSize).toBe(READER_FONT_SIZE_MAX);
+  });
+
+  it('renames and removes uploaded fonts, resetting selection on delete', () => {
+    const font = {
+      id: 'f1',
+      name: 'Literata',
+      fileName: 'Literata.woff2',
+      format: 'woff2' as const,
+      data: 'data:font/woff2;base64,d09GMg'
+    };
+    service.update({ customFonts: [font], font: 'custom:f1' });
+    service.updateCustomFont('f1', { name: 'My Literata' });
+    expect(service.prefs().customFonts[0].name).toBe('My Literata');
+    expect(service.prefs().font).toBe('custom:f1');
+
+    service.removeCustomFont('f1');
+    expect(service.prefs().customFonts).toEqual([]);
+    expect(service.prefs().font).toBe('serif');
   });
 
   it('keeps prefs per user', async () => {

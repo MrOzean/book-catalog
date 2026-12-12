@@ -570,14 +570,106 @@
 
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.font.title' | transloco }}</span>
+          <nz-select
+            [ngModel]="prefsService.prefs().font"
+            [attr.aria-label]="'reader.font.title' | transloco"
+            (ngModelChange)="prefsService.update({ font: $event })"
+          >
+            @for (option of fontOptions; track option.value) {
+              <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco">
+                <span [style.font-family]="option.value === 'system' ? null : fontStackFor(option.value)">
+                  {{ option.labelKey | transloco }}
+                </span>
+              </nz-option>
+            }
+            @if (customFontOptions().length) {
+              <nz-option-group [nzLabel]="'reader.customFont.group' | transloco">
+                @for (option of customFontOptions(); track option.value) {
+                  <nz-option [nzValue]="option.value" [nzLabel]="option.label">
+                    <span [style.font-family]="option.label">{{ option.label }}</span>
+                  </nz-option>
+                }
+              </nz-option-group>
+            }
+          </nz-select>
+          <div class="reader__font-custom">
+            <div class="reader__font-custom-actions">
+              <label class="reader__custom-file">
+                <input type="file" multiple accept=".woff2,.woff,.ttf,.otf" (change)="onCustomFontFiles($event)" />
+                {{ 'reader.customFont.upload' | transloco }}
+              </label>
+            </div>
+            @for (font of prefsService.prefs().customFonts; track font.id) {
+              <div class="reader__font-item">
+                <input
+                  nz-input
+                  nzSize="small"
+                  type="text"
+                  [title]="font.fileName"
+                  [attr.aria-label]="'reader.customFont.nameAria' | transloco"
+                  [ngModel]="font.name"
+                  (ngModelChange)="onCustomFontName(font.id, $event)"
+                />
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  [attr.aria-label]="'reader.customFont.delete' | transloco"
+                  (click)="removeCustomFont(font.id)"
+                >
+                  <span nz-icon nzType="delete"></span>
+                </button>
+              </div>
+            }
+            @if (prefsService.prefs().font === 'system') {
+              <input
+                nz-input
+                type="text"
+                [placeholder]="'reader.customFont.systemPlaceholder' | transloco"
+                [attr.aria-label]="'reader.customFont.systemPlaceholder' | transloco"
+                [ngModel]="prefsService.prefs().systemFontName"
+                (ngModelChange)="onSystemFontName($event)"
+              />
+            }
+            <div
+              class="reader__font-preview"
+              [style.font-family]="currentFontStack()"
+              [style.font-weight]="prefsService.prefs().fontWeight"
+              [style.font-style]="
+                prefsService.prefs().italic === 'on' ? 'italic' : prefsService.prefs().italic === 'off' ? 'normal' : null
+              "
+            >
+              {{ 'reader.customFont.preview' | transloco }}
+            </div>
+          </div>
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.weight.title' | transloco }}</span>
           <bc-radio-group
             [options]="[
-              { value: 'serif', label: 'reader.font.serif' | transloco },
-              { value: 'sans', label: 'reader.font.sans' | transloco },
-              { value: 'mono', label: 'reader.font.mono' | transloco }
+              { value: 300, label: 'reader.weight.light' | transloco },
+              { value: 400, label: 'reader.weight.normal' | transloco },
+              { value: 500, label: 'reader.weight.medium' | transloco },
+              { value: 600, label: 'reader.weight.semibold' | transloco },
+              { value: 700, label: 'reader.weight.bold' | transloco }
             ]"
-            [ngModel]="prefsService.prefs().font"
-            (ngModelChange)="prefsService.update({ font: $event })"
+            [ngModel]="prefsService.prefs().fontWeight"
+            (ngModelChange)="prefsService.update({ fontWeight: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.italic.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'auto', label: 'reader.italic.auto' | transloco },
+              { value: 'off', label: 'reader.italic.off' | transloco },
+              { value: 'on', label: 'reader.italic.on' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().italic"
+            (ngModelChange)="prefsService.update({ italic: $event })"
           />
         </div>
 

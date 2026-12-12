@@ -10,8 +10,41 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark' | 'custom';
 /** Режим листания: постраничный (колонки) или непрерывная прокрутка. */
 export type ReaderFlow = 'paginated' | 'scrolled';
 
-/** Начертание шрифта книги (стеки — в book-styles.ts). */
-export type ReaderFont = 'serif' | 'sans' | 'mono';
+/** Встроенные системные семейства шрифта книги (стеки — в book-styles.ts). */
+export type ReaderBuiltinFont =
+  | 'serif'
+  | 'sans'
+  | 'mono'
+  | 'georgia'
+  | 'times'
+  | 'arial'
+  | 'verdana'
+  | 'tahoma'
+  | 'trebuchet'
+  | 'courier';
+
+/** Шрифт книги: встроенный, системный по имени ('system') или загруженный ('custom:<id>'). */
+export type ReaderFont = ReaderBuiltinFont | 'system' | `custom:${string}`;
+
+export type ReaderCustomFontFormat = 'woff2' | 'woff' | 'truetype' | 'opentype';
+
+/** Загруженный пользователем шрифт (хранится локально на устройстве в IndexedDB). */
+export interface ReaderCustomFont {
+  id: string;
+  /** Имя семейства в CSS — редактируется пользователем. */
+  name: string;
+  /** Исходное имя файла. */
+  fileName: string;
+  format: ReaderCustomFontFormat;
+  /** dataURL файла шрифта (base64). */
+  data: string;
+}
+
+/** Базовая жирность текста книги (жирные фрагменты остаются акцентными). */
+export type ReaderFontWeight = 300 | 400 | 500 | 600 | 700;
+
+/** Курсив: как в книге, принудительно без курсива или курсивом весь текст. */
+export type ReaderItalicMode = 'auto' | 'off' | 'on';
 
 /** Вид шапки читалки: полная, компактная, скрытая (hot-зона сверху). */
 export type ReaderHeaderMode = 'full' | 'compact' | 'hidden';
@@ -44,6 +77,14 @@ export interface ReaderPrefs {
   theme: ReaderTheme;
   flow: ReaderFlow;
   font: ReaderFont;
+  /** Загруженные пользователем шрифты (можно несколько). */
+  customFonts: ReaderCustomFont[];
+  /** Имя системного шрифта для font='system'. */
+  systemFontName: string;
+  /** Базовая жирность текста. */
+  fontWeight: ReaderFontWeight;
+  /** Режим курсива. */
+  italic: ReaderItalicMode;
   /** Размер шрифта книги, % от базового. */
   fontSize: number;
   /** Межстрочный интервал книги. */
@@ -92,6 +133,48 @@ export const READER_INLINE_SIZE_STEP = 8;
 /** dataURL картинки живёт в документе настроек — ограничиваем размер. */
 export const READER_CUSTOM_IMAGE_MAX_CHARS = 4_000_000;
 
+/** Загруженный шрифт живёт в IndexedDB-документе настроек — до 5 МБ в бинарном виде. */
+export const READER_CUSTOM_FONT_MAX_BYTES = 5 * 1024 * 1024;
+export const READER_CUSTOM_FONT_MAX_CHARS = Math.ceil(READER_CUSTOM_FONT_MAX_BYTES / 3) * 4 + 128;
+
+export const READER_FONT_WEIGHTS: readonly ReaderFontWeight[] = [300, 400, 500, 600, 700];
+
+/** Определяет формат @font-face по расширению файла шрифта (null — не шрифт). */
+export function fontFormatOf(fileName: string): ReaderCustomFontFormat | null {
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'woff2':
+      return 'woff2';
+    case 'woff':
+      return 'woff';
+    case 'ttf':
+      return 'truetype';
+    case 'otf':
+      return 'opentype';
+    default:
+      return null;
+  }
+}
+
+/** Имя семейства по умолчанию из имени файла («PTSerif-Regular.ttf» → «PTSerif Regular»). */
+export function defaultCustomFontName(fileName: string): string {
+  const base = fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+  return customFontNameOf(base) || 'Custom Font';
+}
+
+/** Id загруженного шрифта: на http://<nas> crypto.randomUUID недоступен. */
+export function newCustomFontId(): string {
+  const bytes = new Uint8Array(8);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export const DEFAULT_READER_CUSTOM: ReaderCustomTheme = {
   background: '#f7eeda',
   color: '#4b3a26',
@@ -103,6 +186,10 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   theme: 'light',
   flow: 'paginated',
   font: 'serif',
+  customFonts: [],
+  systemFontName: '',
+  fontWeight: 400,
+  italic: 'auto',
   fontSize: 100,
   lineHeight: 1.5,
   columns: 2,
@@ -124,7 +211,21 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
 
 const THEMES: readonly ReaderTheme[] = ['light', 'sepia', 'dark', 'custom'];
 const FLOWS: readonly ReaderFlow[] = ['paginated', 'scrolled'];
-const FONTS: readonly ReaderFont[] = ['serif', 'sans', 'mono'];
+const BUILTIN_FONTS: readonly ReaderBuiltinFont[] = [
+  'serif',
+  'sans',
+  'mono',
+  'georgia',
+  'times',
+  'arial',
+  'verdana',
+  'tahoma',
+  'trebuchet',
+  'courier'
+];
+const FONT_WEIGHTS: readonly ReaderFontWeight[] = READER_FONT_WEIGHTS;
+const ITALIC_MODES: readonly ReaderItalicMode[] = ['auto', 'off', 'on'];
+const FONT_FORMATS: readonly ReaderCustomFontFormat[] = ['woff2', 'woff', 'truetype', 'opentype'];
 const HEADERS: readonly ReaderHeaderMode[] = ['full', 'compact', 'hidden'];
 const FOOTERS: readonly ReaderFooterMode[] = ['full', 'bar', 'off'];
 const CHROMES: readonly ReaderChrome[] = ['app', 'book', 'transparent'];
@@ -177,6 +278,54 @@ function imageOf(value: unknown): string {
   return value.replace(/["'()\\\s]/g, '');
 }
 
+/** Имя локального шрифта: без символов, вырывающихся из кавычек CSS. */
+export function customFontNameOf(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.replace(/["'(){};<>\\]/g, '').trim().slice(0, 100);
+}
+
+/** dataURL шрифта из IndexedDB: только base64-шрифты в пределах лимита. */
+function fontDataOf(value: unknown): string {
+  if (typeof value !== 'string' || value.length > READER_CUSTOM_FONT_MAX_CHARS) {
+    return '';
+  }
+  return /^data:(font\/[a-z0-9.+-]+|application\/(x-font-[a-z0-9-]+|octet-stream));base64,[a-z0-9+/=]+$/i.test(value)
+    ? value
+    : '';
+}
+
+function parseCustomFonts(value: unknown): ReaderCustomFont[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const fonts: ReaderCustomFont[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const raw = entry as Partial<Record<keyof ReaderCustomFont, unknown>>;
+    const id = typeof raw.id === 'string' && /^[a-z0-9-]{1,64}$/i.test(raw.id) ? raw.id : '';
+    const fileName = typeof raw.fileName === 'string' ? raw.fileName.slice(0, 200) : '';
+    const format = enumOf(raw.format, FONT_FORMATS, 'woff2');
+    const data = fontDataOf(raw.data);
+    if (id && data) {
+      fonts.push({ id, name: customFontNameOf(raw.name) || defaultCustomFontName(fileName), fileName, format, data });
+    }
+  }
+  return fonts;
+}
+
+function fontOf(value: unknown, customFonts: readonly ReaderCustomFont[], fallback: ReaderFont): ReaderFont {
+  if (typeof value === 'string' && value.startsWith('custom:')) {
+    return customFonts.some((font) => font.id === value.slice('custom:'.length))
+      ? (value as `custom:${string}`)
+      : fallback;
+  }
+  return value === 'system' ? 'system' : enumOf(value, BUILTIN_FONTS, fallback);
+}
+
 function parseCustom(value: unknown): ReaderCustomTheme {
   const raw = (typeof value === 'object' && value !== null ? value : {}) as Partial<
     Record<keyof ReaderCustomTheme, unknown>
@@ -196,10 +345,17 @@ export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEF
   }
   try {
     const parsed = JSON.parse(raw) as Partial<Record<keyof ReaderPrefs, unknown>>;
+    const customFonts = parsed.customFonts === undefined ? defaults.customFonts : parseCustomFonts(parsed.customFonts);
     return {
       theme: enumOf(parsed.theme, THEMES, defaults.theme),
       flow: enumOf(parsed.flow, FLOWS, defaults.flow),
-      font: enumOf(parsed.font, FONTS, defaults.font),
+      font: fontOf(parsed.font, customFonts, defaults.font),
+      customFonts,
+      systemFontName: customFontNameOf(parsed.systemFontName ?? defaults.systemFontName),
+      fontWeight: FONT_WEIGHTS.includes(parsed.fontWeight as ReaderFontWeight)
+        ? (parsed.fontWeight as ReaderFontWeight)
+        : defaults.fontWeight,
+      italic: enumOf(parsed.italic, ITALIC_MODES, defaults.italic),
       fontSize: numberOf(parsed.fontSize, READER_FONT_SIZE_MIN, READER_FONT_SIZE_MAX, defaults.fontSize),
       lineHeight:
         typeof parsed.lineHeight === 'number' && Number.isFinite(parsed.lineHeight)
@@ -296,6 +452,22 @@ export class ReaderPrefsService {
   /** Точечное обновление произвольной темы. */
   updateCustom(patch: Partial<ReaderCustomTheme>): void {
     this.update({ custom: { ...this.prefs().custom, ...patch } });
+  }
+
+  /** Переименование загруженного шрифта (имя семейства в @font-face). */
+  updateCustomFont(id: string, patch: Partial<Pick<ReaderCustomFont, 'name'>>): void {
+    this.update({
+      customFonts: this.prefs().customFonts.map((font) => (font.id === id ? { ...font, ...patch } : font))
+    });
+  }
+
+  /** Удаление загруженного шрифта; если он был выбран — возврат к serif. */
+  removeCustomFont(id: string): void {
+    const current = this.prefs();
+    this.update({
+      customFonts: current.customFonts.filter((font) => font.id !== id),
+      font: current.font === `custom:${id}` ? 'serif' : current.font
+    });
   }
 
   private async persist(prefs: ReaderPrefs): Promise<void> {

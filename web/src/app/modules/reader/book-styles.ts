@@ -1,4 +1,12 @@
-import type { ReaderFont, ReaderPrefs, ReaderTheme } from './reader-prefs';
+import { customFontNameOf } from './reader-prefs';
+import type {
+  ReaderBuiltinFont,
+  ReaderCustomFont,
+  ReaderFont,
+  ReaderFontWeight,
+  ReaderPrefs,
+  ReaderTheme
+} from './reader-prefs';
 
 export interface ReaderThemePalette {
   background: string;
@@ -18,12 +26,63 @@ export const READER_THEME_PALETTES: Record<Exclude<ReaderTheme, 'custom'>, Reade
   dark: { background: '#15171c', color: '#c9cdd4', link: '#7aa2f7' }
 };
 
-/** Шрифтовые стеки начертаний (системные, без веб-шрифтов). */
-export const READER_FONTS: Record<ReaderFont, string> = {
+/** Шрифтовые стеки встроенных вариантов (системные, без веб-шрифтов). */
+export const READER_FONTS: Record<ReaderBuiltinFont, string> = {
   serif: "Georgia, 'Times New Roman', Times, serif",
   sans: "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif",
-  mono: "ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace"
+  mono: "ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace",
+  georgia: "Georgia, 'Times New Roman', serif",
+  times: "'Times New Roman', Times, serif",
+  arial: "Arial, Helvetica, sans-serif",
+  verdana: "Verdana, Geneva, sans-serif",
+  tahoma: "Tahoma, Verdana, sans-serif",
+  trebuchet: "'Trebuchet MS', 'Segoe UI', sans-serif",
+  courier: "'Courier New', Courier, monospace"
 };
+
+/** Загруженный шрифт, выбранный в настройках (null — встроенный или системный). */
+export function selectedCustomFont(
+  prefs: Pick<ReaderPrefs, 'font' | 'customFonts'>
+): ReaderCustomFont | null {
+  if (!prefs.font.startsWith('custom:')) {
+    return null;
+  }
+  const id = prefs.font.slice('custom:'.length);
+  return prefs.customFonts.find((font) => font.id === id) ?? null;
+}
+
+/** @font-face для загруженного шрифта: dataURL работает и в iframe книги, и в превью. */
+export function customFontFaceCss(font: ReaderCustomFont): string {
+  // Диапазон 100–900 и normal italic позволяют работать переменным шрифтам,
+  // а статический файл браузер сам синтезирует в жирный/курсив.
+  return `@font-face {
+  font-family: '${customFontNameOf(font.name)}';
+  src: url('${font.data}') format('${font.format}');
+  font-weight: 100 900;
+  font-style: normal italic;
+  font-display: swap;
+}`;
+}
+
+/** Итоговый CSS font-family с учётом загруженного или системного шрифта. */
+export function fontStack(
+  prefs: Pick<ReaderPrefs, 'font' | 'customFonts' | 'systemFontName'>
+): string {
+  if (prefs.font === 'system') {
+    const name = customFontNameOf(prefs.systemFontName);
+    return name ? `'${name}', Georgia, serif` : READER_FONTS.serif;
+  }
+  const custom = selectedCustomFont(prefs);
+  if (custom) {
+    return `'${customFontNameOf(custom.name)}', Georgia, serif`;
+  }
+  return READER_FONTS[prefs.font as ReaderBuiltinFont] ?? READER_FONTS.serif;
+}
+
+/** Жирность акцентного текста (b/strong): выше базовой, но в пределах 700–900. */
+function accentWeightOf(weight: ReaderFontWeight): number {
+  return Math.min(900, Math.max(700, weight + 200));
+}
 
 /** Палитра текущей темы; для custom — цвета пользователя, ссылки в цвет текста. */
 export function themePalette(prefs: ReaderPrefs): ReaderThemePalette {
@@ -57,8 +116,17 @@ export function bookStyles(prefs: ReaderPrefs): string {
   // и честно мостится/растягивается на экран; документ книги (и попапа)
   // при этом обязан быть прозрачным, чтобы её было видно.
   const hasImage = prefs.theme === 'custom' && !!prefs.custom.image;
-  return `
-html {
+  // В документ секции (iframe) подключаем только выбранный загруженный шрифт:
+  // остальные мегабайты dataURL не грузим, а сам dataURL не зависит от CORS.
+  const customFont = selectedCustomFont(prefs);
+  const fontFace = customFont ? `${customFontFaceCss(customFont)}\n` : '';
+  const italicCss =
+    prefs.italic === 'off'
+      ? 'body, body * {\n  font-style: normal !important;\n}\n'
+      : prefs.italic === 'on'
+        ? 'body, body * {\n  font-style: italic !important;\n}\n'
+        : '';
+  return `${fontFace}html {
   font-size: ${prefs.fontSize}% !important;
   color-scheme: ${prefs.theme === 'dark' ? 'dark' : 'light'};
   background-color: ${hasImage ? 'transparent' : palette.background} !important;
@@ -68,10 +136,14 @@ html, body {
 }
 body {
   background: transparent !important;
-  font-family: ${READER_FONTS[prefs.font]} !important;
+  font-family: ${fontStack(prefs)} !important;
+  font-weight: ${prefs.fontWeight} !important;
   line-height: ${prefs.lineHeight} !important;
 }
-a, a:visited {
+b, strong {
+  font-weight: ${accentWeightOf(prefs.fontWeight)} !important;
+}
+${italicCss}a, a:visited {
   color: ${palette.link} !important;
 }
 `;

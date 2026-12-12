@@ -182,6 +182,47 @@ describe('ReaderPage', () => {
     expect(title?.textContent).toContain('Война и мир');
   });
 
+  it('uploads multiple custom fonts and applies weight/italic styles to the engine', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const page = fixture.componentInstance as unknown as {
+      onCustomFontFiles: (event: Event) => void;
+      prefsService: {
+        prefs: () => { font: string; customFonts: Array<{ id: string; name: string }> };
+        update: (patch: object) => void;
+      };
+    };
+
+    const makeFile = (name: string): File => {
+      const file = new File(['fake-font'], name, { type: 'font/woff2' });
+      Object.defineProperty(file, 'size', { value: 9 });
+      return file;
+    };
+    const input = document.createElement('input');
+    Object.defineProperty(input, 'files', {
+      value: [makeFile('PTSerif.woff2'), makeFile('Literata.ttf')]
+    });
+    page.onCustomFontFiles({ target: input } as unknown as Event);
+    await settle();
+    fixture.detectChanges();
+
+    const prefs = page.prefsService.prefs();
+    expect(prefs.customFonts.map((font) => font.name)).toEqual(['PTSerif', 'Literata']);
+    expect(prefs.font).toBe(`custom:${prefs.customFonts[1].id}`);
+    // @font-face загруженных шрифтов доступен и родительскому документу (для превью).
+    expect(document.head.querySelector('style[data-reader-custom-fonts]')?.textContent).toContain('Literata');
+
+    const lastCss = engine.setStyles.mock.calls.at(-1)?.[0] as string;
+    expect(lastCss).toContain("font-family: 'Literata';");
+    expect(lastCss).toContain('font-weight: 400 !important');
+
+    page.prefsService.update({ fontWeight: 600, italic: 'on' });
+    fixture.detectChanges();
+    const updatedCss = engine.setStyles.mock.calls.at(-1)?.[0] as string;
+    expect(updatedCss).toContain('font-weight: 600 !important');
+    expect(updatedCss).toContain('font-style: italic !important');
+  });
+
   it('restores the saved reading position', async () => {
     const fixture = await setup();
     await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-saved', 0.3);

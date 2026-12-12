@@ -248,7 +248,39 @@
       "title": "Font",
       "serif": "Serif",
       "sans": "Sans-serif",
-      "mono": "Monospace"
+      "mono": "Monospace",
+      "georgia": "Georgia",
+      "times": "Times New Roman",
+      "arial": "Arial",
+      "verdana": "Verdana",
+      "tahoma": "Tahoma",
+      "trebuchet": "Trebuchet MS",
+      "courier": "Courier New",
+      "system": "System font…"
+    },
+    "customFont": {
+      "group": "My fonts",
+      "upload": "Upload fonts (.woff2, .ttf, .otf)…",
+      "nameAria": "Font family name",
+      "delete": "Delete font",
+      "systemPlaceholder": "Font family installed in the OS",
+      "preview": "The quick brown fox jumps over the lazy dog. 0123456789",
+      "invalid": "«{{name}}» is not a supported font file (.woff2, .woff, .ttf, .otf)",
+      "tooLarge": "Some fonts were skipped: maximum file size is 5 MB"
+    },
+    "weight": {
+      "title": "Font weight",
+      "light": "Light",
+      "normal": "Normal",
+      "medium": "Medium",
+      "semibold": "Semibold",
+      "bold": "Bold"
+    },
+    "italic": {
+      "title": "Italics",
+      "auto": "As in the book",
+      "off": "No italics",
+      "on": "Italicize all"
     },
     "fontSize": "Font size",
     "fontSizeUp": "Larger",

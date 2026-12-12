@@ -15,12 +15,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
+import { NzOptionComponent, NzOptionGroupComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzResultComponent } from 'ng-zorro-antd/result';
 import { NzSliderComponent } from 'ng-zorro-antd/slider';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
@@ -38,13 +40,18 @@ import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Textarea } from '@app/ui/textarea/textarea';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { metadataText } from '../../book-metadata';
-import { bookStyles, themePalette } from '../../book-styles';
+import { bookStyles, customFontFaceCss, fontStack, READER_FONTS, themePalette } from '../../book-styles';
 import { AnnotationHit, FootnoteDetail, ReaderEngine, ReaderSectionInfo } from '../../reader-engine';
 import { ReaderAnnotationDoc, ReaderAnnotationsStore } from '../../reader-annotations';
 import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../../annotation-types';
 import { ReaderAnnotationsDrawer } from '../../annotations-drawer/annotations-drawer';
 import { computePopupLayout, PopupAnchor } from '../../popup-layout';
 import {
+  customFontNameOf,
+  defaultCustomFontName,
+  fontFormatOf,
+  newCustomFontId,
+  READER_CUSTOM_FONT_MAX_BYTES,
   READER_CUSTOM_IMAGE_MAX_CHARS,
   READER_FONT_SIZE_MAX,
   READER_FONT_SIZE_MIN,
@@ -57,6 +64,9 @@ import {
   READER_MARGIN_MAX,
   READER_MARGIN_MIN,
   READER_MARGIN_STEP,
+  ReaderBuiltinFont,
+  ReaderCustomFont,
+  ReaderFont,
   ReaderPrefsService
 } from '../../reader-prefs';
 import { ReaderPosition, ReaderPositionService } from '../../reader-position';
@@ -189,7 +199,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, step: string): Promise<
     NzDrawerModule,
     NzIconDirective,
     NzModalModule,
+    NzOptionComponent,
+    NzOptionGroupComponent,
     NzResultComponent,
+    NzSelectComponent,
     NzSliderComponent,
     NzSpinComponent,
     ColorInput,
@@ -207,6 +220,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, step: string): Promise<
 export class ReaderPage {
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
+  private readonly message = inject(NzMessageService);
+  private readonly transloco = inject(TranslocoService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly bookFiles = inject(BookFileStore);
   private readonly positions = inject(ReaderPositionService);
@@ -319,6 +334,28 @@ export class ReaderPage {
   protected readonly inlineSizeMax = READER_INLINE_SIZE_MAX;
   protected readonly inlineSizeStep = READER_INLINE_SIZE_STEP;
 
+  /** Встроенные варианты шрифта + системный по имени. */
+  protected readonly fontOptions: readonly { value: ReaderBuiltinFont | 'system'; labelKey: string }[] = [
+    { value: 'serif', labelKey: 'reader.font.serif' },
+    { value: 'sans', labelKey: 'reader.font.sans' },
+    { value: 'mono', labelKey: 'reader.font.mono' },
+    { value: 'georgia', labelKey: 'reader.font.georgia' },
+    { value: 'times', labelKey: 'reader.font.times' },
+    { value: 'arial', labelKey: 'reader.font.arial' },
+    { value: 'verdana', labelKey: 'reader.font.verdana' },
+    { value: 'tahoma', labelKey: 'reader.font.tahoma' },
+    { value: 'trebuchet', labelKey: 'reader.font.trebuchet' },
+    { value: 'courier', labelKey: 'reader.font.courier' },
+    { value: 'system', labelKey: 'reader.font.system' }
+  ];
+  /** Загруженные пользователем шрифты — отдельной группой в селекте. */
+  protected readonly customFontOptions = computed(() =>
+    this.prefsService.prefs().customFonts.map((font) => ({
+      value: `custom:${font.id}` as const,
+      label: font.name
+    }))
+  );
+
   private fileId = '';
   private started = false;
   private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -370,7 +407,28 @@ export class ReaderPage {
       this.prefsService.prefs().annotationPopup;
       this.schedulePopupLayout();
     });
+    // Регистрируем загруженные шрифты в родительском документе: пункты селекта
+    // и строка предпросмотра рисуются реальной гарнитурой ещё до выбора.
+    let fontStyleEl: HTMLStyleElement | null = null;
+    effect(() => {
+      const fonts = this.prefsService.prefs().customFonts;
+      if (typeof document === 'undefined') {
+        return;
+      }
+      if (!fonts.length) {
+        fontStyleEl?.remove();
+        fontStyleEl = null;
+        return;
+      }
+      if (!fontStyleEl) {
+        fontStyleEl = document.createElement('style');
+        fontStyleEl.dataset['readerCustomFonts'] = '';
+        document.head.append(fontStyleEl);
+      }
+      fontStyleEl.textContent = fonts.map((font) => customFontFaceCss(font)).join('\n');
+    });
     this.destroyRef.onDestroy(() => {
+      fontStyleEl?.remove();
       if (this.annotationStore.onSynced) {
         this.annotationStore.onSynced = undefined;
       }
@@ -400,11 +458,89 @@ export class ReaderPage {
 
   private applyPrefs(): void {
     const prefs = this.prefsService.prefs();
-    this.engine.setStyles(bookStyles(prefs));
+    const css = bookStyles(prefs);
+    this.engine.setStyles(css);
+    // Открытый попап сноски живёт отдельным view — держим его стили в синхроне.
+    this.footnote()?.view.renderer.setStyles(css);
     this.engine.setFlow(prefs.flow);
     this.engine.setColumns(prefs.columns);
     this.engine.setMargin(prefs.margin);
     this.engine.setMaxInlineSize(prefs.maxInlineSize);
+  }
+
+  /** Стек текущего шрифта — для живого предпросмотра в настройках. */
+  protected currentFontStack(): string {
+    return fontStack(this.prefsService.prefs());
+  }
+
+  /** Стек встроенного варианта списка — подпись пункта его же гарнитурой. */
+  protected fontStackFor(font: ReaderBuiltinFont): string {
+    return READER_FONTS[font];
+  }
+
+  /** Множественная загрузка своих шрифтов прямо в браузере (IndexedDB). */
+  protected onCustomFontFiles(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (!files.length) {
+      return;
+    }
+    const valid: { file: File; format: NonNullable<ReturnType<typeof fontFormatOf>> }[] = [];
+    let tooLarge = false;
+    for (const file of files) {
+      const format = fontFormatOf(file.name);
+      if (!format) {
+        this.message.warning(this.transloco.translate('reader.customFont.invalid', { name: file.name }));
+        continue;
+      }
+      if (file.size > READER_CUSTOM_FONT_MAX_BYTES) {
+        tooLarge = true;
+        continue;
+      }
+      valid.push({ file, format });
+    }
+    if (tooLarge) {
+      this.message.warning(this.transloco.translate('reader.customFont.tooLarge'));
+    }
+    for (const { file, format } of valid) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const data = typeof reader.result === 'string' ? reader.result : '';
+        if (!data) {
+          return;
+        }
+        const font: ReaderCustomFont = {
+          id: newCustomFontId(),
+          name: defaultCustomFontName(file.name),
+          fileName: file.name,
+          format,
+          data
+        };
+        this.prefsService.update({
+          customFonts: [...this.prefsService.prefs().customFonts, font],
+          font: `custom:${font.id}`
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  /** Переименование семейства загруженного шрифта. */
+  protected onCustomFontName(id: string, value: string): void {
+    const name = customFontNameOf(value);
+    if (name) {
+      this.prefsService.updateCustomFont(id, { name });
+    }
+  }
+
+  protected removeCustomFont(id: string): void {
+    this.prefsService.removeCustomFont(id);
+  }
+
+  /** Имя системного шрифта — вариант для уже установленных в ОС шрифтов. */
+  protected onSystemFontName(value: string): void {
+    this.prefsService.update({ systemFontName: value });
   }
 
   /**

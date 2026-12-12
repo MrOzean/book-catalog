@@ -248,7 +248,39 @@
       "title": "Шрифт",
       "serif": "С засечками",
       "sans": "Без засечек",
-      "mono": "Моноширинный"
+      "mono": "Моноширинный",
+      "georgia": "Georgia",
+      "times": "Times New Roman",
+      "arial": "Arial",
+      "verdana": "Verdana",
+      "tahoma": "Tahoma",
+      "trebuchet": "Trebuchet MS",
+      "courier": "Courier New",
+      "system": "Системный шрифт…"
+    },
+    "customFont": {
+      "group": "Мои шрифты",
+      "upload": "Загрузить шрифты (.woff2, .ttf, .otf)…",
+      "nameAria": "Название семейства шрифта",
+      "delete": "Удалить шрифт",
+      "systemPlaceholder": "Название шрифта, установленного в системе",
+      "preview": "Съешь же ещё этих мягких французских булок, да выпей чаю. 0123456789",
+      "invalid": "Файл «{{name}}» не является шрифтом (.woff2, .woff, .ttf, .otf)",
+      "tooLarge": "Некоторые шрифты пропущены: максимальный размер файла — 5 МБ"
+    },
+    "weight": {
+      "title": "Жирность",
+      "light": "Тонкий",
+      "normal": "Обычный",
+      "medium": "Средний",
+      "semibold": "Полужирный",
+      "bold": "Жирный"
+    },
+    "italic": {
+      "title": "Курсив",
+      "auto": "Как в книге",
+      "off": "Без курсива",
+      "on": "Курсив везде"
     },
     "fontSize": "Размер шрифта",
     "fontSizeUp": "Крупнее",
