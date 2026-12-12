@@ -114,6 +114,214 @@ type ReadingHistoryResponse struct {
 	Total      int                  `json:"total,omitempty"`
 }
 
+// CreateReadingAnnotationRequest — тело создания аннотации. Публикация,
+// формат и контентный хэш резолвятся сервером по fileId — клиенту не
+// доверяются.
+type CreateReadingAnnotationRequest struct {
+	FileID  uuid.UUID              `json:"fileId"`
+	Kind    reading.AnnotationKind `json:"kind"`
+	Locator json.RawMessage        `json:"locator" swaggertype:"object"`
+	// Color — hex-цвет выделения (#rrggbb); пусто — цвет по умолчанию.
+	Color string `json:"color,omitempty"`
+	// Excerpt — снимок выделенного текста (до 500 символов).
+	Excerpt string `json:"excerpt,omitempty"`
+	// Body — текст заметки (обязателен для kind=note, до 4000 символов).
+	Body     string `json:"body,omitempty"`
+	DeviceID string `json:"deviceId,omitempty"`
+}
+
+// PatchReadingAnnotationRequest — тело правки аннотации: меняются только
+// переданные поля (nil — не трогать). Локатор неизменен; непустой body у
+// выделения переводит его в заметку (kind=note).
+type PatchReadingAnnotationRequest struct {
+	AnnotationID uuid.UUID `json:"annotationId"`
+	Color        *string   `json:"color,omitempty"`
+	Body         *string   `json:"body,omitempty"`
+	DeviceID     string    `json:"deviceId,omitempty"`
+}
+
+// DeleteReadingAnnotationRequest — тело удаления аннотации.
+type DeleteReadingAnnotationRequest struct {
+	AnnotationID uuid.UUID `json:"annotationId"`
+}
+
+// ReadingAnnotationResponse — одна аннотация чтения.
+type ReadingAnnotationResponse struct {
+	Annotation reading.Annotation `json:"annotation"`
+}
+
+// ReadingAnnotationListResponse — страница аннотаций файла в порядке
+// создания.
+type ReadingAnnotationListResponse struct {
+	Items      []reading.Annotation `json:"items"`
+	Page       int                  `json:"page,omitempty"`
+	PageSize   int                  `json:"pageSize"`
+	HasMore    bool                 `json:"hasMore"`
+	NextCursor string               `json:"nextCursor,omitempty"`
+	Total      int                  `json:"total,omitempty"`
+}
+
+// handleCreateReadingAnnotation создаёт аннотацию (закладку, выделение
+// или заметку) в файле книги.
+//
+//	@Summary		Создать аннотацию чтения
+//	@Description	Создаёт закладку (kind=bookmark), выделение (kind=highlight, hex-цвет, снимок текста в excerpt) или заметку (kind=note, обязательный body). Локатор — JSON ReaderLocator (для выделения — CFI-диапазон). Публикация и контентный хэш резолвятся сервером по fileId.
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		CreateReadingAnnotationRequest	true	"Аннотация"
+//	@Success		200		{object}	ReadingAnnotationResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/annotations [post]
+func (s *Server) handleCreateReadingAnnotation(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request CreateReadingAnnotationRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// Как и у прогресса: fileId резолвится через каталог — сервер сам
+	// определяет публикацию и контентный хэш, заодно валидируя файл.
+	file, err := s.deps.Importer.GetMediaFile(r.Context(), request.FileID)
+	if err != nil {
+		s.writeReadingError(w, err, "resolve reading annotation file")
+		return
+	}
+	annotation, err := s.deps.ReadingState.CreateAnnotation(r.Context(), user.ID, reading.AnnotationInput{
+		FileID:        file.ID,
+		PublicationID: file.PublicationID,
+		Kind:          request.Kind,
+		Locator:       request.Locator,
+		Color:         request.Color,
+		Excerpt:       request.Excerpt,
+		Body:          request.Body,
+		DeviceID:      request.DeviceID,
+		ContentHash:   file.Hash,
+	})
+	if err != nil {
+		s.writeReadingError(w, err, "create reading annotation")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingAnnotationResponse{Annotation: annotation})
+}
+
+// handlePatchReadingAnnotation правит цвет/текст аннотации.
+//
+//	@Summary		Изменить аннотацию чтения
+//	@Description	Меняет переданные поля аннотации текущего пользователя: color (выделение/заметка) и/или body (пустым не бывает; у выделения непустой body переводит его в заметку). Локатор неизменен — перенос якоря это новая аннотация. Версия инкрементируется.
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		PatchReadingAnnotationRequest	true	"Правка аннотации"
+//	@Success		200		{object}	ReadingAnnotationResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/annotations [patch]
+func (s *Server) handlePatchReadingAnnotation(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request PatchReadingAnnotationRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	annotation, err := s.deps.ReadingState.UpdateAnnotation(r.Context(), user.ID, request.AnnotationID, reading.AnnotationPatch{
+		Color:    request.Color,
+		Body:     request.Body,
+		DeviceID: request.DeviceID,
+	})
+	if err != nil {
+		s.writeReadingError(w, err, "patch reading annotation")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingAnnotationResponse{Annotation: annotation})
+}
+
+// handleDeleteReadingAnnotation удаляет аннотацию.
+//
+//	@Summary		Удалить аннотацию чтения
+//	@Description	Удаляет аннотацию текущего пользователя по annotationId. Чужая аннотация неотличима от несуществующей (404).
+//	@Tags			reading
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		DeleteReadingAnnotationRequest	true	"UUID аннотации"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/reading/annotations/delete [post]
+func (s *Server) handleDeleteReadingAnnotation(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var request DeleteReadingAnnotationRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.deps.ReadingState.DeleteAnnotation(r.Context(), user.ID, request.AnnotationID); err != nil {
+		s.writeReadingError(w, err, "delete reading annotation")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleListReadingAnnotations возвращает аннотации файла книги.
+//
+//	@Summary		Аннотации файла
+//	@Description	Возвращает закладки, выделения и заметки пользователя в файле книги в порядке создания (стабильно для отрисовки в читалке). Пагинация: page/pageSize (с total) XOR cursor (keyset по (created_at, id), без total).
+//	@Tags			reading
+//	@Produce		json
+//	@Param			fileId		query		string	true	"UUID файла"
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
+//	@Success		200			{object}	ReadingAnnotationListResponse
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		401			{object}	ErrorResponse
+//	@Router			/api/v1/reading/annotations [get]
+func (s *Server) handleListReadingAnnotations(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	fileID, err := uuid.Parse(r.URL.Query().Get("fileId"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fileId must be a valid UUID"})
+		return
+	}
+	page, ok := parseReadingPage(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := s.deps.ReadingState.ListAnnotations(r.Context(), user.ID, fileID, page)
+	if err != nil {
+		s.writeReadingError(w, err, "list reading annotations")
+		return
+	}
+	writeJSON(w, http.StatusOK, ReadingAnnotationListResponse{
+		Items:      pageResult.Items,
+		Page:       pageResult.Page,
+		PageSize:   pageResult.PageSize,
+		HasMore:    pageResult.HasMore,
+		NextCursor: pageResult.NextCursor,
+		Total:      pageResult.Total,
+	})
+}
+
 // handlePutReadingProgress сохраняет позицию чтения файла.
 //
 //	@Summary		Сохранить позицию чтения
@@ -548,8 +756,8 @@ func statusPublicationIDs(records []reading.StatusRecord) []uuid.UUID {
 }
 
 // writeReadingError мапит ошибки личных данных чтения на HTTP-статусы:
-// валидация → 400, отсутствие позиции/статуса/файла/публикации → 404,
-// остальное — через writeCatalogError (deadline → 503, прочее → 500).
+// валидация → 400, отсутствие позиции/статуса/аннотации/файла/публикации →
+// 404, остальное — через writeCatalogError (deadline → 503, прочее → 500).
 func (s *Server) writeReadingError(w http.ResponseWriter, err error, operation string) {
 	var validationErr reading.ValidationError
 	switch {
@@ -559,6 +767,8 @@ func (s *Server) writeReadingError(w http.ResponseWriter, err error, operation s
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading progress not found"})
 	case errors.Is(err, reading.ErrStatusNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading status not found"})
+	case errors.Is(err, reading.ErrAnnotationNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading annotation not found"})
 	case errors.Is(err, catalog.ErrMediaFileNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found"})
 	case errors.Is(err, catalog.ErrPublicationNotFound):

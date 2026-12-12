@@ -35,7 +35,8 @@ services/                    — публичные сервисы прилож�
                                auth.interceptor (401 → /login)
   local-db.ts                — ЕДИНАЯ локальная БД (SignalDB + @signaldb/indexeddb,
                                база bookcatalog): все object stores объявляются только
-                               здесь (settings, readerPrefs, readerPositions) — адаптер
+                               здесь (settings, readerPrefs, readerPositions,
+                               readerAnnotations) — адаптер
                                при открытии удаляет сторы вне schema, а два
                                prepareIndexedDB с разными схемами на одну БД ломают
                                друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
@@ -77,7 +78,8 @@ services/                    — публичные сервисы прилож�
                                селектора — update + insert с fallback при гонке
   reading/                   — reading.service (ReadingStateService): фасад личных данных
                                чтения (M2) поверх сгенерированного ReadingService — серверный
-                               прогресс, статусы, «Продолжить чтение», полки, история.
+                               прогресс, статусы, «Продолжить чтение», полки, история,
+                               аннотации (закладки/выделения/заметки файла).
                                Единая семантика: гость — всё выключено (enabled=false,
                                только локальные позиции reader-position), open mode —
                                работает (backend пишет под Nil UUID); сбои сети/404 не
@@ -204,6 +206,13 @@ ui/                          — переиспользуемые компоне
                                работает как у обычного контрола; подпись —
                                input label или ng-content (кнопка «Авто» у
                                chrome-цветов читалки)
+   textarea/                  — многострочное поле (bc-textarea): плавающий
+                               лейбл как у bc-input (плейсхолдер НЕ задаём —
+                               его роль выполняет лейбл, иначе дубль), CVA
+                               (ngModel), авторост высоты minRows..maxRows
+                               по scrollHeight, maxlength + счётчик символов,
+                               output submitted по Ctrl/Cmd+Enter (модалка
+                               заметок читалки)
 
 modules/                     — смысловые блоки = lazy chunks
   auth/    auth.routes.ts + pages/login/         — вход; кнопка OIDC показывается только
@@ -395,7 +404,42 @@ modules/                     — смысловые блоки = lazy chunks
            История переходов — view.history движка (goTo пушит,
            листание страниц — нет): стрелки ←/→ в шапке всегда на месте,
            disabled по onHistoryChange; крестик в шапке закрывает читалку
-           (на страницу публикации). readable-formats.ts — форматы,
+           (на страницу публикации). Аннотации (M2 → задел M3): закладки/
+           выделения/заметки — через ReaderAnnotationsStore (коллекция
+           readerAnnotations, IndexedDB; гостю UI скрыт — annotationsEnabled
+           = reading.enabled). Создание/правка/удаление мгновенно пишутся
+           локально (удаление — tombstone dirty/deleted) и дожимаются фоном
+           (POST/PATCH/DELETE через ReadingStateService, retry 10 с + online;
+           после POST локальный id заменяется серверным UUIDv7). Выделение
+           текста в книге (selectionchange с debounce; попап позиционируется
+           в координатах stage-wrap через frameElement — приём клик-зон;
+           mousedown на попапе гасится, чтобы не схлопнуть выделение) →
+           палитра HIGHLIGHT_COLORS + свой цвет (input type=color, последний
+           в prefs.customHighlightColor) или заметка (nz-modal с textarea).
+           Попап либо плавающий — позиция после рендера считается по
+           измеренным размерам через computePopupLayout (учёт overlay-шапки
+           header=hidden, кламп к вьюпорту), либо нижним листом как сноска
+           (настройка annotationPopup: floating|bottom). Флажок в шапке —
+           закладка на текущем CFI с excerpt = truncateExcerpt(подпись главы)
+           (повторное нажатие снимает по точному совпадению CFI). Клик по
+           выделению (show-annotation → onAnnotationHit) — попап с excerpt
+           (курсив + кавычки <q class="reader__quote">), сменой цвета,
+           добавлением/правкой текста (непустой body у highlight переводит
+           его в note на backend и локально) и удалением; закрытие кликом
+           по тексту с guard по peekOpenedAt. Дровер аннотаций — отдельный
+           презентационный bc-reader-annotations-drawer (annotations-drawer/,
+           свой SCSS — иначе reader.scss упирался в бюджет 8 кБ; типы и
+           HIGHLIGHT_COLORS — в annotation-types.ts): группировка по разделам/
+           главам (ReaderEngine.sectionIndexOf/sectionMetas: номер раздела,
+           точный % позиции по CFI через cfiSectionFraction — срезает шаг
+           /6/N перед CFI.toRange, иначе #document даёт 100%; заголовок TOC)
+           либо сортировка по дате; клик → engine.goTo(cfi). Отрисовка —
+           ReaderEngine: реестр
+           аннотаций + addAnnotation (Overlayer.highlight по draw-annotation;
+           закладки не рисуются), перерисовка на create-overlay (пагинатор
+           держит одну секцию); cfiForRange мапит выделение в CFI через
+           getContents()/getCFI движка.
+           readable-formats.ts — форматы,
            открываемые в браузере (fb2, epub, txt, md); используется и
            страницей публикации (кнопка «Читать»). TXT/Markdown
            (SERVER_CONVERTED_FORMATS) открываются через серверную

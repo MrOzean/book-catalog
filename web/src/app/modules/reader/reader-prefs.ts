@@ -25,6 +25,9 @@ export type ReaderChrome = 'app' | 'book' | 'transparent';
 /** Открытие сносок: попап поверх текста или переход к месту сноски. */
 export type ReaderFootnoteMode = 'popup' | 'navigate';
 
+/** Попап аннотаций: плавающий у выделения или нижний лист (как сноска). */
+export type ReaderAnnotationPopupMode = 'floating' | 'bottom';
+
 /** Режим фон-картинки: мостить текстурой или растянуть на весь экран. */
 export type ReaderImageMode = 'tile' | 'cover';
 
@@ -61,6 +64,10 @@ export interface ReaderPrefs {
   chromeAccent: string;
   /** Сноски: попап или обычный переход (назад — историей переходов). */
   footnoteMode: ReaderFootnoteMode;
+  /** Попап выделения/правки аннотации: у якоря или нижним листом. */
+  annotationPopup: ReaderAnnotationPopupMode;
+  /** Последний произвольный цвет выделения (выбирается color-picker'ом). */
+  customHighlightColor: string;
   custom: ReaderCustomTheme;
   /** Листание кликом по левому/правому краю страницы. */
   clickTurn: boolean;
@@ -107,6 +114,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   chromeColor: '',
   chromeAccent: '',
   footnoteMode: 'popup',
+  annotationPopup: 'floating',
+  customHighlightColor: '#c58af9',
   custom: { ...DEFAULT_READER_CUSTOM },
   clickTurn: true,
   wheelTurn: true,
@@ -121,6 +130,7 @@ const FOOTERS: readonly ReaderFooterMode[] = ['full', 'bar', 'off'];
 const CHROMES: readonly ReaderChrome[] = ['app', 'book', 'transparent'];
 const IMAGE_MODES: readonly ReaderImageMode[] = ['tile', 'cover'];
 const FOOTNOTE_MODES: readonly ReaderFootnoteMode[] = ['popup', 'navigate'];
+const ANNOTATION_POPUP_MODES: readonly ReaderAnnotationPopupMode[] = ['floating', 'bottom'];
 
 /** Дефолты с учётом класса устройства: на телефоне — лента и компактный хром. */
 export function defaultReaderPrefs(formFactor: DeviceFormFactor): ReaderPrefs {
@@ -209,6 +219,8 @@ export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEF
       chromeColor: colorOverrideOf(parsed.chromeColor),
       chromeAccent: colorOverrideOf(parsed.chromeAccent),
       footnoteMode: enumOf(parsed.footnoteMode, FOOTNOTE_MODES, defaults.footnoteMode),
+      annotationPopup: enumOf(parsed.annotationPopup, ANNOTATION_POPUP_MODES, defaults.annotationPopup),
+      customHighlightColor: colorOf(parsed.customHighlightColor, defaults.customHighlightColor),
       custom: parsed.custom === undefined ? { ...defaults.custom } : parseCustom(parsed.custom),
       clickTurn: booleanOf(parsed.clickTurn, defaults.clickTurn),
       wheelTurn: booleanOf(parsed.wheelTurn, defaults.wheelTurn),

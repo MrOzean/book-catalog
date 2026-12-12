@@ -21,6 +21,9 @@ import {
   DownloadOutline,
   EditOutline,
   FilterOutline,
+  FlagFill,
+  FlagOutline,
+  HighlightOutline,
   KeyOutline,
   LeftOutline,
   LinkOutline,
@@ -59,7 +62,8 @@ import { timeoutInterceptor } from './services/timeout.interceptor';
 // cookie-сессии, dev-proxy и раздача UI из Go-бинарника без CORS.
 OpenAPI.BASE = '';
 
-// CloseCircleFill/WarningFill нужны nz-result (статусы error/warning читалки).
+// CloseCircleFill/WarningFill нужны nz-result (статусы error/warning читалки),
+// FlagFill — активной закладке читалки.
 const APP_ICONS = [
   ClearOutline,
   CloseCircleFill,
@@ -72,6 +76,9 @@ const APP_ICONS = [
   DownloadOutline,
   EditOutline,
   FilterOutline,
+  FlagFill,
+  FlagOutline,
+  HighlightOutline,
   KeyOutline,
   LeftOutline,
   LinkOutline,

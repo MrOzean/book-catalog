@@ -567,6 +567,26 @@ definitions:
       newPassword:
         type: string
     type: object
+  httpserver.CreateReadingAnnotationRequest:
+    properties:
+      body:
+        description: Body — текст заметки (обязателен для kind=note, до 4000 символов).
+        type: string
+      color:
+        description: Color — hex-цвет выделения (#rrggbb); пусто — цвет по умолчанию.
+        type: string
+      deviceId:
+        type: string
+      excerpt:
+        description: Excerpt — снимок выделенного текста (до 500 символов).
+        type: string
+      fileId:
+        type: string
+      kind:
+        $ref: '#/definitions/reading.AnnotationKind'
+      locator:
+        type: object
+    type: object
   httpserver.CreateUserRequest:
     properties:
       displayName:
@@ -577,6 +597,11 @@ definitions:
         type: string
       role:
         $ref: '#/definitions/users.Role'
+    type: object
+  httpserver.DeleteReadingAnnotationRequest:
+    properties:
+      annotationId:
+        type: string
     type: object
   httpserver.DeleteReadingProgressRequest:
     properties:
@@ -626,6 +651,17 @@ definitions:
       user:
         $ref: '#/definitions/users.User'
     type: object
+  httpserver.PatchReadingAnnotationRequest:
+    properties:
+      annotationId:
+        type: string
+      body:
+        type: string
+      color:
+        type: string
+      deviceId:
+        type: string
+    type: object
   httpserver.PutReadingProgressRequest:
     properties:
       deviceId:
@@ -647,6 +683,28 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/reading.Status'
+    type: object
+  httpserver.ReadingAnnotationListResponse:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/reading.Annotation'
+        type: array
+      nextCursor:
+        type: string
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  httpserver.ReadingAnnotationResponse:
+    properties:
+      annotation:
+        $ref: '#/definitions/reading.Annotation'
     type: object
   httpserver.ReadingContinueItem:
     properties:
@@ -891,6 +949,46 @@ definitions:
       startedAt:
         type: string
     type: object
+  reading.Annotation:
+    properties:
+      body:
+        description: Body — текст заметки (обязателен для kind=note).
+        type: string
+      color:
+        description: Color — hex-цвет выделения; пусто — цвет по умолчанию.
+        type: string
+      createdAt:
+        type: string
+      deviceId:
+        type: string
+      excerpt:
+        description: Excerpt — снимок выделенного текста (для закладки — подпись места).
+        type: string
+      fileId:
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/reading.AnnotationKind'
+      locator:
+        type: object
+      publicationId:
+        type: string
+      updatedAt:
+        type: string
+      version:
+        type: integer
+    type: object
+  reading.AnnotationKind:
+    enum:
+    - bookmark
+    - highlight
+    - note
+    type: string
+    x-enum-varnames:
+    - AnnotationBookmark
+    - AnnotationHighlight
+    - AnnotationNote
   reading.Event:
     properties:
       deviceId:
@@ -2277,6 +2375,160 @@ paths:
       summary: Внешние ресурсы книги
       tags:
       - publications
+  /api/v1/reading/annotations:
+    get:
+      description: 'Возвращает закладки, выделения и заметки пользователя в файле
+        книги в порядке создания (стабильно для отрисовки в читалке). Пагинация: page/pageSize
+        (с total) XOR cursor (keyset по (created_at, id), без total).'
+      parameters:
+      - description: UUID файла
+        in: query
+        name: fileId
+        required: true
+        type: string
+      - description: Номер страницы; нельзя сочетать с cursor
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Cursor из nextCursor; режим бесконечного скролла
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingAnnotationListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Аннотации файла
+      tags:
+      - reading
+    patch:
+      consumes:
+      - application/json
+      description: 'Меняет переданные поля аннотации текущего пользователя: color
+        (выделение/заметка) и/или body (пустым не бывает; у выделения непустой body
+        переводит его в заметку). Локатор неизменен — перенос якоря это новая аннотация.
+        Версия инкрементируется.'
+      parameters:
+      - description: Правка аннотации
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.PatchReadingAnnotationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingAnnotationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Изменить аннотацию чтения
+      tags:
+      - reading
+    post:
+      consumes:
+      - application/json
+      description: Создаёт закладку (kind=bookmark), выделение (kind=highlight, hex-цвет,
+        снимок текста в excerpt) или заметку (kind=note, обязательный body). Локатор
+        — JSON ReaderLocator (для выделения — CFI-диапазон). Публикация и контентный
+        хэш резолвятся сервером по fileId.
+      parameters:
+      - description: Аннотация
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.CreateReadingAnnotationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingAnnotationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать аннотацию чтения
+      tags:
+      - reading
+  /api/v1/reading/annotations/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет аннотацию текущего пользователя по annotationId. Чужая
+        аннотация неотличима от несуществующей (404).
+      parameters:
+      - description: UUID аннотации
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteReadingAnnotationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить аннотацию чтения
+      tags:
+      - reading
   /api/v1/reading/continue:
     get:
       description: 'Возвращает последнюю позицию каждой публикации пользователя (одна

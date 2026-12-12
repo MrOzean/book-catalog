@@ -1,3 +1,93 @@
+<ng-template #colorSwatches let-annotation="annotation">
+  <div class="reader__swatches">
+    @for (color of highlightColors; track color) {
+      <button
+        type="button"
+        class="reader__swatch"
+        [class.reader__swatch--active]="annotation?.color === color"
+        [style.background]="color"
+        [attr.aria-label]="'reader.annotations.highlight' | transloco"
+        (click)="annotation ? changeAnnotationColor(annotation, color) : highlightSelection(color)"
+      ></button>
+    }
+    <label
+      class="reader__swatch reader__swatch--custom"
+      [class.reader__swatch--active]="annotation && !highlightColors.includes(annotation.color)"
+      [style.background]="annotation?.color || prefsService.prefs().customHighlightColor"
+      [attr.aria-label]="'reader.annotations.customColor' | transloco"
+      [title]="'reader.annotations.customColor' | transloco"
+    >
+      <input
+        type="color"
+        [value]="annotation?.color || prefsService.prefs().customHighlightColor"
+        (change)="onCustomColor($event, annotation ? 'peek' : 'selection')"
+      />
+    </label>
+  </div>
+</ng-template>
+
+<ng-template #selectionPopupContent>
+  <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null }" />
+  <button
+    nz-button
+    nzType="text"
+    nzSize="small"
+    type="button"
+    [attr.aria-label]="'reader.annotations.addNote' | transloco"
+    (click)="noteFromSelection()"
+  >
+    <span nz-icon nzType="edit"></span>
+  </button>
+</ng-template>
+
+<ng-template #peekPopupContent let-peek="peek">
+  @if (peek.annotation.excerpt) {
+    <div class="reader__peek-excerpt">
+      <q class="reader__quote">{{ peek.annotation.excerpt }}</q>
+    </div>
+  }
+  @if (peek.annotation.body) {
+    <div class="reader__peek-body">{{ peek.annotation.body }}</div>
+  }
+  @if (peek.annotation.kind !== 'bookmark') {
+    <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: peek.annotation }" />
+  }
+  <div class="reader__peek-actions">
+    @if (peek.annotation.kind !== 'bookmark') {
+      <button
+        nz-button
+        nzType="text"
+        nzSize="small"
+        type="button"
+        [attr.aria-label]="(peek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco"
+        (click)="editNote(peek.annotation)"
+      >
+        <span nz-icon nzType="edit"></span>
+      </button>
+    }
+    <button
+      nz-button
+      nzType="text"
+      nzSize="small"
+      type="button"
+      [attr.aria-label]="'reader.annotations.delete' | transloco"
+      (click)="removeAnnotation(peek.annotation)"
+    >
+      <span nz-icon nzType="delete"></span>
+    </button>
+    <button
+      nz-button
+      nzType="text"
+      nzSize="small"
+      type="button"
+      [attr.aria-label]="'reader.annotations.close' | transloco"
+      (click)="annotationPeek.set(null)"
+    >
+      <span nz-icon nzType="close"></span>
+    </button>
+  </div>
+</ng-template>
+
 <ng-template #barContent>
   <a
     nz-button
@@ -36,6 +126,27 @@
     <span class="reader__bar-progress">{{ progress() }}%</span>
   }
   <div class="reader__actions">
+    @if (annotationsEnabled()) {
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        [class.reader__action--active]="bookmarked()"
+        [attr.aria-label]="(bookmarked() ? 'reader.annotations.removeBookmark' : 'reader.annotations.addBookmark') | transloco"
+        (click)="toggleBookmark()"
+      >
+        <span nz-icon nzType="flag" [nzTheme]="bookmarked() ? 'fill' : 'outline'"></span>
+      </button>
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        [attr.aria-label]="'reader.annotations.title' | transloco"
+        (click)="annotationsOpen.set(true)"
+      >
+        <span nz-icon nzType="highlight"></span>
+      </button>
+    }
     <button
       nz-button
       nzType="text"
@@ -58,16 +169,17 @@
   </div>
 </ng-template>
 
-<section class="reader" [ngStyle]="chromeVars()">
+<section class="reader" [ngStyle]="chromeVars()" [attr.lang]="languageService.current()">
   @if (prefsService.prefs().header !== 'hidden') {
     <header
+      #headerBar
       class="reader__bar"
       [class.reader__bar--compact]="prefsService.prefs().header === 'compact'"
     >
       <ng-container [ngTemplateOutlet]="barContent" />
     </header>
   } @else if (headerPeek()) {
-    <header class="reader__bar reader__bar--overlay" (mouseleave)="headerPeek.set(false)">
+    <header #headerBar class="reader__bar reader__bar--overlay" (mouseleave)="headerPeek.set(false)">
       <ng-container [ngTemplateOutlet]="barContent" />
       <button
         nz-button
@@ -88,13 +200,40 @@
     ></div>
   }
 
-  <div class="reader__stage-wrap">
+  <div class="reader__stage-wrap" #stageWrap>
     <div
       #stage
       class="reader__stage"
       [class.reader__stage--hidden]="state() !== 'ready'"
       (click)="onStageClick($event)"
     ></div>
+    @if (prefsService.prefs().annotationPopup === 'floating') {
+      @if (selectionDraft(); as draft) {
+        <!-- Попап создания: mousedown гасим, чтобы клик не схлопывал выделение в книге. -->
+        <div
+          #selectionPopup
+          class="reader__selection-popup"
+          [class.reader__selection-popup--below]="!draft.above"
+          [style.left.px]="draft.x"
+          [style.top.px]="draft.y"
+          (mousedown)="$event.preventDefault()"
+        >
+          <ng-container [ngTemplateOutlet]="selectionPopupContent" />
+        </div>
+      }
+      @if (annotationPeek(); as peek) {
+        <div
+          #peekPopup
+          class="reader__peek"
+          [class.reader__peek--below]="!peek.above"
+          [style.left.px]="peek.x"
+          [style.top.px]="peek.y"
+          (mousedown)="$event.preventDefault()"
+        >
+          <ng-container [ngTemplateOutlet]="peekPopupContent" [ngTemplateOutletContext]="{ peek: peek }" />
+        </div>
+      }
+    }
     @if (state() === 'loading') {
       <div class="reader__overlay">
         <nz-spin nzSimple [nzTip]="'reader.loading' | transloco">{{ 'reader.loading' | transloco }}</nz-spin>
@@ -154,6 +293,77 @@
       <div #footnoteHost class="reader__footnote-body"></div>
     </div>
   </div>
+
+  <!-- Режим попапа «Внизу экрана»: полноценный нижний лист с шапкой и действиями. -->
+  @if (prefsService.prefs().annotationPopup === 'bottom') {
+    @if (selectionDraft() || annotationPeek()) {
+      <div class="reader__annotation-sheet-backdrop" (click)="selectionDraft.set(null); annotationPeek.set(null)">
+        <div class="reader__annotation-sheet" [ngStyle]="footnoteVars()" (click)="$event.stopPropagation()">
+          <div class="reader__footnote-head">
+            <span class="reader__footnote-title">
+              @if (selectionDraft()) {
+                {{ 'reader.annotations.newTitle' | transloco }}
+              } @else if (annotationPeek(); as peek) {
+                {{ (peek.annotation.kind === 'bookmark' ? 'reader.annotations.bookmark' : peek.annotation.kind === 'note' ? 'reader.annotations.noteLabel' : 'reader.annotations.highlight') | transloco }}
+              }
+            </span>
+            @if (annotationPeek(); as peek) {
+              @if (peek.annotation.kind !== 'bookmark') {
+                <button nz-button nzType="text" nzSize="small" type="button" (click)="editNote(peek.annotation)">
+                  <span nz-icon nzType="edit"></span>
+                  {{ (peek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco }}
+                </button>
+              }
+              <button
+                nz-button
+                nzType="text"
+                nzSize="small"
+                type="button"
+                [attr.aria-label]="'reader.annotations.delete' | transloco"
+                (click)="removeAnnotation(peek.annotation)"
+              >
+                <span nz-icon nzType="delete"></span>
+              </button>
+            }
+            <button
+              nz-button
+              nzType="text"
+              nzSize="small"
+              type="button"
+              [attr.aria-label]="'reader.annotations.close' | transloco"
+              (click)="selectionDraft.set(null); annotationPeek.set(null)"
+            >
+              <span nz-icon nzType="close"></span>
+            </button>
+          </div>
+          <div class="reader__annotation-sheet-body">
+            @if (selectionDraft(); as draft) {
+              <q class="reader__quote reader__annotation-sheet-excerpt">{{ draft.text }}</q>
+              <div class="reader__annotation-sheet-footer">
+                <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null }" />
+                <button nz-button nzType="default" nzSize="small" type="button" (click)="noteFromSelection()">
+                  <span nz-icon nzType="edit"></span>
+                  {{ 'reader.annotations.addNote' | transloco }}
+                </button>
+              </div>
+            } @else if (annotationPeek(); as peek) {
+              @if (peek.annotation.excerpt) {
+                <q class="reader__quote reader__annotation-sheet-excerpt">{{ peek.annotation.excerpt }}</q>
+              }
+              @if (peek.annotation.body) {
+                <div class="reader__annotation-sheet-note">{{ peek.annotation.body }}</div>
+              }
+              @if (peek.annotation.kind !== 'bookmark') {
+                <div class="reader__annotation-sheet-footer">
+                  <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: peek.annotation }" />
+                </div>
+              }
+            }
+          </div>
+        </div>
+      </div>
+    }
+  }
 
   @if (state() === 'ready') {
     @if (prefsService.prefs().footer === 'full') {
@@ -227,6 +437,45 @@
       <ng-container [ngTemplateOutlet]="tocList" [ngTemplateOutletContext]="{ items: toc(), depth: 0 }" />
     </ng-container>
   </nz-drawer>
+
+  <bc-reader-annotations-drawer
+    [open]="annotationsOpen()"
+    [groups]="groupedAnnotations()"
+    [isEmpty]="!annotations().length"
+    [sort]="annotationSort()"
+    [sectionCount]="sectionCount()"
+    (openChange)="annotationsOpen.set($event)"
+    (sortChange)="annotationSort.set($event)"
+    (goTo)="goToAnnotation($event)"
+    (edit)="editNote($event)"
+    (remove)="removeAnnotation($event)"
+  />
+
+  <nz-modal
+    [nzVisible]="!!noteDraft()"
+    [nzWidth]="520"
+    [nzTitle]="(noteDraft()?.mode === 'edit' ? 'reader.annotations.editNote' : 'reader.annotations.newNote') | transloco"
+    [nzOkText]="'common.save' | transloco"
+    [nzCancelText]="'common.cancel' | transloco"
+    [nzOkDisabled]="!(noteDraft()?.text?.trim())"
+    (nzOnOk)="saveNoteDraft()"
+    (nzOnCancel)="noteDraft.set(null)"
+  >
+    <ng-container *nzModalContent>
+      @if (noteDraft(); as draft) {
+        @if (draft.excerpt) {
+          <blockquote class="reader__note-excerpt"><q class="reader__quote">{{ draft.excerpt }}</q></blockquote>
+        }
+        <bc-textarea
+          [label]="'reader.annotations.noteLabel' | transloco"
+          [hint]="'reader.annotations.noteHint' | transloco"
+          [ngModel]="draft.text"
+          (ngModelChange)="updateNoteDraftText($event)"
+          (submitted)="saveNoteDraft()"
+        />
+      }
+    </ng-container>
+  </nz-modal>
 
   <nz-drawer
     [nzVisible]="settingsOpen()"
@@ -470,6 +719,18 @@
           >
             <label nz-radio-button nzValue="popup">{{ 'reader.footnote.modePopup' | transloco }}</label>
             <label nz-radio-button nzValue="navigate">{{ 'reader.footnote.modeNavigate' | transloco }}</label>
+          </nz-radio-group>
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
+          <nz-radio-group
+            nzButtonStyle="solid"
+            [ngModel]="prefsService.prefs().annotationPopup"
+            (ngModelChange)="prefsService.update({ annotationPopup: $event })"
+          >
+            <label nz-radio-button nzValue="floating">{{ 'reader.annotations.popupFloating' | transloco }}</label>
+            <label nz-radio-button nzValue="bottom">{{ 'reader.annotations.popupBottom' | transloco }}</label>
           </nz-radio-group>
         </div>
 

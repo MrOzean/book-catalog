@@ -256,23 +256,25 @@ type Store interface {
 // Service — доменная логика личных данных чтения: валидация входа,
 // серверное время, нотификация поискового индекса об изменениях read_marks.
 type Service struct {
-	store      Store
-	notifier   ReadChangeNotifier
-	sessionGap time.Duration
-	now        func() time.Time
+	store       Store
+	annotations AnnotationStore
+	notifier    ReadChangeNotifier
+	sessionGap  time.Duration
+	now         func() time.Time
 }
 
 // NewService создаёт сервис чтения. notifier может быть nil (тесты,
 // сборки без поискового индекса). sessionGap <= 0 заменяется дефолтом.
-func NewService(store Store, notifier ReadChangeNotifier, sessionGap time.Duration) *Service {
+func NewService(store Store, annotations AnnotationStore, notifier ReadChangeNotifier, sessionGap time.Duration) *Service {
 	if sessionGap <= 0 {
 		sessionGap = DefaultSessionGap
 	}
 	return &Service{
-		store:      store,
-		notifier:   notifier,
-		sessionGap: sessionGap,
-		now:        time.Now,
+		store:       store,
+		annotations: annotations,
+		notifier:    notifier,
+		sessionGap:  sessionGap,
+		now:         time.Now,
 	}
 }
 

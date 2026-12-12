@@ -47,7 +47,8 @@
     "filters": "Filters",
     "filtersAria": "Active filters",
     "apply": "Apply",
-    "reset": "Reset"
+    "reset": "Reset",
+    "save": "Save"
   },
   "topbar": {
     "mainNav": "Main navigation",
@@ -272,6 +273,30 @@
       "modeTitle": "Footnotes",
       "modePopup": "Popup",
       "modeNavigate": "Navigate"
+    },
+    "annotations": {
+      "title": "Bookmarks & notes",
+      "newTitle": "New annotation",
+      "empty": "Nothing here yet. Select text on a page or add a bookmark with the flag button.",
+      "bookmark": "Bookmark",
+      "highlight": "Highlight",
+      "addBookmark": "Add bookmark",
+      "removeBookmark": "Remove bookmark",
+      "addNote": "Add note",
+      "newNote": "New note",
+      "editNote": "Edit note",
+      "noteLabel": "Note",
+      "noteHint": "Ctrl+Enter to save",
+      "changeColor": "Highlight color",
+      "customColor": "Custom color",
+      "delete": "Delete",
+      "close": "Close",
+      "popupTitle": "Annotation popup",
+      "popupFloating": "Near selection",
+      "popupBottom": "Bottom sheet",
+      "sortBook": "Book order",
+      "sortDate": "Date added",
+      "section": "sec. {{current}}/{{total}}"
     },
     "chrome": {
       "title": "Panels",

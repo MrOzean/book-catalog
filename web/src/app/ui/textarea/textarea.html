@@ -1,0 +1,22 @@
+<div class="textarea" [class.textarea--focused]="focused()">
+  <span class="textarea__label" [title]="label()">{{ label() }}</span>
+  <textarea
+    #field
+    nz-input
+    [rows]="minRows()"
+    [attr.maxlength]="maxLength()"
+    [placeholder]="placeholder()"
+    [disabled]="disabled()"
+    [value]="value()"
+    (input)="onInput($event)"
+    (focus)="onFocus()"
+    (blur)="onBlur()"
+    (keydown)="onKeydown($event)"
+  ></textarea>
+  <div class="textarea__footer">
+    <span class="textarea__hint">{{ hint() }}</span>
+    <span class="textarea__counter" [class.textarea__counter--limit]="length() >= maxLength()">
+      {{ length() }} / {{ maxLength() }}
+    </span>
+  </div>
+</div>

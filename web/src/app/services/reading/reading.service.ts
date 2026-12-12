@@ -2,10 +2,13 @@ import { Injectable, computed, inject } from '@angular/core';
 import { Observable, firstValueFrom } from 'rxjs';
 
 import { ReadingService } from '@app/api/generated/services/ReadingService';
+import type { httpserver_ReadingAnnotationListResponse } from '@app/api/generated/models/httpserver_ReadingAnnotationListResponse';
 import type { httpserver_ReadingContinueResponse } from '@app/api/generated/models/httpserver_ReadingContinueResponse';
 import type { httpserver_ReadingProgressResponse } from '@app/api/generated/models/httpserver_ReadingProgressResponse';
 import type { httpserver_ReadingHistoryResponse } from '@app/api/generated/models/httpserver_ReadingHistoryResponse';
 import type { httpserver_ReadingStatusShelfResponse } from '@app/api/generated/models/httpserver_ReadingStatusShelfResponse';
+import type { reading_Annotation } from '@app/api/generated/models/reading_Annotation';
+import type { reading_AnnotationKind } from '@app/api/generated/models/reading_AnnotationKind';
 import type { reading_Progress } from '@app/api/generated/models/reading_Progress';
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
@@ -204,5 +207,81 @@ export class ReadingStateService {
   /** История чтения: коалесцированные сессии, свежие первыми. cursor (keyset) несовместим с page. */
   history(page: number, pageSize: number, cursor?: string): Observable<httpserver_ReadingHistoryResponse> {
     return this.api.getApiV1ReadingHistory({ page: cursor ? undefined : page, pageSize, cursor });
+  }
+
+  /** Аннотации файла книги (закладки/выделения/заметки) в порядке создания. cursor (keyset) несовместим с page. */
+  annotations(
+    fileId: string,
+    page: number,
+    pageSize: number,
+    cursor?: string
+  ): Observable<httpserver_ReadingAnnotationListResponse> {
+    return this.api.getApiV1ReadingAnnotations({
+      fileId,
+      page: cursor ? undefined : page,
+      pageSize,
+      cursor
+    });
+  }
+
+  /**
+   * Создаёт аннотацию; null — не записано (гость, сеть, валидация):
+   * локальная копия в читалке откатывается, следующее открытие сойдётся
+   * со списком сервера.
+   */
+  async createAnnotation(input: {
+    fileId: string;
+    kind: reading_AnnotationKind;
+    locator: ReaderLocator;
+    color?: string;
+    excerpt?: string;
+    body?: string;
+  }): Promise<reading_Annotation | null> {
+    if (!this.enabled()) {
+      return null;
+    }
+    try {
+      const response = await firstValueFrom(
+        this.api.postApiV1ReadingAnnotations({
+          request: { ...input, deviceId: this.device.id }
+        })
+      );
+      return response.annotation ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Правит цвет/текст аннотации; null — не записано. */
+  async updateAnnotation(
+    annotationId: string,
+    patch: { color?: string; body?: string }
+  ): Promise<reading_Annotation | null> {
+    if (!this.enabled()) {
+      return null;
+    }
+    try {
+      const response = await firstValueFrom(
+        this.api.patchApiV1ReadingAnnotations({
+          request: { annotationId, ...patch, deviceId: this.device.id }
+        })
+      );
+      return response.annotation ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Удаляет аннотацию; false — не удалено (гость, сеть). */
+  async deleteAnnotation(annotationId: string): Promise<boolean> {
+    if (!this.enabled()) {
+      return false;
+    }
+    try {
+      await firstValueFrom(this.api.postApiV1ReadingAnnotationsDelete({ request: { annotationId } }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

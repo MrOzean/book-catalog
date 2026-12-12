@@ -13,7 +13,7 @@ import prepareIndexedDB from '@signaldb/indexeddb';
  * Добавление стора или индекса = bump LOCAL_DB_VERSION.
  */
 export const LOCAL_DB_NAME = 'bookcatalog';
-export const LOCAL_DB_VERSION = 2;
+export const LOCAL_DB_VERSION = 3;
 
 /** Реестр сторов: имя → индексируемые поля (кроме id, он keyPath). */
 const LOCAL_DB_SCHEMA = {
@@ -22,7 +22,9 @@ const LOCAL_DB_SCHEMA = {
   /** Настройки читалки, per-device (reader-prefs.ts). */
   readerPrefs: [] as string[],
   /** Позиции чтения по fileId (reader-position.ts); userId — для будущего sync. */
-  readerPositions: ['userId'] as string[]
+  readerPositions: ['userId'] as string[],
+  /** Кэш аннотаций + очередь офлайн-правок (reader-annotations.ts). */
+  readerAnnotations: ['userId', 'fileId'] as string[]
 };
 
 export type LocalStoreName = keyof typeof LOCAL_DB_SCHEMA;

@@ -20,6 +20,7 @@ import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzRadioComponent, NzRadioGroupComponent } from 'ng-zorro-antd/radio';
 import { NzResultComponent } from 'ng-zorro-antd/result';
 import { NzSliderComponent } from 'ng-zorro-antd/slider';
@@ -27,11 +28,22 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { downloadUrl } from '@app/services/format';
-import { ReadingStateService, cfiFromLocator, pickFresher } from '@app/services/reading/reading.service';
+import {
+  ReadingStateService,
+  cfiFromLocator,
+  pickFresher,
+  toLocator
+} from '@app/services/reading/reading.service';
 import { ColorInput } from '@app/ui/color-input/color-input';
+import { Textarea } from '@app/ui/textarea/textarea';
+import { LanguageService } from '@app/services/i18n/language.service';
 import { metadataText } from '../../book-metadata';
 import { bookStyles, themePalette } from '../../book-styles';
-import { FootnoteDetail, ReaderEngine } from '../../reader-engine';
+import { AnnotationHit, FootnoteDetail, ReaderEngine, ReaderSectionInfo } from '../../reader-engine';
+import { ReaderAnnotationDoc, ReaderAnnotationsStore } from '../../reader-annotations';
+import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../../annotation-types';
+import { ReaderAnnotationsDrawer } from '../../annotations-drawer/annotations-drawer';
+import { computePopupLayout, PopupAnchor } from '../../popup-layout';
 import {
   READER_CUSTOM_IMAGE_MAX_CHARS,
   READER_FONT_SIZE_MAX,
@@ -49,6 +61,7 @@ import {
 } from '../../reader-prefs';
 import { ReaderPosition, ReaderPositionService } from '../../reader-position';
 import { isReadableFormat, SERVER_CONVERTED_FORMATS } from '../../readable-formats';
+import { compare as compareCfi } from '../../vendor/foliate-js/epubcfi.js';
 import type {
   Location as ReaderLocation,
   RendererRelocateDetail,
@@ -86,6 +99,63 @@ const SWIPE_DOMINANCE = 1.5;
 /** Быстрее этого — флик: считаем свайпом даже со случайным выделением текста. */
 const SWIPE_FLICK_MS = 300;
 
+/** Лимит снимка выделенного текста (зеркало серверного reading.MaxExcerptSize). */
+const EXCERPT_MAX_CHARS = 500;
+/** Debounce selectionchange: событие стреляет на каждый сдвиг выделения. */
+const SELECTION_DEBOUNCE_MS = 250;
+
+/** Черновик выделения для попапа: якорь + позиция в координатах stage-wrap. */
+interface SelectionDraft {
+  cfi: string;
+  text: string;
+  x: number;
+  y: number;
+  /** false — места сверху нет, попап показывается под выделением. */
+  above: boolean;
+  /** Объединённый bbox выделения — для точного клампа после измерения попапа. */
+  anchor?: PopupAnchor;
+}
+
+/** Попап существующей аннотации (клик по выделению в тексте). */
+interface AnnotationPeek {
+  annotation: ReaderAnnotationItem;
+  x: number;
+  y: number;
+  above: boolean;
+  anchor?: PopupAnchor;
+}
+
+/** Черновик заметки в модалке: создание по выделению или правка. */
+interface NoteDraft {
+  mode: 'create' | 'edit';
+  cfi?: string;
+  excerpt?: string;
+  annotationId?: string;
+  text: string;
+}
+
+/** Снимок текста аннотации: без обрыва посередине слова на границе лимита. */
+export function truncateExcerpt(text: string, max: number = EXCERPT_MAX_CHARS): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) {
+    return trimmed;
+  }
+  return `${trimmed.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** Сравнение аннотаций по порядку в книге; битый CFI не роняет сортировку. */
+function compareAnnotations(a: ReaderAnnotationItem, b: ReaderAnnotationItem): number {
+  try {
+    const result = compareCfi(a.cfi, b.cfi);
+    if (result !== 0) {
+      return result;
+    }
+  } catch {
+    // Некорректный CFI — упорядочиваем по времени создания.
+  }
+  return a.createdAt.localeCompare(b.createdAt);
+}
+
 /** Таймаут шага открытия книги (отличаем от «формат не поддержан»). */
 class ReaderStepTimeoutError extends Error {}
 
@@ -118,17 +188,21 @@ function withTimeout<T>(promise: Promise<T>, ms: number, step: string): Promise<
     NzCheckboxComponent,
     NzDrawerModule,
     NzIconDirective,
+    NzModalModule,
     NzRadioComponent,
     NzRadioGroupComponent,
     NzResultComponent,
     NzSliderComponent,
     NzSpinComponent,
-    ColorInput
+    ColorInput,
+    Textarea,
+    ReaderAnnotationsDrawer
   ],
   templateUrl: './reader.html',
   styleUrl: './reader.scss',
   host: {
-    '(window:keydown)': 'onKeydown($event)'
+    '(window:keydown)': 'onKeydown($event)',
+    '(window:resize)': 'onWindowResize()'
   }
 })
 export class ReaderPage {
@@ -138,11 +212,17 @@ export class ReaderPage {
   private readonly bookFiles = inject(BookFileStore);
   private readonly positions = inject(ReaderPositionService);
   private readonly reading = inject(ReadingStateService);
+  private readonly annotationStore = inject(ReaderAnnotationsStore);
   protected readonly engine = inject(ReaderEngine);
   protected readonly prefsService = inject(ReaderPrefsService);
+  protected readonly languageService = inject(LanguageService);
 
   private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
+  private readonly stageWrap = viewChild<ElementRef<HTMLElement>>('stageWrap');
   private readonly footnoteHost = viewChild<ElementRef<HTMLElement>>('footnoteHost');
+  private readonly selectionPopup = viewChild<ElementRef<HTMLElement>>('selectionPopup');
+  private readonly peekPopup = viewChild<ElementRef<HTMLElement>>('peekPopup');
+  private readonly headerBar = viewChild<ElementRef<HTMLElement>>('headerBar');
 
   protected readonly state = signal<ReaderState>('loading');
   protected readonly title = signal('');
@@ -153,6 +233,54 @@ export class ReaderPage {
   protected readonly currentTocHref = signal('');
   protected readonly tocOpen = signal(false);
   protected readonly settingsOpen = signal(false);
+  /** CFI текущей позиции (по relocate) — состояние кнопки закладки. */
+  protected readonly currentCfi = signal('');
+  /** Подпись текущей главы — excerpt закладки. */
+  protected readonly currentTocLabel = signal('');
+  /** Аннотации файла (закладки/выделения/заметки); гость — всегда пусто. */
+  protected readonly annotations = signal<ReaderAnnotationItem[]>([]);
+  protected readonly annotationsOpen = signal(false);
+  /** Попап создания по выделению текста. */
+  protected readonly selectionDraft = signal<SelectionDraft | null>(null);
+  /** Попап существующей аннотации (клик по выделению в тексте). */
+  protected readonly annotationPeek = signal<AnnotationPeek | null>(null);
+  /** Модалка заметки (создание/правка). */
+  protected readonly noteDraft = signal<NoteDraft | null>(null);
+  protected readonly highlightColors = HIGHLIGHT_COLORS;
+  /** Серверные личные данные доступны (гость — без аннотаций). */
+  protected readonly annotationsEnabled = this.reading.enabled;
+  /** Закладка на текущей позиции (точное совпадение CFI). */
+  protected readonly bookmarked = computed(() =>
+    this.annotations().some((item) => item.kind === 'bookmark' && item.cfi === this.currentCfi())
+  );
+  /** Аннотации в порядке чтения (по CFI), а не создания — для дровера. */
+  protected readonly sortedAnnotations = computed(() => [...this.annotations()].sort(compareAnnotations));
+  /** Порядок списка в дровере: по книге (группы по главам) или по дате создания. */
+  protected readonly annotationSort = signal<'book' | 'date'>('book');
+  /** Метаданные разделов книги (номер, % начала, заголовок главы). */
+  protected readonly sectionMetas = signal<ReaderSectionInfo[]>([]);
+  protected readonly sectionCount = computed(() => this.sectionMetas().length);
+  protected readonly groupedAnnotations = computed<AnnotationGroup[]>(() => {
+    const list = this.annotations();
+    if (this.annotationSort() === 'date') {
+      const items = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return items.length ? [{ key: 'date', title: '', sectionIndex: null, items }] : [];
+    }
+    const metas = new Map(this.sectionMetas().map((meta) => [meta.index, meta]));
+    const byKey = new Map<string, AnnotationGroup>();
+    for (const item of [...list].sort(compareAnnotations)) {
+      const key = item.sectionIndex !== null ? `sec-${item.sectionIndex}` : 'other';
+      let group = byKey.get(key);
+      if (!group) {
+        const meta = item.sectionIndex !== null ? metas.get(item.sectionIndex) : undefined;
+        const title = meta?.label ?? '';
+        group = { key, title, sectionIndex: item.sectionIndex, items: [] };
+        byKey.set(key, group);
+      }
+      group.items.push(item);
+    }
+    return [...byKey.values()].sort((a, b) => (a.sectionIndex ?? Infinity) - (b.sectionIndex ?? Infinity));
+  });
   /** Показ скрытой шапки (режим header=hidden): hot-зона сверху. */
   protected readonly headerPeek = signal(false);
   /** Открытая сноска (попап с извлечённым фрагментом книги). */
@@ -207,6 +335,14 @@ export class ReaderPage {
   private swipeStart: { x: number; y: number; time: number } | null = null;
   /** Клик после свайпа мышью гасим, чтобы клик-зона не листала второй раз. */
   private suppressClick = false;
+  private selectionTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Документ последнего выделения — снять выделение после создания аннотации. */
+  private selectionDoc: Document | null = null;
+  /** Момент открытия peek-попапа: клик, открывший его, не должен его же закрыть. */
+  private peekOpenedAt = 0;
+  /** CFI выделений, сейчас нарисованных в движке (для снятия устаревших). */
+  private readonly drawnCfis = new Set<string>();
+  private layoutFrame = 0;
 
   constructor() {
     // Настройки применяются к движку при любом изменении; до открытия
@@ -220,7 +356,29 @@ export class ReaderPage {
         void this.load(stage.nativeElement);
       }
     });
+    // Фоновый обмен с сервером мог заменить локальный id на серверный —
+    // подтягиваем актуальный список из кэша, пока книга открыта.
+    this.annotationStore.onSynced = (fileId) => {
+      if (fileId === this.fileId) {
+        void this.refreshLocalAnnotations();
+      }
+    };
+    // После появления/смены попапа или шапки измеряем его реальные размеры.
+    effect(() => {
+      this.selectionDraft();
+      this.annotationPeek();
+      this.headerPeek();
+      this.prefsService.prefs().annotationPopup;
+      this.schedulePopupLayout();
+    });
     this.destroyRef.onDestroy(() => {
+      if (this.annotationStore.onSynced) {
+        this.annotationStore.onSynced = undefined;
+      }
+      if (this.layoutFrame) {
+        cancelAnimationFrame(this.layoutFrame);
+        this.layoutFrame = 0;
+      }
       if (this.positionSaveTimer !== null) {
         clearTimeout(this.positionSaveTimer);
         this.positionSaveTimer = null;
@@ -228,6 +386,10 @@ export class ReaderPage {
       if (this.pushTimer !== null) {
         clearTimeout(this.pushTimer);
         this.pushTimer = null;
+      }
+      if (this.selectionTimer !== null) {
+        clearTimeout(this.selectionTimer);
+        this.selectionTimer = null;
       }
       // Уход со страницы — не повод терять позицию: дожимаем локальную
       // запись и серверный push немедленно (запрос переживает компонент).
@@ -353,6 +515,7 @@ export class ReaderPage {
             onRendererRelocate: (detail) => this.onRendererRelocate(detail),
             onFootnoteBeforeRender: (view) => this.onFootnoteBeforeRender(view),
             onFootnote: (detail) => this.footnote.set(detail),
+            onAnnotationHit: (hit) => this.onAnnotationHit(hit),
             navigateFootnotes: () => this.prefsService.prefs().footnoteMode === 'navigate',
             onHistoryChange: (canGoBack, canGoForward) => {
               this.canGoBack.set(canGoBack);
@@ -368,10 +531,14 @@ export class ReaderPage {
       );
       this.title.set(metadataText(book.metadata?.title));
       this.toc.set(book.toc ?? []);
+      this.sectionMetas.set(this.engine.sectionMetas());
       // Стили и режим — до init, чтобы первая страница сразу была в теме.
       this.applyPrefs();
       await withTimeout(this.engine.init(saved?.cfi ?? null), ENGINE_TIMEOUT_MS, 'показ первой страницы');
       this.state.set('ready');
+      // Аннотации — фоном: чтение не ждёт их загрузки, отрисовка догонит
+      // (движок перерисовывает реестр на каждой загруженной секции).
+      void this.loadAnnotations();
     } catch (err) {
       console.error('reader: не удалось открыть книгу', err);
       this.state.set(err instanceof ReaderStepTimeoutError ? 'error' : 'unsupported');
@@ -425,6 +592,11 @@ export class ReaderPage {
     const fraction = location.fraction ?? 0;
     this.progress.set(Math.round(fraction * 100));
     this.currentTocHref.set(location.tocItem?.href ?? '');
+    this.currentCfi.set(location.cfi ?? '');
+    this.currentTocLabel.set(location.tocItem?.label ?? '');
+    // Перелистнули — попапы аннотаций «повисли» бы над чужим текстом.
+    this.selectionDraft.set(null);
+    this.annotationPeek.set(null);
     if (this.fileId && location.cfi) {
       if (this.positionSaveTimer !== null) {
         clearTimeout(this.positionSaveTimer);
@@ -498,6 +670,402 @@ export class ReaderPage {
   }
 
   /**
+   * Загружает аннотации: сначала мгновенно из локального кэша (IndexedDB),
+   * затем сверяет с сервером в фоне. Сбой сети не мешает чтению и офлайн-правкам.
+   */
+  private async loadAnnotations(): Promise<void> {
+    if (!this.annotationsEnabled() || !this.fileId) {
+      return;
+    }
+    const fileId = this.fileId;
+    const local = await this.annotationStore.listLocal(fileId);
+    if (this.fileId !== fileId) {
+      return;
+    }
+    this.applyAnnotations(local);
+    const merged = await this.annotationStore.reconcile(fileId);
+    if (this.fileId !== fileId) {
+      return;
+    }
+    this.applyAnnotations(merged);
+  }
+
+  /** Подтягивает локальный кэш после фоновой синхронизации (смена temp-id на серверный). */
+  private async refreshLocalAnnotations(): Promise<void> {
+    if (!this.annotationsEnabled() || !this.fileId) {
+      return;
+    }
+    const fileId = this.fileId;
+    const local = await this.annotationStore.listLocal(fileId);
+    if (this.fileId === fileId) {
+      this.applyAnnotations(local);
+    }
+  }
+
+  private applyAnnotations(docs: ReaderAnnotationDoc[]): void {
+    const items = docs.map((doc) => this.toItem(doc));
+    this.annotations.set(items);
+    const active = new Set<string>();
+    for (const item of items) {
+      if (item.kind !== 'bookmark') {
+        active.add(item.cfi);
+        this.drawAnnotation(item);
+      }
+    }
+    for (const cfi of this.drawnCfis) {
+      if (!active.has(cfi)) {
+        this.engine.removeAnnotation(cfi);
+      }
+    }
+    this.drawnCfis.clear();
+    for (const cfi of active) {
+      this.drawnCfis.add(cfi);
+    }
+    void this.resolveAnnotationFractions(items);
+  }
+
+  /** Уточняет процент каждой аннотации по её реальной позиции внутри раздела. */
+  private async resolveAnnotationFractions(items: ReaderAnnotationItem[]): Promise<void> {
+    const fileId = this.fileId;
+    const resolved = await Promise.all(
+      items.map(async (item) => [item.id, await this.engine.fractionOfCFI(item.cfi)] as const)
+    );
+    if (this.fileId !== fileId) {
+      return;
+    }
+    const fractions = new Map(resolved.filter((entry): entry is readonly [string, number] => entry[1] !== null));
+    if (!fractions.size) {
+      return;
+    }
+    this.annotations.update((list) =>
+      list.map((item) => (fractions.has(item.id) ? { ...item, fraction: fractions.get(item.id)! } : item))
+    );
+  }
+
+  private toItem(doc: ReaderAnnotationDoc): ReaderAnnotationItem {
+    const cfi = cfiFromLocator(doc.locator) ?? '';
+    const sectionIndex = cfi ? this.engine.sectionIndexOf(cfi) : null;
+    const fraction =
+      sectionIndex !== null ? (this.sectionMetas().find((meta) => meta.index === sectionIndex)?.fraction ?? null) : null;
+    return {
+      id: doc.id,
+      kind: doc.kind,
+      cfi,
+      color: doc.color,
+      excerpt: doc.excerpt,
+      body: doc.body,
+      createdAt: doc.createdAt,
+      sectionIndex,
+      fraction
+    };
+  }
+
+  /** Отрисовка в тексте: выделения/заметки — заливкой; закладки не рисуются. */
+  private drawAnnotation(item: ReaderAnnotationItem): void {
+    if (item.kind === 'bookmark') {
+      return;
+    }
+    this.drawnCfis.add(item.cfi);
+    this.engine.addAnnotation({ value: item.cfi, kind: item.kind, color: item.color });
+  }
+
+  /**
+   * Объединённый bbox диапазона в координатах stage-wrap. Начальная оценка
+   * позиции сразу держится в безопасных границах; после рендера попапа
+   * positionFloatingPopups() уточняет её по реальной высоте.
+   */
+  private popupPosition(doc: Document, range: Range): { x: number; y: number; above: boolean; anchor: PopupAnchor } | null {
+    const frame = doc.defaultView?.frameElement;
+    const wrap = this.stageWrap()?.nativeElement;
+    if (!frame || !wrap) {
+      return null;
+    }
+    const frameRect = frame.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const rect = range.getBoundingClientRect();
+    const x = frameRect.left - wrapRect.left + rect.left;
+    const y = frameRect.top - wrapRect.top + rect.top;
+    const bottom = frameRect.top - wrapRect.top + rect.bottom;
+    const topInset = this.prefsService.prefs().header === 'hidden' && this.headerPeek()
+      ? (this.headerBar()?.nativeElement.offsetHeight ?? 0)
+      : 0;
+    const maxX = Math.max(wrapRect.width - 240 - 8, 8);
+    return {
+      x: Math.min(Math.max(x, 8), maxX),
+      y: Math.max(y, topInset + 8),
+      above: y >= topInset + 96,
+      anchor: { x, y, bottom, width: rect.width }
+    };
+  }
+
+  private schedulePopupLayout(): void {
+    if (this.layoutFrame || this.prefsService.prefs().annotationPopup !== 'floating') {
+      return;
+    }
+    if (typeof requestAnimationFrame === 'undefined') {
+      this.positionFloatingPopups();
+      return;
+    }
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      this.positionFloatingPopups();
+    });
+  }
+
+  /** Точный кламп плавающих попапов по их измеренным размерам и высоте шапки. */
+  private positionFloatingPopups(): void {
+    if (this.prefsService.prefs().annotationPopup !== 'floating') {
+      return;
+    }
+    const wrap = this.stageWrap()?.nativeElement;
+    if (!wrap) {
+      return;
+    }
+    const wrapRect = wrap.getBoundingClientRect();
+    if (!wrapRect.width || !wrapRect.height) {
+      return;
+    }
+    const topInset = this.prefsService.prefs().header === 'hidden' && this.headerPeek()
+      ? (this.headerBar()?.nativeElement.offsetHeight ?? 0)
+      : 0;
+    const viewport = { width: wrapRect.width, height: wrapRect.height, topInset };
+
+    const draft = this.selectionDraft();
+    const draftEl = this.selectionPopup()?.nativeElement;
+    if (draft?.anchor && draftEl) {
+      const layout = computePopupLayout(
+        draft.anchor,
+        { width: draftEl.offsetWidth, height: draftEl.offsetHeight },
+        viewport
+      );
+      if (draft.x !== layout.left || draft.y !== layout.top || draft.above !== !layout.below) {
+        this.selectionDraft.update((current) => (current ? { ...current, ...layout, above: !layout.below } : current));
+      }
+    }
+
+    const peek = this.annotationPeek();
+    const peekEl = this.peekPopup()?.nativeElement;
+    if (peek?.anchor && peekEl) {
+      const layout = computePopupLayout(
+        peek.anchor,
+        { width: peekEl.offsetWidth, height: peekEl.offsetHeight },
+        viewport
+      );
+      if (peek.x !== layout.left || peek.y !== layout.top || peek.above !== !layout.below) {
+        this.annotationPeek.update((current) => (current ? { ...current, ...layout, above: !layout.below } : current));
+      }
+    }
+  }
+
+  protected onWindowResize(): void {
+    this.schedulePopupLayout();
+  }
+
+  /** Выделение текста в книге: показать/спрятать попап создания аннотации. */
+  private onDocSelectionChange(doc: Document): void {
+    if (this.selectionTimer !== null) {
+      clearTimeout(this.selectionTimer);
+    }
+    this.selectionTimer = setTimeout(() => {
+      this.selectionTimer = null;
+      this.updateSelectionDraft(doc);
+    }, SELECTION_DEBOUNCE_MS);
+  }
+
+  private updateSelectionDraft(doc: Document): void {
+    if (!this.annotationsEnabled() || this.state() !== 'ready') {
+      return;
+    }
+    const selection = doc.getSelection();
+    const text = selection?.toString().trim() ?? '';
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !text) {
+      this.selectionDraft.set(null);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const cfi = this.engine.cfiForRange(doc, range);
+    const position = cfi ? this.popupPosition(doc, range) : null;
+    if (!cfi || !position) {
+      this.selectionDraft.set(null);
+      return;
+    }
+    this.selectionDoc = doc;
+    this.selectionDraft.set({ cfi, text: truncateExcerpt(text), ...position });
+  }
+
+  /** Снять выделение в документе книги после создания аннотации. */
+  private clearBookSelection(): void {
+    this.selectionDoc?.getSelection()?.removeAllRanges();
+    this.selectionDoc = null;
+  }
+
+  /** Цветное выделение по черновику выделения текста. */
+  protected highlightSelection(color: string): void {
+    const draft = this.selectionDraft();
+    if (!draft) {
+      return;
+    }
+    this.selectionDraft.set(null);
+    this.clearBookSelection();
+    void this.createAnnotation({ kind: 'highlight', cfi: draft.cfi, color, excerpt: draft.text });
+  }
+
+  /** Произвольный цвет из color-picker'а (change — по закрытии пикера, не на каждый drag). */
+  protected onCustomColor(event: Event, target: 'selection' | 'peek'): void {
+    const color = (event.target as HTMLInputElement).value;
+    if (!color) {
+      return;
+    }
+    this.prefsService.update({ customHighlightColor: color });
+    if (target === 'selection') {
+      this.highlightSelection(color);
+    } else {
+      const peek = this.annotationPeek();
+      if (peek) {
+        void this.changeAnnotationColor(peek.annotation, color);
+      }
+    }
+  }
+
+  /** Заметка по черновику выделения: открывает модалку текста. */
+  protected noteFromSelection(): void {
+    const draft = this.selectionDraft();
+    if (!draft) {
+      return;
+    }
+    this.selectionDraft.set(null);
+    this.clearBookSelection();
+    this.noteDraft.set({ mode: 'create', cfi: draft.cfi, excerpt: draft.text, text: '' });
+  }
+
+  /** Закладка на текущей позиции: повторное нажатие снимает её. */
+  protected toggleBookmark(): void {
+    const cfi = this.currentCfi();
+    if (!cfi || !this.annotationsEnabled()) {
+      return;
+    }
+    const existing = this.annotations().find((item) => item.kind === 'bookmark' && item.cfi === cfi);
+    if (existing) {
+      void this.removeAnnotation(existing);
+      return;
+    }
+    // Подпись главы может оказаться длинной (встречается в оглавлениях EPUB) —
+    // сервер ограничивает excerpt 500 символами, поэтому обрезаем заранее.
+    const excerpt = truncateExcerpt(this.currentTocLabel() || this.title());
+    void this.createAnnotation({ kind: 'bookmark', cfi, excerpt });
+  }
+
+  /** Клик по выделению в тексте: попап с деталями аннотации. */
+  private onAnnotationHit(hit: AnnotationHit): void {
+    const item = this.annotations().find((annotation) => annotation.cfi === hit.value);
+    if (!item || !hit.doc) {
+      return;
+    }
+    const position = this.popupPosition(hit.doc, hit.range);
+    if (!position) {
+      return;
+    }
+    this.peekOpenedAt = Date.now();
+    this.annotationPeek.set({ annotation: item, ...position });
+  }
+
+  /** Переход к аннотации из дровера. */
+  protected goToAnnotation(item: ReaderAnnotationItem): void {
+    this.annotationPeek.set(null);
+    this.annotationsOpen.set(false);
+    this.engine.goTo(item.cfi);
+  }
+
+  /** Смена цвета выделения/заметки (попап аннотации): мгновенно локально + фоном на сервер. */
+  protected async changeAnnotationColor(item: ReaderAnnotationItem, color: string): Promise<void> {
+    if (item.color === color) {
+      return;
+    }
+    const updated = await this.annotationStore.update(item.id, { color });
+    if (!updated) {
+      return;
+    }
+    const next = { ...item, color };
+    this.annotations.update((list) => list.map((entry) => (entry.id === item.id ? next : entry)));
+    this.annotationPeek.update((peek) => (peek?.annotation.id === item.id ? { ...peek, annotation: next } : peek));
+    // Перерисовка: addAnnotation с тем же value заменяет отрисовку.
+    this.drawAnnotation(next);
+  }
+
+  /** Правка заметки или добавление текста к выделению (станет заметкой). */
+  protected editNote(item: ReaderAnnotationItem): void {
+    this.annotationPeek.set(null);
+    this.noteDraft.set({ mode: 'edit', annotationId: item.id, excerpt: item.excerpt, text: item.body });
+  }
+
+  /** Сохранение модалки заметки: создание по выделению или правка. */
+  protected saveNoteDraft(): void {
+    const draft = this.noteDraft();
+    const text = draft?.text.trim() ?? '';
+    if (!draft || !text) {
+      return;
+    }
+    this.noteDraft.set(null);
+    if (draft.mode === 'create' && draft.cfi) {
+      void this.createAnnotation({ kind: 'note', cfi: draft.cfi, excerpt: draft.excerpt ?? '', body: text });
+      return;
+    }
+    if (draft.mode === 'edit' && draft.annotationId) {
+      const annotationId = draft.annotationId;
+      void this.annotationStore.update(annotationId, { body: text }).then((updated) => {
+        if (updated) {
+          this.annotations.update((list) =>
+            list.map((entry) =>
+              entry.id === annotationId ? { ...entry, kind: updated.kind, body: updated.body } : entry
+            )
+          );
+        }
+      });
+    }
+  }
+
+  protected updateNoteDraftText(text: string): void {
+    this.noteDraft.update((draft) => (draft ? { ...draft, text } : draft));
+  }
+
+  /** Удаление аннотации (дровер/попап): локальный tombstone + фоновый DELETE. */
+  protected async removeAnnotation(item: ReaderAnnotationItem): Promise<void> {
+    const removed = await this.annotationStore.remove(item.id);
+    if (!removed) {
+      return;
+    }
+    this.annotations.update((list) => list.filter((entry) => entry.id !== item.id));
+    this.drawnCfis.delete(item.cfi);
+    this.engine.removeAnnotation(item.cfi);
+    this.annotationPeek.update((peek) => (peek?.annotation.id === item.id ? null : peek));
+  }
+
+  /** Создание аннотации: мгновенно в локальный кэш, на сервер — фоновым flush. */
+  private async createAnnotation(input: {
+    kind: 'bookmark' | 'highlight' | 'note';
+    cfi: string;
+    color?: string;
+    excerpt?: string;
+    body?: string;
+  }): Promise<void> {
+    const created = await this.annotationStore.create({
+      fileId: this.fileId,
+      kind: input.kind,
+      locator: toLocator(input.cfi),
+      color: input.color,
+      excerpt: truncateExcerpt(input.excerpt ?? ''),
+      body: input.body
+    });
+    if (!created) {
+      return;
+    }
+    const item = this.toItem(created);
+    this.annotations.update((list) => [...list.filter((entry) => entry.id !== item.id), item]);
+    this.drawAnnotation(item);
+    void this.resolveAnnotationFractions([item]);
+  }
+
+  /**
    * Обработчики ввода внутри документа книги (iframe): клик по краям
    * листает, колесо листает/скроллит. Вешаются на каждую загруженную
    * секцию — события через границу iframe не всплывают.
@@ -507,6 +1075,7 @@ export class ReaderPage {
     doc.addEventListener('wheel', (event) => this.onDocWheel(event), { passive: false });
     doc.addEventListener('pointerdown', (event) => this.onDocPointerDown(event));
     doc.addEventListener('pointerup', (event) => this.onDocPointerUp(doc, event));
+    doc.addEventListener('selectionchange', () => this.onDocSelectionChange(doc));
     // Нативный drag (картинки) отменяет pointer-последовательность.
     doc.addEventListener('pointercancel', () => {
       this.swipeStart = null;
@@ -542,6 +1111,12 @@ export class ReaderPage {
   }
 
   private onDocClick(doc: Document, event: MouseEvent): void {
+    // Клик по тексту закрывает попап аннотации… кроме клика, который его
+    // открыл: hitTest overlayer'а и этот обработчик — два слушателя одного
+    // события, порядок их вызова не гарантирован.
+    if (this.annotationPeek() && Date.now() - this.peekOpenedAt > 100) {
+      this.annotationPeek.set(null);
+    }
     // Клик, порождённый свайпом мышью, уже обработан как листание.
     if (this.suppressClick) {
       this.suppressClick = false;
@@ -784,6 +1359,19 @@ export class ReaderPage {
   }
 
   protected onKeydown(event: KeyboardEvent): void {
+    // Модалка заметки: клавиатура принадлежит полю ввода (Esc — сама nz-modal).
+    if (this.noteDraft()) {
+      return;
+    }
+    // Попапы аннотаций: Escape закрывает, листание заблокировано.
+    if (this.selectionDraft() || this.annotationPeek()) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.selectionDraft.set(null);
+        this.annotationPeek.set(null);
+      }
+      return;
+    }
     // Открытая сноска: Escape закрывает, листание заблокировано.
     if (this.footnote()) {
       if (event.key === 'Escape') {
@@ -793,7 +1381,7 @@ export class ReaderPage {
       return;
     }
     // Не листаем книгу, пока открыт дровер или фокус в поле ввода.
-    if (this.tocOpen() || this.settingsOpen()) {
+    if (this.tocOpen() || this.settingsOpen() || this.annotationsOpen()) {
       return;
     }
     const target = event.target as HTMLElement | null;

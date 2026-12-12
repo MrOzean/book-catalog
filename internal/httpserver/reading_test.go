@@ -44,7 +44,8 @@ func newReadingTestServer(t *testing.T, authMode string) (http.Handler, *fakeImp
 	if err := userService.LoadHasUsers(context.Background()); err != nil {
 		t.Fatalf("LoadHasUsers() error = %v", err)
 	}
-	readingStateService := reading.NewService(readingsqlite.NewStore(database), nil, 30*time.Minute)
+	readingStore := readingsqlite.NewStore(database)
+	readingStateService := reading.NewService(readingStore, readingStore, nil, 30*time.Minute)
 
 	publication := catalog.Publication{
 		ID:        uuid.Must(uuid.NewV7()),
@@ -334,9 +335,112 @@ func TestReadingRequiresAuth(t *testing.T) {
 
 	// Закрытый режим без сессии — 401 на всех маршрутах чтения.
 	doJSON(t, handler, http.MethodGet, "/api/v1/reading/continue", nil, http.StatusUnauthorized)
+	doJSON(t, handler, http.MethodGet, "/api/v1/reading/annotations?fileId="+publication.File.ID.String(), nil, http.StatusUnauthorized)
 	doJSON(t, handler, http.MethodPut, "/api/v1/reading/progress", map[string]any{
 		"fileId":   publication.File.ID,
 		"locator":  map[string]any{"type": "cfi"},
 		"fraction": 0.5,
 	}, http.StatusUnauthorized)
+}
+
+func TestReadingAnnotationFlow(t *testing.T) {
+	t.Parallel()
+	handler, _, publication := newReadingTestServer(t, "auto")
+
+	// Создание выделения: публикация и хэш резолвятся сервером.
+	body := doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations", map[string]any{
+		"fileId":  publication.File.ID,
+		"kind":    "highlight",
+		"locator": map[string]any{"type": "cfi", "cfi": "/6/2!/4,/1:0,/3:10"},
+		"color":   "#FFCC00",
+		"excerpt": "выделенный фрагмент",
+	}, http.StatusOK)
+	var createResponse ReadingAnnotationResponse
+	if err := json.Unmarshal(body, &createResponse); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	annotation := createResponse.Annotation
+	if annotation.ID == uuid.Nil || annotation.PublicationID != publication.ID {
+		t.Fatalf("created annotation = %+v, want resolved publication", annotation)
+	}
+	if annotation.Color != "#ffcc00" || annotation.Version != 1 {
+		t.Fatalf("created annotation = color %q version %d", annotation.Color, annotation.Version)
+	}
+
+	// Заметка с текстом.
+	body = doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations", map[string]any{
+		"fileId":  publication.File.ID,
+		"kind":    "note",
+		"locator": map[string]any{"type": "cfi", "cfi": "/6/4"},
+		"body":    "важная мысль",
+	}, http.StatusOK)
+	var noteResponse ReadingAnnotationResponse
+	if err := json.Unmarshal(body, &noteResponse); err != nil {
+		t.Fatalf("decode note response: %v", err)
+	}
+
+	// Список файла в порядке создания.
+	body = doJSON(t, handler, http.MethodGet, "/api/v1/reading/annotations?fileId="+publication.File.ID.String(), nil, http.StatusOK)
+	var listResponse ReadingAnnotationListResponse
+	if err := json.Unmarshal(body, &listResponse); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if listResponse.Total != 2 || len(listResponse.Items) != 2 ||
+		listResponse.Items[0].Kind != reading.AnnotationHighlight ||
+		listResponse.Items[1].Kind != reading.AnnotationNote {
+		t.Fatalf("list = %+v, want highlight+note", listResponse)
+	}
+
+	// Правка: цвет выделения и текст заметки.
+	body = doJSON(t, handler, http.MethodPatch, "/api/v1/reading/annotations", map[string]any{
+		"annotationId": annotation.ID,
+		"color":        "#00ff00",
+	}, http.StatusOK)
+	var patchResponse ReadingAnnotationResponse
+	if err := json.Unmarshal(body, &patchResponse); err != nil {
+		t.Fatalf("decode patch response: %v", err)
+	}
+	if patchResponse.Annotation.Color != "#00ff00" || patchResponse.Annotation.Version != 2 {
+		t.Fatalf("patched annotation = %+v", patchResponse.Annotation)
+	}
+
+	// Валидация: заметка без текста — 400; body выделению — 400;
+	// неизвестный файл — 404; чужая/несуществующая аннотация — 404.
+	doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations", map[string]any{
+		"fileId":  publication.File.ID,
+		"kind":    "note",
+		"locator": map[string]any{"type": "cfi", "cfi": "/6/6"},
+	}, http.StatusBadRequest)
+	doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations", map[string]any{
+		"fileId":  publication.File.ID,
+		"kind":    "highlight",
+		"locator": map[string]any{"type": "cfi", "cfi": "/6/6"},
+		"body":    "так нельзя",
+	}, http.StatusBadRequest)
+	doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations", map[string]any{
+		"fileId":  uuid.Must(uuid.NewV7()),
+		"kind":    "bookmark",
+		"locator": map[string]any{"type": "cfi", "cfi": "/6/6"},
+	}, http.StatusNotFound)
+	doJSON(t, handler, http.MethodPatch, "/api/v1/reading/annotations", map[string]any{
+		"annotationId": uuid.Must(uuid.NewV7()),
+		"color":        "#00ff00",
+	}, http.StatusNotFound)
+
+	// Удаление; повторное — 404.
+	doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations/delete", map[string]any{
+		"annotationId": annotation.ID,
+	}, http.StatusOK)
+	doJSON(t, handler, http.MethodPost, "/api/v1/reading/annotations/delete", map[string]any{
+		"annotationId": annotation.ID,
+	}, http.StatusNotFound)
+
+	// В списке осталась только заметка.
+	body = doJSON(t, handler, http.MethodGet, "/api/v1/reading/annotations?fileId="+publication.File.ID.String(), nil, http.StatusOK)
+	if err := json.Unmarshal(body, &listResponse); err != nil {
+		t.Fatalf("decode list response: %v", err)
+	}
+	if listResponse.Total != 1 || listResponse.Items[0].ID != noteResponse.Annotation.ID {
+		t.Fatalf("list after delete = %+v", listResponse)
+	}
 }

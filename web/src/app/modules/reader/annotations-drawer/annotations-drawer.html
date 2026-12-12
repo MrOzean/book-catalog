@@ -1,0 +1,81 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="360"
+  [nzTitle]="'reader.annotations.title' | transloco"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    @if (isEmpty()) {
+      <p class="drawer__empty">{{ 'reader.annotations.empty' | transloco }}</p>
+    } @else {
+      <nz-radio-group
+        class="drawer__sort"
+        nzButtonStyle="solid"
+        nzSize="small"
+        [ngModel]="sort()"
+        (ngModelChange)="sortChange.emit($event)"
+      >
+        <label nz-radio-button nzValue="book">{{ 'reader.annotations.sortBook' | transloco }}</label>
+        <label nz-radio-button nzValue="date">{{ 'reader.annotations.sortDate' | transloco }}</label>
+      </nz-radio-group>
+    }
+    @for (group of groups(); track group.key) {
+      <ul class="drawer__list">
+        @for (item of group.items; track item.id) {
+          <li class="drawer__item">
+            <button type="button" class="drawer__main" (click)="goTo.emit(item)">
+              @if (item.kind === 'bookmark') {
+                <span nz-icon nzType="flag" nzTheme="fill" class="drawer__bookmark"></span>
+              } @else {
+                <span class="drawer__dot" [style.background]="item.color || highlightColors[0]"></span>
+              }
+              <span class="drawer__texts">
+                <span class="drawer__meta">
+                  @if (item.sectionIndex !== null) {
+                    <span>{{ 'reader.annotations.section' | transloco: { current: item.sectionIndex + 1, total: sectionCount() } }}</span>
+                  }
+                  @if (item.fraction !== null) {
+                    <span>· {{ item.fraction * 100 | number: '1.0-0' }}%</span>
+                  }
+                </span>
+                @if (item.excerpt) {
+                  <q class="drawer__excerpt drawer__quote">{{ item.excerpt }}</q>
+                } @else if (item.kind === 'bookmark') {
+                  <span class="drawer__excerpt">{{ 'reader.annotations.bookmark' | transloco }}</span>
+                }
+                @if (item.body) {
+                  <span class="drawer__body">{{ item.body }}</span>
+                }
+              </span>
+            </button>
+            <span class="drawer__actions">
+              @if (item.kind !== 'bookmark') {
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  [attr.aria-label]="(item.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco"
+                  (click)="edit.emit(item)"
+                >
+                  <span nz-icon nzType="edit"></span>
+                </button>
+              }
+              <button
+                nz-button
+                nzType="text"
+                nzSize="small"
+                type="button"
+                [attr.aria-label]="'reader.annotations.delete' | transloco"
+                (click)="remove.emit(item)"
+              >
+                <span nz-icon nzType="delete"></span>
+              </button>
+            </span>
+          </li>
+        }
+      </ul>
+    }
+  </ng-container>
+</nz-drawer>

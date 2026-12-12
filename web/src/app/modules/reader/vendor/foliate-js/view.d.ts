@@ -36,7 +36,7 @@ export interface Book {
     pageList?: TocItem[] | null
     dir?: string
     rendition?: { layout?: string }
-    sections: Array<{ linear?: string; createDocument?: () => Promise<Document> }>
+    sections: Array<{ linear?: string; size?: number; createDocument?: () => Promise<Document> }>
     isExternal?: (href: string) => boolean
 }
 
@@ -64,6 +64,34 @@ export interface Location {
     tocItem?: TocItem | null
     pageItem?: TocItem | null
     range?: Range | null
+}
+
+/**
+ * Аннотация движка: value — CFI (для выделения — CFI-диапазон). Остальные
+ * поля прикладные (kind/color/…): движок их не читает, но пробрасывает
+ * в события draw-annotation/show-annotation.
+ */
+export interface ViewAnnotation {
+    value: string
+    [key: string]: unknown
+}
+
+/** Событие draw-annotation: приложение рисует аннотацию через draw(). */
+export interface DrawAnnotationDetail {
+    draw: (
+        func: (rects: DOMRect[], options?: Record<string, unknown>) => SVGElement,
+        options?: Record<string, unknown>
+    ) => void
+    annotation: ViewAnnotation
+    doc: Document | null
+    range: Range
+}
+
+/** Событие show-annotation: клик по нарисованной аннотации в тексте. */
+export interface ShowAnnotationDetail {
+    value: string
+    index: number
+    range: Range
 }
 
 /** Рендерер (foliate-paginator / foliate-fxl), создаётся внутри View.open(). */
@@ -100,6 +128,19 @@ export class View extends HTMLElement {
     next(distance?: number): Promise<void>
     goLeft(): Promise<void>
     goRight(): Promise<void>
+    /**
+     * Рисует аннотацию (событие draw-annotation) в секции, если она
+     * загружена; возвращает {index, label} секции. Повторный вызов с тем же
+     * value перерисовывает.
+     */
+    addAnnotation(annotation: ViewAnnotation, remove?: boolean): Promise<{ index: number; label: string } | undefined>
+    deleteAnnotation(annotation: ViewAnnotation): Promise<{ index: number; label: string } | undefined>
+    /** Переходит к аннотации и эмитит show-annotation. */
+    showAnnotation(annotation: ViewAnnotation): Promise<void>
+    /** CFI диапазона в секции index (range опционален — тогда CFI секции). */
+    getCFI(index: number, range?: Range | null): string
+    /** Разрешает href/CFI/fraction в индекс секции (и якорь). */
+    resolveNavigation(target: string | number | { fraction: number }): { index: number } | undefined
 }
 
 export class ResponseError extends Error {}

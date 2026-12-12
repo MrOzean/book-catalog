@@ -305,6 +305,10 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/reading/statuses", s.requireAuth(s.handleListReadingStatuses))
 		s.mux.HandleFunc("GET /api/v1/reading/continue", s.requireAuth(s.handleListReadingContinue))
 		s.mux.HandleFunc("GET /api/v1/reading/history", s.requireAuth(s.handleListReadingHistory))
+		s.mux.HandleFunc("GET /api/v1/reading/annotations", s.requireAuth(s.handleListReadingAnnotations))
+		s.mux.HandleFunc("POST /api/v1/reading/annotations", s.requireAuth(s.handleCreateReadingAnnotation))
+		s.mux.HandleFunc("PATCH /api/v1/reading/annotations", s.requireAuth(s.handlePatchReadingAnnotation))
+		s.mux.HandleFunc("POST /api/v1/reading/annotations/delete", s.requireAuth(s.handleDeleteReadingAnnotation))
 	}
 	if s.deps.Search != nil {
 		s.mux.HandleFunc("GET /api/v1/search/publications", s.requireAuth(s.handleSearchPublications))

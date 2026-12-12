@@ -83,6 +83,11 @@ describe('ReadingStateService', () => {
     expect(await service.pushProgress('f1', '/6/2', 0.5, '2026-12-04T10:00:00Z')).toBeNull();
     expect(await service.statusOf('p1')).toBe('none');
     expect(await service.putStatus('p1', 'done')).toBeNull();
+    expect(
+      await service.createAnnotation({ fileId: 'f1', kind: 'bookmark', locator: toLocator('/6/2') })
+    ).toBeNull();
+    expect(await service.updateAnnotation('a1', { color: '#ffcc00' })).toBeNull();
+    expect(await service.deleteAnnotation('a1')).toBe(false);
   });
 
   it('fetches a single progress position', async () => {
@@ -182,5 +187,76 @@ describe('ReadingStateService', () => {
     service.history(1, 20).subscribe();
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/history')).flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
+  });
+
+  it('manages reading annotations through generated endpoints', async () => {
+    authenticate();
+
+    service.annotations('f1', 1, 200).subscribe();
+    await tick();
+    http
+      .expectOne((r) => r.urlWithParams === '/api/v1/reading/annotations?fileId=f1&page=1&pageSize=200')
+      .flush({ items: [], page: 1, pageSize: 200, hasMore: false, total: 0 });
+
+    const createPromise = service.createAnnotation({
+      fileId: 'f1',
+      kind: 'note',
+      locator: toLocator('/6/2!/4'),
+      excerpt: 'контекст',
+      body: 'мысль'
+    });
+    await tick();
+    const createRequest = http.expectOne((r) => r.url === '/api/v1/reading/annotations' && r.method === 'POST');
+    const createBody = JSON.parse(createRequest.request.body as string) as Record<string, unknown>;
+    expect(createBody).toMatchObject({
+      fileId: 'f1',
+      kind: 'note',
+      locator: { type: 'cfi', cfi: '/6/2!/4' },
+      excerpt: 'контекст',
+      body: 'мысль'
+    });
+    expect(typeof createBody['deviceId']).toBe('string');
+    createRequest.flush({ annotation: { id: 'a1', kind: 'note', locator: { type: 'cfi', cfi: '/6/2!/4' } } });
+    expect((await createPromise)?.id).toBe('a1');
+
+    const patchPromise = service.updateAnnotation('a1', { body: 'вторая редакция' });
+    await tick();
+    const patchRequest = http.expectOne((r) => r.url === '/api/v1/reading/annotations' && r.method === 'PATCH');
+    expect(JSON.parse(patchRequest.request.body as string)).toMatchObject({
+      annotationId: 'a1',
+      body: 'вторая редакция'
+    });
+    patchRequest.flush({ annotation: { id: 'a1', kind: 'note', body: 'вторая редакция' } });
+    expect((await patchPromise)?.body).toBe('вторая редакция');
+
+    const deletePromise = service.deleteAnnotation('a1');
+    await tick();
+    const deleteRequest = http.expectOne(
+      (r) => r.url === '/api/v1/reading/annotations/delete' && r.method === 'POST'
+    );
+    expect(JSON.parse(deleteRequest.request.body as string)).toEqual({ annotationId: 'a1' });
+    deleteRequest.flush({ ok: true });
+    expect(await deletePromise).toBe(true);
+  });
+
+  it('maps annotation failures to null/false (best-effort)', async () => {
+    authenticate();
+    const createPromise = service.createAnnotation({
+      fileId: 'f1',
+      kind: 'highlight',
+      locator: toLocator('/6/2')
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url === '/api/v1/reading/annotations' && r.method === 'POST')
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    expect(await createPromise).toBeNull();
+
+    const deletePromise = service.deleteAnnotation('a1');
+    await tick();
+    http
+      .expectOne((r) => r.url === '/api/v1/reading/annotations/delete')
+      .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    expect(await deletePromise).toBe(false);
   });
 });

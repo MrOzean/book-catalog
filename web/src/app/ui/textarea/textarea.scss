@@ -1,0 +1,79 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+.textarea {
+  // Верхний отступ резервирует место под всплывший лейбл на рамке.
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding-top: 8px;
+}
+
+.textarea__label {
+  position: absolute;
+  top: 26px;
+  left: 11px;
+  z-index: 2;
+  max-width: calc(100% - 40px);
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition:
+    top 0.15s ease,
+    font-size 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+
+  .textarea:focus-within &,
+  .textarea:has(textarea:not(:placeholder-shown)) & {
+    top: 8px;
+    font-size: 0.75rem;
+    background: var(--color-field, #fff);
+    border-radius: 6px;
+    transform: translateY(-50%);
+  }
+
+  .textarea--focused & {
+    color: var(--color-accent);
+  }
+}
+
+.textarea textarea[nz-input] {
+  width: 100%;
+  min-height: 6.5em;
+  box-sizing: border-box;
+  line-height: 1.5;
+  resize: none;
+  transition: height 0.1s ease;
+}
+
+.textarea__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 1.2em;
+  margin-top: 4px;
+  padding: 0 2px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.textarea__counter {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+
+  &--limit {
+    color: var(--color-required);
+  }
+}

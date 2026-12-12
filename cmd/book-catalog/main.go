@@ -312,10 +312,14 @@ func run() error {
 	}
 
 	// Личные данные чтения (M2): прогресс по ReaderLocator, статусы, история
-	// сессий, проекция «прочитано». Изменение read_marks точечно обновляет
-	// поисковые документы (readUsers) — best-effort, лечится reindex'ом.
+	// сессий, аннотации (закладки/выделения/заметки), проекция «прочитано».
+	// Изменение read_marks точечно обновляет поисковые документы (readUsers) —
+	// best-effort, лечится reindex'ом. Хранилище одно (users.sqlite):
+	// readingsqlite.Store реализует и Store, и AnnotationStore.
+	readingStore := readingsqlite.NewStore(databases.Users)
 	readingStateService := reading.NewService(
-		readingsqlite.NewStore(databases.Users),
+		readingStore,
+		readingStore,
 		searchService,
 		cfg.ReadingSessionGap,
 	)

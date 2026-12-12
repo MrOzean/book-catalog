@@ -94,7 +94,7 @@ func validProgressInput() ProgressInput {
 
 func TestPutProgressValidation(t *testing.T) {
 	t.Parallel()
-	service := NewService(&fakeStore{}, nil, time.Minute)
+	service := NewService(&fakeStore{}, nil, nil, time.Minute)
 	ctx := context.Background()
 	userID := uuid.Must(uuid.NewV7())
 
@@ -141,7 +141,7 @@ func TestPutProgressNotifiesOnMarkChange(t *testing.T) {
 	t.Parallel()
 	store := &fakeStore{saveResult: SaveProgressResult{MarkChanged: true, Applied: true}}
 	notifier := &fakeNotifier{}
-	service := NewService(store, notifier, time.Minute)
+	service := NewService(store, nil, notifier, time.Minute)
 
 	input := validProgressInput()
 	if _, _, err := service.PutProgress(context.Background(), uuid.Must(uuid.NewV7()), input); err != nil {
@@ -154,7 +154,7 @@ func TestPutProgressNotifiesOnMarkChange(t *testing.T) {
 
 func TestPutStatusValidationAndNone(t *testing.T) {
 	t.Parallel()
-	service := NewService(&fakeStore{}, nil, time.Minute)
+	service := NewService(&fakeStore{}, nil, nil, time.Minute)
 	ctx := context.Background()
 	userID := uuid.Must(uuid.NewV7())
 	publicationID := uuid.Must(uuid.NewV7())
@@ -182,7 +182,7 @@ func TestPutStatusValidationAndNone(t *testing.T) {
 
 func TestPageRequestValidation(t *testing.T) {
 	t.Parallel()
-	service := NewService(&fakeStore{}, nil, time.Minute)
+	service := NewService(&fakeStore{}, nil, nil, time.Minute)
 	ctx := context.Background()
 	userID := uuid.Must(uuid.NewV7())
 
@@ -202,7 +202,7 @@ func TestDeleteProgressNotifiesOnMarkChange(t *testing.T) {
 	publicationID := uuid.Must(uuid.NewV7())
 	store := &fakeStore{markChange: MarkChange{MarkChanged: true, PublicationID: publicationID}}
 	notifier := &fakeNotifier{}
-	service := NewService(store, notifier, time.Minute)
+	service := NewService(store, nil, notifier, time.Minute)
 
 	if err := service.DeleteProgress(context.Background(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())); err != nil {
 		t.Fatalf("DeleteProgress() error = %v", err)

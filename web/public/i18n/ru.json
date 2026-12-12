@@ -47,7 +47,8 @@
     "filters": "Фильтры",
     "filtersAria": "Активные фильтры",
     "apply": "Применить",
-    "reset": "Сбросить"
+    "reset": "Сбросить",
+    "save": "Сохранить"
   },
   "topbar": {
     "mainNav": "Основная навигация",
@@ -272,6 +273,30 @@
       "modeTitle": "Сноски",
       "modePopup": "Окном",
       "modeNavigate": "Переходом"
+    },
+    "annotations": {
+      "title": "Закладки и заметки",
+      "newTitle": "Новая аннотация",
+      "empty": "Пока пусто. Выделите текст на странице или добавьте закладку флажком в шапке.",
+      "bookmark": "Закладка",
+      "highlight": "Выделение",
+      "addBookmark": "Добавить закладку",
+      "removeBookmark": "Убрать закладку",
+      "addNote": "Добавить заметку",
+      "newNote": "Новая заметка",
+      "editNote": "Редактировать заметку",
+      "noteLabel": "Заметка",
+      "noteHint": "Ctrl+Enter — сохранить",
+      "changeColor": "Цвет выделения",
+      "customColor": "Свой цвет",
+      "delete": "Удалить",
+      "close": "Закрыть",
+      "popupTitle": "Попап аннотаций",
+      "popupFloating": "У выделения",
+      "popupBottom": "Внизу экрана",
+      "sortBook": "По книге",
+      "sortDate": "По дате",
+      "section": "разд. {{current}}/{{total}}"
     },
     "chrome": {
       "title": "Панели",

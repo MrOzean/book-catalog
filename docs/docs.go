@@ -1842,6 +1842,224 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/reading/annotations": {
+            "get": {
+                "description": "Возвращает закладки, выделения и заметки пользователя в файле книги в порядке создания (стабильно для отрисовки в читалке). Пагинация: page/pageSize (с total) XOR cursor (keyset по (created_at, id), без total).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Аннотации файла",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID файла",
+                        "name": "fileId",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor; режим бесконечного скролла",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingAnnotationListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Создаёт закладку (kind=bookmark), выделение (kind=highlight, hex-цвет, снимок текста в excerpt) или заметку (kind=note, обязательный body). Локатор — JSON ReaderLocator (для выделения — CFI-диапазон). Публикация и контентный хэш резолвятся сервером по fileId.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Создать аннотацию чтения",
+                "parameters": [
+                    {
+                        "description": "Аннотация",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.CreateReadingAnnotationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingAnnotationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "description": "Меняет переданные поля аннотации текущего пользователя: color (выделение/заметка) и/или body (пустым не бывает; у выделения непустой body переводит его в заметку). Локатор неизменен — перенос якоря это новая аннотация. Версия инкрементируется.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Изменить аннотацию чтения",
+                "parameters": [
+                    {
+                        "description": "Правка аннотации",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.PatchReadingAnnotationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingAnnotationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/annotations/delete": {
+            "post": {
+                "description": "Удаляет аннотацию текущего пользователя по annotationId. Чужая аннотация неотличима от несуществующей (404).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Удалить аннотацию чтения",
+                "parameters": [
+                    {
+                        "description": "UUID аннотации",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteReadingAnnotationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/reading/continue": {
             "get": {
                 "description": "Возвращает последнюю позицию каждой публикации пользователя (одна книга — один элемент, даже если читалась в разных форматах), свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). publication=null — книга исчезла из каталога.",
@@ -4015,6 +4233,35 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.CreateReadingAnnotationRequest": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "description": "Body — текст заметки (обязателен для kind=note, до 4000 символов).",
+                    "type": "string"
+                },
+                "color": {
+                    "description": "Color — hex-цвет выделения (#rrggbb); пусто — цвет по умолчанию.",
+                    "type": "string"
+                },
+                "deviceId": {
+                    "type": "string"
+                },
+                "excerpt": {
+                    "description": "Excerpt — снимок выделенного текста (до 500 символов).",
+                    "type": "string"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/reading.AnnotationKind"
+                },
+                "locator": {
+                    "type": "object"
+                }
+            }
+        },
         "httpserver.CreateUserRequest": {
             "type": "object",
             "properties": {
@@ -4029,6 +4276,14 @@ const docTemplate = `{
                 },
                 "role": {
                     "$ref": "#/definitions/users.Role"
+                }
+            }
+        },
+        "httpserver.DeleteReadingAnnotationRequest": {
+            "type": "object",
+            "properties": {
+                "annotationId": {
+                    "type": "string"
                 }
             }
         },
@@ -4108,6 +4363,23 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.PatchReadingAnnotationRequest": {
+            "type": "object",
+            "properties": {
+                "annotationId": {
+                    "type": "string"
+                },
+                "body": {
+                    "type": "string"
+                },
+                "color": {
+                    "type": "string"
+                },
+                "deviceId": {
+                    "type": "string"
+                }
+            }
+        },
         "httpserver.PutReadingProgressRequest": {
             "type": "object",
             "properties": {
@@ -4139,6 +4411,40 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/reading.Status"
+                }
+            }
+        },
+        "httpserver.ReadingAnnotationListResponse": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/reading.Annotation"
+                    }
+                },
+                "nextCursor": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httpserver.ReadingAnnotationResponse": {
+            "type": "object",
+            "properties": {
+                "annotation": {
+                    "$ref": "#/definitions/reading.Annotation"
                 }
             }
         },
@@ -4489,6 +4795,63 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "reading.Annotation": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "description": "Body — текст заметки (обязателен для kind=note).",
+                    "type": "string"
+                },
+                "color": {
+                    "description": "Color — hex-цвет выделения; пусто — цвет по умолчанию.",
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deviceId": {
+                    "type": "string"
+                },
+                "excerpt": {
+                    "description": "Excerpt — снимок выделенного текста (для закладки — подпись места).",
+                    "type": "string"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/reading.AnnotationKind"
+                },
+                "locator": {
+                    "type": "object"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "reading.AnnotationKind": {
+            "type": "string",
+            "enum": [
+                "bookmark",
+                "highlight",
+                "note"
+            ],
+            "x-enum-varnames": [
+                "AnnotationBookmark",
+                "AnnotationHighlight",
+                "AnnotationNote"
+            ]
         },
         "reading.Event": {
             "type": "object",
