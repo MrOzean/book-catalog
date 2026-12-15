@@ -1,6 +1,12 @@
 import { convertToParamMap } from '@angular/router';
 
-import { activeFilterChips, DEFAULT_CATALOG_QUERY, parseCatalogQuery } from './catalog-query';
+import {
+  RESET_CATALOG_FILTERS_PATCH,
+  activeFilterChips,
+  DEFAULT_CATALOG_QUERY,
+  parseCatalogQuery,
+  removeCatalogFilterChip,
+} from './catalog-query';
 
 describe('parseCatalogQuery', () => {
   it('returns defaults for an empty query string', () => {
@@ -26,8 +32,8 @@ describe('parseCatalogQuery', () => {
         order: 'desc',
         page: '3',
         hideDuplicates: 'true',
-        hideRead: 'true'
-      })
+        hideRead: 'true',
+      }),
     );
 
     expect(query).toEqual({
@@ -49,7 +55,7 @@ describe('parseCatalogQuery', () => {
       order: 'desc',
       page: 3,
       hideDuplicates: true,
-      hideRead: true
+      hideRead: true,
     });
   });
 
@@ -62,8 +68,8 @@ describe('parseCatalogQuery', () => {
         author: ['Лем', 'Стругацкие'],
         genre: ['sf_action', 'fantasy'],
         keyword: ['киберпанк', 'утопия'],
-        isbn: ['978-5-17-000000-0', '978-5-17-000000-1']
-      })
+        isbn: ['978-5-17-000000-0', '978-5-17-000000-1'],
+      }),
     );
 
     expect(query.libraryIds).toEqual(['lib-1', 'lib-2']);
@@ -77,7 +83,7 @@ describe('parseCatalogQuery', () => {
 
   it('ignores invalid values', () => {
     const query = parseCatalogQuery(
-      convertToParamMap({ format: 'pdf', availability: 'unknown', sort: 'size', page: '-2' })
+      convertToParamMap({ format: 'pdf', availability: 'unknown', sort: 'size', page: '-2' }),
     );
 
     expect(query.formats).toEqual([]);
@@ -116,7 +122,9 @@ describe('parseCatalogQuery', () => {
   });
 
   it('respects an explicit sort over the relevance default', () => {
-    const query = parseCatalogQuery(convertToParamMap({ q: 'wizard', sort: 'title', order: 'asc' }));
+    const query = parseCatalogQuery(
+      convertToParamMap({ q: 'wizard', sort: 'title', order: 'asc' }),
+    );
 
     expect(query.sort).toBe('title');
     expect(query.order).toBe('asc');
@@ -144,7 +152,7 @@ describe('activeFilterChips', () => {
       genres: ['sci_fi'],
       isbns: ['978-5-17-000000-0'],
       yearMin: 1996,
-      ratingMin: 7
+      ratingMin: 7,
     });
 
     expect(chips).toEqual([
@@ -152,7 +160,7 @@ describe('activeFilterChips', () => {
       { id: 'genre:sci_fi', key: 'genre', value: 'sci_fi' },
       { id: 'isbn:978-5-17-000000-0', key: 'isbn', value: '978-5-17-000000-0' },
       { id: 'yearMin', key: 'yearMin', value: '1996' },
-      { id: 'ratingMin', key: 'ratingMin', value: '7' }
+      { id: 'ratingMin', key: 'ratingMin', value: '7' },
     ]);
   });
 
@@ -162,8 +170,8 @@ describe('activeFilterChips', () => {
         genre: ['sf_action', 'fantasy'],
         language: 'ru',
         yearMin: '1990',
-        yearMax: '2000'
-      })
+        yearMax: '2000',
+      }),
     );
 
     expect(activeFilterChips(query)).toEqual([
@@ -171,7 +179,7 @@ describe('activeFilterChips', () => {
       { id: 'genre:fantasy', key: 'genre', value: 'fantasy' },
       { id: 'language:ru', key: 'language', value: 'ru' },
       { id: 'yearMin', key: 'yearMin', value: '1990' },
-      { id: 'yearMax', key: 'yearMax', value: '2000' }
+      { id: 'yearMax', key: 'yearMax', value: '2000' },
     ]);
   });
 
@@ -182,11 +190,41 @@ describe('activeFilterChips', () => {
   });
 
   it('emits chips for hideDuplicates and hideRead', () => {
-    const query = parseCatalogQuery(convertToParamMap({ hideDuplicates: 'true', hideRead: 'true' }));
+    const query = parseCatalogQuery(
+      convertToParamMap({ hideDuplicates: 'true', hideRead: 'true' }),
+    );
 
     expect(activeFilterChips(query)).toEqual([
       { id: 'hideDuplicates', key: 'hideDuplicates', value: '' },
-      { id: 'hideRead', key: 'hideRead', value: '' }
+      { id: 'hideRead', key: 'hideRead', value: '' },
     ]);
+  });
+});
+
+describe('catalog filter patches', () => {
+  it('removes only the selected value from a list chip', () => {
+    const query = { ...DEFAULT_CATALOG_QUERY, authors: ['Лем', 'Стругацкие'] };
+
+    expect(removeCatalogFilterChip(query, 'author:Лем')).toEqual({
+      author: ['Стругацкие'],
+      page: null,
+    });
+  });
+
+  it('clears both year bounds for an exact-year chip', () => {
+    const query = { ...DEFAULT_CATALOG_QUERY, yearMin: 2006, yearMax: 2006 };
+
+    expect(removeCatalogFilterChip(query, 'year')).toEqual({
+      yearMin: null,
+      yearMax: null,
+      page: null,
+    });
+  });
+
+  it('resets filters without touching search and sorting', () => {
+    expect(RESET_CATALOG_FILTERS_PATCH).not.toHaveProperty('q');
+    expect(RESET_CATALOG_FILTERS_PATCH).not.toHaveProperty('sort');
+    expect(RESET_CATALOG_FILTERS_PATCH).not.toHaveProperty('order');
+    expect(RESET_CATALOG_FILTERS_PATCH['page']).toBeNull();
   });
 });

@@ -1,0 +1,135 @@
+// display:contents не создаёт узкий containing block для sticky-тулбара:
+// он по-прежнему прилипает в пределах всей страницы каталога.
+:host {
+  display: contents;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 0 0 8px;
+  background: var(--color-background);
+  border-bottom: 1px solid transparent;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    padding-top 0.15s ease;
+
+  &.toolbar--stuck {
+    // Запас под плавающие лейблы, выступающие над рамкой полей.
+    padding-top: 14px;
+    border-bottom-color: var(--color-border);
+    box-shadow: 0 6px 12px -10px color-mix(in srgb, var(--color-text) 35%, transparent);
+  }
+}
+
+.toolbar__sort {
+  flex: 0 1 auto;
+  min-width: 140px;
+
+  nz-select {
+    min-width: 140px;
+  }
+}
+
+.toolbar__filter--select {
+  flex: 0 1 auto;
+  min-width: 140px;
+}
+
+.toolbar__filter--suggest {
+  flex: 0 1 200px;
+}
+
+.toolbar__filter--year {
+  flex: 0 1 auto;
+}
+
+.toolbar__toggles {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toolbar__search {
+  flex: 1 1 260px;
+}
+
+// Абсолютный сентинел не создаёт лишнюю высоту и gap перед тулбаром.
+.toolbar__sentinel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+// Отступ на хосте бейджа резервирует место для счётчика на углу кнопки.
+.toolbar__filters-badge--badged {
+  margin-right: 16px;
+}
+
+@media (max-width: 768px) {
+  .toolbar {
+    // Парящие лейблы соседних рядов не должны наезжать друг на друга.
+    row-gap: 14px;
+  }
+
+  .toolbar__search {
+    flex-basis: 100%;
+  }
+
+  // flex — только на хостах контролов, не на внутренних nz-select.
+  .toolbar__sort,
+  .toolbar__filter--select {
+    flex: 1 1 130px;
+    min-width: 0;
+
+    nz-select {
+      min-width: 0;
+    }
+  }
+
+  .toolbar__filter--suggest {
+    flex: 1 1 160px;
+  }
+}
+
+// Компактная панель стоит после медиазапросов и выигрывает порядком при
+// равной специфичности: поиск и урезанная сортировка делят одну строку.
+.toolbar--compact {
+  row-gap: 8px;
+
+  .toolbar__search {
+    flex: 1 1 100px;
+  }
+
+  .toolbar__sort {
+    flex: 0 1 104px;
+    min-width: 0;
+
+    nz-select {
+      min-width: 0;
+    }
+  }
+
+  .toolbar__filters-text {
+    display: none;
+  }
+}
+
+.toolbar__sort-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  button {
+    justify-content: flex-start;
+  }
+}

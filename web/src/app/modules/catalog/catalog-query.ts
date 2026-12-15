@@ -51,7 +51,7 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   order: 'asc',
   page: 1,
   hideDuplicates: false,
-  hideRead: false
+  hideRead: false,
 };
 
 /** Повторяемый query-параметр → список непустых значений (API принимает OR-списки). */
@@ -72,7 +72,11 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
   // Без явного sort текстовый поиск ранжируется по релевантности, пустой
   // каталог — по названию. Явный выбор пользователя (sort в URL) важнее.
   const effectiveSort =
-    sort === 'title' || sort === 'createdAt' || sort === 'relevance' ? sort : q ? 'relevance' : 'title';
+    sort === 'title' || sort === 'createdAt' || sort === 'relevance'
+      ? sort
+      : q
+        ? 'relevance'
+        : 'title';
 
   // Точный год из старых ссылок (year=2006) — частный случай диапазона.
   let yearMin = parseNonNegativeInt(params.get('yearMin'));
@@ -107,7 +111,7 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
     order: effectiveSort === 'relevance' ? 'desc' : order === 'desc' ? 'desc' : 'asc',
     page: Number.isInteger(page) && page > 1 ? page : 1,
     hideDuplicates: params.get('hideDuplicates') === 'true',
-    hideRead: params.get('hideRead') === 'true'
+    hideRead: params.get('hideRead') === 'true',
   };
 }
 
@@ -195,4 +199,54 @@ export function activeFilterChips(query: CatalogQuery): FilterChip[] {
     chips.push({ id: 'ratingMin', key: 'ratingMin', value: String(query.ratingMin) });
   }
   return chips;
+}
+
+/** Patch query-параметров, которым обмениваются компоненты каталога и страница. */
+export type CatalogParamsPatch = Record<string, string | number | boolean | string[] | null>;
+
+/** Общий сброс фильтров: поиск и сортировка фильтрами не являются. */
+export const RESET_CATALOG_FILTERS_PATCH: CatalogParamsPatch = {
+  libraryId: null,
+  format: null,
+  availability: null,
+  language: null,
+  author: null,
+  series: null,
+  genre: null,
+  keyword: null,
+  isbn: null,
+  yearMin: null,
+  yearMax: null,
+  ratingMin: null,
+  hideDuplicates: null,
+  hideRead: null,
+  page: null,
+};
+
+/** Patch для снятия одного чипса активного фильтра. */
+export function removeCatalogFilterChip(query: CatalogQuery, id: string): CatalogParamsPatch {
+  // Точный год — чипс без значения, но снимает обе границы диапазона.
+  if (id === 'year') {
+    return { yearMin: null, yearMax: null, page: null };
+  }
+  // Чипсы значений списочных фильтров имеют id «ключ:значение» — снимаем
+  // одно значение из списка; остальные чипсы очищают свой параметр целиком.
+  const separator = id.indexOf(':');
+  if (separator < 0) {
+    return { [id]: null, page: null };
+  }
+  const key = id.slice(0, separator);
+  const value = id.slice(separator + 1);
+  const lists: Record<string, string[]> = {
+    library: query.libraryIds,
+    format: query.formats,
+    author: query.authors,
+    series: query.series,
+    genre: query.genres,
+    language: query.languages,
+    keyword: query.keywords,
+    isbn: query.isbns,
+  };
+  const next = (lists[key] ?? []).filter((item) => item !== value);
+  return { [key]: next.length ? next : null, page: null };
 }

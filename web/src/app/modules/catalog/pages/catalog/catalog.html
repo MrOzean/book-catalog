@@ -1,135 +1,19 @@
 <section class="catalog">
-  <!-- Сентинел sticky-тулбара: ушёл из вьюпорта — тулбар «прилип», показываем тень. -->
-  <div #toolbarSentinel class="catalog__toolbar-sentinel" aria-hidden="true"></div>
-  <div
-    class="catalog__toolbar"
-    [class.catalog__toolbar--stuck]="toolbarStuck()"
-    [class.catalog__toolbar--compact]="compactPanel()"
-  >
-    <bc-search-input
-      class="catalog__search"
-      [value]="query().q"
-      [label]="'catalog.searchAria' | transloco"
-      [ariaLabel]="'catalog.searchAria' | transloco"
-      (valueChange)="onSearch($event)"
-    />
-
-    @if (sortAsButton()) {
-      <!-- Телефон + компактная панель: сортировка — иконка, выбор в модалке. -->
-      <button
-        nz-button
-        nzType="default"
-        type="button"
-        class="catalog__sort-btn"
-        [attr.aria-label]="'catalog.sort.aria' | transloco"
-        [title]="'catalog.sort.aria' | transloco"
-        (click)="sortOpen.set(true)"
-      >
-        <span nz-icon nzType="sort-ascending"></span>
-      </button>
-    } @else {
-      <bc-select class="catalog__sort" [label]="'catalog.sort.aria' | transloco">
-        <nz-select
-          [ngModel]="sortValue()"
-          [attr.aria-label]="'catalog.sort.aria' | transloco"
-          (ngModelChange)="onSortChange($event)"
-        >
-          @for (option of sortOptions; track option.value) {
-            <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
-          }
-        </nz-select>
-      </bc-select>
-    }
-
-    <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
-    @for (key of quickFilters(); track key) {
-      @switch (key) {
-        @case ('library') {
-          <ng-container *ngTemplateOutlet="tplLibrary" />
-        }
-        @case ('format') {
-          <ng-container *ngTemplateOutlet="tplFormat" />
-        }
-        @case ('availability') {
-          <ng-container *ngTemplateOutlet="tplAvailability" />
-        }
-        @case ('language') {
-          <ng-container *ngTemplateOutlet="tplLanguage" />
-        }
-        @case ('author') {
-          <ng-container *ngTemplateOutlet="tplAuthor" />
-        }
-        @case ('series') {
-          <ng-container *ngTemplateOutlet="tplSeries" />
-        }
-        @case ('genre') {
-          <ng-container *ngTemplateOutlet="tplGenre" />
-        }
-        @case ('keyword') {
-          <ng-container *ngTemplateOutlet="tplKeyword" />
-        }
-        @case ('isbn') {
-          <ng-container *ngTemplateOutlet="tplIsbn" />
-        }
-        @case ('year') {
-          <ng-container *ngTemplateOutlet="tplYear" />
-        }
-        @case ('rating') {
-          <ng-container *ngTemplateOutlet="tplRating" />
-        }
-        @case ('hideDuplicates') {
-          <!-- Чекбоксы-переключатели — одной колонкой (одна ячейка тулбара,
-               не расползаются при переносах). hideRead рисуется здесь же,
-               если включён: канонический порядок — hideDuplicates раньше. -->
-          <div class="catalog__toggles">
-            <ng-container *ngTemplateOutlet="tplHideDuplicates" />
-            @if (quickFilters().includes('hideRead')) {
-              <ng-container *ngTemplateOutlet="tplHideRead" />
-            }
-          </div>
-        }
-        @case ('hideRead') {
-          <!-- Только когда hideDuplicates выключен, иначе уже отрисован выше. -->
-          @if (!quickFilters().includes('hideDuplicates')) {
-            <div class="catalog__toggles">
-              <ng-container *ngTemplateOutlet="tplHideRead" />
-            </div>
-          }
-        }
-      }
-    }
-
-    <nz-badge
-      [nzCount]="chips().length"
-      [nzShowZero]="false"
-      [nzOffset]="[0, 0]"
-      class="catalog__filters-badge"
-      [class.catalog__filters-badge--badged]="chips().length > 0"
-    >
-      <button
-        nz-button
-        nzType="default"
-        type="button"
-        [attr.aria-label]="'common.filters' | transloco"
-        (click)="filtersOpen.set(true)"
-      >
-        <span nz-icon nzType="filter"></span>
-        <span class="catalog__filters-text">{{ 'common.filters' | transloco }}</span>
-      </button>
-    </nz-badge>
-
-    <button
-      nz-button
-      nzType="default"
-      type="button"
-      [attr.aria-label]="'catalog.panel.title' | transloco"
-      [title]="'catalog.panel.title' | transloco"
-      (click)="panelOpen.set(true)"
-    >
-      <span nz-icon nzType="setting"></span>
-    </button>
-
-  </div>
+  <bc-catalog-toolbar
+    [query]="query()"
+    [activeFilterCount]="chips().length"
+    [offline]="offline()"
+    [libraries]="libraries()"
+    [languageOptions]="languageOptions()"
+    [genreNodes]="genreNodes()"
+    [facetLibraryId]="facetLibraryId()"
+    [offlineAuthors]="offlineAuthors()"
+    [yearRangeMode]="yearRangeMode()"
+    (paramsChange)="updateParams($event)"
+    (yearRangeModeChange)="yearRangeMode.set($event)"
+    (openFilters)="filtersOpen.set(true)"
+    (openPanel)="panelOpen.set(true)"
+  />
 
   @if (chips().length > 0) {
     <bc-filter-chips
@@ -148,407 +32,44 @@
     />
   }
 
-  @if (error(); as errorKind) {
-    <nz-alert
-      nzType="error"
-      nzShowIcon
-      [nzMessage]="(errorKind === 'search' ? 'catalog.errorSearch' : 'catalog.errorLoad') | transloco"
-    />
-  } @else {
-    <nz-spin [nzSpinning]="loading() || (offline() && !offlineReady())" [nzTip]="'catalog.loading' | transloco">
-      @if (!loading() && !(offline() && !offlineReady()) && items().length === 0) {
-        @if (offline() && !hasDownloaded() && !query().q && chips().length === 0) {
-          <nz-empty [nzNotFoundContent]="'catalog.offlineEmpty' | transloco">
-            <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
-              {{ 'reader.offlineAction' | transloco }}
-            </a>
-          </nz-empty>
-        } @else {
-          <nz-empty [nzNotFoundContent]="(offline() ? 'catalog.offlineEmptySearch' : 'catalog.empty') | transloco" />
-        }
-      } @else {
-        <ul class="catalog__grid" [class.catalog__grid--list]="listView()">
-          @for (publication of items(); track publication.id) {
-            <li>
-              <bc-publication-card [publication]="publication" [layout]="listView() ? 'list' : 'grid'" />
-            </li>
-          }
-        </ul>
+  <bc-catalog-results
+    [query]="query()"
+    [items]="items()"
+    [error]="error()"
+    [loading]="loading()"
+    [offline]="offline()"
+    [offlineReady]="offlineReady()"
+    [hasDownloaded]="hasDownloaded()"
+    [activeFilterCount]="chips().length"
+    [infinite]="infinite()"
+    [listView]="listView()"
+    [hasMore]="hasMore()"
+    [loadingMore]="loadingMore()"
+    [moreError]="moreError()"
+    (pageChange)="goToPage($event)"
+    (loadMore)="loadMore()"
+  />
 
-        @if (infinite()) {
-          @if (moreError()) {
-            <nz-alert
-              class="catalog__more-error"
-              nzType="error"
-              nzShowIcon
-              [nzMessage]="'catalog.errorLoad' | transloco"
-            >
-              <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadMore()">
-                {{ 'common.retry' | transloco }}
-              </button>
-            </nz-alert>
-          }
-          @if (loadingMore()) {
-            <p class="catalog__more" role="status">{{ 'catalog.loadingMore' | transloco }}</p>
-          }
-          <!-- Сентинел ленты: при приближении к нижней кромке подгружаем порцию. -->
-          <div #sentinel class="catalog__sentinel" aria-hidden="true"></div>
-        } @else {
-          <div
-            class="catalog__pager"
-            role="navigation"
-            [attr.aria-label]="'common.paginationAria' | transloco"
-          >
-            <button
-              nz-button
-              nzType="default"
-              type="button"
-              [disabled]="query().page <= 1"
-              (click)="goToPage(query().page - 1)"
-            >
-              {{ 'common.prevPage' | transloco }}
-            </button>
-            <span class="catalog__pager-page">{{ 'common.pageLabel' | transloco: { page: query().page } }}</span>
-            <button
-              nz-button
-              nzType="default"
-              type="button"
-              [disabled]="!hasMore()"
-              (click)="goToPage(query().page + 1)"
-            >
-              {{ 'common.nextPage' | transloco }}
-            </button>
-          </div>
-        }
-      }
-    </nz-spin>
-  }
+  <bc-catalog-filters-drawer
+    [open]="filtersOpen()"
+    [query]="query()"
+    [activeFilterCount]="chips().length"
+    [offline]="offline()"
+    [libraries]="libraries()"
+    [languageOptions]="languageOptions()"
+    [genreNodes]="genreNodes()"
+    [facetLibraryId]="facetLibraryId()"
+    [offlineAuthors]="offlineAuthors()"
+    [yearRangeMode]="yearRangeMode()"
+    (openChange)="filtersOpen.set($event)"
+    (paramsChange)="updateParams($event)"
+    (yearRangeModeChange)="yearRangeMode.set($event)"
+  />
 
-  <!-- Выбор сортировки на телефоне в компактном режиме — стандартная модалка. -->
-  <nz-modal
-    [nzVisible]="sortOpen()"
-    [nzTitle]="'catalog.sort.aria' | transloco"
-    [nzFooter]="null"
-    nzCentered
-    (nzOnCancel)="sortOpen.set(false)"
-  >
-    <ng-container *nzModalContent>
-      <div class="catalog__sort-list">
-        @for (option of sortOptions; track option.value) {
-          <button
-            nz-button
-            type="button"
-            [nzType]="option.value === sortValue() ? 'primary' : 'text'"
-            (click)="onSortPick(option.value)"
-          >
-            {{ option.labelKey | transloco }}
-          </button>
-        }
-      </div>
-    </ng-container>
-  </nz-modal>
-
-  <!-- Дровер со всеми фильтрами: изменения применяются сразу, состояние — в URL. -->
-  <nz-drawer
-    [nzVisible]="filtersOpen()"
-    nzPlacement="right"
-    [nzWidth]="420"
-    [nzTitle]="'common.filters' | transloco"
-    [nzFooter]="filtersFooterTpl"
-    (nzOnClose)="filtersOpen.set(false)"
-  >
-    <ng-container *nzDrawerContent>
-      <div class="catalog__drawer">
-        @if (offline()) {
-          <p class="catalog__drawer-hint">{{ 'catalog.offlineFiltersHint' | transloco }}</p>
-        }
-        <section class="catalog__drawer-group">
-          <h3>{{ 'catalog.groups.main' | transloco }}</h3>
-          <ng-container *ngTemplateOutlet="tplLibrary" />
-          <ng-container *ngTemplateOutlet="tplAvailability" />
-          <ng-container *ngTemplateOutlet="tplLanguage" />
-          <ng-container *ngTemplateOutlet="tplFormat" />
-          <ng-container *ngTemplateOutlet="tplHideDuplicates" />
-          <ng-container *ngTemplateOutlet="tplHideRead" />
-        </section>
-        <section class="catalog__drawer-group">
-          <h3>{{ 'catalog.groups.meta' | transloco }}</h3>
-          <ng-container *ngTemplateOutlet="tplAuthor" />
-          <ng-container *ngTemplateOutlet="tplSeries" />
-          <ng-container *ngTemplateOutlet="tplGenre" />
-          <ng-container *ngTemplateOutlet="tplKeyword" />
-          <ng-container *ngTemplateOutlet="tplIsbn" />
-        </section>
-        <section class="catalog__drawer-group">
-          <h3>{{ 'catalog.groups.params' | transloco }}</h3>
-          <ng-container *ngTemplateOutlet="tplYear" />
-          <ng-container *ngTemplateOutlet="tplRating" />
-        </section>
-      </div>
-    </ng-container>
-  </nz-drawer>
-
-  <!-- Футер дровера всех фильтров: изменения применяются мгновенно (состояние
-       в URL), поэтому здесь единственное действие — общий сброс. -->
-  <ng-template #filtersFooterTpl>
-    <div class="catalog__drawer-footer">
-      <button
-        nz-button
-        nzType="default"
-        type="button"
-        [disabled]="chips().length === 0"
-        (click)="resetAllFilters()"
-      >
-        {{ 'catalog.resetAll' | transloco }}
-      </button>
-    </div>
-  </ng-template>
-
-  <!-- Дровер настройки панели: какие фильтры показывать рядом с поиском. -->
-  <nz-drawer
-    [nzVisible]="panelOpen()"
-    nzPlacement="right"
-    [nzWidth]="340"
-    [nzTitle]="'catalog.panel.title' | transloco"
-    (nzOnClose)="panelOpen.set(false)"
-  >
-    <ng-container *nzDrawerContent>
-      <div class="catalog__panel">
-        <div class="catalog__panel-settings">
-          <label nz-checkbox [ngModel]="compactPanel()" (ngModelChange)="onCompactToggle($event)">
-            {{ 'catalog.panel.compact' | transloco }}
-          </label>
-          <label nz-checkbox [ngModel]="infinite()" (ngModelChange)="onInfiniteChange($event)">
-            {{ 'common.infiniteScroll' | transloco }}
-          </label>
-        </div>
-        <p class="catalog__panel-hint">{{ 'catalog.panel.hint' | transloco }}</p>
-        @for (option of quickOptions; track option.key) {
-          <label
-            nz-checkbox
-            [ngModel]="quickFilters().includes(option.key)"
-            (ngModelChange)="onQuickToggle(option.key, $event)"
-          >
-            {{ option.labelKey | transloco }}
-          </label>
-        }
-      </div>
-    </ng-container>
-  </nz-drawer>
-
-  <ng-template #tplLibrary>
-    <bc-select [label]="'filter.library' | transloco">
-      <nz-select
-        nzMode="multiple"
-        [nzMaxTagCount]="1"
-        nzAllowClear
-        [nzDisabled]="offline()"
-        [ngModel]="query().libraryIds"
-        [attr.aria-label]="'catalog.library.aria' | transloco"
-        (ngModelChange)="onLibraryChange($event)"
-      >
-        @for (library of libraries(); track library.id) {
-          <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
-        }
-      </nz-select>
-    </bc-select>
-  </ng-template>
-
-  <ng-template #tplFormat>
-    <bc-select [label]="'filter.format' | transloco">
-      <nz-select
-        nzMode="multiple"
-        [nzMaxTagCount]="1"
-        nzAllowClear
-        [ngModel]="query().formats"
-        [attr.aria-label]="'catalog.format.aria' | transloco"
-        (ngModelChange)="onFormatChange($event)"
-      >
-        <nz-option nzValue="fb2" nzLabel="FB2" />
-        <nz-option nzValue="epub" nzLabel="EPUB" />
-      </nz-select>
-    </bc-select>
-  </ng-template>
-
-  <ng-template #tplAvailability>
-    <bc-select [label]="'filter.availability' | transloco">
-      <nz-select
-        [nzDisabled]="offline()"
-        [ngModel]="query().availability"
-        [attr.aria-label]="'catalog.availability.aria' | transloco"
-        (ngModelChange)="onAvailabilityChange($event)"
-      >
-        <nz-option nzValue="" [nzLabel]="'catalog.availability.all' | transloco" />
-        <nz-option nzValue="available" [nzLabel]="'catalog.availability.available' | transloco" />
-        <nz-option nzValue="missing" [nzLabel]="'catalog.availability.missing' | transloco" />
-      </nz-select>
-    </bc-select>
-  </ng-template>
-
-  <ng-template #tplLanguage>
-    <bc-select [label]="'filter.language' | transloco">
-      <nz-select
-        nzMode="multiple"
-        nzShowSearch
-        [nzMaxTagCount]="1"
-        nzAllowClear
-        [ngModel]="query().languages"
-        [attr.aria-label]="'filter.language' | transloco"
-        (ngModelChange)="onLanguageChange($event)"
-      >
-        @for (option of languageOptions(); track option.code) {
-          <nz-option [nzValue]="option.code" [nzLabel]="option.label" />
-        }
-      </nz-select>
-    </bc-select>
-  </ng-template>
-
-  <ng-template #tplAuthor>
-    <bc-suggest-input
-      field="authors"
-      [values]="query().authors"
-      [libraryId]="facetLibraryId()"
-      [label]="'filter.author' | transloco"
-      [localOptions]="offline() ? offlineAuthors() : null"
-      (valuesChange)="onAuthorChange($event)"
-    />
-  </ng-template>
-
-  <ng-template #tplSeries>
-    <bc-suggest-input
-      field="series"
-      [values]="query().series"
-      [libraryId]="facetLibraryId()"
-      [label]="'filter.series' | transloco"
-      [disabled]="offline()"
-      (valuesChange)="onSeriesChange($event)"
-    />
-  </ng-template>
-
-  <ng-template #tplGenre>
-    <bc-genre-select
-      class="catalog__genre"
-      [nodes]="genreNodes()"
-      [values]="query().genres"
-      [label]="'filter.genre' | transloco"
-      (valuesChange)="onGenreChange($event)"
-    />
-  </ng-template>
-
-  <ng-template #tplKeyword>
-    <bc-suggest-input
-      field="keywords"
-      [values]="query().keywords"
-      [libraryId]="facetLibraryId()"
-      [label]="'filter.keyword' | transloco"
-      [disabled]="offline()"
-      (valuesChange)="onKeywordChange($event)"
-    />
-  </ng-template>
-
-  <ng-template #tplIsbn>
-    <!-- ISBN — tags-ввод без серверных подсказок (фасетки isbn нет). -->
-    <bc-suggest-input
-      class="catalog__isbn"
-      [values]="query().isbns"
-      [label]="'filter.isbn' | transloco"
-      [disabled]="offline()"
-      (valuesChange)="onIsbnChange($event)"
-    />
-  </ng-template>
-
-  <ng-template #tplYear>
-    <!-- Год: точное значение или диапазон (переключатель справа). -->
-    <div class="catalog__year-control">
-      @if (yearRangeMode()) {
-        <div class="catalog__years">
-          <bc-number-input class="catalog__year" [label]="'filter.yearMin' | transloco">
-            <nz-input-number
-              [ngModel]="yearMinValue()"
-              [nzMin]="0"
-              [nzMax]="2100"
-              [nzPrecision]="0"
-              [nzDisabled]="offline()"
-              [attr.aria-label]="'filter.yearMin' | transloco"
-              (ngModelChange)="onYearMinChange($event)"
-            />
-          </bc-number-input>
-          <bc-number-input class="catalog__year" [label]="'filter.yearMax' | transloco">
-            <nz-input-number
-              [ngModel]="yearMaxValue()"
-              [nzMin]="0"
-              [nzMax]="2100"
-              [nzPrecision]="0"
-              [nzDisabled]="offline()"
-              [attr.aria-label]="'filter.yearMax' | transloco"
-              (ngModelChange)="onYearMaxChange($event)"
-            />
-          </bc-number-input>
-        </div>
-      } @else {
-        <bc-number-input class="catalog__year-exact" [label]="'filter.year' | transloco">
-          <nz-input-number
-            [ngModel]="yearExactValue()"
-            [nzMin]="0"
-            [nzMax]="2100"
-            [nzPrecision]="0"
-            [nzDisabled]="offline()"
-            [attr.aria-label]="'filter.year' | transloco"
-            (ngModelChange)="onExactYearChange($event)"
-          />
-        </bc-number-input>
-      }
-      <button
-        nz-button
-        nzType="default"
-        type="button"
-        class="catalog__year-mode"
-        [disabled]="offline()"
-        [title]="(yearRangeMode() ? 'catalog.yearMode.toExact' : 'catalog.yearMode.toRange') | transloco"
-        [attr.aria-pressed]="yearRangeMode()"
-        [attr.aria-label]="'catalog.yearMode.toggle' | transloco"
-        (click)="yearRangeMode.set(!yearRangeMode())"
-      >
-        <span nz-icon [nzType]="yearRangeMode() ? 'minus' : 'column-width'"></span>
-      </button>
-    </div>
-  </ng-template>
-
-  <ng-template #tplRating>
-    <bc-select [label]="'filter.ratingMin' | transloco">
-      <nz-select
-        [nzDisabled]="offline()"
-        [ngModel]="ratingMinValue()"
-        [attr.aria-label]="'catalog.rating.aria' | transloco"
-        (ngModelChange)="onRatingMinChange($event)"
-      >
-        <nz-option [nzValue]="anyRating" [nzLabel]="'catalog.rating.any' | transloco" />
-        @for (option of ratingMinOptions; track option) {
-          <nz-option [nzValue]="option" [nzLabel]="'catalog.rating.from' | transloco: { value: option }" />
-        }
-      </nz-select>
-    </bc-select>
-  </ng-template>
-
-  <ng-template #tplHideDuplicates>
-    <label
-      nz-checkbox
-      [nzDisabled]="offline()"
-      [ngModel]="query().hideDuplicates"
-      (ngModelChange)="onHideDuplicatesChange($event)"
-    >
-      {{ 'catalog.hideDuplicates' | transloco }}
-    </label>
-  </ng-template>
-
-  <ng-template #tplHideRead>
-    <label
-      nz-checkbox
-      [nzDisabled]="offline()"
-      [ngModel]="query().hideRead"
-      (ngModelChange)="onHideReadChange($event)"
-    >
-      {{ 'filter.hideRead' | transloco }}
-    </label>
-  </ng-template>
+  <bc-catalog-panel-drawer
+    [open]="panelOpen()"
+    [queryPage]="query().page"
+    (openChange)="panelOpen.set($event)"
+    (paramsChange)="updateParams($event)"
+  />
 </section>

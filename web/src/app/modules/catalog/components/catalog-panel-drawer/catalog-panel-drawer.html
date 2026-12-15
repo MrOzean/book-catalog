@@ -1,0 +1,30 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="340"
+  [nzTitle]="'catalog.panel.title' | transloco"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <div class="panel-drawer">
+      <div class="panel-drawer__settings">
+        <label nz-checkbox [ngModel]="compactPanel()" (ngModelChange)="onCompactToggle($event)">
+          {{ 'catalog.panel.compact' | transloco }}
+        </label>
+        <label nz-checkbox [ngModel]="infinite()" (ngModelChange)="onInfiniteChange($event)">
+          {{ 'common.infiniteScroll' | transloco }}
+        </label>
+      </div>
+      <p class="panel-drawer__hint">{{ 'catalog.panel.hint' | transloco }}</p>
+      @for (option of quickOptions; track option.key) {
+        <label
+          nz-checkbox
+          [ngModel]="quickFilters().includes(option.key)"
+          (ngModelChange)="onQuickToggle(option.key, $event)"
+        >
+          {{ option.labelKey | transloco }}
+        </label>
+      }
+    </div>
+  </ng-container>
+</nz-drawer>

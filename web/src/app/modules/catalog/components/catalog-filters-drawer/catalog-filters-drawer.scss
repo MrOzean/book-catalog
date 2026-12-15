@@ -1,0 +1,33 @@
+.filters-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
+  h3 {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+}
+
+.filters-drawer__hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.filters-drawer__group {
+  // Парящий лейбл следующего поля выступает над рамкой примерно на 10px.
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.filters-drawer__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

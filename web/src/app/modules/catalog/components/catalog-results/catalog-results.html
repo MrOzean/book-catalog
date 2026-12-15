@@ -1,0 +1,93 @@
+@if (error(); as errorKind) {
+  <nz-alert
+    nzType="error"
+    nzShowIcon
+    [nzMessage]="(errorKind === 'search' ? 'catalog.errorSearch' : 'catalog.errorLoad') | transloco"
+  />
+} @else {
+  <nz-spin
+    [nzSpinning]="loading() || (offline() && !offlineReady())"
+    [nzTip]="'catalog.loading' | transloco"
+  >
+    @if (!loading() && !(offline() && !offlineReady()) && items().length === 0) {
+      @if (offline() && !hasDownloaded() && !query().q && activeFilterCount() === 0) {
+        <nz-empty [nzNotFoundContent]="'catalog.offlineEmpty' | transloco">
+          <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+            {{ 'reader.offlineAction' | transloco }}
+          </a>
+        </nz-empty>
+      } @else {
+        <nz-empty
+          [nzNotFoundContent]="
+            (offline() ? 'catalog.offlineEmptySearch' : 'catalog.empty') | transloco
+          "
+        />
+      }
+    } @else {
+      <ul class="results__grid" [class.results__grid--list]="listView()">
+        @for (publication of items(); track publication.id) {
+          <li>
+            <bc-publication-card
+              [publication]="publication"
+              [layout]="listView() ? 'list' : 'grid'"
+            />
+          </li>
+        }
+      </ul>
+
+      @if (infinite()) {
+        @if (moreError()) {
+          <nz-alert
+            class="results__more-error"
+            nzType="error"
+            nzShowIcon
+            [nzMessage]="'catalog.errorLoad' | transloco"
+          >
+            <button
+              nz-alert-action
+              nz-button
+              nzSize="small"
+              type="button"
+              (click)="loadMore.emit()"
+            >
+              {{ 'common.retry' | transloco }}
+            </button>
+          </nz-alert>
+        }
+        @if (loadingMore()) {
+          <p class="results__more" role="status">{{ 'catalog.loadingMore' | transloco }}</p>
+        }
+        <!-- Сентинел ленты: при приближении к нижней кромке подгружаем порцию. -->
+        <div #sentinel class="results__sentinel" aria-hidden="true"></div>
+      } @else {
+        <div
+          class="results__pager"
+          role="navigation"
+          [attr.aria-label]="'common.paginationAria' | transloco"
+        >
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [disabled]="query().page <= 1"
+            (click)="pageChange.emit(query().page - 1)"
+          >
+            {{ 'common.prevPage' | transloco }}
+          </button>
+          <span class="results__pager-page">{{
+            'common.pageLabel' | transloco: { page: query().page }
+          }}</span>
+          <button
+            nz-button
+            nzType="default"
+            type="button"
+            [disabled]="!hasMore()"
+            (click)="pageChange.emit(query().page + 1)"
+          >
+            {{ 'common.nextPage' | transloco }}
+          </button>
+        </div>
+      }
+    }
+  </nz-spin>
+}

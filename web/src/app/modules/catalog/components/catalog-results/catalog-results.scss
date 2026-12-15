@@ -1,0 +1,60 @@
+:host {
+  display: block;
+}
+
+.results__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// Вид «список»: одна колонка на узком экране, две на широком.
+.results__grid--list {
+  grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr));
+  gap: 12px;
+}
+
+nz-spin {
+  display: block;
+  min-height: 200px;
+}
+
+nz-empty {
+  margin: 40px 0;
+}
+
+.results__pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.results__pager-page {
+  color: var(--color-muted);
+}
+
+.results__more {
+  margin: 16px 0 0;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.results__more-error {
+  margin-top: 16px;
+}
+
+.results__sentinel {
+  height: 1px;
+}
+
+@media (max-width: 576px) {
+  .results__grid:not(.results__grid--list) {
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 12px;
+  }
+}

@@ -552,11 +552,21 @@ modules/                     — смысловые блоки = lazy chunks
            пересозданием списка); элементы без карточки публикации (книга
            исчезла из каталога до reconciler'а) пропускаются; пункт топбара
            виден всем аутентифицированным (включая open mode)
-  catalog/ catalog.routes.ts + pages/catalog/ + pages/publication/ + pages/facets/
+  catalog/ catalog.routes.ts + components/ + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
+           components/ — standalone-блоки страницы каталога: catalog-toolbar,
+           catalog-filter-control (один контрол по QuickFilterKey, общий для
+           тулбара и дровера), catalog-filters-drawer, catalog-panel-drawer,
+           catalog-results, genre-select. Каждый блок держит свои HTML/SCSS,
+           поэтому стили страницы не упираются в anyComponentStyle
+           pages/catalog/ — координатор: URL, фасетки, online/offline-выдача,
+           курсоры и накопление ленты; catalog-search.ts — чистые параметры
+           SearchService и разбор backend-ошибок. Дочерние компоненты
+           обмениваются с ним CatalogParamsPatch через input()/output(),
+           сами в Router и SearchService не ходят
            catalog-query.ts — модель состояния каталога из query-параметров URL
            (текстовый поиск без явного sort ранжируется по релевантности:
-           sort=relevance, order всегда desc)
+           sort=relevance, order всегда desc), patch'и сброса/снятия чипсов
            catalog-offline.ts — офлайн-поиск по готовым (ready) манифестам
            DownloadManager (название/авторы/жанры/аннотация с нормализацией
            ё/е + фильтры format/language/author/genre, сортировка, пагинация
@@ -578,28 +588,25 @@ modules/                     — смысловые блоки = lazy chunks
            кнопка-шестерёнка (дровер настройки панели: вид — компактная
            панель и режим листания чекбоксами; какие фильтры показывать
            на панели). Контролы
-           фильтров — ng-template'ы (#tplXxx), рендерятся и на панели, и в
-           дровере «Все фильтры» (группы: основные/метаданные/параметры,
-           изменения применяются сразу, состояние — в URL; у чекбоксов дровера
-           гасится zorro-вский sibling-margin .ant-checkbox-wrapper +
-           .ant-checkbox-wrapper — ng-container'ы шаблонов исчезают при
-           рендере, чекбоксы становятся соседями и «ёлочкой» съезжают); настройки панели,
+           фильтров — общие bc-catalog-filter-control, рендерятся и на панели,
+           и в дровере «Все фильтры» (группы: основные/метаданные/параметры,
+           изменения применяются сразу, состояние — в URL); настройки панели,
            режим ленты, компактный режим и вид списка — CatalogPrefs
            (localStorage, дефолт панели: язык+доступность; дефолт
            compactPanel — телефон по detectFormFactor, чистая функция —
            сервис не инжектим, prefs создают и вне DI-контекста в тестах).
            Вид списка (listView, переключается ТОЛЬКО в профиле, секция
            «Интерфейс»): сетка карточек или список широких
-           (.catalog__grid--list: minmax(min(460px,100%),1fr) — одна колонка
+           (.results__grid--list: minmax(min(460px,100%),1fr) — одна колонка
            на узком экране, две на широком; карточки получают layout="list"). Компактная панель (чекбокс
-           в дровере настройки панели, класс catalog__toolbar--compact):
+           в дровере настройки панели, класс toolbar--compact):
            без быстрых фильтров всё в одну строку — поиск 1 1 100px,
            сортировка 0 1 104px (плавающий лейбл сохраняется), кнопка
            «Фильтры» без подписи; блок стилей стоит ПОСЛЕ медиазапросов —
            при равной специфичности выигрывает порядком. На телефоне
            (formFactor mobile) + компактная панель сортировка вместо
            селекта — иконка-кнопка (sortAsButton), выбор — в стандартной
-           nz-modal списком кнопок (активная — primary, onSortPick). Жанр — bc-genre-select (modules/catalog/genre-select):
+           nz-modal списком кнопок (активная — primary, onSortPick). Жанр — bc-genre-select (modules/catalog/components/genre-select):
            витрина — nz-tree-select (теги выбранных жанров), но она ИНЕРТНА
            (pointer-events: none на контроле): перехват клика висит на обёртке
            в bubble-фазе, т.е. срабатывает ПОСЛЕ собственных обработчиков
@@ -620,7 +627,7 @@ modules/                     — смысловые блоки = lazy chunks
            hideRead («Скрывать прочитанное», filter.hideRead) — чекбокс в группе
            «основные» дровера и быстрый фильтр панели; на панели оба
            чекбокса-переключателя (hideDuplicates/hideRead) рендерятся ОДНОЙ
-           колонкой .catalog__toggles (одна ячейка тулбара, не расползаются
+           колонкой .toolbar__toggles (одна ячейка тулбара, не расползаются
            при переносах): hideRead рисуется внутри @case('hideDuplicates'),
            отдельный @case('hideRead') — только когда hideDuplicates выключен.
            Сервер скрывает книги
@@ -636,7 +643,7 @@ modules/                     — смысловые блоки = lazy chunks
            полки наполняются чтением сами; главная содержит секцию
            «Продолжить чтение» (/reading/continue, скрыта для гостя и при
            пустом списке, ссылка «Все →» на /reading).
-           Все контролы панели и дровера (одни ng-template'ы) — с плавающими
+           Все контролы панели и дровера (общий CatalogFilterControl) — с плавающими
            лейблами: поиск — bc-search-input с label (catalog.searchAria),
            сортировка и селекты — bc-select, автор/серия/ключевые слова/ISBN —
            bc-suggest-input с label, год — bc-number-input; подписи фильтров —

@@ -1,0 +1,65 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="420"
+  [nzTitle]="'common.filters' | transloco"
+  [nzFooter]="filtersFooterTpl"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <div class="filters-drawer">
+      @if (offline()) {
+        <p class="filters-drawer__hint">{{ 'catalog.offlineFiltersHint' | transloco }}</p>
+      }
+      <section class="filters-drawer__group">
+        <h3>{{ 'catalog.groups.main' | transloco }}</h3>
+        @for (kind of mainFilters; track kind) {
+          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+        }
+      </section>
+      <section class="filters-drawer__group">
+        <h3>{{ 'catalog.groups.meta' | transloco }}</h3>
+        @for (kind of metadataFilters; track kind) {
+          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+        }
+      </section>
+      <section class="filters-drawer__group">
+        <h3>{{ 'catalog.groups.params' | transloco }}</h3>
+        @for (kind of parameterFilters; track kind) {
+          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+        }
+      </section>
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<!-- Изменения применяются мгновенно, поэтому в футере только общий сброс. -->
+<ng-template #filtersFooterTpl>
+  <div class="filters-drawer__footer">
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      [disabled]="activeFilterCount() === 0"
+      (click)="resetAllFilters()"
+    >
+      {{ 'catalog.resetAll' | transloco }}
+    </button>
+  </div>
+</ng-template>
+
+<ng-template #filterControl let-kind>
+  <bc-catalog-filter-control
+    [kind]="kind"
+    [query]="query()"
+    [offline]="offline()"
+    [libraries]="libraries()"
+    [languageOptions]="languageOptions()"
+    [genreNodes]="genreNodes()"
+    [facetLibraryId]="facetLibraryId()"
+    [offlineAuthors]="offlineAuthors()"
+    [yearRangeMode]="yearRangeMode()"
+    (paramsChange)="paramsChange.emit($event)"
+    (yearRangeModeChange)="yearRangeModeChange.emit($event)"
+  />
+</ng-template>

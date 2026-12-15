@@ -1,0 +1,208 @@
+@switch (kind()) {
+  @case ('library') {
+    <bc-select [label]="'filter.library' | transloco">
+      <nz-select
+        nzMode="multiple"
+        [nzMaxTagCount]="1"
+        nzAllowClear
+        [nzDisabled]="offline()"
+        [ngModel]="query().libraryIds"
+        [attr.aria-label]="'catalog.library.aria' | transloco"
+        (ngModelChange)="onLibraryChange($event)"
+      >
+        @for (library of libraries(); track library.id) {
+          <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
+        }
+      </nz-select>
+    </bc-select>
+  }
+  @case ('format') {
+    <bc-select [label]="'filter.format' | transloco">
+      <nz-select
+        nzMode="multiple"
+        [nzMaxTagCount]="1"
+        nzAllowClear
+        [ngModel]="query().formats"
+        [attr.aria-label]="'catalog.format.aria' | transloco"
+        (ngModelChange)="onFormatChange($event)"
+      >
+        <nz-option nzValue="fb2" nzLabel="FB2" />
+        <nz-option nzValue="epub" nzLabel="EPUB" />
+      </nz-select>
+    </bc-select>
+  }
+  @case ('availability') {
+    <bc-select [label]="'filter.availability' | transloco">
+      <nz-select
+        [nzDisabled]="offline()"
+        [ngModel]="query().availability"
+        [attr.aria-label]="'catalog.availability.aria' | transloco"
+        (ngModelChange)="onAvailabilityChange($event)"
+      >
+        <nz-option nzValue="" [nzLabel]="'catalog.availability.all' | transloco" />
+        <nz-option nzValue="available" [nzLabel]="'catalog.availability.available' | transloco" />
+        <nz-option nzValue="missing" [nzLabel]="'catalog.availability.missing' | transloco" />
+      </nz-select>
+    </bc-select>
+  }
+  @case ('language') {
+    <bc-select [label]="'filter.language' | transloco">
+      <nz-select
+        nzMode="multiple"
+        nzShowSearch
+        [nzMaxTagCount]="1"
+        nzAllowClear
+        [ngModel]="query().languages"
+        [attr.aria-label]="'filter.language' | transloco"
+        (ngModelChange)="onLanguageChange($event)"
+      >
+        @for (option of languageOptions(); track option.code) {
+          <nz-option [nzValue]="option.code" [nzLabel]="option.label" />
+        }
+      </nz-select>
+    </bc-select>
+  }
+  @case ('author') {
+    <bc-suggest-input
+      field="authors"
+      [values]="query().authors"
+      [libraryId]="facetLibraryId()"
+      [label]="'filter.author' | transloco"
+      [localOptions]="offline() ? offlineAuthors() : null"
+      (valuesChange)="onAuthorChange($event)"
+    />
+  }
+  @case ('series') {
+    <bc-suggest-input
+      field="series"
+      [values]="query().series"
+      [libraryId]="facetLibraryId()"
+      [label]="'filter.series' | transloco"
+      [disabled]="offline()"
+      (valuesChange)="onSeriesChange($event)"
+    />
+  }
+  @case ('genre') {
+    <bc-genre-select
+      [nodes]="genreNodes()"
+      [values]="query().genres"
+      [label]="'filter.genre' | transloco"
+      (valuesChange)="onGenreChange($event)"
+    />
+  }
+  @case ('keyword') {
+    <bc-suggest-input
+      field="keywords"
+      [values]="query().keywords"
+      [libraryId]="facetLibraryId()"
+      [label]="'filter.keyword' | transloco"
+      [disabled]="offline()"
+      (valuesChange)="onKeywordChange($event)"
+    />
+  }
+  @case ('isbn') {
+    <!-- ISBN — tags-ввод без серверных подсказок (фасетки isbn нет). -->
+    <bc-suggest-input
+      [values]="query().isbns"
+      [label]="'filter.isbn' | transloco"
+      [disabled]="offline()"
+      (valuesChange)="onIsbnChange($event)"
+    />
+  }
+  @case ('year') {
+    <!-- Год: точное значение или диапазон (переключатель справа). -->
+    <div class="filter-control__year-control">
+      @if (yearRangeMode()) {
+        <div class="filter-control__years">
+          <bc-number-input class="filter-control__year" [label]="'filter.yearMin' | transloco">
+            <nz-input-number
+              [ngModel]="yearMinValue()"
+              [nzMin]="0"
+              [nzMax]="2100"
+              [nzPrecision]="0"
+              [nzDisabled]="offline()"
+              [attr.aria-label]="'filter.yearMin' | transloco"
+              (ngModelChange)="onYearMinChange($event)"
+            />
+          </bc-number-input>
+          <bc-number-input class="filter-control__year" [label]="'filter.yearMax' | transloco">
+            <nz-input-number
+              [ngModel]="yearMaxValue()"
+              [nzMin]="0"
+              [nzMax]="2100"
+              [nzPrecision]="0"
+              [nzDisabled]="offline()"
+              [attr.aria-label]="'filter.yearMax' | transloco"
+              (ngModelChange)="onYearMaxChange($event)"
+            />
+          </bc-number-input>
+        </div>
+      } @else {
+        <bc-number-input class="filter-control__year-exact" [label]="'filter.year' | transloco">
+          <nz-input-number
+            [ngModel]="yearExactValue()"
+            [nzMin]="0"
+            [nzMax]="2100"
+            [nzPrecision]="0"
+            [nzDisabled]="offline()"
+            [attr.aria-label]="'filter.year' | transloco"
+            (ngModelChange)="onExactYearChange($event)"
+          />
+        </bc-number-input>
+      }
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        class="filter-control__year-mode"
+        [disabled]="offline()"
+        [title]="
+          (yearRangeMode() ? 'catalog.yearMode.toExact' : 'catalog.yearMode.toRange') | transloco
+        "
+        [attr.aria-pressed]="yearRangeMode()"
+        [attr.aria-label]="'catalog.yearMode.toggle' | transloco"
+        (click)="yearRangeModeChange.emit(!yearRangeMode())"
+      >
+        <span nz-icon [nzType]="yearRangeMode() ? 'minus' : 'column-width'"></span>
+      </button>
+    </div>
+  }
+  @case ('rating') {
+    <bc-select [label]="'filter.ratingMin' | transloco">
+      <nz-select
+        [nzDisabled]="offline()"
+        [ngModel]="ratingMinValue()"
+        [attr.aria-label]="'catalog.rating.aria' | transloco"
+        (ngModelChange)="onRatingMinChange($event)"
+      >
+        <nz-option [nzValue]="anyRating" [nzLabel]="'catalog.rating.any' | transloco" />
+        @for (option of ratingMinOptions; track option) {
+          <nz-option
+            [nzValue]="option"
+            [nzLabel]="'catalog.rating.from' | transloco: { value: option }"
+          />
+        }
+      </nz-select>
+    </bc-select>
+  }
+  @case ('hideDuplicates') {
+    <label
+      nz-checkbox
+      [nzDisabled]="offline()"
+      [ngModel]="query().hideDuplicates"
+      (ngModelChange)="onHideDuplicatesChange($event)"
+    >
+      {{ 'catalog.hideDuplicates' | transloco }}
+    </label>
+  }
+  @case ('hideRead') {
+    <label
+      nz-checkbox
+      [nzDisabled]="offline()"
+      [ngModel]="query().hideRead"
+      (ngModelChange)="onHideReadChange($event)"
+    >
+      {{ 'filter.hideRead' | transloco }}
+    </label>
+  }
+}

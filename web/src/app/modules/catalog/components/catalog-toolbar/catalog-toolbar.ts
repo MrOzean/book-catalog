@@ -1,0 +1,134 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+
+import { TranslocoPipe } from '@jsverse/transloco';
+import { NzBadgeComponent } from 'ng-zorro-antd/badge';
+import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzModalModule } from 'ng-zorro-antd/modal';
+import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
+import type { NzTreeNodeOptions } from 'ng-zorro-antd/tree';
+
+import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { DeviceService } from '@app/services/device/device.service';
+import { SearchInput } from '@app/ui/search-input/search-input';
+import { Select } from '@app/ui/select/select';
+import { CatalogParamsPatch, CatalogQuery } from '../../catalog-query';
+import { CatalogPrefs, QuickFilterKey } from '../../catalog-prefs';
+import {
+  CatalogFilterControl,
+  CatalogLanguageOption,
+} from '../catalog-filter-control/catalog-filter-control';
+
+const SORT_OPTIONS = [
+  { value: 'relevance:desc', labelKey: 'catalog.sort.relevance' },
+  { value: 'title:asc', labelKey: 'catalog.sort.titleAsc' },
+  { value: 'title:desc', labelKey: 'catalog.sort.titleDesc' },
+  { value: 'createdAt:desc', labelKey: 'catalog.sort.newest' },
+  { value: 'createdAt:asc', labelKey: 'catalog.sort.oldest' },
+] as const;
+
+/** Поиск, сортировка и настраиваемые быстрые фильтры каталога. */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'bc-catalog-toolbar',
+  imports: [
+    FormsModule,
+    TranslocoPipe,
+    NzBadgeComponent,
+    NzButtonComponent,
+    NzIconDirective,
+    NzModalModule,
+    NzOptionComponent,
+    NzSelectComponent,
+    SearchInput,
+    Select,
+    CatalogFilterControl,
+  ],
+  templateUrl: './catalog-toolbar.html',
+  styleUrl: './catalog-toolbar.scss',
+})
+export class CatalogToolbar {
+  private readonly prefs = inject(CatalogPrefs);
+  private readonly device = inject(DeviceService);
+
+  readonly query = input.required<CatalogQuery>();
+  readonly activeFilterCount = input(0);
+  readonly offline = input(false);
+  readonly libraries = input<catalog_Library[]>([]);
+  readonly languageOptions = input<CatalogLanguageOption[]>([]);
+  readonly genreNodes = input<NzTreeNodeOptions[]>([]);
+  readonly facetLibraryId = input('');
+  readonly offlineAuthors = input<string[]>([]);
+  readonly yearRangeMode = input(false);
+
+  readonly paramsChange = output<CatalogParamsPatch>();
+  readonly yearRangeModeChange = output<boolean>();
+  readonly openFilters = output<void>();
+  readonly openPanel = output<void>();
+
+  protected readonly sortOptions = SORT_OPTIONS;
+  protected readonly quickFilters = computed(() => this.prefs.quickFilters());
+  protected readonly compactPanel = computed(() => this.prefs.compactPanel());
+  protected readonly sortValue = computed(() => `${this.query().sort}:${this.query().order}`);
+  /** Телефон + компактная панель: сортировка — иконка-кнопка с модалкой. */
+  protected readonly sortAsButton = computed(
+    () => this.device.formFactor === 'mobile' && this.compactPanel(),
+  );
+  protected readonly sortOpen = signal(false);
+
+  /** Сентинел над тулбаром: его уход вверх = тулбар «прилип», нужна тень. */
+  private readonly toolbarSentinel = viewChild<ElementRef<HTMLElement>>('toolbarSentinel');
+  protected readonly toolbarStuck = signal(false);
+
+  constructor() {
+    effect((onCleanup) => {
+      const el = this.toolbarSentinel()?.nativeElement;
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
+      const observer = new IntersectionObserver((entries) => {
+        this.toolbarStuck.set(!entries.some((entry) => entry.isIntersecting));
+      });
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    });
+  }
+
+  protected isSelectFilter(key: QuickFilterKey): boolean {
+    return ['library', 'format', 'availability', 'language', 'genre', 'rating'].includes(key);
+  }
+
+  protected isSuggestFilter(key: QuickFilterKey): boolean {
+    return ['author', 'series', 'keyword', 'isbn'].includes(key);
+  }
+
+  protected onSearch(value: string): void {
+    if (value.trim() !== this.query().q) {
+      this.paramsChange.emit({ q: value.trim() || null, page: null });
+    }
+  }
+
+  protected onSortChange(value: string): void {
+    const [sort, order] = value.split(':');
+    this.paramsChange.emit({ sort, order, page: null });
+  }
+
+  protected onSortPick(value: string): void {
+    this.sortOpen.set(false);
+    if (value !== this.sortValue()) {
+      this.onSortChange(value);
+    }
+  }
+}

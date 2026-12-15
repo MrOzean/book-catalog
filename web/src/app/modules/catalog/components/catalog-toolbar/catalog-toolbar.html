@@ -1,0 +1,158 @@
+<!-- Сентинел sticky-тулбара: ушёл из вьюпорта — тулбар «прилип», показываем тень. -->
+<div #toolbarSentinel class="toolbar__sentinel" aria-hidden="true"></div>
+<div
+  class="toolbar"
+  [class.toolbar--stuck]="toolbarStuck()"
+  [class.toolbar--compact]="compactPanel()"
+>
+  <bc-search-input
+    class="toolbar__search"
+    [value]="query().q"
+    [label]="'catalog.searchAria' | transloco"
+    [ariaLabel]="'catalog.searchAria' | transloco"
+    (valueChange)="onSearch($event)"
+  />
+
+  @if (sortAsButton()) {
+    <!-- Телефон + компактная панель: сортировка — иконка, выбор в модалке. -->
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      class="toolbar__sort-btn"
+      [attr.aria-label]="'catalog.sort.aria' | transloco"
+      [title]="'catalog.sort.aria' | transloco"
+      (click)="sortOpen.set(true)"
+    >
+      <span nz-icon nzType="sort-ascending"></span>
+    </button>
+  } @else {
+    <bc-select class="toolbar__sort" [label]="'catalog.sort.aria' | transloco">
+      <nz-select
+        [ngModel]="sortValue()"
+        [attr.aria-label]="'catalog.sort.aria' | transloco"
+        (ngModelChange)="onSortChange($event)"
+      >
+        @for (option of sortOptions; track option.value) {
+          <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
+        }
+      </nz-select>
+    </bc-select>
+  }
+
+  <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
+  @for (key of quickFilters(); track key) {
+    @switch (key) {
+      @case ('hideDuplicates') {
+        <!-- Чекбоксы-переключатели — одной колонкой. hideRead рисуется здесь
+             же, если включён: канонический порядок — hideDuplicates раньше. -->
+        <div class="toolbar__toggles">
+          <bc-catalog-filter-control
+            kind="hideDuplicates"
+            placement="toolbar"
+            [query]="query()"
+            [offline]="offline()"
+            (paramsChange)="paramsChange.emit($event)"
+          />
+          @if (quickFilters().includes('hideRead')) {
+            <bc-catalog-filter-control
+              kind="hideRead"
+              placement="toolbar"
+              [query]="query()"
+              [offline]="offline()"
+              (paramsChange)="paramsChange.emit($event)"
+            />
+          }
+        </div>
+      }
+      @case ('hideRead') {
+        <!-- Только когда hideDuplicates выключен, иначе уже отрисован выше. -->
+        @if (!quickFilters().includes('hideDuplicates')) {
+          <div class="toolbar__toggles">
+            <bc-catalog-filter-control
+              kind="hideRead"
+              placement="toolbar"
+              [query]="query()"
+              [offline]="offline()"
+              (paramsChange)="paramsChange.emit($event)"
+            />
+          </div>
+        }
+      }
+      @default {
+        <bc-catalog-filter-control
+          class="toolbar__filter"
+          [class.toolbar__filter--select]="isSelectFilter(key)"
+          [class.toolbar__filter--suggest]="isSuggestFilter(key)"
+          [class.toolbar__filter--year]="key === 'year'"
+          [kind]="key"
+          placement="toolbar"
+          [query]="query()"
+          [offline]="offline()"
+          [libraries]="libraries()"
+          [languageOptions]="languageOptions()"
+          [genreNodes]="genreNodes()"
+          [facetLibraryId]="facetLibraryId()"
+          [offlineAuthors]="offlineAuthors()"
+          [yearRangeMode]="yearRangeMode()"
+          (paramsChange)="paramsChange.emit($event)"
+          (yearRangeModeChange)="yearRangeModeChange.emit($event)"
+        />
+      }
+    }
+  }
+
+  <nz-badge
+    [nzCount]="activeFilterCount()"
+    [nzShowZero]="false"
+    [nzOffset]="[0, 0]"
+    class="toolbar__filters-badge"
+    [class.toolbar__filters-badge--badged]="activeFilterCount() > 0"
+  >
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      [attr.aria-label]="'common.filters' | transloco"
+      (click)="openFilters.emit()"
+    >
+      <span nz-icon nzType="filter"></span>
+      <span class="toolbar__filters-text">{{ 'common.filters' | transloco }}</span>
+    </button>
+  </nz-badge>
+
+  <button
+    nz-button
+    nzType="default"
+    type="button"
+    [attr.aria-label]="'catalog.panel.title' | transloco"
+    [title]="'catalog.panel.title' | transloco"
+    (click)="openPanel.emit()"
+  >
+    <span nz-icon nzType="setting"></span>
+  </button>
+</div>
+
+<!-- Выбор сортировки на телефоне в компактном режиме — стандартная модалка. -->
+<nz-modal
+  [nzVisible]="sortOpen()"
+  [nzTitle]="'catalog.sort.aria' | transloco"
+  [nzFooter]="null"
+  nzCentered
+  (nzOnCancel)="sortOpen.set(false)"
+>
+  <ng-container *nzModalContent>
+    <div class="toolbar__sort-list">
+      @for (option of sortOptions; track option.value) {
+        <button
+          nz-button
+          type="button"
+          [nzType]="option.value === sortValue() ? 'primary' : 'text'"
+          (click)="onSortPick(option.value)"
+        >
+          {{ option.labelKey | transloco }}
+        </button>
+      }
+    </div>
+  </ng-container>
+</nz-modal>
