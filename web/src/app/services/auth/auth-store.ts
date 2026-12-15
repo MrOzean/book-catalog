@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+import { ApiError } from '@app/api/generated/core/ApiError';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import type { users_User } from '@app/api/generated/models/users_User';
 
@@ -26,6 +27,20 @@ function readSavedUser(): users_User | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * HTTP-статус ошибки: сгенерированный клиент заворачивает ответы сервера в ApiError,
+ * а сетевые сбои (status 0) пробрасывает как HttpErrorResponse.
+ */
+function errorStatus(err: unknown): number | undefined {
+  if (err instanceof ApiError) {
+    return err.status;
+  }
+  if (err instanceof HttpErrorResponse) {
+    return err.status;
+  }
+  return undefined;
 }
 
 function writeSavedUser(user: users_User | null): void {
@@ -63,14 +78,15 @@ export class AuthStore {
       this.state.set('authenticated');
       writeSavedUser(user);
     } catch (err) {
-      const saved = err instanceof HttpErrorResponse && err.status === 401 ? null : readSavedUser();
+      const unauthorized = errorStatus(err) === 401;
+      const saved = unauthorized ? null : readSavedUser();
       if (saved) {
         this.userSignal.set(saved);
         this.state.set('authenticated');
       } else {
         this.userSignal.set(null);
         this.state.set('guest');
-        if (err instanceof HttpErrorResponse && err.status === 401) {
+        if (unauthorized) {
           writeSavedUser(null);
         }
       }
