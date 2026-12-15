@@ -1,0 +1,34 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="left"
+  [nzWidth]="360"
+  [nzTitle]="'reader.toc' | transloco"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <ng-template #tocList let-items="items" let-depth="depth">
+      <ul class="reader__toc">
+        @for (item of items; track item) {
+          <li>
+            <button
+              type="button"
+              class="reader__toc-item"
+              [class.reader__toc-item--active]="item.href && item.href === currentHref()"
+              [style.padding-left.px]="8 + depth * 16"
+              (click)="select(item)"
+            >
+              {{ item.label || ('reader.tocUntitled' | transloco) }}
+            </button>
+            @if (item.subitems?.length) {
+              <ng-container
+                [ngTemplateOutlet]="tocList"
+                [ngTemplateOutletContext]="{ items: item.subitems, depth: depth + 1 }"
+              />
+            }
+          </li>
+        }
+      </ul>
+    </ng-template>
+    <ng-container [ngTemplateOutlet]="tocList" [ngTemplateOutletContext]="{ items: items(), depth: 0 }" />
+  </ng-container>
+</nz-drawer>

@@ -6,8 +6,8 @@ import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
-import { ReaderAnnotationsStore, newLocalId } from './reader-annotations';
-import { toLocator } from '@app/services/reading/reading.service';
+import { ReaderAnnotationsStore, docFromServer, newLocalId } from './reader-annotations';
+import { cfiLocator } from './reader-locator';
 
 const tick = async (): Promise<void> => {
   for (let i = 0; i < 8; i += 1) {
@@ -20,7 +20,7 @@ const USER_A = {
   login: 'a',
   role: 'reader' as const,
   createdAt: '2026-11-01T10:00:00Z',
-  updatedAt: '2026-11-01T10:00:00Z'
+  updatedAt: '2026-11-01T10:00:00Z',
 };
 const USER_B = { ...USER_A, id: '22222222-2222-2222-2222-222222222222', login: 'b' };
 
@@ -34,7 +34,7 @@ describe('ReaderAnnotationsStore', () => {
     OpenAPI.BASE = '';
     resetLocalCollectionsForTests();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()]
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     store = TestBed.inject(ReaderAnnotationsStore);
     sync = TestBed.inject(SyncGateway);
@@ -49,7 +49,9 @@ describe('ReaderAnnotationsStore', () => {
   });
 
   function flushPull(changes: unknown[] = []): void {
-    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({ changes, nextCursor: 1, hasMore: false });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes, nextCursor: 1, hasMore: false });
   }
 
   it('generates valid unique local UUIDs', () => {
@@ -59,8 +61,38 @@ describe('ReaderAnnotationsStore', () => {
     expect(a).not.toBe(b);
   });
 
+  it('keeps page and unknown server locators opaque', () => {
+    const page = { type: 'page', page: 7, total: 20, section: { href: 'chapter.xhtml', index: 2 } };
+    expect(
+      docFromServer({ id: 'page-1', kind: 'bookmark', locator: page }, USER_A.id, 'file-1'),
+    ).toMatchObject({
+      locator: page,
+      synced: true,
+      dirty: false,
+    });
+
+    const future = { type: 'future-engine', payload: { offset: 42 }, version: '1' };
+    expect(
+      docFromServer({ id: 'future-1', kind: 'note', locator: future }, USER_A.id, 'file-1')
+        ?.locator,
+    ).toEqual(future);
+    expect(
+      docFromServer(
+        { id: 'broken', kind: 'bookmark', locator: { type: ' ' } },
+        USER_A.id,
+        'file-1',
+      ),
+    ).toBeNull();
+  });
+
   it('queues an offline create, syncs it via push keeping local id and upgrades a highlight to a note', async () => {
-    const doc = await store.create({ fileId: 'file-1', kind: 'highlight', locator: toLocator('/6/2'), color: '#ffcc00', excerpt: 'текст' });
+    const doc = await store.create({
+      fileId: 'file-1',
+      kind: 'highlight',
+      locator: cfiLocator('/6/2'),
+      color: '#ffcc00',
+      excerpt: 'текст',
+    });
     expect(doc?.synced).toBe(false);
     await tick();
     http.expectNone('/api/v1/reading/annotations');
@@ -72,25 +104,27 @@ describe('ReaderAnnotationsStore', () => {
       entityType: 'annotation',
       entityId: doc!.id,
       operation: 'upsert',
-      baseVersion: 0
+      baseVersion: 0,
     });
     push.flush({
-      results: [{
-        operationId: body.operations[0].operationId,
-        status: 'applied',
-        entity: {
-          id: doc!.id,
-          fileId: 'file-1',
-          kind: 'highlight',
-          locator: { type: 'cfi', cfi: '/6/2' },
-          color: '#ffcc00',
-          excerpt: 'текст',
-          version: 1,
-          createdAt: '2026-12-09T10:00:00.000Z',
-          updatedAt: '2026-12-09T10:00:00.000Z'
-        }
-      }],
-      nextCursor: 1
+      results: [
+        {
+          operationId: body.operations[0].operationId,
+          status: 'applied',
+          entity: {
+            id: doc!.id,
+            fileId: 'file-1',
+            kind: 'highlight',
+            locator: { type: 'cfi', cfi: '/6/2' },
+            color: '#ffcc00',
+            excerpt: 'текст',
+            version: 1,
+            createdAt: '2026-12-09T10:00:00.000Z',
+            updatedAt: '2026-12-09T10:00:00.000Z',
+          },
+        },
+      ],
+      nextCursor: 1,
     });
     await tick();
     flushPull();
@@ -112,37 +146,50 @@ describe('ReaderAnnotationsStore', () => {
       entityId: doc!.id,
       operation: 'upsert',
       baseVersion: 1,
-      data: { body: 'комментарий', kind: 'note' }
+      data: { body: 'комментарий', kind: 'note' },
     });
     patch.flush({
-      results: [{
-        operationId: patchBody.operations[0].operationId,
-        status: 'applied',
-        entity: {
-          id: doc!.id,
-          fileId: 'file-1',
-          kind: 'note',
-          locator: { type: 'cfi', cfi: '/6/2' },
-          color: '#ffcc00',
-          body: 'комментарий',
-          version: 2,
-          createdAt: '2026-12-09T10:00:00.000Z',
-          updatedAt: '2026-12-09T10:05:00.000Z'
-        }
-      }],
-      nextCursor: 2
+      results: [
+        {
+          operationId: patchBody.operations[0].operationId,
+          status: 'applied',
+          entity: {
+            id: doc!.id,
+            fileId: 'file-1',
+            kind: 'note',
+            locator: { type: 'cfi', cfi: '/6/2' },
+            color: '#ffcc00',
+            body: 'комментарий',
+            version: 2,
+            createdAt: '2026-12-09T10:00:00.000Z',
+            updatedAt: '2026-12-09T10:05:00.000Z',
+          },
+        },
+      ],
+      nextCursor: 2,
     });
     await tick();
     flushPull();
     await tick();
-    expect((await store.listLocal('file-1'))[0]).toMatchObject({ kind: 'note', body: 'комментарий', dirty: false, version: 2 });
+    expect((await store.listLocal('file-1'))[0]).toMatchObject({
+      kind: 'note',
+      body: 'комментарий',
+      dirty: false,
+      version: 2,
+    });
   });
 
   it('removes an unsynced annotation locally without sending a delete', async () => {
-    const doc = await store.create({ fileId: 'file-1', kind: 'bookmark', locator: toLocator('/6/4') });
+    const doc = await store.create({
+      fileId: 'file-1',
+      kind: 'bookmark',
+      locator: cfiLocator('/6/4'),
+    });
     await tick();
     // Автоматический push после create упал (офлайн) — операция осталась в outbox.
-    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await tick();
 
     expect(await store.remove(doc!.id)).toBe(true);
@@ -158,13 +205,22 @@ describe('ReaderAnnotationsStore', () => {
   it('keeps offline edits when the server is unreachable and isolates users', async () => {
     const pending = store.reconcile('file-1');
     await tick();
-    http.expectOne((req) => req.url.startsWith('/api/v1/reading/annotations')).flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne((req) => req.url.startsWith('/api/v1/reading/annotations'))
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await tick();
     expect(await pending).toEqual([]);
 
-    await store.create({ fileId: 'file-1', kind: 'bookmark', locator: toLocator('/6/4'), excerpt: 'метка' });
+    await store.create({
+      fileId: 'file-1',
+      kind: 'bookmark',
+      locator: cfiLocator('/6/4'),
+      excerpt: 'метка',
+    });
     await tick();
-    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await tick();
 
     authStore.applyUser(USER_B);

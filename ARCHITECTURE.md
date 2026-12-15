@@ -1064,6 +1064,8 @@ Prepare(locator, targetCache)
 
 Реализация web-читалки (M2): файл открывается из OPFS-кэша либо скачивается потоково; позиции читалки (CFI + fraction) и настройки хранятся per-user/per-device в SignalDB/IndexedDB; сноски — попапом через foliate-js FootnoteHandler либо переходом (настройка); история переходов — `view.history` движка. Серверная сторона "личных данных чтения" реализована (M2): локальные позиции клиента ложатся на серверный прогресс без смены модели — семантика конфликтов в §19.6, идентичность в §9.5; интеграция клиента с серверным прогрессом и offline-sync — следующие шаги (M2/M3).
 
+Оболочка читалки отделена от формата: `ReaderSession` управляет lifecycle, `ReaderSourceService` — OPFS/сетью и отменой, `ReaderProgressService` — LWW/outbox, а lazy `ReaderViewerRegistry` создаёт форматный viewer на открытие. Foliate реализован через capability-контракт; локаторы позиций и аннотаций хранятся непрозрачным JSON с backward-compatible чтением legacy CFI, поэтому page-based форматы можно добавить без миграции backend и без CFI-зависимости в общем UI.
+
 ### 16.2 Что проверить в reader prototype
 
 Проверено на реальных файлах (M2): EPUB CSS и layout, CFI и восстановление позиции, FB2 footnotes/images, открытие из local Blob (OPFS-кэш). Остаётся: CBZ large pages (M5), Android memory и одинаковое поведение online/offline в PWA (M3).

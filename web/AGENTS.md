@@ -84,7 +84,10 @@ services/                    — публичные сервисы прилож�
                                loop…» от пагинатора читалки (в dev он летит сотнями
                                через provideBrowserGlobalErrorListeners и топит
                                реальные ошибки); остальные ошибки — как обычно
-  books/                     — book-file-store: файлы книг в OPFS (каталог books,
+  books/                     — book-source-resolver: единые правила sourceFormat →
+                               localFormat/convert/downloadUrl/OPFS-формата (TXT/MD →
+                               FB2) для читалки и DownloadManager; book-file-store:
+                               файлы книг в OPFS (каталог books,
                                имя `<fileId>.<format>` — расширение нужно движку;
                                незавершённые загрузки — `<fileId>.<format>.part`
                                с openPart/promotePart/deletePart). Читалка открывает
@@ -140,7 +143,11 @@ services/                    — публичные сервисы прилож�
                                ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
                                (LWW-выбор по updatedAt, при равенстве — серверная).
                                Списки (continue/shelf/history) отдают Observable как есть;
-                               page/pageSize-режим API (с total), cursor-режим — для M3
+                               page/pageSize-режим API (с total), cursor-режим — для M3.
+                               Здесь же reader-locator (opaque ReaderLocator любого
+                               типа) и local-first stores reader-position/
+                               reader-annotations: они общие для sync и читалки,
+                               поэтому не живут в modules/reader
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
                                transloco-loader (fetch /i18n/<lang>.json); выбор языка
                                авторизованного пользователя дополнительно сохраняется в профиль
@@ -355,180 +362,22 @@ modules/                     — смысловые блоки = lazy chunks
            защищает: self-delete 400, последний admin 409); серверный текст
            ошибки показывается как есть
            Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
-  reader/  reader.routes.ts + pages/reader/      — читалка (/read/:fileId?format=&publication=):
-           движок — вендоренный foliate-js (vendor/foliate-js, коммит и правила
-           обновления — в VENDORED.md; pdf.js заменён заглушкой, типы — наш
-           view.d.ts; в npm пакет foliate-js публикует третья сторона — не
-           использовать). reader-engine.ts — тонкая обёртка над <foliate-view>
-           (динамический import: движок в lazy chunks view/paginator/epub/fb2/…,
-           в тестах страница мокает engine через overrideComponent); страница:
-           загрузка файла blob'ом через HttpClient с OPFS-кэшем (BookFileStore)
-           до сети, TOC-дровер (рекурсивный ng-template), дровер настроек
-           (тема light/sepia/dark/custom — у custom свои цвета фона/текста
-           (bc-color-input) и фон-картинка по URL или файлом
-           (dataURL в настройках, лимит READER_CUSTOM_IMAGE_MAX_CHARS,
-           санитайзер imageOf вычищает CSS-опасные символы) с режимами
-           imageMode tile/cover. Картинка рисуется НЕ в документе книги,
-           а на контейнере читалки (chromeVars, лонгхенды background-* —
-           шорткат под ngStyle сносил бы соседние свойства): внутри
-           iframe-ленты текстура скроллится вместе со страницами
-           («ползёт» при листании), а cover растягивался бы на всю ленту;
-           на контейнере она неподвижна, а документ книги в этом случае
-           прозрачный (book-styles); режим
-           страницы/прокрутка; страниц в развороте 1/2 (max-column-count
-           пагинатора); шрифт (nz-select: встроенные системные стеки READER_FONTS,
-           системный по имени 'system' и загруженные пользователем файлы
-           'custom:<id>' — множественная загрузка .woff2/.woff/.ttf/.otf до 5 МБ/файл
-           в customFonts SignalDB per-device, переименование семейства; @font-face
-           выбранного шрифта инжектируется в iframe книги, а всех загруженных —
-           в <style> родителя для живого превью и подписей пунктов); базовая
-           жирность fontWeight 300–700 (b/strong остаются акцентными: до 900);
-           курсив italic: auto (как в книге) / off (без курсива) / on (курсив везде);
-           размер шрифта, интерлиньяж; поля (margin) и ширина текста (max-inline-size);
-           вид шапки и прогресса; окраска панелей chrome app/book/
-           transparent (+ chromeColor/chromeAccent — переопределения
-           текста и акцента панелей, пусто = авто из палитры книги;
-           страница выставляет CSS-переменные --reader-chrome-* через
-           ngStyle, scss панелей держит фолбэки на токены приложения,
-           слайдер в футере перекрашен от --reader-chrome-accent через
-           локальный --ant-primary-* — иначе на сепии акцент приложения
-           нечитаем; дроверы живут в body и остаются в app-теме);
-           чекбоксы листания clickTurn/wheelTurn/
-           swipeTurn с подписями, зависящими от режима (в постраничном —
-           «страницы», в прокрутке — «главы»/«прокрутка»); свайп —
-           pointerdown/up на документе секции: горизонталь ≥60px с
-           доминантой 1.5 над вертикалью и ≤600 мс, ссылки пропускаются,
-           pointercancel (нативный drag картинок) сбрасывает жест; выделение
-           текста отменяет свайп, КРОМЕ быстрого флика (≤300 мс — на
-           десктопе любой drag по тексту выделяет, без послабления мышиный
-           свайп мёртв; случайное выделение снимается); клик после drag
-           мышью гасится (suppressClick); тач в постраничном режиме
-           обработчику не принадлежит — там drag+snap встроены в
-           пагинатор). Хром читалки:
-           шапка full/compact/hidden
-           (hidden — hot-зона сверху + overlay-шапка, прячется по
-           mouseleave/кнопке; % прогресса при не-full футере переезжает в
-           шапку), прогресс full (seek-слайдер + кнопки)/bar (тонкая
-           полоса)/off. Ввод внутри книги: обработчики вешаются на документ
-           КАЖДОЙ секции через onLoad движка (события через границу iframe
-           не всплывают!): клик по краям 25% листает (goLeft/goRight с
-           учётом RTL; ссылки и выделение текста пропускаются; координата
-           клика переводится во вьюпорт РОДИТЕЛЯ через frameElement —
-           в постраничном режиме iframe шириной со всю книгу-ленту и
-           clientX/innerWidth внутри документа даёт позицию в ленте,
-           а не на видимой странице). Поля страницы — ВНЕ iframe (grid-
-           полосы пагинатора), их клики до документа книги не доходят:
-           отдельный обработчик на stage в родителе (onStageClick) закрывает
-           зоны вплоть до краёв экрана; двойного срабатывания нет — клики
-           внутри iframe до stage не всплывают. Колесо в
-           постраничном режиме листает (порог + cooldown), в режиме
-           прокрутки крутит контейнер движка через engine.scrollBy
-           (deltaMode строк Firefox нормализуется). Режим прокрутки опирается
-           на ПАТЧ вендоренного paginator.js (см. VENDORED.md,
-           `PATCH(book-catalog)`): scrollBy без клампа к #scrollBounds
-           (апстримный кламп ±экран ломал колесо), atStart/atEnd в detail
-           relocate и fraction/seek от прокручиваемого диапазона (апстрим
-           делил на высоту контента — процент в конце главы не достигал
-           конца и скакал на стыках). Пагинатор держит одну секцию,
-           нативный скролл в её конце упирается; АВТОперехода на краю НЕТ
-           намеренно (он «выдёргивал» до прочтения последнего абзаца) —
-           onRendererRelocate только ЗАПОМИНАЕТ края, а переход осознанный:
-           ещё один тик колеса на краю (с cooldown от инерции) или
-           вертикальный свайп «за край» (на краю нативный скролл жест не
-           потребляет — pointer-события доходят до нас; в середине браузер
-           забирает жест скроллом через pointercancel), плюс клик-зоны и
-           клавиатура; глава в один экран приходит с atStart+atEnd сразу
-           и листается теми же жестами),
-           клавиатура (←/→/PgUp/PgDn/
-           пробел, не срабатывает при открытом дровере), позиция — CFI с
-           debounce 500 мс. Каждый шаг открытия (OPFS, позиция, движок) обёрнут
-           withTimeout со сторожем: молчаливый вечный спиннер невозможен —
-           таймаут даёт error-состояние с retry и console.error с именем шага
-           (типичный сценарий зависания — upgrade IndexedDB, заблокированный
-           второй вкладкой со старой версией приложения; OPFS/позиция при
-           таймауте деградируют молча, книга открывается без них). book-styles.ts — палитры тем и CSS, инжектируемый
-           движком в документ книги (это НЕ стили компонентов, hex допустим;
-           paginator форсирует свои layout-свойства через !important — их не
-           трогаем). reader-prefs.ts — настройки per-device в SignalDB
-           (коллекция readerPrefs, документ на userId, гость — 'guest';
-            в документе deviceId/deviceName; дефолт flow зависит от
-            formFactor — на телефоне лента);
-           reader-position.ts — позиции CFI+fraction в SignalDB (readerPositions,
-           id `<userId>:<fileId>`, deviceId последнего изменения) — модель
-            dirty. Серверная синхронизация позиции (M2 → M3): локальная запись
-            мгновенна (debounce 500 мс), постановка в outbox SyncGateway — с
-            debounce SERVER_PUSH_DEBOUNCE_MS (5 с) и flush при уходе со
-            страницы (запрос переживает компонент); push/pull, retry и
-            разрешение конфликтов выполняет SyncGateway. При открытии
-            книги локальная и серверная позиции сходятся по LWW
-            (savedPosition: победившая серверная фиксируется локально с
-            ИСХОДНЫМ updatedAt — перезапись свежей меткой сломала бы LWW);
-            конфликт при push/pull НЕ двигает открытую книгу — только
-            сходится локальная запись; гость — без сервера. save()
-            reader-position принимает явный updatedAt, options.dirty и
-            возвращает записанную позицию (метка LWW для push).
-           Сноски — вендоренный footnotes.js: клик по ссылке-сноске
-           (EPUB-семантика или эвристика superscript) перехватывается
-           движком, фрагмент рендерится ОТДЕЛЬНЫМ попап-вью в нижнем листе;
-           режим footnoteMode popup/navigate — в navigate перехват выключен
-           (navigateFootnotes-колбэк движка), сноска — обычный переход
-           (назад — историей). Оверлей постоянно в DOM (скрыт классом),
-           а попап-вью вставляется в host в before-render — ДО goTo
-           движка: detached iframe не грузится, а пересоздание/перенос
-           перезагружает его и роняет пагинатор попапа (contentDocument
-           === null); лист красится палитрой книги + фон-картинкой
-           (footnoteVars, документ попапа прозрачен при картинке), шапка
-           листа — на chrome-переменных (ведёт себя как шапка читалки),
-           overflow: hidden на листе — иначе шапка перекрывает скругление;
-           ссылки внутри сноски — переход в основном виде с закрытием,
-           кнопка «К сноске» — goTo к её месту (скрыта для aside).
-           История переходов — view.history движка (goTo пушит,
-           листание страниц — нет): стрелки ←/→ в шапке всегда на месте,
-           disabled по onHistoryChange; крестик в шапке закрывает читалку
-           (на страницу публикации). Аннотации (M2 → задел M3): закладки/
-           выделения/заметки — через ReaderAnnotationsStore (коллекция
-           readerAnnotations, IndexedDB; гостю UI скрыт — annotationsEnabled
-           = reading.enabled). Создание/правка/удаление мгновенно пишутся
-           локально (удаление синхронизированной — tombstone dirty/deleted,
-           неотправленной — удаление из кэша и outbox) и уезжают через
-           SyncGateway; сервер принимает клиентский UUID аннотации, поэтому
-           локальный id стабилен и не заменяется серверным. Входящие
-           pull-изменения обновляют подсветку/дровер через onDidApply. Выделение
-           текста в книге (selectionchange с debounce; попап позиционируется
-           в координатах stage-wrap через frameElement — приём клик-зон;
-           mousedown на попапе гасится, чтобы не схлопнуть выделение) →
-           палитра HIGHLIGHT_COLORS + свой цвет (input type=color, последний
-           в prefs.customHighlightColor) или заметка (nz-modal с textarea).
-           Попап либо плавающий — позиция после рендера считается по
-           измеренным размерам через computePopupLayout (учёт overlay-шапки
-           header=hidden, кламп к вьюпорту), либо нижним листом как сноска
-           (настройка annotationPopup: floating|bottom). Флажок в шапке —
-           закладка на текущем CFI с excerpt = truncateExcerpt(подпись главы)
-           (повторное нажатие снимает по точному совпадению CFI). Клик по
-           выделению (show-annotation → onAnnotationHit) — попап с excerpt
-           (курсив + кавычки <q class="reader__quote">), сменой цвета,
-           добавлением/правкой текста (непустой body у highlight переводит
-           его в note на backend и локально) и удалением; закрытие кликом
-           по тексту с guard по peekOpenedAt. Дровер аннотаций — отдельный
-           презентационный bc-reader-annotations-drawer (annotations-drawer/,
-           свой SCSS — иначе reader.scss упирался в бюджет 8 кБ; типы и
-           HIGHLIGHT_COLORS — в annotation-types.ts): группировка по разделам/
-           главам (ReaderEngine.sectionIndexOf/sectionMetas: номер раздела,
-           точный % позиции по CFI через cfiSectionFraction — срезает шаг
-           /6/N перед CFI.toRange, иначе #document даёт 100%; заголовок TOC)
-           либо сортировка по дате; клик → engine.goTo(cfi). Отрисовка —
-           ReaderEngine: реестр
-           аннотаций + addAnnotation (Overlayer.highlight по draw-annotation;
-           закладки не рисуются), перерисовка на create-overlay (пагинатор
-           держит одну секцию); cfiForRange мапит выделение в CFI через
-           getContents()/getCFI движка.
-           readable-formats.ts — форматы,
-           открываемые в браузере (fb2, epub, txt, md); используется и
-           страницей публикации (кнопка «Читать»). TXT/Markdown
-           (SERVER_CONVERTED_FORMATS) открываются через серверную
-           конвертацию (downloadUrl с convert=fb2): движок, OPFS-ключ
-           (<fileId>.fb2) и CFI-позиции работают с форматом результата
-           (book.fb2), а не с исходным файлом
+  reader/  reader.routes.ts + pages/reader/ — читалка (/read/:fileId?format=&publication=).
+           Подробные границы, инварианты и чек-лист новых форматов — в
+           modules/reader/AGENTS.md. ReaderPage — только композиция shell;
+           reader-session/source/progress управляют открытием и личным прогрессом,
+           reader-viewer.registry lazy-загружает форматные viewer'ы. Сейчас
+           зарегистрирован FoliateViewer (FB2/EPUB); TXT/Markdown через общий
+           BookSourceResolver конвертируются сервером в FB2, поэтому OPFS-ключ
+           (<fileId>.fb2) и CFI относятся к результату конвертации. Общий shell
+           не импортирует vendor и не знает CFI: локаторы — непрозрачный JSON,
+           legacy-CFI читается, page/unknown сохраняются SyncGateway. Настройки,
+           хром, TOC, popup'ы и drawer'ы — standalone-компоненты в components/,
+           каждый со своими стилями (не превышать anyComponentStyle). Вендоренный
+           foliate-js и его патчи — только по vendor/foliate-js/VENDORED.md.
+           Наличие fixed-layout/comic-book в апстриме НЕ означает готовность
+           comic reader; PDF/CBZ/CBR/CB7/DJVU в allowlist не добавлены.
+
   reading/ reading.routes.ts + reading-prefs.ts + pages/reading/
            — «Моё чтение» (/reading): полки по статусам (Читаю/Хочу
            прочитать/Прочитано — /reading/statuses, с последней позицией

@@ -1,8 +1,10 @@
 import { Injectable } from '@angular/core';
 
-import type { ReaderFlow } from './reader-prefs';
+import type { ReaderFlow } from '../../reader-prefs';
+import type { ReaderSectionInfo } from '../../reader-contract';
+import { DEFAULT_HIGHLIGHT_COLOR } from '../../annotation-types';
 import { cfiSectionFraction } from './cfi-progress';
-import { Overlayer } from './vendor/foliate-js/overlayer.js';
+import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
 import type {
   Book,
   DrawAnnotationDetail,
@@ -11,7 +13,7 @@ import type {
   ShowAnnotationDetail,
   TocItem,
   View
-} from './vendor/foliate-js/view';
+} from '../../vendor/foliate-js/view';
 
 export type RelocateHandler = (location: Location) => void;
 
@@ -33,19 +35,6 @@ export interface AnnotationHit {
   value: string;
   range: Range;
   doc: Document | null;
-}
-
-/** Цвет выделения по умолчанию (аннотация без своего цвета). */
-export const DEFAULT_HIGHLIGHT_COLOR = '#ffd54a';
-
-/** Сведения о разделе книги для навигатора аннотаций. */
-export interface ReaderSectionInfo {
-  index: number;
-  total: number;
-  /** Начало раздела в общем прогрессе книги (0..1). */
-  fraction: number;
-  /** Заголовок главы из оглавления (ближайший к разделу). */
-  label: string;
 }
 
 /** Сноска, готовая к показу: попап-вью с извлечённым фрагментом. */
@@ -84,7 +73,7 @@ export interface EngineCallbacks {
  * Движок загружается динамическим импортом при первом открытии книги.
  */
 @Injectable()
-export class ReaderEngine {
+export class FoliateEngine {
   private view: View | null = null;
   /**
    * Реестр аннотаций движка: пагинатор держит одну секцию, поэтому при
@@ -104,7 +93,7 @@ export class ReaderEngine {
     this.destroy();
     this.sectionsCache = null;
     // Импорт регистрирует custom element <foliate-view> (side effect view.js).
-    await import('./vendor/foliate-js/view.js');
+    await import('../../vendor/foliate-js/view.js');
     const view = document.createElement('foliate-view') as View;
     view.style.display = 'block';
     view.style.width = '100%';
@@ -155,7 +144,7 @@ export class ReaderEngine {
 
     // Сноски: ссылка-сноска показывается попапом (footnotes.js) вместо
     // перехода в конец главы/книги; не распознанная — обычный переход.
-    const { FootnoteHandler } = await import('./vendor/foliate-js/footnotes.js');
+    const { FootnoteHandler } = await import('../../vendor/foliate-js/footnotes.js');
     const footnoteHandler = new FootnoteHandler();
     footnoteHandler.addEventListener('before-render', (event) => {
       callbacks.onFootnoteBeforeRender?.((event as CustomEvent<{ view: View }>).detail.view);

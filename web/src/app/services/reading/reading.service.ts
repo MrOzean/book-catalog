@@ -14,6 +14,10 @@ import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import type { ReaderLocator } from './reader-locator';
+
+export { cfiFromLocator, cfiLocator, isReaderLocator, toLocator } from './reader-locator';
+export type { ReaderLocator, ReaderLocatorField } from './reader-locator';
 
 /**
  * Фасад личных данных чтения (M2): серверный прогресс по ReaderLocator,
@@ -27,34 +31,11 @@ import { NetworkStatus } from '@app/services/network-status.service';
  *   tie-break); клиент лишь сходится к эффективной позиции из ответа.
  */
 
-/** Локатор позиции чтения: тип + данные движка (сейчас — CFI foliate). */
-export interface ReaderLocator {
-  type: string;
-  cfi?: string;
-}
-
 /** Результат записи прогресса: эффективная серверная позиция и признак LWW-применения. */
 export interface PushProgressResult {
   progress: reading_Progress;
   /** false — запись отклонена LWW как устаревшая; progress — актуальная серверная позиция. */
   applied: boolean;
-}
-
-/** Заворачивает CFI движка в серверный локатор. */
-export function toLocator(cfi: string): ReaderLocator {
-  return { type: 'cfi', cfi };
-}
-
-/**
- * Достаёт CFI из серверного локатора. Неизвестный/битый локатор — null:
- * книга откроется с начала, а не упадёт.
- */
-export function cfiFromLocator(locator: unknown): string | null {
-  if (typeof locator !== 'object' || locator === null) {
-    return null;
-  }
-  const candidate = locator as ReaderLocator;
-  return candidate.type === 'cfi' && typeof candidate.cfi === 'string' && candidate.cfi ? candidate.cfi : null;
 }
 
 function timestampOf(value: string | undefined): number {
@@ -69,7 +50,7 @@ function timestampOf(value: string | undefined): number {
  */
 export function pickFresher<L extends { updatedAt?: string }, S extends { updatedAt?: string }>(
   local: L | null,
-  server: S | null
+  server: S | null,
 ): L | S | null {
   if (!local) {
     return server;
@@ -106,7 +87,7 @@ export class ReadingStateService {
       // Endpoint отвечает двумя формами (fileId → одна позиция, publicationId
       // → список), генератор типизировал только списочную — сужаем вручную.
       const response = (await firstValueFrom(
-        this.api.getApiV1ReadingProgress({ fileId })
+        this.api.getApiV1ReadingProgress({ fileId }),
       )) as unknown as httpserver_ReadingProgressResponse;
       return response.progress ?? null;
     } catch {
@@ -133,9 +114,9 @@ export class ReadingStateService {
    */
   async pushProgress(
     fileId: string,
-    cfi: string,
+    locator: ReaderLocator,
     fraction: number,
-    updatedAt: string
+    updatedAt: string,
   ): Promise<PushProgressResult | null> {
     if (!this.enabled()) {
       return null;
@@ -145,14 +126,16 @@ export class ReadingStateService {
         this.api.putApiV1ReadingProgress({
           request: {
             fileId,
-            locator: toLocator(cfi),
+            locator,
             fraction,
             updatedAt,
-            deviceId: this.device.id
-          }
-        })
+            deviceId: this.device.id,
+          },
+        }),
       );
-      return response.progress ? { progress: response.progress, applied: response.applied ?? false } : null;
+      return response.progress
+        ? { progress: response.progress, applied: response.applied ?? false }
+        : null;
     } catch {
       return null;
     }
@@ -178,7 +161,9 @@ export class ReadingStateService {
     }
     try {
       const response = await firstValueFrom(
-        this.api.putApiV1ReadingStatus({ request: { publicationId, status, deviceId: this.device.id } })
+        this.api.putApiV1ReadingStatus({
+          request: { publicationId, status, deviceId: this.device.id },
+        }),
       );
       return response.status?.status ?? status;
     } catch {
@@ -196,18 +181,22 @@ export class ReadingStateService {
     status: ShelfStatus,
     page: number,
     pageSize: number,
-    cursor?: string
+    cursor?: string,
   ): Observable<httpserver_ReadingStatusShelfResponse> {
     return this.api.getApiV1ReadingStatuses({
       status,
       page: cursor ? undefined : page,
       pageSize,
-      cursor
+      cursor,
     });
   }
 
   /** История чтения: коалесцированные сессии, свежие первыми. cursor (keyset) несовместим с page. */
-  history(page: number, pageSize: number, cursor?: string): Observable<httpserver_ReadingHistoryResponse> {
+  history(
+    page: number,
+    pageSize: number,
+    cursor?: string,
+  ): Observable<httpserver_ReadingHistoryResponse> {
     return this.api.getApiV1ReadingHistory({ page: cursor ? undefined : page, pageSize, cursor });
   }
 
@@ -216,13 +205,13 @@ export class ReadingStateService {
     fileId: string,
     page: number,
     pageSize: number,
-    cursor?: string
+    cursor?: string,
   ): Observable<httpserver_ReadingAnnotationListResponse> {
     return this.api.getApiV1ReadingAnnotations({
       fileId,
       page: cursor ? undefined : page,
       pageSize,
-      cursor
+      cursor,
     });
   }
 
@@ -245,8 +234,8 @@ export class ReadingStateService {
     try {
       const response = await firstValueFrom(
         this.api.postApiV1ReadingAnnotations({
-          request: { ...input, deviceId: this.device.id }
-        })
+          request: { ...input, deviceId: this.device.id },
+        }),
       );
       return response.annotation ?? null;
     } catch {
@@ -257,7 +246,7 @@ export class ReadingStateService {
   /** Правит цвет/текст аннотации; null — не записано. */
   async updateAnnotation(
     annotationId: string,
-    patch: { color?: string; body?: string }
+    patch: { color?: string; body?: string },
   ): Promise<reading_Annotation | null> {
     if (!this.enabled()) {
       return null;
@@ -265,8 +254,8 @@ export class ReadingStateService {
     try {
       const response = await firstValueFrom(
         this.api.patchApiV1ReadingAnnotations({
-          request: { annotationId, ...patch, deviceId: this.device.id }
-        })
+          request: { annotationId, ...patch, deviceId: this.device.id },
+        }),
       );
       return response.annotation ?? null;
     } catch {
@@ -280,7 +269,9 @@ export class ReadingStateService {
       return false;
     }
     try {
-      await firstValueFrom(this.api.postApiV1ReadingAnnotationsDelete({ request: { annotationId } }));
+      await firstValueFrom(
+        this.api.postApiV1ReadingAnnotationsDelete({ request: { annotationId } }),
+      );
       return true;
     } catch {
       return false;

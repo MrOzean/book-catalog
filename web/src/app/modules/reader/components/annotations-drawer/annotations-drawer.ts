@@ -7,7 +7,7 @@ import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
-import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../annotation-types';
+import { AnnotationGroup, HIGHLIGHT_COLORS, ReaderAnnotationItem } from '../../annotation-types';
 
 /** Дровер списка аннотаций: группировка по главам или сортировка по дате. */
 @Component({

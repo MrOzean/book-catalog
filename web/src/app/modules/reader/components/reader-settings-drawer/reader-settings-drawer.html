@@ -1,0 +1,381 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="360"
+  [nzTitle]="'reader.settings' | transloco"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <div class="reader__settings">
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.theme.title' | transloco }}</span>
+        <bc-radio-group
+          [options]="[
+            { value: 'light', label: 'reader.theme.light' | transloco },
+            { value: 'sepia', label: 'reader.theme.sepia' | transloco },
+            { value: 'dark', label: 'reader.theme.dark' | transloco },
+            { value: 'custom', label: 'reader.theme.custom' | transloco }
+          ]"
+          [ngModel]="prefsService.prefs().theme"
+          (ngModelChange)="prefsService.update({ theme: $event })"
+        />
+        @if (prefsService.prefs().theme === 'custom') {
+          <div class="reader__custom">
+            <bc-color-input
+              [label]="'reader.custom.background' | transloco"
+              [ngModel]="prefsService.prefs().custom.background"
+              (ngModelChange)="prefsService.updateCustom({ background: $event })"
+            />
+            <bc-color-input
+              [label]="'reader.custom.color' | transloco"
+              [ngModel]="prefsService.prefs().custom.color"
+              (ngModelChange)="prefsService.updateCustom({ color: $event })"
+            />
+            <input
+              nz-input
+              type="text"
+              [placeholder]="'reader.custom.imageUrl' | transloco"
+              [ngModel]="customImageUrl()"
+              (ngModelChange)="onCustomImageUrl($event)"
+            />
+            <div class="reader__custom-image-actions">
+              <label class="reader__custom-file">
+                <input type="file" accept="image/*" (change)="onCustomImageFile($event)" />
+                {{ 'reader.custom.imageFile' | transloco }}
+              </label>
+              @if (prefsService.prefs().custom.image) {
+                <button nz-button nzType="text" nzSize="small" type="button" (click)="prefsService.updateCustom({ image: '' })">
+                  {{ 'reader.custom.imageClear' | transloco }}
+                </button>
+              }
+            </div>
+            @if (prefsService.prefs().custom.image) {
+              <bc-radio-group
+                [options]="[
+                  { value: 'tile', label: 'reader.custom.imageTile' | transloco },
+                  { value: 'cover', label: 'reader.custom.imageCover' | transloco }
+                ]"
+                [ngModel]="prefsService.prefs().custom.imageMode"
+                (ngModelChange)="prefsService.updateCustom({ imageMode: $event })"
+              />
+            }
+          </div>
+        }
+      </div>
+
+      @if (typography()) {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'paginated', label: 'reader.flow.paginated' | transloco },
+              { value: 'scrolled', label: 'reader.flow.scrolled' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().flow"
+            (ngModelChange)="prefsService.update({ flow: $event })"
+          />
+        </div>
+
+        @if (prefsService.prefs().flow === 'paginated') {
+          <div class="reader__setting">
+            <span class="reader__setting-label">{{ 'reader.columns.title' | transloco }}</span>
+            <bc-radio-group
+              [options]="[
+                { value: 1, label: 'reader.columns.one' | transloco },
+                { value: 2, label: 'reader.columns.two' | transloco }
+              ]"
+              [ngModel]="prefsService.prefs().columns"
+              (ngModelChange)="prefsService.update({ columns: $event })"
+            />
+          </div>
+        }
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.font.title' | transloco }}</span>
+          <nz-select
+            [ngModel]="prefsService.prefs().font"
+            [attr.aria-label]="'reader.font.title' | transloco"
+            (ngModelChange)="prefsService.update({ font: $event })"
+          >
+            @for (option of fontOptions; track option.value) {
+              <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco">
+                <span [style.font-family]="option.value === 'system' ? null : fontStackFor(option.value)">
+                  {{ option.labelKey | transloco }}
+                </span>
+              </nz-option>
+            }
+            @if (customFontOptions().length) {
+              <nz-option-group [nzLabel]="'reader.customFont.group' | transloco">
+                @for (option of customFontOptions(); track option.value) {
+                  <nz-option [nzValue]="option.value" [nzLabel]="option.label">
+                    <span [style.font-family]="option.label">{{ option.label }}</span>
+                  </nz-option>
+                }
+              </nz-option-group>
+            }
+          </nz-select>
+          <div class="reader__font-custom">
+            <div class="reader__font-custom-actions">
+              <label class="reader__custom-file">
+                <input type="file" multiple accept=".woff2,.woff,.ttf,.otf" (change)="onCustomFontFiles($event)" />
+                {{ 'reader.customFont.upload' | transloco }}
+              </label>
+            </div>
+            @for (font of prefsService.prefs().customFonts; track font.id) {
+              <div class="reader__font-item">
+                <input
+                  nz-input
+                  nzSize="small"
+                  type="text"
+                  [title]="font.fileName"
+                  [attr.aria-label]="'reader.customFont.nameAria' | transloco"
+                  [ngModel]="font.name"
+                  (ngModelChange)="onCustomFontName(font.id, $event)"
+                />
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  [attr.aria-label]="'reader.customFont.delete' | transloco"
+                  (click)="removeCustomFont(font.id)"
+                >
+                  <span nz-icon nzType="delete"></span>
+                </button>
+              </div>
+            }
+            @if (prefsService.prefs().font === 'system') {
+              <input
+                nz-input
+                type="text"
+                [placeholder]="'reader.customFont.systemPlaceholder' | transloco"
+                [attr.aria-label]="'reader.customFont.systemPlaceholder' | transloco"
+                [ngModel]="prefsService.prefs().systemFontName"
+                (ngModelChange)="onSystemFontName($event)"
+              />
+            }
+            <div
+              class="reader__font-preview"
+              [style.font-family]="currentFontStack()"
+              [style.font-weight]="prefsService.prefs().fontWeight"
+              [style.font-style]="
+                prefsService.prefs().italic === 'on' ? 'italic' : prefsService.prefs().italic === 'off' ? 'normal' : null
+              "
+            >
+              {{ 'reader.customFont.preview' | transloco }}
+            </div>
+          </div>
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.weight.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 300, label: 'reader.weight.light' | transloco },
+              { value: 400, label: 'reader.weight.normal' | transloco },
+              { value: 500, label: 'reader.weight.medium' | transloco },
+              { value: 600, label: 'reader.weight.semibold' | transloco },
+              { value: 700, label: 'reader.weight.bold' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().fontWeight"
+            (ngModelChange)="prefsService.update({ fontWeight: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.italic.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'auto', label: 'reader.italic.auto' | transloco },
+              { value: 'off', label: 'reader.italic.off' | transloco },
+              { value: 'on', label: 'reader.italic.on' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().italic"
+            (ngModelChange)="prefsService.update({ italic: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.fontSize' | transloco }}</span>
+          <div class="reader__font-size">
+            <button
+              nz-button
+              nzType="default"
+              type="button"
+              [disabled]="prefsService.prefs().fontSize <= fontSizeMin"
+              [attr.aria-label]="'reader.fontSizeDown' | transloco"
+              (click)="changeFontSize(-fontSizeStep)"
+            >
+              <span nz-icon nzType="minus"></span>
+            </button>
+            <span class="reader__font-size-value">{{ prefsService.prefs().fontSize }}%</span>
+            <button
+              nz-button
+              nzType="default"
+              type="button"
+              [disabled]="prefsService.prefs().fontSize >= fontSizeMax"
+              [attr.aria-label]="'reader.fontSizeUp' | transloco"
+              (click)="changeFontSize(fontSizeStep)"
+            >
+              <span nz-icon nzType="plus"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.lineHeight' | transloco }}</span>
+          <nz-slider
+            [nzMin]="lineHeightMin"
+            [nzMax]="lineHeightMax"
+            [nzStep]="0.1"
+            [ngModel]="prefsService.prefs().lineHeight"
+            (ngModelChange)="prefsService.update({ lineHeight: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.margin' | transloco }}</span>
+          <nz-slider
+            [nzMin]="marginMin"
+            [nzMax]="marginMax"
+            [nzStep]="marginStep"
+            [ngModel]="prefsService.prefs().margin"
+            (ngModelChange)="prefsService.update({ margin: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.inlineSize' | transloco }}</span>
+          <nz-slider
+            [nzMin]="inlineSizeMin"
+            [nzMax]="inlineSizeMax"
+            [nzStep]="inlineSizeStep"
+            [ngModel]="prefsService.prefs().maxInlineSize"
+            (ngModelChange)="prefsService.update({ maxInlineSize: $event })"
+          />
+        </div>
+      }
+
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.chrome.title' | transloco }}</span>
+        <bc-radio-group
+          [options]="[
+            { value: 'app', label: 'reader.chrome.app' | transloco },
+            { value: 'book', label: 'reader.chrome.book' | transloco },
+            { value: 'transparent', label: 'reader.chrome.transparent' | transloco }
+          ]"
+          [ngModel]="prefsService.prefs().chrome"
+          (ngModelChange)="prefsService.update({ chrome: $event })"
+        />
+        @if (prefsService.prefs().chrome !== 'app') {
+          <bc-color-input
+            [label]="'reader.chrome.color' | transloco"
+            [ngModel]="chromeVars()['--reader-chrome-text']"
+            (ngModelChange)="prefsService.update({ chromeColor: $event })"
+          >
+            <button
+              nz-button
+              nzType="text"
+              nzSize="small"
+              type="button"
+              [disabled]="!prefsService.prefs().chromeColor"
+              (click)="prefsService.update({ chromeColor: '' })"
+            >
+              {{ 'reader.chrome.auto' | transloco }}
+            </button>
+          </bc-color-input>
+          <bc-color-input
+            [label]="'reader.chrome.accent' | transloco"
+            [ngModel]="chromeVars()['--reader-chrome-accent']"
+            (ngModelChange)="prefsService.update({ chromeAccent: $event })"
+          >
+            <button
+              nz-button
+              nzType="text"
+              nzSize="small"
+              type="button"
+              [disabled]="!prefsService.prefs().chromeAccent"
+              (click)="prefsService.update({ chromeAccent: '' })"
+            >
+              {{ 'reader.chrome.auto' | transloco }}
+            </button>
+          </bc-color-input>
+        }
+      </div>
+
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.input.title' | transloco }}</span>
+        <label nz-checkbox
+          [ngModel]="prefsService.prefs().clickTurn"
+          (ngModelChange)="prefsService.update({ clickTurn: $event })"
+        >
+          {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.clickScrolled' : 'reader.input.clickPaginated') | transloco }}
+        </label>
+        <label nz-checkbox
+          [ngModel]="prefsService.prefs().wheelTurn"
+          (ngModelChange)="prefsService.update({ wheelTurn: $event })"
+        >
+          {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.wheelScrolled' : 'reader.input.wheelPaginated') | transloco }}
+        </label>
+        <label nz-checkbox
+          [ngModel]="prefsService.prefs().swipeTurn"
+          (ngModelChange)="prefsService.update({ swipeTurn: $event })"
+        >
+          {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.swipeScrolled' : 'reader.input.swipePaginated') | transloco }}
+        </label>
+      </div>
+
+      @if (typography()) {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.footnote.modeTitle' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'popup', label: 'reader.footnote.modePopup' | transloco },
+              { value: 'navigate', label: 'reader.footnote.modeNavigate' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().footnoteMode"
+            (ngModelChange)="prefsService.update({ footnoteMode: $event })"
+          />
+        </div>
+      }
+
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
+        <bc-radio-group
+          [options]="[
+            { value: 'floating', label: 'reader.annotations.popupFloating' | transloco },
+            { value: 'bottom', label: 'reader.annotations.popupBottom' | transloco }
+          ]"
+          [ngModel]="prefsService.prefs().annotationPopup"
+          (ngModelChange)="prefsService.update({ annotationPopup: $event })"
+        />
+      </div>
+
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.header.title' | transloco }}</span>
+        <bc-radio-group
+          [options]="[
+            { value: 'full', label: 'reader.header.full' | transloco },
+            { value: 'compact', label: 'reader.header.compact' | transloco },
+            { value: 'hidden', label: 'reader.header.hidden' | transloco }
+          ]"
+          [ngModel]="prefsService.prefs().header"
+          (ngModelChange)="prefsService.update({ header: $event })"
+        />
+      </div>
+
+      <div class="reader__setting">
+        <span class="reader__setting-label">{{ 'reader.footer.title' | transloco }}</span>
+        <bc-radio-group
+          [options]="[
+            { value: 'full', label: 'reader.footer.full' | transloco },
+            { value: 'bar', label: 'reader.footer.bar' | transloco },
+            { value: 'off', label: 'reader.footer.off' | transloco }
+          ]"
+          [ngModel]="prefsService.prefs().footer"
+          (ngModelChange)="prefsService.update({ footer: $event })"
+        />
+      </div>
+    </div>
+  </ng-container>
+</nz-drawer>

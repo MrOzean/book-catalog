@@ -1,0 +1,9 @@
+.note-dialog__excerpt {
+  max-height: 4.5em;
+  overflow: hidden;
+  margin: 0 0 8px;
+  padding: 4px 8px;
+  border-left: 3px solid var(--color-border);
+  color: var(--color-muted);
+  font-style: italic;
+}

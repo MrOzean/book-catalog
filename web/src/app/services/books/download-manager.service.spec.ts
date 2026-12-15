@@ -18,14 +18,14 @@ const USER = {
   login: 'reader',
   role: 'reader' as const,
   createdAt: '2026-11-01T10:00:00Z',
-  updatedAt: '2026-11-01T10:00:00Z'
+  updatedAt: '2026-11-01T10:00:00Z',
 };
 
 const PUBLICATION: catalog_Publication = {
   id: 'pub-1',
   title: 'Офлайн-книга',
   authors: [{ name: 'Автор' }],
-  file: { id: 'file-1', format: 'fb2', size: 11, availability: 'available' }
+  file: { id: 'file-1', format: 'fb2', size: 11, availability: 'available' },
 };
 
 function streamOf(text: string, chunkSize = 4): ReadableStream<Uint8Array> {
@@ -39,7 +39,7 @@ function streamOf(text: string, chunkSize = 4): ReadableStream<Uint8Array> {
       }
       controller.enqueue(bytes.slice(offset, offset + chunkSize));
       offset += chunkSize;
-    }
+    },
   });
 }
 
@@ -75,7 +75,7 @@ describe('DownloadManager', () => {
         close: async () => undefined,
         abort: async () => undefined,
         seek: async () => undefined,
-        truncate: async () => undefined
+        truncate: async () => undefined,
       } as unknown as FileSystemWritableFileStream;
     });
     vi.spyOn(bookFiles, 'promotePart').mockImplementation(async () => {
@@ -93,8 +93,8 @@ describe('DownloadManager', () => {
         getDirectory: vi.fn(),
         estimate: vi.fn(async () => ({ usage: 0, quota: 1024 * 1024 })),
         persist: vi.fn(async () => true),
-        persisted: vi.fn(async () => false)
-      }
+        persisted: vi.fn(async () => false),
+      },
     });
   });
 
@@ -111,10 +111,16 @@ describe('DownloadManager', () => {
   it('streams a full download into .part, verifies xxh64 and promotes to ready', async () => {
     const hasher = new Xxh64();
     hasher.update(new TextEncoder().encode('hello world'));
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(streamOf('hello world'), {
-      status: 200,
-      headers: { 'Content-Length': '11', 'X-Content-Hash': `xxh64:${hasher.digestHex()}` }
-    })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(streamOf('hello world'), {
+            status: 200,
+            headers: { 'Content-Length': '11', 'X-Content-Hash': `xxh64:${hasher.digestHex()}` },
+          }),
+      ),
+    );
 
     await manager.download(PUBLICATION);
     await manager.ready();
@@ -122,21 +128,71 @@ describe('DownloadManager', () => {
     expect(promoted).toBe(true);
     expect(openKeepExisting).toBe(false);
     expect(manager.items()).toHaveLength(1);
-    expect(manager.items()[0]).toMatchObject({ state: 'ready', bytesReceived: 11, title: 'Офлайн-книга' });
+    expect(manager.items()[0]).toMatchObject({
+      state: 'ready',
+      bytesReceived: 11,
+      title: 'Офлайн-книга',
+    });
+  });
+
+  it('uses the resolver URL and FB2 OPFS format for TXT downloads', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(streamOf('hello world'), {
+          status: 200,
+          headers: { 'Content-Length': '11' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await manager.download({
+      ...PUBLICATION,
+      file: { ...PUBLICATION.file, format: 'TXT' },
+    });
+    await manager.ready();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/publications/file?fileId=file-1&format=txt&convert=fb2',
+      expect.anything(),
+    );
+    expect(bookFiles.openPart).toHaveBeenCalledWith('file-1', 'fb2', false);
+    expect(manager.items()[0]).toMatchObject({ format: 'txt', localFormat: 'fb2', state: 'ready' });
+  });
+
+  it('registers an auto-downloaded Markdown result as local FB2', async () => {
+    vi.spyOn(bookFiles, 'has').mockResolvedValue(false);
+    const put = vi.spyOn(bookFiles, 'put').mockResolvedValue(undefined);
+
+    await manager.registerDownloaded(
+      { publicationId: 'pub-1', fileId: 'file-1', format: 'MD', title: 'Markdown' },
+      new Blob(['converted fb2']),
+    );
+
+    expect(put).toHaveBeenCalledWith('file-1', 'fb2', expect.any(Blob));
+    expect(manager.items()[0]).toMatchObject({ format: 'md', localFormat: 'fb2', state: 'ready' });
   });
 
   it('rejects a corrupted download on checksum mismatch and removes .part', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(streamOf('hello world'), {
-      status: 200,
-      headers: { 'Content-Length': '11', 'X-Content-Hash': 'xxh64:0000000000000000' }
-    })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(streamOf('hello world'), {
+            status: 200,
+            headers: { 'Content-Length': '11', 'X-Content-Hash': 'xxh64:0000000000000000' },
+          }),
+      ),
+    );
 
     await manager.download(PUBLICATION);
     await manager.ready();
 
     expect(promoted).toBe(false);
     expect(partDeleted).toBe(true);
-    expect(manager.items()[0]).toMatchObject({ state: 'failed', error: expect.stringContaining('Контрольная сумма') });
+    expect(manager.items()[0]).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Контрольная сумма'),
+    });
   });
 
   it('resumes an interrupted download with a Range header', async () => {
@@ -145,7 +201,7 @@ describe('DownloadManager', () => {
       expect((init?.headers as Record<string, string>)['Range']).toBe('bytes=6-');
       return new Response(streamOf('world'), {
         status: 206,
-        headers: { 'Content-Range': 'bytes 6-10/11', 'Content-Length': '5' }
+        headers: { 'Content-Range': 'bytes 6-10/11', 'Content-Length': '5' },
       });
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -167,6 +223,9 @@ describe('DownloadManager', () => {
     await manager.ready();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(manager.items()[0]).toMatchObject({ state: 'failed', error: expect.stringContaining('Недостаточно места') });
+    expect(manager.items()[0]).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Недостаточно места'),
+    });
   });
 });

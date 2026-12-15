@@ -3,22 +3,27 @@ import { Injectable, inject } from '@angular/core';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
+import { cfiFromLocator, isReaderLocator } from './reader-locator';
+import type { ReaderLocator } from './reader-locator';
 
-/** Позиция чтения книги. */
+/** Позиция чтения книги в форматно-нейтральном локаторе движка. */
 export interface ReaderPosition {
-  /** CFI (EPUB) или аналог движка для FB2. */
-  cfi: string;
-  /** Общий прогресс книги 0..1 — для будущих полок и «Продолжить чтение». */
+  locator: ReaderLocator;
+  /** Общий прогресс книги 0..1 — для полок и «Продолжить чтение». */
   fraction: number;
   updatedAt: string;
 }
 
 /** Документ коллекции: позиция пользователя в конкретном файле. */
-export interface PositionDoc extends ReaderPosition {
+export interface PositionDoc extends Omit<ReaderPosition, 'locator'> {
   /** `${userId}:${fileId}` — первичный ключ. */
   id: string;
   userId: string;
   fileId: string;
+  /** Отсутствует только в документах старой CFI-схемы. */
+  locator?: ReaderLocator;
+  /** Legacy-поле для старых записей и совместимости CFI-потребителей. */
+  cfi?: string;
   /** Устройство последнего изменения: tie-break LWW и диагностика. */
   deviceId: string;
   /** Есть локальная правка, ожидающая отправки через SyncGateway. */
@@ -27,10 +32,10 @@ export interface PositionDoc extends ReaderPosition {
 
 /**
  * Локальное хранение позиций чтения: SignalDB-коллекция с write-through в
- * IndexedDB. Первая ступень серверного прогресса M2/M3: документы уже
- * per-user и с updatedAt, поэтому cursor-based sync добавится без смены
- * модели; серверный ReaderLocator заменит этот сервис по тому же API.
- * Для гостя — тот же механизм под общим id 'guest'.
+ * IndexedDB. Старые документы cfi читаются как { type: 'cfi', cfi }; новые
+ * CFI-документы сохраняют оба представления, а page/unknown — только opaque
+ * locator. Явный updatedAt и dirty сохраняют семантику LWW и SyncGateway.
+ * Для гостя используется общий владелец 'guest'.
  */
 @Injectable({ providedIn: 'root' })
 export class ReaderPositionService {
@@ -45,8 +50,19 @@ export class ReaderPositionService {
   /** Сохранённая позиция или null, если книгу ещё не открывали. */
   async positionOf(fileId: string): Promise<ReaderPosition | null> {
     await this.collection.ready();
-    const doc = await this.collection.findOne({ id: `${this.ownerId()}:${fileId}` }, { async: true });
-    return doc ? { cfi: doc.cfi, fraction: doc.fraction, updatedAt: doc.updatedAt } : null;
+    const doc = await this.collection.findOne(
+      { id: `${this.ownerId()}:${fileId}` },
+      { async: true },
+    );
+    if (!doc) {
+      return null;
+    }
+    const locator = isReaderLocator(doc.locator)
+      ? doc.locator
+      : typeof doc.cfi === 'string' && doc.cfi
+        ? { type: 'cfi', cfi: doc.cfi }
+        : null;
+    return locator ? { locator, fraction: doc.fraction, updatedAt: doc.updatedAt } : null;
   }
 
   /**
@@ -58,32 +74,36 @@ export class ReaderPositionService {
    */
   async save(
     fileId: string,
-    cfi: string,
+    locator: ReaderLocator,
     fraction: number,
     updatedAt?: string,
-    options?: { dirty?: boolean }
+    options?: { dirty?: boolean },
   ): Promise<ReaderPosition> {
     const userId = this.ownerId();
     const id = `${userId}:${fileId}`;
+    const cfi = cfiFromLocator(locator);
     const patch = {
       userId,
       fileId,
-      cfi,
+      locator,
+      ...(cfi ? { cfi } : {}),
       fraction,
       deviceId: this.device.id,
       dirty: options?.dirty ?? false,
-      updatedAt: updatedAt ?? new Date().toISOString()
+      updatedAt: updatedAt ?? new Date().toISOString(),
     };
+    // При смене CFI на page старое legacy-поле удаляем, а не оставляем ложный CFI.
+    const modifier = cfi ? { $set: patch } : { $set: patch, $unset: { cfi: true } };
     // upsert в SignalDB v2 не создаёт документ из селектора — update, а при
     // отсутствии insert; гонка параллельных insert безопасна (см. user-settings).
-    const updated = await this.collection.updateOne({ id }, { $set: patch });
+    const updated = await this.collection.updateOne({ id }, modifier);
     if (updated === 0) {
       try {
         await this.collection.insert({ id, ...patch });
       } catch {
-        await this.collection.updateOne({ id }, { $set: patch });
+        await this.collection.updateOne({ id }, modifier);
       }
     }
-    return { cfi, fraction, updatedAt: patch.updatedAt };
+    return { locator, fraction, updatedAt: patch.updatedAt };
   }
 }

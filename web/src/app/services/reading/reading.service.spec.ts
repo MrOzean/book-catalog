@@ -4,7 +4,8 @@ import { TestBed } from '@angular/core/testing';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
-import { ReadingStateService, cfiFromLocator, pickFresher, toLocator } from './reading.service';
+import { ReadingStateService, pickFresher } from './reading.service';
+import { cfiFromLocator, cfiLocator, isReaderLocator, toLocator } from './reader-locator';
 
 /** Сгенерированный клиент отправляет HTTP-запрос после резолва промисов — даём микротаску выполниться. */
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -12,6 +13,17 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 describe('locator helpers', () => {
   it('wraps cfi into a typed locator', () => {
     expect(toLocator('/6/2!/4')).toEqual({ type: 'cfi', cfi: '/6/2!/4' });
+  });
+
+  it('creates CFI locators and validates any non-empty locator type', () => {
+    expect(cfiLocator('/6/2!/4')).toEqual({ type: 'cfi', cfi: '/6/2!/4' });
+    expect(isReaderLocator({ type: 'page', page: 4, total: 10 })).toBe(true);
+    expect(isReaderLocator({ type: 'future', data: { offset: 2 } })).toBe(true);
+    expect(isReaderLocator(null)).toBe(false);
+    expect(isReaderLocator([])).toBe(false);
+    expect(isReaderLocator({ type: '' })).toBe(false);
+    expect(isReaderLocator({ type: '   ' })).toBe(false);
+    expect(isReaderLocator({ type: 42 })).toBe(false);
   });
 
   it('extracts cfi from a valid locator', () => {
@@ -62,7 +74,7 @@ describe('ReadingStateService', () => {
   beforeEach(() => {
     OpenAPI.BASE = '';
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()]
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     http = TestBed.inject(HttpTestingController);
     service = TestBed.inject(ReadingStateService);
@@ -80,11 +92,17 @@ describe('ReadingStateService', () => {
     expect(service.enabled()).toBe(false);
     expect(await service.progressOf('f1')).toBeNull();
     expect(await service.progressByPublication('p1')).toEqual([]);
-    expect(await service.pushProgress('f1', '/6/2', 0.5, '2026-12-04T10:00:00Z')).toBeNull();
+    expect(
+      await service.pushProgress('f1', cfiLocator('/6/2'), 0.5, '2026-12-04T10:00:00Z'),
+    ).toBeNull();
     expect(await service.statusOf('p1')).toBe('none');
     expect(await service.putStatus('p1', 'done')).toBeNull();
     expect(
-      await service.createAnnotation({ fileId: 'f1', kind: 'bookmark', locator: toLocator('/6/2') })
+      await service.createAnnotation({
+        fileId: 'f1',
+        kind: 'bookmark',
+        locator: toLocator('/6/2'),
+      }),
     ).toBeNull();
     expect(await service.updateAnnotation('a1', { color: '#ffcc00' })).toBeNull();
     expect(await service.deleteAnnotation('a1')).toBe(false);
@@ -96,7 +114,15 @@ describe('ReadingStateService', () => {
     await tick();
     http
       .expectOne((request) => request.urlWithParams === '/api/v1/reading/progress?fileId=f1')
-      .flush({ progress: { fileId: 'f1', fraction: 0.42, locator: { type: 'cfi', cfi: '/6/2' }, updatedAt: '2026-12-04T10:00:00Z' }, applied: true });
+      .flush({
+        progress: {
+          fileId: 'f1',
+          fraction: 0.42,
+          locator: { type: 'cfi', cfi: '/6/2' },
+          updatedAt: '2026-12-04T10:00:00Z',
+        },
+        applied: true,
+      });
     const progress = await promise;
     expect(progress?.fraction).toBe(0.42);
   });
@@ -113,9 +139,11 @@ describe('ReadingStateService', () => {
 
   it('pushes progress with deviceId and locator', async () => {
     authenticate();
-    const promise = service.pushProgress('f1', '/6/2!/4', 0.42, '2026-12-04T10:00:00Z');
+    const promise = service.pushProgress('f1', cfiLocator('/6/2!/4'), 0.42, '2026-12-04T10:00:00Z');
     await tick();
-    const request = http.expectOne((r) => r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT');
+    const request = http.expectOne(
+      (r) => r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT',
+    );
     const body = JSON.parse(request.request.body as string) as Record<string, unknown>;
     expect(body['fileId']).toBe('f1');
     expect(body['locator']).toEqual({ type: 'cfi', cfi: '/6/2!/4' });
@@ -127,13 +155,29 @@ describe('ReadingStateService', () => {
     expect(result?.applied).toBe(true);
   });
 
+  it('pushes an opaque page locator without converting it to CFI', async () => {
+    authenticate();
+    const locator = { type: 'page', page: 17, total: 120, section: { href: 'chapter-2.xhtml' } };
+    const promise = service.pushProgress('f1', locator, 0.14, '2026-12-04T10:00:00Z');
+    await tick();
+    const request = http.expectOne(
+      (r) => r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT',
+    );
+    expect(JSON.parse(request.request.body as string)['locator']).toEqual(locator);
+    request.flush({ progress: { fileId: 'f1', locator, fraction: 0.14 }, applied: true });
+    expect((await promise)?.progress.locator).toEqual(locator);
+  });
+
   it('reports applied=false with the effective server position', async () => {
     authenticate();
-    const promise = service.pushProgress('f1', '/6/2', 0.1, '2026-12-04T09:00:00Z');
+    const promise = service.pushProgress('f1', cfiLocator('/6/2'), 0.1, '2026-12-04T09:00:00Z');
     await tick();
     http
       .expectOne((r) => r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT')
-      .flush({ progress: { fileId: 'f1', fraction: 0.9, locator: { type: 'cfi', cfi: '/6/9' } }, applied: false });
+      .flush({
+        progress: { fileId: 'f1', fraction: 0.9, locator: { type: 'cfi', cfi: '/6/9' } },
+        applied: false,
+      });
     const result = await promise;
     expect(result?.applied).toBe(false);
     expect(result?.progress.fraction).toBe(0.9);
@@ -141,7 +185,7 @@ describe('ReadingStateService', () => {
 
   it('maps push failures to null (best-effort)', async () => {
     authenticate();
-    const promise = service.pushProgress('f1', '/6/2', 0.1, '2026-12-04T09:00:00Z');
+    const promise = service.pushProgress('f1', cfiLocator('/6/2'), 0.1, '2026-12-04T09:00:00Z');
     await tick();
     http
       .expectOne((r) => r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT')
@@ -160,7 +204,9 @@ describe('ReadingStateService', () => {
 
     const putPromise = service.putStatus('p1', 'done');
     await tick();
-    const putRequest = http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT');
+    const putRequest = http.expectOne(
+      (r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT',
+    );
     const body = JSON.parse(putRequest.request.body as string) as Record<string, unknown>;
     expect(body['status']).toBe('done');
     expect(body['publicationId']).toBe('p1');
@@ -173,20 +219,22 @@ describe('ReadingStateService', () => {
     service.continueReading(2, 10).subscribe();
     await tick();
     const continueRequest = http.expectOne(
-      (r) => r.urlWithParams === '/api/v1/reading/continue?page=2&pageSize=10'
+      (r) => r.urlWithParams === '/api/v1/reading/continue?page=2&pageSize=10',
     );
     continueRequest.flush({ items: [], page: 2, pageSize: 10, hasMore: false, total: 0 });
 
     service.shelf('done', 1, 20).subscribe();
     await tick();
     const shelfRequest = http.expectOne(
-      (r) => r.urlWithParams === '/api/v1/reading/statuses?status=done&page=1&pageSize=20'
+      (r) => r.urlWithParams === '/api/v1/reading/statuses?status=done&page=1&pageSize=20',
     );
     shelfRequest.flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
 
     service.history(1, 20).subscribe();
     await tick();
-    http.expectOne((r) => r.url.startsWith('/api/v1/reading/history')).flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/history'))
+      .flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
   });
 
   it('manages reading annotations through generated endpoints', async () => {
@@ -195,7 +243,9 @@ describe('ReadingStateService', () => {
     service.annotations('f1', 1, 200).subscribe();
     await tick();
     http
-      .expectOne((r) => r.urlWithParams === '/api/v1/reading/annotations?fileId=f1&page=1&pageSize=200')
+      .expectOne(
+        (r) => r.urlWithParams === '/api/v1/reading/annotations?fileId=f1&page=1&pageSize=200',
+      )
       .flush({ items: [], page: 1, pageSize: 200, hasMore: false, total: 0 });
 
     const createPromise = service.createAnnotation({
@@ -203,28 +253,34 @@ describe('ReadingStateService', () => {
       kind: 'note',
       locator: toLocator('/6/2!/4'),
       excerpt: 'контекст',
-      body: 'мысль'
+      body: 'мысль',
     });
     await tick();
-    const createRequest = http.expectOne((r) => r.url === '/api/v1/reading/annotations' && r.method === 'POST');
+    const createRequest = http.expectOne(
+      (r) => r.url === '/api/v1/reading/annotations' && r.method === 'POST',
+    );
     const createBody = JSON.parse(createRequest.request.body as string) as Record<string, unknown>;
     expect(createBody).toMatchObject({
       fileId: 'f1',
       kind: 'note',
       locator: { type: 'cfi', cfi: '/6/2!/4' },
       excerpt: 'контекст',
-      body: 'мысль'
+      body: 'мысль',
     });
     expect(typeof createBody['deviceId']).toBe('string');
-    createRequest.flush({ annotation: { id: 'a1', kind: 'note', locator: { type: 'cfi', cfi: '/6/2!/4' } } });
+    createRequest.flush({
+      annotation: { id: 'a1', kind: 'note', locator: { type: 'cfi', cfi: '/6/2!/4' } },
+    });
     expect((await createPromise)?.id).toBe('a1');
 
     const patchPromise = service.updateAnnotation('a1', { body: 'вторая редакция' });
     await tick();
-    const patchRequest = http.expectOne((r) => r.url === '/api/v1/reading/annotations' && r.method === 'PATCH');
+    const patchRequest = http.expectOne(
+      (r) => r.url === '/api/v1/reading/annotations' && r.method === 'PATCH',
+    );
     expect(JSON.parse(patchRequest.request.body as string)).toMatchObject({
       annotationId: 'a1',
-      body: 'вторая редакция'
+      body: 'вторая редакция',
     });
     patchRequest.flush({ annotation: { id: 'a1', kind: 'note', body: 'вторая редакция' } });
     expect((await patchPromise)?.body).toBe('вторая редакция');
@@ -232,7 +288,7 @@ describe('ReadingStateService', () => {
     const deletePromise = service.deleteAnnotation('a1');
     await tick();
     const deleteRequest = http.expectOne(
-      (r) => r.url === '/api/v1/reading/annotations/delete' && r.method === 'POST'
+      (r) => r.url === '/api/v1/reading/annotations/delete' && r.method === 'POST',
     );
     expect(JSON.parse(deleteRequest.request.body as string)).toEqual({ annotationId: 'a1' });
     deleteRequest.flush({ ok: true });
@@ -244,7 +300,7 @@ describe('ReadingStateService', () => {
     const createPromise = service.createAnnotation({
       fileId: 'f1',
       kind: 'highlight',
-      locator: toLocator('/6/2')
+      locator: toLocator('/6/2'),
     });
     await tick();
     http

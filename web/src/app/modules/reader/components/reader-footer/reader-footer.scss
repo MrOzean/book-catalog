@@ -1,0 +1,62 @@
+// Футер и полоса остаются непосредственными flex-элементами читалки.
+:host {
+  display: contents;
+}
+
+.reader__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  color: var(--reader-chrome-text, var(--color-text));
+  background: var(--reader-chrome-bg, var(--color-surface));
+  border-top: 1px solid var(--reader-chrome-border, var(--color-border));
+
+  .ant-btn {
+    color: inherit;
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+
+  // Слайдер внутри панели — от акцента панелей (иначе на сепии/тёмной
+  // теме книги акцент приложения слабо различим).
+  --ant-primary-color: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-3: color-mix(in srgb, var(--reader-chrome-accent, var(--color-accent)) 45%, transparent);
+  --ant-primary-4: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-color-deprecated-t-20: var(--reader-chrome-accent, var(--color-accent));
+  --ant-primary-color-deprecated-f-12: color-mix(
+    in srgb,
+    var(--reader-chrome-accent, var(--color-accent)) 20%,
+    transparent
+  );
+
+  // Рельс слайдера у zorro захардкожен — красим в бордер панели.
+  ::ng-deep .ant-slider-rail {
+    background-color: var(--reader-chrome-border, var(--color-border));
+  }
+}
+
+.reader__seek {
+  flex: 1;
+}
+
+.reader__progress {
+  min-width: 44px;
+  text-align: right;
+  color: var(--reader-chrome-muted, var(--color-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+// Компактный вид прогресса: тонкая полоса у нижней кромки.
+.reader__progressbar {
+  height: 3px;
+  background: var(--reader-chrome-border, var(--color-border));
+}
+
+.reader__progressbar-fill {
+  height: 100%;
+  background: var(--reader-chrome-accent, var(--color-accent));
+  transition: width 0.2s ease;
+}

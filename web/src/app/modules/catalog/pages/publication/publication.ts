@@ -29,7 +29,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
-import { isReadableFormat } from '@app/modules/reader/readable-formats';
+import { readerLink } from '@app/modules/reader/readable-formats';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -119,17 +119,14 @@ export class PublicationPage {
     return downloadUrl(file?.id, file?.format);
   });
 
-  /** Ссылка на читалку, если формат файла читается в браузере (fb2/epub). */
+  /** Ссылка на читалку строится тем же helper'ом, что на главной и в полках. */
   protected readonly readLink = computed(() => {
     const publication = this.publication();
     const file = publication?.file;
-    if (!publication?.id || !file?.id || file.availability === 'missing' || !isReadableFormat(file.format)) {
+    if (file?.availability === 'missing') {
       return null;
     }
-    return {
-      commands: ['/read', file.id],
-      queryParams: { format: file.format, publication: publication.id }
-    };
+    return readerLink(file?.id, file?.format, publication?.id);
   });
 
   /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */

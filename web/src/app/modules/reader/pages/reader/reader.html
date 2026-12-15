@@ -1,872 +1,101 @@
-<ng-template #colorSwatches let-annotation="annotation">
-  <div class="reader__swatches">
-    @for (color of highlightColors; track color) {
-      <button
-        type="button"
-        class="reader__swatch"
-        [class.reader__swatch--active]="annotation?.color === color"
-        [style.background]="color"
-        [attr.aria-label]="'reader.annotations.highlight' | transloco"
-        (click)="annotation ? changeAnnotationColor(annotation, color) : highlightSelection(color)"
-      ></button>
-    }
-    <label
-      class="reader__swatch reader__swatch--custom"
-      [class.reader__swatch--active]="annotation && !highlightColors.includes(annotation.color)"
-      [style.background]="annotation?.color || prefsService.prefs().customHighlightColor"
-      [attr.aria-label]="'reader.annotations.customColor' | transloco"
-      [title]="'reader.annotations.customColor' | transloco"
-    >
-      <input
-        type="color"
-        [value]="annotation?.color || prefsService.prefs().customHighlightColor"
-        (change)="onCustomColor($event, annotation ? 'peek' : 'selection')"
-      />
-    </label>
-  </div>
-</ng-template>
-
-<ng-template #selectionPopupContent>
-  <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null }" />
-  <button
-    nz-button
-    nzType="text"
-    nzSize="small"
-    type="button"
-    [attr.aria-label]="'reader.annotations.addNote' | transloco"
-    (click)="noteFromSelection()"
-  >
-    <span nz-icon nzType="edit"></span>
-  </button>
-</ng-template>
-
-<ng-template #peekPopupContent let-peek="peek">
-  @if (peek.annotation.excerpt) {
-    <div class="reader__peek-excerpt">
-      <q class="reader__quote">{{ peek.annotation.excerpt }}</q>
-    </div>
-  }
-  @if (peek.annotation.body) {
-    <div class="reader__peek-body">{{ peek.annotation.body }}</div>
-  }
-  @if (peek.annotation.kind !== 'bookmark') {
-    <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: peek.annotation }" />
-  }
-  <div class="reader__peek-actions">
-    @if (peek.annotation.kind !== 'bookmark') {
-      <button
-        nz-button
-        nzType="text"
-        nzSize="small"
-        type="button"
-        [attr.aria-label]="(peek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco"
-        (click)="editNote(peek.annotation)"
-      >
-        <span nz-icon nzType="edit"></span>
-      </button>
-    }
-    <button
-      nz-button
-      nzType="text"
-      nzSize="small"
-      type="button"
-      [attr.aria-label]="'reader.annotations.delete' | transloco"
-      (click)="removeAnnotation(peek.annotation)"
-    >
-      <span nz-icon nzType="delete"></span>
-    </button>
-    <button
-      nz-button
-      nzType="text"
-      nzSize="small"
-      type="button"
-      [attr.aria-label]="'reader.annotations.close' | transloco"
-      (click)="annotationPeek.set(null)"
-    >
-      <span nz-icon nzType="close"></span>
-    </button>
-  </div>
-</ng-template>
-
-<ng-template #barContent>
-  <a
-    nz-button
-    nzType="text"
-    [routerLink]="backLink()"
-    class="reader__back"
-    [attr.aria-label]="'reader.back' | transloco"
-  >
-    <span nz-icon nzType="close"></span>
-    @if (prefsService.prefs().header === 'full') {
-      <span class="reader__back-text">{{ 'reader.back' | transloco }}</span>
-    }
-  </a>
-  <button
-    nz-button
-    nzType="text"
-    type="button"
-    [disabled]="!canGoBack()"
-    [attr.aria-label]="'reader.historyBack' | transloco"
-    (click)="engine.historyBack()"
-  >
-    <span nz-icon nzType="left"></span>
-  </button>
-  <button
-    nz-button
-    nzType="text"
-    type="button"
-    [disabled]="!canGoForward()"
-    [attr.aria-label]="'reader.historyForward' | transloco"
-    (click)="engine.historyForward()"
-  >
-    <span nz-icon nzType="right"></span>
-  </button>
-  <div class="reader__title" [title]="title()">{{ title() }}</div>
-  @if (prefsService.prefs().footer !== 'full') {
-    <span class="reader__bar-progress">{{ progress() }}%</span>
-  }
-  <div class="reader__actions">
-    @if (annotationsEnabled()) {
-      <button
-        nz-button
-        nzType="text"
-        type="button"
-        [class.reader__action--active]="bookmarked()"
-        [attr.aria-label]="(bookmarked() ? 'reader.annotations.removeBookmark' : 'reader.annotations.addBookmark') | transloco"
-        (click)="toggleBookmark()"
-      >
-        <span nz-icon nzType="flag" [nzTheme]="bookmarked() ? 'fill' : 'outline'"></span>
-      </button>
-      <button
-        nz-button
-        nzType="text"
-        type="button"
-        [attr.aria-label]="'reader.annotations.title' | transloco"
-        (click)="annotationsOpen.set(true)"
-      >
-        <span nz-icon nzType="highlight"></span>
-      </button>
-    }
-    <button
-      nz-button
-      nzType="text"
-      type="button"
-      [disabled]="!toc().length"
-      [attr.aria-label]="'reader.toc' | transloco"
-      (click)="tocOpen.set(true)"
-    >
-      <span nz-icon nzType="menu"></span>
-    </button>
-    <button
-      nz-button
-      nzType="text"
-      type="button"
-      [attr.aria-label]="'reader.settings' | transloco"
-      (click)="settingsOpen.set(true)"
-    >
-      <span nz-icon nzType="setting"></span>
-    </button>
-  </div>
-</ng-template>
-
 <section class="reader" [ngStyle]="chromeVars()" [attr.lang]="languageService.current()">
-  @if (prefsService.prefs().header !== 'hidden') {
-    <header
-      #headerBar
-      class="reader__bar"
-      [class.reader__bar--compact]="prefsService.prefs().header === 'compact'"
-    >
-      <ng-container [ngTemplateOutlet]="barContent" />
-    </header>
-  } @else if (headerPeek()) {
-    <header #headerBar class="reader__bar reader__bar--overlay" (mouseleave)="headerPeek.set(false)">
-      <ng-container [ngTemplateOutlet]="barContent" />
-      <button
-        nz-button
-        nzType="text"
-        type="button"
-        [attr.aria-label]="'reader.headerHide' | transloco"
-        (click)="headerPeek.set(false)"
-      >
-        <span nz-icon nzType="up"></span>
-      </button>
-    </header>
-  } @else {
-    <div
-      class="reader__hotzone"
-      [attr.aria-label]="'reader.headerShow' | transloco"
-      (mouseenter)="headerPeek.set(true)"
-      (click)="headerPeek.set(true)"
-    ></div>
-  }
+  <bc-reader-header
+    [headerMode]="prefsService.prefs().header"
+    [footerMode]="prefsService.prefs().footer"
+    [title]="session.title()"
+    [progress]="session.progress()"
+    [backLink]="backLink()"
+    [canGoBack]="session.canGoBack()"
+    [canGoForward]="session.canGoForward()"
+    [annotationsEnabled]="annotations.annotationsEnabled()"
+    [bookmarked]="annotations.bookmarked()"
+    [tocAvailable]="session.toc().length > 0"
+    [headerPeek]="headerPeek()"
+    (historyBack)="session.historyBack()"
+    (historyForward)="session.historyForward()"
+    (bookmark)="annotations.toggleBookmark()"
+    (annotations)="annotations.open.set(true)"
+    (toc)="tocOpen.set(true)"
+    (settings)="settingsOpen.set(true)"
+    (headerPeekChange)="headerPeek.set($event)"
+  />
 
   <div class="reader__stage-wrap" #stageWrap>
     <div
       #stage
       class="reader__stage"
-      [class.reader__stage--hidden]="state() !== 'ready'"
+      [class.reader__stage--hidden]="session.state() !== 'ready'"
       (click)="onStageClick($event)"
     ></div>
-    @if (prefsService.prefs().annotationPopup === 'floating') {
-      @if (selectionDraft(); as draft) {
-        <!-- Попап создания: mousedown гасим, чтобы клик не схлопывал выделение в книге. -->
-        <div
-          #selectionPopup
-          class="reader__selection-popup"
-          [class.reader__selection-popup--below]="!draft.above"
-          [style.left.px]="draft.x"
-          [style.top.px]="draft.y"
-          (mousedown)="$event.preventDefault()"
-        >
-          <ng-container [ngTemplateOutlet]="selectionPopupContent" />
-        </div>
-      }
-      @if (annotationPeek(); as peek) {
-        <div
-          #peekPopup
-          class="reader__peek"
-          [class.reader__peek--below]="!peek.above"
-          [style.left.px]="peek.x"
-          [style.top.px]="peek.y"
-          (mousedown)="$event.preventDefault()"
-        >
-          <ng-container [ngTemplateOutlet]="peekPopupContent" [ngTemplateOutletContext]="{ peek: peek }" />
-        </div>
-      }
-    }
-    @if (state() === 'loading') {
-      <div class="reader__overlay">
-        <nz-spin nzSimple [nzTip]="'reader.loading' | transloco">{{ 'reader.loading' | transloco }}</nz-spin>
-      </div>
-    }
-    @if (state() === 'missing') {
-      <div class="reader__overlay">
-        <nz-result nzStatus="404" [nzTitle]="'reader.missing' | transloco" />
-      </div>
-    }
-    @if (state() === 'unsupported') {
-      <div class="reader__overlay">
-        <nz-result nzStatus="warning" [nzTitle]="'reader.unsupported' | transloco" />
-      </div>
-    }
-    @if (state() === 'offline') {
-      <div class="reader__overlay">
-        <nz-result
-          nzStatus="info"
-          [nzTitle]="'reader.offlineTitle' | transloco"
-          [nzSubTitle]="'reader.offlineSubtitle' | transloco"
-        >
-          <div nz-result-extra>
-            <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
-              {{ 'reader.offlineAction' | transloco }}
-            </a>
-          </div>
-        </nz-result>
-      </div>
-    }
-    @if (state() === 'error') {
-      <div class="reader__overlay">
-        <nz-result nzStatus="error" [nzTitle]="'reader.loadError' | transloco">
-          <div nz-result-extra>
-            <button nz-button nzType="primary" type="button" (click)="retry()">
-              {{ 'common.retry' | transloco }}
-            </button>
-          </div>
-        </nz-result>
-      </div>
-    }
+
+    <bc-reader-annotation-overlay
+      [mode]="prefsService.prefs().annotationPopup"
+      [selection]="annotations.selection()"
+      [peek]="annotations.peek()"
+      [customColor]="prefsService.prefs().customHighlightColor"
+      [sheetVars]="sheetVars()"
+      [topInset]="topInset()"
+      (selectionChange)="annotations.selection.set($event)"
+      (peekChange)="annotations.peek.set($event)"
+      (colorSelected)="annotations.onCustomColor($event.color, $event.target)"
+      (note)="annotations.noteFromSelection()"
+      (edit)="annotations.editNote($event)"
+      (remove)="annotations.remove($event)"
+      (dismissed)="annotations.dismissPopups()"
+    />
+
+    <bc-reader-state-overlay [state]="session.state()" (retry)="retry()" />
   </div>
 
-  <!-- Оверлей сноски постоянно в DOM (скрыт классом): попап-вью движка
-       вставляется в host ещё до рендера сноски, пересоздавать его нельзя. -->
-  <div
-    class="reader__footnote-backdrop"
-    [class.reader__footnote-backdrop--open]="!!footnote()"
-    (click)="closeFootnote()"
-  >
-    <div class="reader__footnote" [ngStyle]="footnoteVars()" (click)="$event.stopPropagation()">
-      <div class="reader__footnote-head">
-        <span class="reader__footnote-title">{{ 'reader.footnote.title' | transloco }}</span>
-        @if (footnote(); as note) {
-          @if (!note.hidden) {
-            <button nz-button nzType="text" nzSize="small" type="button" (click)="goToFootnote(note)">
-              {{ 'reader.footnote.go' | transloco }}
-            </button>
-          }
-        }
-        <button
-          nz-button
-          nzType="text"
-          nzSize="small"
-          type="button"
-          [attr.aria-label]="'reader.footnote.close' | transloco"
-          (click)="closeFootnote()"
-        >
-          <span nz-icon nzType="close"></span>
-        </button>
-      </div>
-      <div #footnoteHost class="reader__footnote-body"></div>
-    </div>
-  </div>
-
-  <!-- Режим попапа «Внизу экрана»: полноценный нижний лист с шапкой и действиями. -->
-  @if (prefsService.prefs().annotationPopup === 'bottom') {
-    @if (selectionDraft() || annotationPeek()) {
-      <div class="reader__annotation-sheet-backdrop" (click)="selectionDraft.set(null); annotationPeek.set(null)">
-        <div class="reader__annotation-sheet" [ngStyle]="footnoteVars()" (click)="$event.stopPropagation()">
-          <div class="reader__footnote-head">
-            <span class="reader__footnote-title">
-              @if (selectionDraft()) {
-                {{ 'reader.annotations.newTitle' | transloco }}
-              } @else if (annotationPeek(); as peek) {
-                {{ (peek.annotation.kind === 'bookmark' ? 'reader.annotations.bookmark' : peek.annotation.kind === 'note' ? 'reader.annotations.noteLabel' : 'reader.annotations.highlight') | transloco }}
-              }
-            </span>
-            @if (annotationPeek(); as peek) {
-              @if (peek.annotation.kind !== 'bookmark') {
-                <button nz-button nzType="text" nzSize="small" type="button" (click)="editNote(peek.annotation)">
-                  <span nz-icon nzType="edit"></span>
-                  {{ (peek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco }}
-                </button>
-              }
-              <button
-                nz-button
-                nzType="text"
-                nzSize="small"
-                type="button"
-                [attr.aria-label]="'reader.annotations.delete' | transloco"
-                (click)="removeAnnotation(peek.annotation)"
-              >
-                <span nz-icon nzType="delete"></span>
-              </button>
-            }
-            <button
-              nz-button
-              nzType="text"
-              nzSize="small"
-              type="button"
-              [attr.aria-label]="'reader.annotations.close' | transloco"
-              (click)="selectionDraft.set(null); annotationPeek.set(null)"
-            >
-              <span nz-icon nzType="close"></span>
-            </button>
-          </div>
-          <div class="reader__annotation-sheet-body">
-            @if (selectionDraft(); as draft) {
-              <q class="reader__quote reader__annotation-sheet-excerpt">{{ draft.text }}</q>
-              <div class="reader__annotation-sheet-footer">
-                <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null }" />
-                <button nz-button nzType="default" nzSize="small" type="button" (click)="noteFromSelection()">
-                  <span nz-icon nzType="edit"></span>
-                  {{ 'reader.annotations.addNote' | transloco }}
-                </button>
-              </div>
-            } @else if (annotationPeek(); as peek) {
-              @if (peek.annotation.excerpt) {
-                <q class="reader__quote reader__annotation-sheet-excerpt">{{ peek.annotation.excerpt }}</q>
-              }
-              @if (peek.annotation.body) {
-                <div class="reader__annotation-sheet-note">{{ peek.annotation.body }}</div>
-              }
-              @if (peek.annotation.kind !== 'bookmark') {
-                <div class="reader__annotation-sheet-footer">
-                  <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: peek.annotation }" />
-                </div>
-              }
-            }
-          </div>
-        </div>
-      </div>
-    }
-  }
-
-  @if (state() === 'ready') {
-    @if (prefsService.prefs().footer === 'full') {
-      <footer class="reader__footer">
-        <button
-          nz-button
-          nzType="text"
-          type="button"
-          [attr.aria-label]="'reader.prevPage' | transloco"
-          (click)="engine.prev()"
-        >
-          <span nz-icon nzType="left"></span>
-        </button>
-        <nz-slider
-          class="reader__seek"
-          [nzMin]="0"
-          [nzMax]="100"
-          [ngModel]="progress()"
-          nzTooltipVisible="never"
-          (nzOnAfterChange)="onSeek($event)"
-        />
-        <span class="reader__progress">{{ progress() }}%</span>
-        <button
-          nz-button
-          nzType="text"
-          type="button"
-          [attr.aria-label]="'reader.nextPage' | transloco"
-          (click)="engine.next()"
-        >
-          <span nz-icon nzType="right"></span>
-        </button>
-      </footer>
-    } @else if (prefsService.prefs().footer === 'bar') {
-      <div class="reader__progressbar" aria-hidden="true">
-        <div class="reader__progressbar-fill" [style.width.%]="progress()"></div>
-      </div>
-    }
-  }
-
-  <nz-drawer
-    [nzVisible]="tocOpen()"
-    nzPlacement="left"
-    [nzWidth]="360"
-    [nzTitle]="'reader.toc' | transloco"
-    (nzOnClose)="tocOpen.set(false)"
-  >
-    <ng-container *nzDrawerContent>
-      <ng-template #tocList let-items="items" let-depth="depth">
-        <ul class="reader__toc">
-          @for (item of items; track item) {
-            <li>
-              <button
-                type="button"
-                class="reader__toc-item"
-                [class.reader__toc-item--active]="item.href && item.href === currentTocHref()"
-                [style.padding-left.px]="8 + depth * 16"
-                (click)="goToTocItem(item)"
-              >
-                {{ item.label || ('reader.tocUntitled' | transloco) }}
-              </button>
-              @if (item.subitems?.length) {
-                <ng-container
-                  [ngTemplateOutlet]="tocList"
-                  [ngTemplateOutletContext]="{ items: item.subitems, depth: depth + 1 }"
-                />
-              }
-            </li>
-          }
-        </ul>
-      </ng-template>
-      <ng-container [ngTemplateOutlet]="tocList" [ngTemplateOutletContext]="{ items: toc(), depth: 0 }" />
-    </ng-container>
-  </nz-drawer>
-
-  <bc-reader-annotations-drawer
-    [open]="annotationsOpen()"
-    [groups]="groupedAnnotations()"
-    [isEmpty]="!annotations().length"
-    [sort]="annotationSort()"
-    [sectionCount]="sectionCount()"
-    (openChange)="annotationsOpen.set($event)"
-    (sortChange)="annotationSort.set($event)"
-    (goTo)="goToAnnotation($event)"
-    (edit)="editNote($event)"
-    (remove)="removeAnnotation($event)"
+  <bc-reader-footnote-sheet
+    #footnoteSheet
+    [footnote]="footnote()"
+    [vars]="sheetVars()"
+    (closed)="closeFootnote()"
+    (goTo)="goToFootnote($event)"
   />
 
-  <nz-modal
-    [nzVisible]="!!noteDraft()"
-    [nzWidth]="520"
-    [nzTitle]="(noteDraft()?.mode === 'edit' ? 'reader.annotations.editNote' : 'reader.annotations.newNote') | transloco"
-    [nzOkText]="'common.save' | transloco"
-    [nzCancelText]="'common.cancel' | transloco"
-    [nzOkDisabled]="!(noteDraft()?.text?.trim())"
-    (nzOnOk)="saveNoteDraft()"
-    (nzOnCancel)="noteDraft.set(null)"
-  >
-    <ng-container *nzModalContent>
-      @if (noteDraft(); as draft) {
-        @if (draft.excerpt) {
-          <blockquote class="reader__note-excerpt"><q class="reader__quote">{{ draft.excerpt }}</q></blockquote>
-        }
-        <bc-textarea
-          [label]="'reader.annotations.noteLabel' | transloco"
-          [hint]="'reader.annotations.noteHint' | transloco"
-          [ngModel]="draft.text"
-          (ngModelChange)="updateNoteDraftText($event)"
-          (submitted)="saveNoteDraft()"
-        />
-      }
-    </ng-container>
-  </nz-modal>
+  @if (session.state() === 'ready') {
+    <bc-reader-footer
+      [mode]="prefsService.prefs().footer"
+      [progress]="session.progress()"
+      (previous)="session.prev()"
+      (next)="session.next()"
+      (seek)="onSeek($event)"
+    />
+  }
 
-  <nz-drawer
-    [nzVisible]="settingsOpen()"
-    nzPlacement="right"
-    [nzWidth]="360"
-    [nzTitle]="'reader.settings' | transloco"
-    (nzOnClose)="settingsOpen.set(false)"
-  >
-    <ng-container *nzDrawerContent>
-      <div class="reader__settings">
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.theme.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'light', label: 'reader.theme.light' | transloco },
-              { value: 'sepia', label: 'reader.theme.sepia' | transloco },
-              { value: 'dark', label: 'reader.theme.dark' | transloco },
-              { value: 'custom', label: 'reader.theme.custom' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().theme"
-            (ngModelChange)="prefsService.update({ theme: $event })"
-          />
-          @if (prefsService.prefs().theme === 'custom') {
-            <div class="reader__custom">
-              <bc-color-input
-                [label]="'reader.custom.background' | transloco"
-                [ngModel]="prefsService.prefs().custom.background"
-                (ngModelChange)="prefsService.updateCustom({ background: $event })"
-              />
-              <bc-color-input
-                [label]="'reader.custom.color' | transloco"
-                [ngModel]="prefsService.prefs().custom.color"
-                (ngModelChange)="prefsService.updateCustom({ color: $event })"
-              />
-              <input
-                nz-input
-                type="text"
-                [placeholder]="'reader.custom.imageUrl' | transloco"
-                [ngModel]="customImageUrl()"
-                (ngModelChange)="onCustomImageUrl($event)"
-              />
-              <div class="reader__custom-image-actions">
-                <label class="reader__custom-file">
-                  <input type="file" accept="image/*" (change)="onCustomImageFile($event)" />
-                  {{ 'reader.custom.imageFile' | transloco }}
-                </label>
-                @if (prefsService.prefs().custom.image) {
-                  <button nz-button nzType="text" nzSize="small" type="button" (click)="prefsService.updateCustom({ image: '' })">
-                    {{ 'reader.custom.imageClear' | transloco }}
-                  </button>
-                }
-              </div>
-              @if (prefsService.prefs().custom.image) {
-                <bc-radio-group
-                  [options]="[
-                    { value: 'tile', label: 'reader.custom.imageTile' | transloco },
-                    { value: 'cover', label: 'reader.custom.imageCover' | transloco }
-                  ]"
-                  [ngModel]="prefsService.prefs().custom.imageMode"
-                  (ngModelChange)="prefsService.updateCustom({ imageMode: $event })"
-                />
-              }
-            </div>
-          }
-        </div>
+  <bc-reader-toc-drawer
+    [open]="tocOpen()"
+    [items]="session.toc()"
+    [currentHref]="session.currentTocHref()"
+    (openChange)="tocOpen.set($event)"
+    (goTo)="goToTocItem($event)"
+  />
 
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'paginated', label: 'reader.flow.paginated' | transloco },
-              { value: 'scrolled', label: 'reader.flow.scrolled' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().flow"
-            (ngModelChange)="prefsService.update({ flow: $event })"
-          />
-        </div>
+  <bc-reader-annotations-drawer
+    [open]="annotations.open()"
+    [groups]="annotations.grouped()"
+    [isEmpty]="!annotations.annotations().length"
+    [sort]="annotations.sort()"
+    [sectionCount]="annotations.sectionCount()"
+    (openChange)="annotations.open.set($event)"
+    (sortChange)="annotations.sort.set($event)"
+    (goTo)="annotations.goToAnnotation($event)"
+    (edit)="annotations.editNote($event)"
+    (remove)="annotations.remove($event)"
+  />
 
-        @if (prefsService.prefs().flow === 'paginated') {
-          <div class="reader__setting">
-            <span class="reader__setting-label">{{ 'reader.columns.title' | transloco }}</span>
-            <bc-radio-group
-              [options]="[
-                { value: 1, label: 'reader.columns.one' | transloco },
-                { value: 2, label: 'reader.columns.two' | transloco }
-              ]"
-              [ngModel]="prefsService.prefs().columns"
-              (ngModelChange)="prefsService.update({ columns: $event })"
-            />
-          </div>
-        }
+  <bc-reader-annotation-note-dialog
+    [draft]="annotations.noteDraft()"
+    (draftChange)="annotations.noteDraft.set($event)"
+    (saved)="annotations.saveNoteDraft()"
+  />
 
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.font.title' | transloco }}</span>
-          <nz-select
-            [ngModel]="prefsService.prefs().font"
-            [attr.aria-label]="'reader.font.title' | transloco"
-            (ngModelChange)="prefsService.update({ font: $event })"
-          >
-            @for (option of fontOptions; track option.value) {
-              <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco">
-                <span [style.font-family]="option.value === 'system' ? null : fontStackFor(option.value)">
-                  {{ option.labelKey | transloco }}
-                </span>
-              </nz-option>
-            }
-            @if (customFontOptions().length) {
-              <nz-option-group [nzLabel]="'reader.customFont.group' | transloco">
-                @for (option of customFontOptions(); track option.value) {
-                  <nz-option [nzValue]="option.value" [nzLabel]="option.label">
-                    <span [style.font-family]="option.label">{{ option.label }}</span>
-                  </nz-option>
-                }
-              </nz-option-group>
-            }
-          </nz-select>
-          <div class="reader__font-custom">
-            <div class="reader__font-custom-actions">
-              <label class="reader__custom-file">
-                <input type="file" multiple accept=".woff2,.woff,.ttf,.otf" (change)="onCustomFontFiles($event)" />
-                {{ 'reader.customFont.upload' | transloco }}
-              </label>
-            </div>
-            @for (font of prefsService.prefs().customFonts; track font.id) {
-              <div class="reader__font-item">
-                <input
-                  nz-input
-                  nzSize="small"
-                  type="text"
-                  [title]="font.fileName"
-                  [attr.aria-label]="'reader.customFont.nameAria' | transloco"
-                  [ngModel]="font.name"
-                  (ngModelChange)="onCustomFontName(font.id, $event)"
-                />
-                <button
-                  nz-button
-                  nzType="text"
-                  nzSize="small"
-                  type="button"
-                  [attr.aria-label]="'reader.customFont.delete' | transloco"
-                  (click)="removeCustomFont(font.id)"
-                >
-                  <span nz-icon nzType="delete"></span>
-                </button>
-              </div>
-            }
-            @if (prefsService.prefs().font === 'system') {
-              <input
-                nz-input
-                type="text"
-                [placeholder]="'reader.customFont.systemPlaceholder' | transloco"
-                [attr.aria-label]="'reader.customFont.systemPlaceholder' | transloco"
-                [ngModel]="prefsService.prefs().systemFontName"
-                (ngModelChange)="onSystemFontName($event)"
-              />
-            }
-            <div
-              class="reader__font-preview"
-              [style.font-family]="currentFontStack()"
-              [style.font-weight]="prefsService.prefs().fontWeight"
-              [style.font-style]="
-                prefsService.prefs().italic === 'on' ? 'italic' : prefsService.prefs().italic === 'off' ? 'normal' : null
-              "
-            >
-              {{ 'reader.customFont.preview' | transloco }}
-            </div>
-          </div>
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.weight.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 300, label: 'reader.weight.light' | transloco },
-              { value: 400, label: 'reader.weight.normal' | transloco },
-              { value: 500, label: 'reader.weight.medium' | transloco },
-              { value: 600, label: 'reader.weight.semibold' | transloco },
-              { value: 700, label: 'reader.weight.bold' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().fontWeight"
-            (ngModelChange)="prefsService.update({ fontWeight: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.italic.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'auto', label: 'reader.italic.auto' | transloco },
-              { value: 'off', label: 'reader.italic.off' | transloco },
-              { value: 'on', label: 'reader.italic.on' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().italic"
-            (ngModelChange)="prefsService.update({ italic: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.fontSize' | transloco }}</span>
-          <div class="reader__font-size">
-            <button
-              nz-button
-              nzType="default"
-              type="button"
-              [disabled]="prefsService.prefs().fontSize <= fontSizeMin"
-              [attr.aria-label]="'reader.fontSizeDown' | transloco"
-              (click)="changeFontSize(-fontSizeStep)"
-            >
-              <span nz-icon nzType="minus"></span>
-            </button>
-            <span class="reader__font-size-value">{{ prefsService.prefs().fontSize }}%</span>
-            <button
-              nz-button
-              nzType="default"
-              type="button"
-              [disabled]="prefsService.prefs().fontSize >= fontSizeMax"
-              [attr.aria-label]="'reader.fontSizeUp' | transloco"
-              (click)="changeFontSize(fontSizeStep)"
-            >
-              <span nz-icon nzType="plus"></span>
-            </button>
-          </div>
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.lineHeight' | transloco }}</span>
-          <nz-slider
-            [nzMin]="lineHeightMin"
-            [nzMax]="lineHeightMax"
-            [nzStep]="0.1"
-            [ngModel]="prefsService.prefs().lineHeight"
-            (ngModelChange)="prefsService.update({ lineHeight: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.margin' | transloco }}</span>
-          <nz-slider
-            [nzMin]="marginMin"
-            [nzMax]="marginMax"
-            [nzStep]="marginStep"
-            [ngModel]="prefsService.prefs().margin"
-            (ngModelChange)="prefsService.update({ margin: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.inlineSize' | transloco }}</span>
-          <nz-slider
-            [nzMin]="inlineSizeMin"
-            [nzMax]="inlineSizeMax"
-            [nzStep]="inlineSizeStep"
-            [ngModel]="prefsService.prefs().maxInlineSize"
-            (ngModelChange)="prefsService.update({ maxInlineSize: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.chrome.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'app', label: 'reader.chrome.app' | transloco },
-              { value: 'book', label: 'reader.chrome.book' | transloco },
-              { value: 'transparent', label: 'reader.chrome.transparent' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().chrome"
-            (ngModelChange)="prefsService.update({ chrome: $event })"
-          />
-          @if (prefsService.prefs().chrome !== 'app') {
-            <bc-color-input
-              [label]="'reader.chrome.color' | transloco"
-              [ngModel]="chromeVars()['--reader-chrome-text']"
-              (ngModelChange)="prefsService.update({ chromeColor: $event })"
-            >
-              <button
-                nz-button
-                nzType="text"
-                nzSize="small"
-                type="button"
-                [disabled]="!prefsService.prefs().chromeColor"
-                (click)="prefsService.update({ chromeColor: '' })"
-              >
-                {{ 'reader.chrome.auto' | transloco }}
-              </button>
-            </bc-color-input>
-            <bc-color-input
-              [label]="'reader.chrome.accent' | transloco"
-              [ngModel]="chromeVars()['--reader-chrome-accent']"
-              (ngModelChange)="prefsService.update({ chromeAccent: $event })"
-            >
-              <button
-                nz-button
-                nzType="text"
-                nzSize="small"
-                type="button"
-                [disabled]="!prefsService.prefs().chromeAccent"
-                (click)="prefsService.update({ chromeAccent: '' })"
-              >
-                {{ 'reader.chrome.auto' | transloco }}
-              </button>
-            </bc-color-input>
-          }
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.input.title' | transloco }}</span>
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().clickTurn"
-            (ngModelChange)="prefsService.update({ clickTurn: $event })"
-          >
-            {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.clickScrolled' : 'reader.input.clickPaginated') | transloco }}
-          </label>
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().wheelTurn"
-            (ngModelChange)="prefsService.update({ wheelTurn: $event })"
-          >
-            {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.wheelScrolled' : 'reader.input.wheelPaginated') | transloco }}
-          </label>
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().swipeTurn"
-            (ngModelChange)="prefsService.update({ swipeTurn: $event })"
-          >
-            {{ (prefsService.prefs().flow === 'scrolled' ? 'reader.input.swipeScrolled' : 'reader.input.swipePaginated') | transloco }}
-          </label>
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.footnote.modeTitle' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'popup', label: 'reader.footnote.modePopup' | transloco },
-              { value: 'navigate', label: 'reader.footnote.modeNavigate' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().footnoteMode"
-            (ngModelChange)="prefsService.update({ footnoteMode: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'floating', label: 'reader.annotations.popupFloating' | transloco },
-              { value: 'bottom', label: 'reader.annotations.popupBottom' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().annotationPopup"
-            (ngModelChange)="prefsService.update({ annotationPopup: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.header.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'full', label: 'reader.header.full' | transloco },
-              { value: 'compact', label: 'reader.header.compact' | transloco },
-              { value: 'hidden', label: 'reader.header.hidden' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().header"
-            (ngModelChange)="prefsService.update({ header: $event })"
-          />
-        </div>
-
-        <div class="reader__setting">
-          <span class="reader__setting-label">{{ 'reader.footer.title' | transloco }}</span>
-          <bc-radio-group
-            [options]="[
-              { value: 'full', label: 'reader.footer.full' | transloco },
-              { value: 'bar', label: 'reader.footer.bar' | transloco },
-              { value: 'off', label: 'reader.footer.off' | transloco }
-            ]"
-            [ngModel]="prefsService.prefs().footer"
-            (ngModelChange)="prefsService.update({ footer: $event })"
-          />
-        </div>
-      </div>
-    </ng-container>
-  </nz-drawer>
+  <bc-reader-settings-drawer
+    [open]="settingsOpen()"
+    [chromeVars]="chromeVars()"
+    [typography]="session.capabilities().typography"
+    (openChange)="settingsOpen.set($event)"
+  />
 </section>

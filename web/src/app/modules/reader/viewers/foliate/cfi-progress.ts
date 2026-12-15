@@ -1,4 +1,4 @@
-import * as CFI from './vendor/foliate-js/epubcfi.js';
+import * as CFI from '../../vendor/foliate-js/epubcfi.js';
 
 /**
  * Доля текста секции (0..1) до начала диапазона CFI. Шаг `/6/N` (spine)

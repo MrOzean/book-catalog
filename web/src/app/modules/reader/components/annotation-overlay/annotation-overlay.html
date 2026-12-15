@@ -1,0 +1,152 @@
+<ng-template #colorSwatches let-annotation="annotation" let-target="target">
+  <div class="annotation__swatches">
+    @for (color of highlightColors; track color) {
+      <button
+        type="button"
+        class="annotation__swatch"
+        [class.annotation__swatch--active]="annotation?.color === color"
+        [style.background]="color"
+        [attr.aria-label]="'reader.annotations.highlight' | transloco"
+        (click)="chooseColor(color, target)"
+      ></button>
+    }
+    <label
+      class="annotation__swatch annotation__swatch--custom"
+      [class.annotation__swatch--active]="annotation && !highlightColors.includes(annotation.color)"
+      [style.background]="annotation?.color || customColor()"
+      [attr.aria-label]="'reader.annotations.customColor' | transloco"
+      [title]="'reader.annotations.customColor' | transloco"
+    >
+      <input
+        type="color"
+        [value]="annotation?.color || customColor()"
+        (change)="customColorChanged($event, target)"
+      />
+    </label>
+  </div>
+</ng-template>
+
+<ng-template #selectionContent>
+  <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null, target: 'selection' }" />
+  <button
+    nz-button
+    nzType="text"
+    nzSize="small"
+    type="button"
+    [attr.aria-label]="'reader.annotations.addNote' | transloco"
+    (click)="note.emit()"
+  >
+    <span nz-icon nzType="edit"></span>
+  </button>
+</ng-template>
+
+<ng-template #peekContent let-peek="peek">
+  @if (peek.annotation.excerpt) {
+    <div class="annotation__peek-excerpt">
+      <q class="annotation__quote">{{ peek.annotation.excerpt }}</q>
+    </div>
+  }
+  @if (peek.annotation.body) {
+    <div class="annotation__peek-body">{{ peek.annotation.body }}</div>
+  }
+  @if (peek.annotation.kind !== 'bookmark') {
+    <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: peek.annotation, target: 'peek' }" />
+  }
+  <div class="annotation__peek-actions">
+    @if (peek.annotation.kind !== 'bookmark') {
+      <button
+        nz-button
+        nzType="text"
+        nzSize="small"
+        type="button"
+        [attr.aria-label]="(peek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco"
+        (click)="edit.emit(peek.annotation)"
+      >
+        <span nz-icon nzType="edit"></span>
+      </button>
+    }
+    <button nz-button nzType="text" nzSize="small" type="button" [attr.aria-label]="'reader.annotations.delete' | transloco" (click)="remove.emit(peek.annotation)">
+      <span nz-icon nzType="delete"></span>
+    </button>
+    <button nz-button nzType="text" nzSize="small" type="button" [attr.aria-label]="'reader.annotations.close' | transloco" (click)="dismissed.emit()">
+      <span nz-icon nzType="close"></span>
+    </button>
+  </div>
+</ng-template>
+
+@if (mode() === 'floating') {
+  @if (selection(); as draft) {
+    <div
+      #selectionPopup
+      class="annotation__selection-popup"
+      [style.left.px]="draft.x"
+      [style.top.px]="draft.y"
+      (mousedown)="$event.preventDefault()"
+    >
+      <ng-container [ngTemplateOutlet]="selectionContent" />
+    </div>
+  }
+  @if (peek(); as currentPeek) {
+    <div
+      #peekPopup
+      class="annotation__peek"
+      [style.left.px]="currentPeek.x"
+      [style.top.px]="currentPeek.y"
+      (mousedown)="$event.preventDefault()"
+    >
+      <ng-container [ngTemplateOutlet]="peekContent" [ngTemplateOutletContext]="{ peek: currentPeek }" />
+    </div>
+  }
+} @else if (selection() || peek()) {
+  <div class="annotation__sheet-backdrop" (click)="dismissed.emit()">
+    <div class="annotation__sheet" [ngStyle]="sheetVars()" (click)="$event.stopPropagation()">
+      <div class="annotation__sheet-head">
+        <span class="annotation__sheet-title">
+          @if (selection()) {
+            {{ 'reader.annotations.newTitle' | transloco }}
+          } @else if (peek(); as currentPeek) {
+            {{ (currentPeek.annotation.kind === 'bookmark' ? 'reader.annotations.bookmark' : currentPeek.annotation.kind === 'note' ? 'reader.annotations.noteLabel' : 'reader.annotations.highlight') | transloco }}
+          }
+        </span>
+        @if (peek(); as currentPeek) {
+          @if (currentPeek.annotation.kind !== 'bookmark') {
+            <button nz-button nzType="text" nzSize="small" type="button" (click)="edit.emit(currentPeek.annotation)">
+              <span nz-icon nzType="edit"></span>
+              {{ (currentPeek.annotation.kind === 'note' ? 'reader.annotations.editNote' : 'reader.annotations.addNote') | transloco }}
+            </button>
+          }
+          <button nz-button nzType="text" nzSize="small" type="button" [attr.aria-label]="'reader.annotations.delete' | transloco" (click)="remove.emit(currentPeek.annotation)">
+            <span nz-icon nzType="delete"></span>
+          </button>
+        }
+        <button nz-button nzType="text" nzSize="small" type="button" [attr.aria-label]="'reader.annotations.close' | transloco" (click)="dismissed.emit()">
+          <span nz-icon nzType="close"></span>
+        </button>
+      </div>
+      <div class="annotation__sheet-body">
+        @if (selection(); as draft) {
+          <q class="annotation__quote annotation__sheet-excerpt">{{ draft.text }}</q>
+          <div class="annotation__sheet-footer">
+            <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: null, target: 'selection' }" />
+            <button nz-button nzType="default" nzSize="small" type="button" (click)="note.emit()">
+              <span nz-icon nzType="edit"></span>
+              {{ 'reader.annotations.addNote' | transloco }}
+            </button>
+          </div>
+        } @else if (peek(); as currentPeek) {
+          @if (currentPeek.annotation.excerpt) {
+            <q class="annotation__quote annotation__sheet-excerpt">{{ currentPeek.annotation.excerpt }}</q>
+          }
+          @if (currentPeek.annotation.body) {
+            <div class="annotation__sheet-note">{{ currentPeek.annotation.body }}</div>
+          }
+          @if (currentPeek.annotation.kind !== 'bookmark') {
+            <div class="annotation__sheet-footer">
+              <ng-container [ngTemplateOutlet]="colorSwatches" [ngTemplateOutletContext]="{ annotation: currentPeek.annotation, target: 'peek' }" />
+            </div>
+          }
+        }
+      </div>
+    </div>
+  </div>
+}

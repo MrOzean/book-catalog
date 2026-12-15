@@ -1,0 +1,238 @@
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+
+import type { ReaderLocator } from '@app/services/reading/reader-locator';
+import { ReaderStepTimeoutError, withReaderTimeout } from './reader-async';
+import type {
+  ReaderBookManifest,
+  ReaderCapabilities,
+  ReaderLocation,
+  ReaderOpenCallbacks,
+  ReaderSectionInfo,
+  ReaderTextAnnotationEngine
+} from './reader-contract';
+import { ReaderPrefsService, type ReaderPrefs } from './reader-prefs';
+import { ReaderProgressService } from './reader-progress';
+import { ReaderSourceError, ReaderSourceService } from './reader-source';
+import { ReaderOpenCancelledError } from './reader-contract';
+import { ReaderViewerRegistry, UnsupportedReaderFormatError } from './reader-viewer.registry';
+
+const ENGINE_TIMEOUT_MS = 60_000;
+
+export type ReaderState = 'loading' | 'ready' | 'missing' | 'unsupported' | 'error' | 'offline';
+
+export interface ReaderOpenRequest {
+  fileId: string;
+  format: string;
+  publicationId: string;
+}
+
+const NO_CAPABILITIES: ReaderCapabilities = {
+  history: false,
+  seek: false,
+  typography: false,
+  textAnnotations: false,
+  footnotes: false
+};
+
+/** Координатор открытой книги: source → viewer → restore, навигация и lifecycle. */
+@Injectable()
+export class ReaderSession {
+  private readonly sources = inject(ReaderSourceService);
+  private readonly registry = inject(ReaderViewerRegistry);
+  private readonly progressService = inject(ReaderProgressService);
+  private readonly prefs = inject(ReaderPrefsService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly state = signal<ReaderState>('loading');
+  readonly title = signal('');
+  readonly toc = signal<ReaderBookManifest['toc']>([]);
+  readonly progress = signal(0);
+  readonly currentTocHref = signal('');
+  readonly currentTocLabel = signal('');
+  readonly currentLocator = signal<ReaderLocator | null>(null);
+  readonly canGoBack = signal(false);
+  readonly canGoForward = signal(false);
+  readonly capabilities = signal<ReaderCapabilities>(NO_CAPABILITIES);
+  readonly sectionMetas = signal<ReaderSectionInfo[]>([]);
+
+  private viewer: import('./reader-contract').ReaderViewer | null = null;
+  private abort: AbortController | null = null;
+  private generation = 0;
+  private host: HTMLElement | null = null;
+  private request: ReaderOpenRequest | null = null;
+
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      void this.progressService.flush();
+      this.progressService.destroy();
+      this.abort?.abort();
+      this.generation += 1;
+      this.viewer?.destroy();
+      this.viewer = null;
+    });
+  }
+
+  get fileId(): string {
+    return this.request?.fileId ?? '';
+  }
+
+  get textAnnotations(): ReaderTextAnnotationEngine | undefined {
+    return this.viewer?.textAnnotations;
+  }
+
+  async open(host: HTMLElement, request: ReaderOpenRequest, callbacks: ReaderOpenCallbacks): Promise<void> {
+    this.host = host;
+    this.request = request;
+    const generation = ++this.generation;
+    this.abort?.abort();
+    const abort = new AbortController();
+    this.abort = abort;
+    this.progressService.destroy();
+    this.viewer?.destroy();
+    this.viewer = null;
+    this.capabilities.set(NO_CAPABILITIES);
+    this.state.set('loading');
+    this.sectionMetas.set([]);
+
+    try {
+      const source = await this.sources.load(request.fileId, request.format, request.publicationId, abort.signal);
+      this.ensureCurrent(generation, abort.signal);
+      const [viewer, saved] = await withReaderTimeout(
+        Promise.all([
+          this.registry.create(source.localFormat),
+          this.progressService.restore(source.fileId, source.localFormat)
+        ]),
+        ENGINE_TIMEOUT_MS,
+        'подготовка движка и позиции'
+      );
+      this.ensureCurrent(generation, abort.signal);
+      this.viewer = viewer;
+      this.capabilities.set(viewer.capabilities);
+      const isCurrent = (): boolean => generation === this.generation && !abort.signal.aborted;
+      const guarded: ReaderOpenCallbacks = {
+        onRelocate: (location) => {
+          if (isCurrent()) {
+            this.onRelocate(location);
+            callbacks.onRelocate(location);
+          }
+        },
+        onLoad: callbacks.onLoad ? (doc) => isCurrent() && callbacks.onLoad?.(doc) : undefined,
+        onRendererRelocate: callbacks.onRendererRelocate
+          ? (detail) => isCurrent() && callbacks.onRendererRelocate?.(detail)
+          : undefined,
+        onFootnoteBeforeRender: callbacks.onFootnoteBeforeRender
+          ? (view) => isCurrent() && callbacks.onFootnoteBeforeRender?.(view)
+          : undefined,
+        onFootnote: callbacks.onFootnote ? (detail) => isCurrent() && callbacks.onFootnote?.(detail) : undefined,
+        navigateFootnotes: callbacks.navigateFootnotes,
+        onHistoryChange: (canGoBack, canGoForward) => {
+          if (isCurrent()) {
+            this.canGoBack.set(canGoBack);
+            this.canGoForward.set(canGoForward);
+            callbacks.onHistoryChange?.(canGoBack, canGoForward);
+          }
+        },
+        onAnnotationHit: callbacks.onAnnotationHit
+          ? (hit) => isCurrent() && callbacks.onAnnotationHit?.(hit)
+          : undefined
+      };
+      const manifest = await withReaderTimeout(
+        viewer.open(host, source, guarded, abort.signal),
+        ENGINE_TIMEOUT_MS,
+        'открытие книги'
+      );
+      this.ensureCurrent(generation, abort.signal);
+      this.title.set(manifest.title);
+      this.toc.set(manifest.toc);
+      this.sectionMetas.set(viewer.textAnnotations?.sectionMetas() ?? []);
+      viewer.setPreferences?.(this.prefs.prefs());
+      await withReaderTimeout(viewer.init(saved?.locator ?? null), ENGINE_TIMEOUT_MS, 'показ первой страницы');
+      this.ensureCurrent(generation, abort.signal);
+      this.state.set('ready');
+      this.sources.registerOpened(source, manifest.title);
+    } catch (error) {
+      if (generation !== this.generation || error instanceof ReaderOpenCancelledError || abort.signal.aborted) {
+        return;
+      }
+      console.error('reader: не удалось открыть книгу', error);
+      abort.abort();
+      this.viewer?.destroy();
+      this.viewer = null;
+      if (error instanceof ReaderSourceError) {
+        this.state.set(error.state);
+      } else if (error instanceof UnsupportedReaderFormatError) {
+        this.state.set('unsupported');
+      } else if (error instanceof ReaderStepTimeoutError) {
+        this.state.set('error');
+      } else {
+        this.state.set('error');
+      }
+    }
+  }
+
+  async retry(callbacks: ReaderOpenCallbacks): Promise<void> {
+    if (this.host && this.request) {
+      await this.open(this.host, this.request, callbacks);
+    }
+  }
+
+  setPreferences(prefs: ReaderPrefs): void {
+    this.viewer?.setPreferences?.(prefs);
+  }
+
+  next(): void {
+    this.viewer?.next();
+  }
+
+  prev(): void {
+    this.viewer?.prev();
+  }
+
+  goLeft(): void {
+    this.viewer?.goLeft();
+  }
+
+  goRight(): void {
+    this.viewer?.goRight();
+  }
+
+  goTo(target: string): void {
+    this.viewer?.goTo(target);
+  }
+
+  goToLocator(locator: ReaderLocator): void {
+    this.viewer?.goToLocator?.(locator);
+  }
+
+  goToFraction(fraction: number): void {
+    if (this.capabilities().seek) {
+      this.viewer?.goToFraction(fraction);
+    }
+  }
+
+  scrollBy(delta: number): void {
+    this.viewer?.scrollBy?.(delta);
+  }
+
+  historyBack(): void {
+    this.viewer?.historyBack();
+  }
+
+  historyForward(): void {
+    this.viewer?.historyForward();
+  }
+
+  private onRelocate(location: ReaderLocation): void {
+    this.progress.set(Math.round(location.fraction * 100));
+    this.currentTocHref.set(location.tocHref);
+    this.currentTocLabel.set(location.tocLabel);
+    this.currentLocator.set(location.locator);
+    this.progressService.record(location);
+  }
+
+  private ensureCurrent(generation: number, signal: AbortSignal): void {
+    if (generation !== this.generation || signal.aborted) {
+      throw new ReaderOpenCancelledError('открытие книги заменено новым запросом');
+    }
+  }
+}

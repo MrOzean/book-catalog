@@ -1,5 +1,5 @@
 import { cfiSectionFraction } from './cfi-progress';
-import { fromRange } from './vendor/foliate-js/epubcfi.js';
+import { fromRange } from '../../vendor/foliate-js/epubcfi.js';
 
 function docWithParagraphs(): Document {
   return new DOMParser().parseFromString(

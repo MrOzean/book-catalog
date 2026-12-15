@@ -1,0 +1,22 @@
+<div
+  class="footnote__backdrop"
+  [class.footnote__backdrop--open]="!!footnote()"
+  (click)="closed.emit()"
+>
+  <div class="footnote" [ngStyle]="vars()" (click)="$event.stopPropagation()">
+    <div class="footnote__head">
+      <span class="footnote__title">{{ 'reader.footnote.title' | transloco }}</span>
+      @if (footnote(); as note) {
+        @if (!note.hidden) {
+          <button nz-button nzType="text" nzSize="small" type="button" (click)="goTo.emit(note)">
+            {{ 'reader.footnote.go' | transloco }}
+          </button>
+        }
+      }
+      <button nz-button nzType="text" nzSize="small" type="button" [attr.aria-label]="'reader.footnote.close' | transloco" (click)="closed.emit()">
+        <span nz-icon nzType="close"></span>
+      </button>
+    </div>
+    <div #footnoteHost class="footnote__body"></div>
+  </div>
+</div>

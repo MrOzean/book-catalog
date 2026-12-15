@@ -1,0 +1,13 @@
+// Абсолютный оверлей позиционируется относительно stage-wrap страницы.
+:host {
+  display: contents;
+}
+
+.reader__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-background);
+}

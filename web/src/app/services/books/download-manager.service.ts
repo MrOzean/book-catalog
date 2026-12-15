@@ -2,11 +2,11 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
-import { coverUrl, downloadUrl } from '@app/services/format';
+import { coverUrl } from '@app/services/format';
 import { createLocalCollection } from '@app/services/local-db';
-import { SERVER_CONVERTED_FORMATS } from '@app/modules/reader/readable-formats';
 import { CoverCache } from '@app/ui/cover/cover-cache';
 import { BookFileStore } from './book-file-store';
+import { resolveBookSource } from './book-source-resolver';
 import { Xxh64 } from './xxh64';
 
 export type DownloadState = 'downloading' | 'ready' | 'failed';
@@ -75,7 +75,9 @@ export class DownloadManager {
 
   private readonly itemsSignal = signal<DownloadDoc[]>([]);
   readonly items = this.itemsSignal.asReadonly();
-  readonly activeCount = computed(() => this.itemsSignal().filter((item) => item.state === 'downloading').length);
+  readonly activeCount = computed(
+    () => this.itemsSignal().filter((item) => item.state === 'downloading').length,
+  );
   /** Кэш проверок наличия файла в OPFS (включая книги, открытые онлайн). */
   private readonly localPresence = new Map<string, boolean>();
 
@@ -99,7 +101,12 @@ export class DownloadManager {
     const docs = await this.collection.find({ userId }, { async: true }).fetch();
     for (const doc of docs) {
       if (doc.state === 'downloading' && !this.abortControllers.has(doc.id)) {
-        await this.put({ ...doc, state: 'failed', error: 'interrupted', updatedAt: new Date().toISOString() });
+        await this.put({
+          ...doc,
+          state: 'failed',
+          error: 'interrupted',
+          updatedAt: new Date().toISOString(),
+        });
       }
     }
     await this.reloadSignal(userId);
@@ -109,19 +116,30 @@ export class DownloadManager {
   async download(publication: catalog_Publication): Promise<void> {
     const userId = this.ownerId();
     const file = publication.file;
-    if (!userId || !publication.id || !file?.id || !file.format || file.availability === 'missing') {
+    if (
+      !userId ||
+      !publication.id ||
+      !file?.id ||
+      !file.format ||
+      file.availability === 'missing'
+    ) {
       return;
     }
-    const format = file.format.toLowerCase();
-    const convert = SERVER_CONVERTED_FORMATS.includes(format) ? 'fb2' : undefined;
-    const localFormat = convert ?? format;
+    const source = resolveBookSource(file.id, file.format);
+    if (!source) {
+      return;
+    }
+    const format = source.sourceFormat;
+    const convert = source.convert;
+    const localFormat = source.localFormat;
+    const opfsFormat = source.opfsFormat;
     const id = `${userId}:${file.id}`;
     if (this.abortControllers.has(id)) {
       return;
     }
 
     const now = new Date().toISOString();
-    const resumeFrom = await this.bookFiles.partSize(file.id, localFormat);
+    const resumeFrom = await this.bookFiles.partSize(file.id, opfsFormat);
     const existing = await this.collection.findOne({ id }, { async: true });
     let doc: DownloadDoc = {
       id,
@@ -139,11 +157,14 @@ export class DownloadManager {
       bytesTotal: file.size ?? 0,
       bytesReceived: resumeFrom,
       createdAt: existing?.createdAt ?? now,
-      updatedAt: now
+      updatedAt: now,
     };
     if (resumeFrom > 0) {
       const quota = await this.estimateQuota();
-      if (quota.quota > 0 && quota.quota - quota.usage < Math.max(0, (file.size ?? 0) - resumeFrom)) {
+      if (
+        quota.quota > 0 &&
+        quota.quota - quota.usage < Math.max(0, (file.size ?? 0) - resumeFrom)
+      ) {
         await this.fail(doc, 'Недостаточно места в хранилище браузера');
         return;
       }
@@ -170,9 +191,13 @@ export class DownloadManager {
         void navigator.storage.persist().catch(() => false);
       }
 
-      const headers: Record<string, string> = resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {};
-      const url = downloadUrl(file.id, format, convert);
-      const response = await fetch(url ?? '', { headers, signal: controller.signal, credentials: 'same-origin' });
+      const headers: Record<string, string> =
+        resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {};
+      const response = await fetch(source.downloadUrl, {
+        headers,
+        signal: controller.signal,
+        credentials: 'same-origin',
+      });
       if (response.status === 416 && resumeFrom > 0) {
         // Сервер считает диапазон невалидным — локальный .part уже полный.
         if (!file.size || resumeFrom === file.size) {
@@ -186,7 +211,11 @@ export class DownloadManager {
 
       const resumed = response.status === 206 && resumeFrom > 0;
       let received = resumed ? resumeFrom : 0;
-      doc = { ...doc, bytesTotal: totalBytesFromHeaders(response.headers, received), bytesReceived: received };
+      doc = {
+        ...doc,
+        bytesTotal: totalBytesFromHeaders(response.headers, received),
+        bytesReceived: received,
+      };
 
       // Серверный xxh64 сырых байтов файла сверяем только при загрузке с нуля
       // (и не для серверной конвертации, где байты результата другие).
@@ -194,7 +223,7 @@ export class DownloadManager {
       const hasher = !resumed && !convert && hashHeader.startsWith('xxh64:') ? new Xxh64() : null;
       const expectedHash = hasher ? hashHeader.slice('xxh64:'.length).toLowerCase() : '';
 
-      const writable = await this.bookFiles.openPart(file.id, localFormat, resumed);
+      const writable = await this.bookFiles.openPart(file.id, opfsFormat, resumed);
       if (!writable) {
         throw new Error('OPFS недоступен');
       }
@@ -233,16 +262,24 @@ export class DownloadManager {
         throw new Error(`Загружено ${received} из ${doc.bytesTotal} байт`);
       }
       if (hasher && hasher.digestHex() !== expectedHash) {
-        await this.bookFiles.deletePart(file.id, localFormat);
-        await this.fail({ ...doc, bytesReceived: 0 }, 'Контрольная сумма не совпала — файл повреждён');
+        await this.bookFiles.deletePart(file.id, opfsFormat);
+        await this.fail(
+          { ...doc, bytesReceived: 0 },
+          'Контрольная сумма не совпала — файл повреждён',
+        );
         return;
       }
       await this.finish({ ...doc, bytesReceived: received }, received);
     } catch (err) {
       if (isAbortError(err)) {
-        await this.put({ ...doc, state: 'failed', error: 'cancelled', updatedAt: new Date().toISOString() });
+        await this.put({
+          ...doc,
+          state: 'failed',
+          error: 'cancelled',
+          updatedAt: new Date().toISOString(),
+        });
       } else {
-        const partSize = await this.bookFiles.partSize(file.id, localFormat);
+        const partSize = await this.bookFiles.partSize(file.id, opfsFormat);
         const message = err instanceof Error ? err.message : 'Ошибка загрузки';
         await this.fail({ ...doc, bytesReceived: partSize }, message);
       }
@@ -259,7 +296,7 @@ export class DownloadManager {
    */
   async registerDownloaded(
     meta: { publicationId: string; fileId: string; format: string; title?: string },
-    blob: Blob
+    blob: Blob,
   ): Promise<void> {
     const userId = this.ownerId();
     if (!userId || blob.size === 0) {
@@ -270,16 +307,18 @@ export class DownloadManager {
     if (existing?.state === 'ready' || this.abortControllers.has(id)) {
       return;
     }
-    const localFormat = SERVER_CONVERTED_FORMATS.includes(meta.format.toLowerCase())
-      ? 'fb2'
-      : meta.format.toLowerCase();
+    const source = resolveBookSource(meta.fileId, meta.format);
+    if (!source) {
+      return;
+    }
+    const localFormat = source.localFormat;
     const now = new Date().toISOString();
     const doc: DownloadDoc = {
       id,
       userId,
       publicationId: meta.publicationId,
       fileId: meta.fileId,
-      format: meta.format.toLowerCase(),
+      format: source.sourceFormat,
       localFormat,
       title: existing?.title || meta.title || 'Без названия',
       authors: existing?.authors ?? [],
@@ -290,17 +329,17 @@ export class DownloadManager {
       bytesTotal: blob.size,
       bytesReceived: blob.size,
       createdAt: existing?.createdAt ?? now,
-      updatedAt: now
+      updatedAt: now,
     };
     await this.put(doc);
-    if (!(await this.bookFiles.has(meta.fileId, localFormat))) {
-      await this.bookFiles.put(meta.fileId, localFormat, blob);
+    if (!(await this.bookFiles.has(meta.fileId, source.opfsFormat))) {
+      await this.bookFiles.put(meta.fileId, source.opfsFormat, blob);
     }
     const cover = coverUrl(meta.fileId);
     if (cover) {
       void this.coverCache.warm(cover);
     }
-    this.localPresence.set(meta.fileId, true);
+    this.localPresence.set(`${meta.fileId}:${source.opfsFormat}`, true);
     await this.reloadSignal(userId);
   }
 
@@ -312,7 +351,7 @@ export class DownloadManager {
     const readyIds = new Set(
       this.itemsSignal()
         .filter((item) => item.state === 'ready')
-        .map((item) => item.fileId)
+        .map((item) => item.fileId),
     );
     const result = new Set<string>();
     await Promise.all(
@@ -321,19 +360,20 @@ export class DownloadManager {
           result.add(fileId);
           return;
         }
-        const localFormat = SERVER_CONVERTED_FORMATS.includes(format.toLowerCase())
-          ? 'fb2'
-          : format.toLowerCase();
-        const cacheKey = `${fileId}:${localFormat}`;
+        const source = resolveBookSource(fileId, format);
+        if (!source) {
+          return;
+        }
+        const cacheKey = `${fileId}:${source.opfsFormat}`;
         let present = this.localPresence.get(cacheKey);
         if (present === undefined) {
-          present = await this.bookFiles.has(fileId, localFormat);
+          present = await this.bookFiles.has(fileId, source.opfsFormat);
           this.localPresence.set(cacheKey, present);
         }
         if (present) {
           result.add(fileId);
         }
-      })
+      }),
     );
     return result;
   }
@@ -362,10 +402,11 @@ export class DownloadManager {
       persisted = await navigator.storage.persisted().catch(() => false);
     }
     return {
-      supported: typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function',
+      supported:
+        typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function',
       persisted,
       usage,
-      quota
+      quota,
     };
   }
 
@@ -388,7 +429,7 @@ export class DownloadManager {
       state: 'ready',
       bytesReceived: received > 0 ? received : doc.bytesTotal,
       error: undefined,
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     });
   }
 

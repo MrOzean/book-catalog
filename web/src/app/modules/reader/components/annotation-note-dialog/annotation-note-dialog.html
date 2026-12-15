@@ -1,0 +1,25 @@
+<nz-modal
+  [nzVisible]="!!draft()"
+  [nzWidth]="520"
+  [nzTitle]="(draft()?.mode === 'edit' ? 'reader.annotations.editNote' : 'reader.annotations.newNote') | transloco"
+  [nzOkText]="'common.save' | transloco"
+  [nzCancelText]="'common.cancel' | transloco"
+  [nzOkDisabled]="!(draft()?.text?.trim())"
+  (nzOnOk)="saved.emit()"
+  (nzOnCancel)="draftChange.emit(null)"
+>
+  <ng-container *nzModalContent>
+    @if (draft(); as current) {
+      @if (current.excerpt) {
+        <blockquote class="note-dialog__excerpt"><q>{{ current.excerpt }}</q></blockquote>
+      }
+      <bc-textarea
+        [label]="'reader.annotations.noteLabel' | transloco"
+        [hint]="'reader.annotations.noteHint' | transloco"
+        [ngModel]="current.text"
+        (ngModelChange)="updateText($event)"
+        (submitted)="saved.emit()"
+      />
+    }
+  </ng-container>
+</nz-modal>

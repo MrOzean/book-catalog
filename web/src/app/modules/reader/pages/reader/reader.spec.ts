@@ -1,6 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
@@ -26,8 +27,16 @@ import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
-import { ReaderEngine } from '../../reader-engine';
-import { ReaderPositionService } from '../../reader-position';
+import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
+import { cfiFromLocator, toLocator, type ReaderLocator } from '@app/services/reading/reader-locator';
+import { ReaderPositionService } from '@app/services/reading/reader-position';
+import { ReaderAnnotationSession } from '../../reader-annotation-session';
+import { bookStyles } from '../../viewers/foliate/book-styles';
+import { ReaderProgressService } from '../../reader-progress';
+import { ReaderSession } from '../../reader-session';
+import { ReaderSourceService } from '../../reader-source';
+import { ReaderViewerRegistry } from '../../reader-viewer.registry';
+import { ReaderSettingsDrawer } from '../../components/reader-settings-drawer/reader-settings-drawer';
 import { ReaderPage } from './reader';
 
 /** Несколько циклов микрозадач: openBook ждёт движок и SignalDB. */
@@ -37,66 +46,79 @@ const settle = async (): Promise<void> => {
   }
 };
 
+interface TextAnnotationsMock {
+  sectionIndexOf: ReturnType<typeof vi.fn>;
+  sectionMetas: ReturnType<typeof vi.fn>;
+  fractionOf: ReturnType<typeof vi.fn>;
+  compare: ReturnType<typeof vi.fn>;
+  locatorForRange: ReturnType<typeof vi.fn>;
+  addAnnotation: ReturnType<typeof vi.fn>;
+  removeAnnotation: ReturnType<typeof vi.fn>;
+}
+
 interface EngineMock {
+  capabilities: {
+    history: boolean;
+    seek: boolean;
+    typography: boolean;
+    textAnnotations: boolean;
+    footnotes: boolean;
+  };
+  textAnnotations: TextAnnotationsMock;
   open: ReturnType<typeof vi.fn>;
   init: ReturnType<typeof vi.fn>;
-  setStyles: ReturnType<typeof vi.fn>;
-  setFlow: ReturnType<typeof vi.fn>;
-  setColumns: ReturnType<typeof vi.fn>;
-  setMargin: ReturnType<typeof vi.fn>;
-  setMaxInlineSize: ReturnType<typeof vi.fn>;
+  setPreferences: ReturnType<typeof vi.fn>;
   next: ReturnType<typeof vi.fn>;
   prev: ReturnType<typeof vi.fn>;
   goLeft: ReturnType<typeof vi.fn>;
   goRight: ReturnType<typeof vi.fn>;
   scrollBy: ReturnType<typeof vi.fn>;
   goTo: ReturnType<typeof vi.fn>;
+  goToLocator: ReturnType<typeof vi.fn>;
   historyBack: ReturnType<typeof vi.fn>;
   historyForward: ReturnType<typeof vi.fn>;
   goToFraction: ReturnType<typeof vi.fn>;
-  currentCFI: ReturnType<typeof vi.fn>;
-  cfiForRange: ReturnType<typeof vi.fn>;
-  sectionIndexOf: ReturnType<typeof vi.fn>;
-  sectionMetas: ReturnType<typeof vi.fn>;
-  fractionOfCFI: ReturnType<typeof vi.fn>;
-  addAnnotation: ReturnType<typeof vi.fn>;
-  removeAnnotation: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
 }
 
 function createEngineMock(): EngineMock {
   return {
+    capabilities: { history: true, seek: true, typography: true, textAnnotations: true, footnotes: true },
+    textAnnotations: {
+      sectionIndexOf: vi.fn(() => null),
+      sectionMetas: vi.fn(() => []),
+      fractionOf: vi.fn(async () => null),
+      compare: vi.fn(() => 0),
+      locatorForRange: vi.fn(() => null),
+      addAnnotation: vi.fn(),
+      removeAnnotation: vi.fn()
+    },
     open: vi.fn(async () => ({
-      metadata: { title: 'Война и мир' },
+      title: 'Война и мир',
       toc: [
         { label: 'Часть первая', href: 'part1', subitems: [{ label: 'Глава 1', href: 'part1-ch1' }] }
       ]
     })),
     init: vi.fn(async () => undefined),
-    setStyles: vi.fn(),
-    setFlow: vi.fn(),
-    setColumns: vi.fn(),
-    setMargin: vi.fn(),
-    setMaxInlineSize: vi.fn(),
+    setPreferences: vi.fn(),
     next: vi.fn(),
     prev: vi.fn(),
     goLeft: vi.fn(),
     goRight: vi.fn(),
     scrollBy: vi.fn(),
     goTo: vi.fn(),
+    goToLocator: vi.fn(),
     historyBack: vi.fn(),
     historyForward: vi.fn(),
     goToFraction: vi.fn(),
-    currentCFI: vi.fn(() => null),
-    cfiForRange: vi.fn(() => null),
-    sectionIndexOf: vi.fn(() => null),
-    sectionMetas: vi.fn(() => []),
-    fractionOfCFI: vi.fn(async () => null),
-    addAnnotation: vi.fn(),
-    removeAnnotation: vi.fn(),
     destroy: vi.fn()
   };
 }
+
+const sessionOf = (fixture: ComponentFixture<ReaderPage>): ReaderSession =>
+  fixture.debugElement.injector.get(ReaderSession);
+const annotationsOf = (fixture: ComponentFixture<ReaderPage>): ReaderAnnotationSession =>
+  fixture.debugElement.injector.get(ReaderAnnotationSession);
 
 describe('ReaderPage', () => {
   let http: HttpTestingController;
@@ -148,7 +170,15 @@ describe('ReaderPage', () => {
       ]
     })
       .overrideComponent(ReaderPage, {
-        set: { providers: [{ provide: ReaderEngine, useValue: engine }] }
+        set: {
+          providers: [
+            ReaderSession,
+            ReaderSourceService,
+            { provide: ReaderViewerRegistry, useValue: { create: vi.fn(async () => engine) } },
+            ReaderProgressService,
+            ReaderAnnotationSession
+          ]
+        }
       })
       .compileComponents();
     http = TestBed.inject(HttpTestingController);
@@ -174,11 +204,11 @@ describe('ReaderPage', () => {
     const fixture = await setup();
     await openBook(fixture);
 
-    const page = fixture.componentInstance as unknown as { state: () => string; title: () => string };
-    expect(page.state()).toBe('ready');
-    expect(page.title()).toBe('Война и мир');
+    const session = sessionOf(fixture);
+    expect(session.state()).toBe('ready');
+    expect(session.title()).toBe('Война и мир');
     expect(engine.init).toHaveBeenCalledWith(null);
-    expect(engine.setFlow).toHaveBeenCalledWith('paginated');
+    expect(engine.setPreferences).toHaveBeenCalledWith(expect.objectContaining({ flow: 'paginated' }));
 
     const title: HTMLElement | null = fixture.nativeElement.querySelector('.reader__title');
     expect(title?.textContent).toContain('Война и мир');
@@ -187,7 +217,7 @@ describe('ReaderPage', () => {
   it('uploads multiple custom fonts and applies weight/italic styles to the engine', async () => {
     const fixture = await setup();
     await openBook(fixture);
-    const page = fixture.componentInstance as unknown as {
+    const drawer = fixture.debugElement.query(By.directive(ReaderSettingsDrawer)).componentInstance as unknown as {
       onCustomFontFiles: (event: Event) => void;
       prefsService: {
         prefs: () => { font: string; customFonts: Array<{ id: string; name: string }> };
@@ -204,40 +234,42 @@ describe('ReaderPage', () => {
     Object.defineProperty(input, 'files', {
       value: [makeFile('PTSerif.woff2'), makeFile('Literata.ttf')]
     });
-    page.onCustomFontFiles({ target: input } as unknown as Event);
+    drawer.onCustomFontFiles({ target: input } as unknown as Event);
     await settle();
     fixture.detectChanges();
 
-    const prefs = page.prefsService.prefs();
+    const prefs = drawer.prefsService.prefs();
     expect(prefs.customFonts.map((font) => font.name)).toEqual(['PTSerif', 'Literata']);
     expect(prefs.font).toBe(`custom:${prefs.customFonts[1].id}`);
     // @font-face загруженных шрифтов доступен и родительскому документу (для превью).
     expect(document.head.querySelector('style[data-reader-custom-fonts]')?.textContent).toContain('Literata');
 
-    const lastCss = engine.setStyles.mock.calls.at(-1)?.[0] as string;
+    const lastPrefs = engine.setPreferences.mock.calls.at(-1)?.[0] as Parameters<typeof bookStyles>[0];
+    const lastCss = bookStyles(lastPrefs);
     expect(lastCss).toContain("font-family: 'Literata';");
     expect(lastCss).toContain('font-weight: 400 !important');
 
-    page.prefsService.update({ fontWeight: 600, italic: 'on' });
+    drawer.prefsService.update({ fontWeight: 600, italic: 'on' });
     fixture.detectChanges();
-    const updatedCss = engine.setStyles.mock.calls.at(-1)?.[0] as string;
+    const updatedPrefs = engine.setPreferences.mock.calls.at(-1)?.[0] as Parameters<typeof bookStyles>[0];
+    const updatedCss = bookStyles(updatedPrefs);
     expect(updatedCss).toContain('font-weight: 600 !important');
     expect(updatedCss).toContain('font-style: italic !important');
   });
 
   it('restores the saved reading position', async () => {
     const fixture = await setup();
-    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-saved', 0.3);
+    await TestBed.inject(ReaderPositionService).save('file-1', toLocator('cfi-saved'), 0.3);
     await openBook(fixture);
 
-    expect(engine.init).toHaveBeenCalledWith('cfi-saved');
+    expect(engine.init).toHaveBeenCalledWith(toLocator('cfi-saved'));
   });
 
   it('shows unsupported state for non-readable formats without requesting the file', async () => {
     const fixture = await setup({ format: 'pdf' });
     await settle();
     http.expectNone((r) => r.url.includes('/api/v1/publications/file'));
-    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('unsupported');
+    expect(sessionOf(fixture).state()).toBe('unsupported');
   });
 
   it.each(['txt', 'md'])('requests server-side conversion for %s and opens the result as fb2', async (format) => {
@@ -248,10 +280,10 @@ describe('ReaderPage', () => {
     await settle();
     fixture.detectChanges();
 
-    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('ready');
+    expect(sessionOf(fixture).state()).toBe('ready');
     // Движок определяет FB2 по расширению, поэтому файл открывается как book.fb2.
-    const file = engine.open.mock.calls[0][1] as File;
-    expect(file.name).toBe('book.fb2');
+    const source = engine.open.mock.calls[0][1] as { file: File };
+    expect(source.file.name).toBe('book.fb2');
   });
 
   it('maps 404/410 to the missing state', async () => {
@@ -260,7 +292,7 @@ describe('ReaderPage', () => {
     const request = http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2');
     request.flush(new Blob(['gone']), { status: 410, statusText: 'Gone' });
     await settle();
-    expect((fixture.componentInstance as unknown as { state: () => string }).state()).toBe('missing');
+    expect(sessionOf(fixture).state()).toBe('missing');
   });
 
   it('turns pages with the keyboard', async () => {
@@ -374,14 +406,18 @@ describe('ReaderPage', () => {
     await openBook(fixture);
     const page = fixture.componentInstance as unknown as {
       prefsService: { update: (patch: object) => void };
-      onDocWheel: (event: WheelEvent) => void;
     };
     const callbacks = engine.open.mock.calls[0]?.[2] as {
       onLoad: (doc: Document) => void;
       onRendererRelocate: (detail: object) => void;
     };
     page.prefsService.update({ flow: 'scrolled' });
-    const wheel = (deltaY: number) => page.onDocWheel(new WheelEvent('wheel', { deltaY, cancelable: true }));
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    callbacks.onLoad(doc);
+    const wheel = (deltaY: number) =>
+      doc.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY, cancelable: true }));
     const pause = () => new Promise((resolve) => setTimeout(resolve, 210));
 
     // Доскроллили до конца главы — перехода НЕТ: последний абзац читается
@@ -402,11 +438,6 @@ describe('ReaderPage', () => {
 
     // Вертикальный свайп «за край» — тоже переход (жест тача на краю:
     // нативный скролл его не потребляет).
-    const onLoad = callbacks.onLoad;
-    const iframe = document.createElement('iframe');
-    document.body.append(iframe);
-    const doc = iframe.contentDocument!;
-    onLoad(doc);
     const pointer = (type: string, y: number) => {
       const event = new MouseEvent(type, { bubbles: true, clientX: 300, clientY: y });
       Object.defineProperties(event, { pointerType: { value: 'touch' }, isPrimary: { value: true } });
@@ -584,11 +615,11 @@ describe('ReaderPage', () => {
     expect(page.chromeVars()['background-size']).toBe('cover');
 
     // Лист попапа сноски — та же палитра и картинка (документ попапа прозрачен).
-    const footnoteVars = (page as unknown as { footnoteVars: () => Record<string, string> }).footnoteVars();
-    expect(footnoteVars['background-color']).toBe('#101010');
-    expect(footnoteVars['color']).toBe('#eeeeee');
-    expect(footnoteVars['background-image']).toBe('url("https://x/bg.png")');
-    expect(footnoteVars['background-size']).toBe('cover');
+    const sheetVars = (page as unknown as { sheetVars: () => Record<string, string> }).sheetVars();
+    expect(sheetVars['background-color']).toBe('#101010');
+    expect(sheetVars['color']).toBe('#eeeeee');
+    expect(sheetVars['background-image']).toBe('url("https://x/bg.png")');
+    expect(sheetVars['background-size']).toBe('cover');
   });
 
   it('turns pages by clicks on the page margins outside the book iframe', async () => {
@@ -648,28 +679,28 @@ describe('ReaderPage', () => {
     callbacks.onFootnoteBeforeRender(popup);
     expect(popup.renderer.setAttribute).toHaveBeenCalledWith('flow', 'scrolled');
     expect(popup.renderer.setStyles).toHaveBeenCalled();
-    expect(popup.parentElement?.classList.contains('reader__footnote-body')).toBe(true);
+    expect(popup.parentElement?.classList.contains('footnote__body')).toBe(true);
 
     // render — оверлей открывается.
     callbacks.onFootnote({ view: popup, href: 'notes#n1', type: 'footnote', hidden: false });
     fixture.detectChanges();
-    const overlay = fixture.nativeElement.querySelector('.reader__footnote') as HTMLElement;
+    const overlay = fixture.nativeElement.querySelector('.footnote') as HTMLElement;
     expect(overlay).toBeTruthy();
     expect(
-      (fixture.nativeElement.querySelector('.reader__footnote-backdrop') as HTMLElement).classList.contains(
-        'reader__footnote-backdrop--open'
+      (fixture.nativeElement.querySelector('.footnote__backdrop') as HTMLElement).classList.contains(
+        'footnote__backdrop--open'
       )
     ).toBe(true);
 
     // «К сноске» — обычный переход в книге с закрытием попапа.
-    const goButton = overlay.querySelector('.reader__footnote-head button') as HTMLButtonElement;
+    const goButton = overlay.querySelector('.footnote__head button') as HTMLButtonElement;
     goButton.click();
     expect(engine.goTo).toHaveBeenCalledWith('notes#n1');
     expect(popup.close).toHaveBeenCalled();
     fixture.detectChanges();
     expect(
-      (fixture.nativeElement.querySelector('.reader__footnote-backdrop') as HTMLElement).classList.contains(
-        'reader__footnote-backdrop--open'
+      (fixture.nativeElement.querySelector('.footnote__backdrop') as HTMLElement).classList.contains(
+        'footnote__backdrop--open'
       )
     ).toBe(false);
 
@@ -702,12 +733,12 @@ describe('ReaderPage', () => {
 
     // Эмулируем relocate от движка и ждём срабатывания debounce (500 мс).
     const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
-    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    onRelocate({ locator: toLocator('cfi-new'), fraction: 0.25, tocHref: 'part1', tocLabel: 'Часть первая' });
     await new Promise((resolve) => setTimeout(resolve, 700));
 
     const position = await TestBed.inject(ReaderPositionService).positionOf('file-1');
-    expect(position).toMatchObject({ cfi: 'cfi-new', fraction: 0.25 });
-    expect((fixture.componentInstance as unknown as { progress: () => number }).progress()).toBe(25);
+    expect(position).toMatchObject({ locator: toLocator('cfi-new'), fraction: 0.25 });
+    expect(sessionOf(fixture).progress()).toBe(25);
   });
 
   /** Аутентифицирует пользователя: включает серверную синхронизацию позиции. */
@@ -764,7 +795,7 @@ describe('ReaderPage', () => {
     const fixture = await setup();
     authenticate();
     const positions = TestBed.inject(ReaderPositionService);
-    await positions.save('file-1', 'cfi-local', 0.3, '2026-12-04T10:00:00.000Z');
+    await positions.save('file-1', toLocator('cfi-local'), 0.3, '2026-12-04T10:00:00.000Z');
     await settle();
     http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
     await settle();
@@ -781,16 +812,16 @@ describe('ReaderPage', () => {
     await flushAnnotations();
     fixture.detectChanges();
 
-    expect(engine.init).toHaveBeenCalledWith('cfi-server');
+    expect(engine.init).toHaveBeenCalledWith(toLocator('cfi-server'));
     // Локальная запись схлопнута к серверной с ИСХОДНОЙ LWW-меткой.
     const position = await positions.positionOf('file-1');
-    expect(position).toMatchObject({ cfi: 'cfi-server', fraction: 0.8, updatedAt: '2026-12-04T12:00:00.000Z' });
+    expect(position).toMatchObject({ locator: toLocator('cfi-server'), fraction: 0.8, updatedAt: '2026-12-04T12:00:00.000Z' });
   });
 
   it('keeps the local position when it is newer than the server one', async () => {
     const fixture = await setup();
     authenticate();
-    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-local', 0.3, '2026-12-04T13:00:00.000Z');
+    await TestBed.inject(ReaderPositionService).save('file-1', toLocator('cfi-local'), 0.3, '2026-12-04T13:00:00.000Z');
     await settle();
     http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
     await settle();
@@ -807,13 +838,13 @@ describe('ReaderPage', () => {
     await flushAnnotations();
     fixture.detectChanges();
 
-    expect(engine.init).toHaveBeenCalledWith('cfi-local');
+    expect(engine.init).toHaveBeenCalledWith(toLocator('cfi-local'));
   });
 
   it('ignores a broken server locator and opens from the local position', async () => {
     const fixture = await setup();
     authenticate();
-    await TestBed.inject(ReaderPositionService).save('file-1', 'cfi-local', 0.3);
+    await TestBed.inject(ReaderPositionService).save('file-1', toLocator('cfi-local'), 0.3);
     await settle();
     http.expectOne('/api/v1/publications/file?fileId=file-1&format=fb2').flush(new Blob(['<FictionBook/>']));
     await settle();
@@ -825,7 +856,7 @@ describe('ReaderPage', () => {
     await flushAnnotations();
     fixture.detectChanges();
 
-    expect(engine.init).toHaveBeenCalledWith('cfi-local');
+    expect(engine.init).toHaveBeenCalledWith(toLocator('cfi-local'));
   });
 
   it('pushes the position to the server on page leave', async () => {
@@ -838,7 +869,7 @@ describe('ReaderPage', () => {
     await flushAnnotations();
 
     const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
-    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    onRelocate({ locator: toLocator('cfi-new'), fraction: 0.25, tocHref: 'part1', tocLabel: 'Часть первая' });
     // Локальный debounce (500 мс) прошёл, отправка outbox — ещё нет.
     await new Promise((resolve) => setTimeout(resolve, 700));
     http.expectNone(SYNC_PUSH);
@@ -877,7 +908,7 @@ describe('ReaderPage', () => {
     await flushAnnotations();
 
     const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
-    onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
+    onRelocate({ locator: toLocator('cfi-new'), fraction: 0.25, tocHref: 'part1', tocLabel: 'Часть первая' });
     await new Promise((resolve) => setTimeout(resolve, 700));
 
     fixture.destroy();
@@ -904,26 +935,8 @@ describe('ReaderPage', () => {
 
     // Открытую книгу не двигали, но локальная запись сошлась к серверной.
     const position = await TestBed.inject(ReaderPositionService).positionOf('file-1');
-    expect(position).toMatchObject({ cfi: 'cfi-other-device', fraction: 0.9 });
+    expect(position).toMatchObject({ locator: toLocator('cfi-other-device'), fraction: 0.9 });
   });
-
-  /** Внутренности страницы, нужные тестам аннотаций (protected API компонента). */
-  interface AnnotationPageApi {
-    annotations: () => Array<{ id: string; kind: string; cfi: string; color: string; body: string }>;
-    currentCfi: { set: (value: string) => void };
-    currentTocLabel: { set: (value: string) => void };
-    bookmarked: () => boolean;
-    toggleBookmark: () => void;
-    selectionDraft: {
-      set: (value: { cfi: string; text: string; x: number; y: number; above: boolean } | null) => void;
-    };
-    highlightSelection: (color: string) => void;
-    removeAnnotation: (item: { id: string; cfi: string }) => Promise<void>;
-    editNote: (item: { id: string; kind?: string; excerpt?: string; body: string }) => void;
-    updateNoteDraftText: (text: string) => void;
-    saveNoteDraft: () => void;
-    groupedAnnotations: () => Array<{ key: string; title: string; items: Array<{ id: string; fraction: number | null }> }>;
-  }
 
   const ANNOTATION_HIGHLIGHT = {
     id: 'ann-1',
@@ -951,16 +964,20 @@ describe('ReaderPage', () => {
         locator: { type: 'cfi', cfi: 'cfi-b1' },
         createdAt: '2026-12-09T10:01:00.000Z'
       },
-      // Локатор без CFI (чужой формат) — пропускается, не роняет список.
+      // Локатор без обязательного type — пропускается, не роняет список.
       { id: 'ann-3', fileId: 'file-1', kind: 'highlight', locator: { page: 7 } }
     ]);
     fixture.detectChanges();
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    expect(page.annotations().length).toBe(2);
+    const annotations = annotationsOf(fixture);
+    expect(annotations.annotations().length).toBe(2);
     // В тексте рисуется только выделение; закладка — позиция, не диапазон.
-    expect(engine.addAnnotation).toHaveBeenCalledTimes(1);
-    expect(engine.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-h1', kind: 'highlight', color: '#ffcc00' });
+    expect(engine.textAnnotations.addAnnotation).toHaveBeenCalledTimes(1);
+    expect(engine.textAnnotations.addAnnotation).toHaveBeenCalledWith({
+      locator: toLocator('cfi-h1'),
+      kind: 'highlight',
+      color: '#ffcc00'
+    });
   });
 
   it('toggles a bookmark at the current position', async () => {
@@ -971,10 +988,11 @@ describe('ReaderPage', () => {
     await settle();
     await flushAnnotations();
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    page.currentCfi.set('cfi-pos');
-    page.currentTocLabel.set('Глава 1');
-    page.toggleBookmark();
+    const session = sessionOf(fixture);
+    const annotations = annotationsOf(fixture);
+    session.currentLocator.set(toLocator('cfi-pos'));
+    session.currentTocLabel.set('Глава 1');
+    annotations.toggleBookmark();
     await settle();
     await flushAnnotationPush(
       { fileId: 'file-1', kind: 'bookmark', locator: { type: 'cfi', cfi: 'cfi-pos' }, excerpt: 'Глава 1' },
@@ -987,15 +1005,15 @@ describe('ReaderPage', () => {
         });
       }
     );
-    expect(page.annotations().length).toBe(1);
-    expect(page.bookmarked()).toBe(true);
+    expect(annotations.annotations().length).toBe(1);
+    expect(annotations.bookmarked()).toBe(true);
 
     // Повторное нажатие на той же позиции снимает закладку.
-    page.toggleBookmark();
+    annotations.toggleBookmark();
     await settle();
     await flushAnnotationPush({}, (op) => expect(op['operation']).toBe('delete'));
-    expect(page.annotations().length).toBe(0);
-    expect(page.bookmarked()).toBe(false);
+    expect(annotations.annotations().length).toBe(0);
+    expect(annotations.bookmarked()).toBe(false);
   });
 
   it('creates a highlight from the selection draft', async () => {
@@ -1006,9 +1024,15 @@ describe('ReaderPage', () => {
     await settle();
     await flushAnnotations();
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    page.selectionDraft.set({ cfi: 'cfi-sel', text: 'важный абзац', x: 10, y: 10, above: true });
-    page.highlightSelection('#7ed67e');
+    const annotations = annotationsOf(fixture);
+    annotations.selection.set({
+      locator: toLocator('cfi-sel'),
+      text: 'важный абзац',
+      x: 10,
+      y: 10,
+      above: true
+    });
+    annotations.highlightSelection('#7ed67e');
     await settle();
     await flushAnnotationPush(
       { fileId: 'file-1', kind: 'highlight', locator: { type: 'cfi', cfi: 'cfi-sel' }, color: '#7ed67e', excerpt: 'важный абзац' },
@@ -1022,8 +1046,12 @@ describe('ReaderPage', () => {
       }
     );
 
-    expect(engine.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-sel', kind: 'highlight', color: '#7ed67e' });
-    expect(page.annotations().length).toBe(1);
+    expect(engine.textAnnotations.addAnnotation).toHaveBeenCalledWith({
+      locator: toLocator('cfi-sel'),
+      kind: 'highlight',
+      color: '#7ed67e'
+    });
+    expect(annotations.annotations().length).toBe(1);
   });
 
   it('edits a note and deletes an annotation from the list', async () => {
@@ -1046,11 +1074,11 @@ describe('ReaderPage', () => {
       }
     ]);
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
+    const annotations = annotationsOf(fixture);
     // Правка заметки через модалку.
-    page.editNote({ id: 'ann-n1', body: 'первая мысль' });
-    page.updateNoteDraftText('вторая редакция');
-    page.saveNoteDraft();
+    annotations.editNote(annotations.annotations()[0]);
+    annotations.noteDraft.update((draft) => (draft ? { ...draft, text: 'вторая редакция' } : draft));
+    annotations.saveNoteDraft();
     await settle();
     await flushAnnotationPush(
       { fileId: 'file-1', kind: 'note', locator: { type: 'cfi', cfi: 'cfi-n1' }, body: 'вторая редакция', version: 2 },
@@ -1059,14 +1087,14 @@ describe('ReaderPage', () => {
         expect(op['data']).toMatchObject({ body: 'вторая редакция', kind: 'note' });
       }
     );
-    expect(page.annotations()[0].body).toBe('вторая редакция');
+    expect(annotations.annotations()[0].body).toBe('вторая редакция');
 
     // Удаление: список и движок обновляются после подтверждения сервера.
-    page.removeAnnotation({ id: 'ann-n1', cfi: 'cfi-n1' });
+    await annotations.remove(annotations.annotations()[0]);
     await settle();
     await flushAnnotationPush({}, (op) => expect(op['operation']).toBe('delete'));
-    expect(engine.removeAnnotation).toHaveBeenCalledWith('cfi-n1');
-    expect(page.annotations().length).toBe(0);
+    expect(engine.textAnnotations.removeAnnotation).toHaveBeenCalledWith(toLocator('cfi-n1'));
+    expect(annotations.annotations().length).toBe(0);
   });
 
   it('truncates an oversized chapter label for a bookmark', async () => {
@@ -1077,10 +1105,11 @@ describe('ReaderPage', () => {
     await settle();
     await flushAnnotations();
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    page.currentCfi.set('cfi-long');
-    page.currentTocLabel.set(`Глава с очень длинным названием ${'слово '.repeat(200)}`);
-    page.toggleBookmark();
+    const session = sessionOf(fixture);
+    const annotations = annotationsOf(fixture);
+    session.currentLocator.set(toLocator('cfi-long'));
+    session.currentTocLabel.set(`Глава с очень длинным названием ${'слово '.repeat(200)}`);
+    annotations.toggleBookmark();
     await settle();
 
     let excerpt = '';
@@ -1092,7 +1121,7 @@ describe('ReaderPage', () => {
         expect(excerpt.endsWith('…')).toBe(true);
       }
     );
-    expect(page.annotations().length).toBe(1);
+    expect(annotations.annotations().length).toBe(1);
   });
 
   it('upgrades a highlight to a note when text is added', async () => {
@@ -1103,10 +1132,11 @@ describe('ReaderPage', () => {
     await settle();
     await flushAnnotations([ANNOTATION_HIGHLIGHT]);
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    page.editNote({ id: 'ann-1', kind: 'highlight', body: '', excerpt: 'выделенный фрагмент' });
-    page.updateNoteDraftText('мысль к фрагменту');
-    page.saveNoteDraft();
+    const session = sessionOf(fixture);
+    const annotations = annotationsOf(fixture);
+    annotations.editNote(annotations.annotations()[0]);
+    annotations.noteDraft.update((draft) => (draft ? { ...draft, text: 'мысль к фрагменту' } : draft));
+    annotations.saveNoteDraft();
     await settle();
 
     await flushAnnotationPush(
@@ -1117,18 +1147,22 @@ describe('ReaderPage', () => {
       }
     );
 
-    expect(page.annotations()[0]).toMatchObject({ id: 'ann-1', kind: 'note', color: '#ffcc00', body: 'мысль к фрагменту' });
+    expect(annotations.annotations()[0]).toMatchObject({ id: 'ann-1', kind: 'note', color: '#ffcc00', body: 'мысль к фрагменту' });
   });
 
   it('groups annotations by book section in book order', async () => {
     const fixture = await setup();
     authenticate();
-    engine.sectionIndexOf.mockImplementation((cfi: string) => (cfi === 'cfi-a' ? 0 : cfi === 'cfi-b' ? 1 : null));
-    engine.sectionMetas.mockReturnValue([
+    engine.textAnnotations.sectionIndexOf.mockImplementation((locator: ReaderLocator) =>
+      cfiFromLocator(locator) === 'cfi-a' ? 0 : cfiFromLocator(locator) === 'cfi-b' ? 1 : null
+    );
+    engine.textAnnotations.sectionMetas.mockReturnValue([
       { index: 0, total: 2, fraction: 0, label: 'Глава 1' },
       { index: 1, total: 2, fraction: 0.5, label: 'Глава 2' }
     ]);
-    engine.fractionOfCFI.mockImplementation(async (cfi: string) => (cfi === 'cfi-a' ? 0.2 : 0.75));
+    engine.textAnnotations.fractionOf.mockImplementation(async (locator: ReaderLocator) =>
+      cfiFromLocator(locator) === 'cfi-a' ? 0.2 : 0.75
+    );
     await openBook(fixture);
     http.expectOne(PROGRESS_GET).flush({ error: 'not found' }, { status: 404, statusText: 'Not Found' });
     await settle();
@@ -1137,8 +1171,8 @@ describe('ReaderPage', () => {
       { ...ANNOTATION_HIGHLIGHT, id: 'ann-a', locator: { type: 'cfi', cfi: 'cfi-a' }, createdAt: '2026-12-09T10:01:00.000Z' }
     ]);
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    const groups = page.groupedAnnotations();
+    const annotations = annotationsOf(fixture);
+    const groups = annotations.grouped();
     expect(groups.map((group) => group.title)).toEqual(['Глава 1', 'Глава 2']);
     // Точная позиция внутри раздела заменяет процент начала главы (0% → 20%).
     expect(groups[0].items[0]).toMatchObject({ id: 'ann-a', fraction: 0.2 });
@@ -1153,14 +1187,15 @@ describe('ReaderPage', () => {
     await settle();
     await flushAnnotations();
 
-    const page = fixture.componentInstance as unknown as AnnotationPageApi;
-    page.currentCfi.set('cfi-offline');
-    page.currentTocLabel.set('Офлайн-глава');
-    page.toggleBookmark();
+    const session = sessionOf(fixture);
+    const annotations = annotationsOf(fixture);
+    session.currentLocator.set(toLocator('cfi-offline'));
+    session.currentTocLabel.set('Офлайн-глава');
+    annotations.toggleBookmark();
     await settle();
 
     // Первый push упал (нет сети) — закладка осталась в списке с локальным id.
-    const { ReaderAnnotationsStore } = await import('../../reader-annotations');
+    const { ReaderAnnotationsStore } = await import('@app/services/reading/reader-annotations');
     const store = TestBed.inject(ReaderAnnotationsStore);
     const firstFlush = store.flush();
     await settle();
@@ -1169,8 +1204,8 @@ describe('ReaderPage', () => {
     failed.flush({ error: 'offline' }, { status: 0, statusText: 'Unknown Error' });
     await firstFlush;
     await settle();
-    expect(page.annotations().length).toBe(1);
-    const localId = page.annotations()[0].id;
+    expect(annotations.annotations().length).toBe(1);
+    const localId = annotations.annotations()[0].id;
 
     const retry = store.flush();
     await settle();
@@ -1199,6 +1234,6 @@ describe('ReaderPage', () => {
     await settle();
 
     // Локальный UUIDv4 закладки сохраняется и после синхронизации.
-    expect(page.annotations().map((item) => item.id)).toEqual([localId]);
+    expect(annotations.annotations().map((item) => item.id)).toEqual([localId]);
   });
 });

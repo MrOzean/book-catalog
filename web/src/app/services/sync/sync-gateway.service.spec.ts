@@ -6,9 +6,9 @@ import { OpenAPI } from '@app/api/generated';
 import type { syncer_Entry } from '@app/api/generated/models/syncer_Entry';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
-import { ReaderPositionService } from '@app/modules/reader/reader-position';
-import { ReaderAnnotationsStore } from '@app/modules/reader/reader-annotations';
-import { toLocator } from '@app/services/reading/reading.service';
+import { ReaderPositionService } from '@app/services/reading/reader-position';
+import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
+import { cfiLocator } from '@app/services/reading/reader-locator';
 import { SyncGateway } from './sync-gateway.service';
 
 const tick = async (): Promise<void> => {
@@ -22,7 +22,7 @@ const USER = {
   login: 'reader',
   role: 'reader' as const,
   createdAt: '2026-11-01T10:00:00Z',
-  updatedAt: '2026-11-01T10:00:00Z'
+  updatedAt: '2026-11-01T10:00:00Z',
 };
 
 describe('SyncGateway', () => {
@@ -34,7 +34,7 @@ describe('SyncGateway', () => {
     OpenAPI.BASE = '';
     resetLocalCollectionsForTests();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()]
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     http = TestBed.inject(HttpTestingController);
     gateway = TestBed.inject(SyncGateway);
@@ -53,14 +53,14 @@ describe('SyncGateway', () => {
       entityId: 'file-1',
       operation: 'upsert',
       updatedAt: '2026-12-12T10:00:00.000Z',
-      data: { locator: toLocator('/6/2'), fraction: 0.1 }
+      data: { locator: cfiLocator('/6/2'), fraction: 0.1 },
     });
     const second = gateway.enqueue({
       entityType: 'progress',
       entityId: 'file-1',
       operation: 'upsert',
       updatedAt: '2026-12-12T10:01:00.000Z',
-      data: { locator: toLocator('/6/4'), fraction: 0.2 }
+      data: { locator: cfiLocator('/6/4'), fraction: 0.2 },
     });
     await Promise.all([first, second]);
     expect(gateway.pendingCount()).toBe(1);
@@ -70,8 +70,14 @@ describe('SyncGateway', () => {
     const push = http.expectOne('/api/v1/sync/push');
     const body = JSON.parse(push.request.body as string);
     expect(body.operations).toHaveLength(1);
-    expect(body.operations[0].data).toEqual({ locator: { type: 'cfi', cfi: '/6/4' }, fraction: 0.2 });
-    push.flush({ results: [{ operationId: body.operations[0].operationId, status: 'applied' }], nextCursor: 1 });
+    expect(body.operations[0].data).toEqual({
+      locator: { type: 'cfi', cfi: '/6/4' },
+      fraction: 0.2,
+    });
+    push.flush({
+      results: [{ operationId: body.operations[0].operationId, status: 'applied' }],
+      nextCursor: 1,
+    });
     await tick();
 
     const remoteProgress: syncer_Entry = {
@@ -84,20 +90,82 @@ describe('SyncGateway', () => {
         fraction: 0.75,
         locator: { type: 'cfi', cfi: '/6/10' },
         updatedAt: '2026-12-12T11:00:00.000Z',
-        deviceId: 'other-device'
+        deviceId: 'other-device',
       },
-      createdAt: '2026-12-12T11:00:00.000Z'
+      createdAt: '2026-12-12T11:00:00.000Z',
     };
-    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({
-      changes: [remoteProgress],
-      nextCursor: 1,
-      hasMore: false
-    });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [remoteProgress],
+        nextCursor: 1,
+        hasMore: false,
+      });
     await cycle;
 
     expect(gateway.pendingCount()).toBe(0);
     const position = await TestBed.inject(ReaderPositionService).positionOf('file-2');
-    expect(position).toMatchObject({ cfi: '/6/10', fraction: 0.75, updatedAt: '2026-12-12T11:00:00.000Z' });
+    expect(position).toMatchObject({
+      locator: { type: 'cfi', cfi: '/6/10' },
+      fraction: 0.75,
+      updatedAt: '2026-12-12T11:00:00.000Z',
+    });
+  });
+
+  it('round-trips opaque page locators for progress and annotations', async () => {
+    const progressLocator = {
+      type: 'page',
+      page: 12,
+      total: 80,
+      section: { href: 'chapter-2.xhtml', index: 1 },
+    };
+    const annotationLocator = { type: 'page', page: 13, total: 80, label: 'закладка' };
+    const cycle = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'progress',
+            entityId: 'file-page',
+            operation: 'upsert',
+            payload: {
+              fileId: 'file-page',
+              fraction: 0.15,
+              locator: progressLocator,
+              updatedAt: '2026-12-12T11:00:00.000Z',
+              deviceId: 'other-device',
+            },
+          },
+          {
+            seq: 2,
+            entityType: 'annotation',
+            entityId: 'ann-page',
+            operation: 'upsert',
+            payload: {
+              id: 'ann-page',
+              fileId: 'file-page',
+              kind: 'bookmark',
+              locator: annotationLocator,
+              version: 1,
+              createdAt: '2026-12-12T11:01:00.000Z',
+              updatedAt: '2026-12-12T11:01:00.000Z',
+            },
+          },
+        ],
+        nextCursor: 2,
+        hasMore: false,
+      });
+    await cycle;
+
+    expect((await TestBed.inject(ReaderPositionService).positionOf('file-page'))?.locator).toEqual(
+      progressLocator,
+    );
+    const annotations = await TestBed.inject(ReaderAnnotationsStore).listLocal('file-page');
+    expect(annotations).toHaveLength(1);
+    expect(annotations[0].locator).toEqual(annotationLocator);
   });
 
   it('applies remote annotation deletes and does not overwrite a newer pending local edit', async () => {
@@ -105,11 +173,13 @@ describe('SyncGateway', () => {
     const local = await annotations.create({
       fileId: 'file-1',
       kind: 'bookmark',
-      locator: toLocator('/6/2'),
-      excerpt: 'локальная правка'
+      locator: cfiLocator('/6/2'),
+      excerpt: 'локальная правка',
     });
     await tick();
-    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await tick();
 
     const localEditTime = local!.updatedAt;
@@ -127,17 +197,19 @@ describe('SyncGateway', () => {
         kind: 'bookmark',
         locator: { type: 'cfi', cfi: '/6/99' },
         excerpt: 'старая серверная',
-        updatedAt: '2020-01-01T00:00:00.000Z'
-      }
+        updatedAt: '2020-01-01T00:00:00.000Z',
+      },
     };
     const remoteDelete: syncer_Entry = {
       seq: 3,
       entityType: 'annotation',
       entityId: 'ann-deleted',
       operation: 'delete',
-      payload: { id: 'ann-deleted', deletedAt: '2026-12-12T12:00:00.000Z' }
+      payload: { id: 'ann-deleted', deletedAt: '2026-12-12T12:00:00.000Z' },
     };
-    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await cycle;
 
     // Повторный цикл: push снова упал, pull получил изменения.
@@ -145,16 +217,23 @@ describe('SyncGateway', () => {
     await tick();
     http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
     await tick();
-    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({
-      changes: [staleEdit, remoteDelete],
-      nextCursor: 3,
-      hasMore: false
-    });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [staleEdit, remoteDelete],
+        nextCursor: 3,
+        hasMore: false,
+      });
     await cycle2;
 
     const list = await annotations.listLocal('file-1');
     expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id: local!.id, updatedAt: localEditTime, excerpt: 'локальная правка', dirty: true });
+    expect(list[0]).toMatchObject({
+      id: local!.id,
+      updatedAt: localEditTime,
+      excerpt: 'локальная правка',
+      dirty: true,
+    });
   });
 
   it('wakes pull on SSE change events and closes the stream when the session ends', async () => {
@@ -192,18 +271,22 @@ describe('SyncGateway', () => {
           fileId: 'file-sse',
           fraction: 0.6,
           locator: { type: 'cfi', cfi: '/6/8' },
-          updatedAt: '2026-12-12T12:00:00.000Z'
-        }
+          updatedAt: '2026-12-12T12:00:00.000Z',
+        },
       };
       source?.emit('change');
       await tick();
-      http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({
-        changes: [remote],
-        nextCursor: 5,
-        hasMore: false
-      });
+      http
+        .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+        .flush({
+          changes: [remote],
+          nextCursor: 5,
+          hasMore: false,
+        });
       await tick();
-      expect(await TestBed.inject(ReaderPositionService).positionOf('file-sse')).toMatchObject({ cfi: '/6/8' });
+      expect(await TestBed.inject(ReaderPositionService).positionOf('file-sse')).toMatchObject({
+        locator: { type: 'cfi', cfi: '/6/8' },
+      });
 
       authStore.markGuest();
       await tick();
@@ -215,34 +298,42 @@ describe('SyncGateway', () => {
 
   it('clears clean caches on reset from the server while keeping dirty edits', async () => {
     const positions = TestBed.inject(ReaderPositionService);
-    await positions.save('file-clean', 'cfi-old', 0.5, '2026-12-01T10:00:00.000Z');
-    await positions.save('file-dirty', 'cfi-local', 0.4, '2026-12-12T10:00:00.000Z', { dirty: true });
+    await positions.save('file-clean', cfiLocator('cfi-old'), 0.5, '2026-12-01T10:00:00.000Z');
+    await positions.save('file-dirty', cfiLocator('cfi-local'), 0.4, '2026-12-12T10:00:00.000Z', {
+      dirty: true,
+    });
     await gateway.enqueue({
       entityType: 'progress',
       entityId: 'file-dirty',
       operation: 'upsert',
       updatedAt: '2026-12-12T10:00:00.000Z',
-      data: { locator: toLocator('/6/4'), fraction: 0.4 }
+      data: { locator: cfiLocator('/6/4'), fraction: 0.4 },
     });
 
     const cycle = gateway.syncNow();
     await tick();
-    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await cycle;
 
     const cycle2 = gateway.syncNow();
     await tick();
     http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
     await tick();
-    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({
-      reset: true,
-      changes: [],
-      nextCursor: 0,
-      hasMore: false
-    });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        reset: true,
+        changes: [],
+        nextCursor: 0,
+        hasMore: false,
+      });
     await cycle2;
 
     expect(await positions.positionOf('file-clean')).toBeNull();
-    expect(await positions.positionOf('file-dirty')).toMatchObject({ cfi: 'cfi-local' });
+    expect(await positions.positionOf('file-dirty')).toMatchObject({
+      locator: cfiLocator('cfi-local'),
+    });
   });
 });

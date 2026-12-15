@@ -6,8 +6,10 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
-import { ReadingStateService, ReaderLocator } from '@app/services/reading/reading.service';
+import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import { isReaderLocator } from './reader-locator';
+import type { ReaderLocator } from './reader-locator';
 
 const PAGE_SIZE = 200;
 
@@ -63,9 +65,13 @@ export function newLocalId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function docFromServer(raw: reading_Annotation, userId: string, fileId: string): ReaderAnnotationDoc | null {
-  const cfi = raw.locator && typeof raw.locator === 'object' ? (raw.locator as ReaderLocator).cfi : undefined;
-  if (!raw.id || raw.locator?.type !== 'cfi' || !cfi || !raw.kind) {
+export function docFromServer(
+  raw: reading_Annotation,
+  userId: string,
+  fileId: string,
+): ReaderAnnotationDoc | null {
+  const locator = raw.locator;
+  if (!raw.id || !isReaderLocator(locator) || !raw.kind) {
     return null;
   }
   return {
@@ -73,7 +79,8 @@ export function docFromServer(raw: reading_Annotation, userId: string, fileId: s
     userId,
     fileId,
     kind: raw.kind,
-    locator: { type: 'cfi', cfi },
+    // Локатор opaque: page и будущие типы проходят кэш без потери полей.
+    locator,
     color: raw.color ?? '',
     excerpt: raw.excerpt ?? '',
     body: raw.body ?? '',
@@ -83,7 +90,7 @@ export function docFromServer(raw: reading_Annotation, userId: string, fileId: s
     deviceId: raw.deviceId ?? '',
     synced: true,
     dirty: false,
-    deleted: false
+    deleted: false,
   };
 }
 
@@ -114,7 +121,9 @@ export class ReaderAnnotationsStore {
       return [];
     }
     await this.collection.ready();
-    const docs = await this.collection.find({ userId: this.ownerId(), fileId }, { async: true }).fetch();
+    const docs = await this.collection
+      .find({ userId: this.ownerId(), fileId }, { async: true })
+      .fetch();
     return docs.filter((doc) => !doc.deleted);
   }
 
@@ -135,7 +144,9 @@ export class ReaderAnnotationsStore {
       const fetched: ReaderAnnotationDoc[] = [];
       let cursor: string | undefined;
       do {
-        const response = await firstValueFrom(this.reading.annotations(fileId, 1, PAGE_SIZE, cursor));
+        const response = await firstValueFrom(
+          this.reading.annotations(fileId, 1, PAGE_SIZE, cursor),
+        );
         for (const raw of response.items ?? []) {
           const doc = docFromServer(raw, userId, fileId);
           if (doc) {
@@ -202,7 +213,7 @@ export class ReaderAnnotationsStore {
       deviceId: this.device.id,
       synced: false,
       dirty: true,
-      deleted: false
+      deleted: false,
     };
     await this.collection.insert(doc);
     await this.enqueueUpsert(doc);
@@ -211,7 +222,10 @@ export class ReaderAnnotationsStore {
   }
 
   /** Локальная правка цвета/текста; непустой текст у выделения делает его заметкой. */
-  async update(id: string, patch: { color?: string; body?: string }): Promise<ReaderAnnotationDoc | null> {
+  async update(
+    id: string,
+    patch: { color?: string; body?: string },
+  ): Promise<ReaderAnnotationDoc | null> {
     if (!this.reading.enabled()) {
       return null;
     }
@@ -227,7 +241,7 @@ export class ReaderAnnotationsStore {
       body,
       kind: doc.kind === 'highlight' && body.trim() ? 'note' : doc.kind,
       updatedAt: new Date().toISOString(),
-      dirty: true
+      dirty: true,
     };
     await this.put(next);
     await this.enqueueUpsert(next);
@@ -260,7 +274,7 @@ export class ReaderAnnotationsStore {
       entityId: id,
       operation: 'delete',
       baseVersion: doc.version,
-      updatedAt
+      updatedAt,
     });
     void this.flush();
     return true;
@@ -287,18 +301,23 @@ export class ReaderAnnotationsStore {
         locator: doc.locator,
         color: doc.color,
         excerpt: doc.excerpt,
-        body: doc.body
-      }
+        body: doc.body,
+      },
     });
   }
 
   private async put(doc: ReaderAnnotationDoc): Promise<void> {
-    const updated = await this.collection.updateOne({ id: doc.id }, { $set: doc });
+    // DotNotation SignalDB не раскладывает рекурсивный JSON-index локатора;
+    // приведение влияет только на типы, runtime-$set остаётся полной заменой полей.
+    const updated = await this.collection.updateOne(
+      { id: doc.id },
+      { $set: doc as Record<string, any> },
+    );
     if (updated === 0) {
       try {
         await this.collection.insert(doc);
       } catch {
-        await this.collection.updateOne({ id: doc.id }, { $set: doc });
+        await this.collection.updateOne({ id: doc.id }, { $set: doc as Record<string, any> });
       }
     }
   }

@@ -1,20 +1,21 @@
-/**
- * Форматы, которые умеет открывать читалка (foliate-js). TXT и Markdown
- * открываются через серверную конвертацию в FB2 (convert=fb2): движок,
- * OPFS-кэш и CFI-позиции работают с форматом результата. PDF — отдельный
- * пункт M2 roadmap (PDF.js), MOBI появится вместе с поддержкой в M7.
- * Используется и страницей публикации (кнопка «Читать»).
- */
-export const READABLE_FORMATS: readonly string[] = ['fb2', 'epub', 'txt', 'md'];
+import {
+  BOOK_SOURCE_FORMATS,
+  isBookSourceFormat,
+  resolveBookSource,
+} from '@app/services/books/book-source-resolver';
 
 /**
- * Форматы без загрузчика в движке, которые сервер конвертирует в FB2
- * на лету (параметр convert=fb2 на /api/v1/publications/file).
+ * Форматы, которые умеет открывать читалка (foliate-js). TXT и Markdown
+ * открываются через серверную конвертацию в FB2. Общие сетевые/OPFS-правила
+ * живут в book-source-resolver, здесь остаётся лёгкий фасад для routerLink.
  */
+export const READABLE_FORMATS: readonly string[] = BOOK_SOURCE_FORMATS;
+
+/** Форматы без загрузчика в движке, конвертируемые сервером в FB2. */
 export const SERVER_CONVERTED_FORMATS: readonly string[] = ['txt', 'md'];
 
 export function isReadableFormat(format?: string | null): boolean {
-  return !!format && READABLE_FORMATS.includes(format.toLowerCase());
+  return isBookSourceFormat(format);
 }
 
 /**
@@ -24,11 +25,14 @@ export function isReadableFormat(format?: string | null): boolean {
 export function readerLink(
   fileId: string | undefined,
   format: string | undefined,
-  publicationId: string | undefined
+  publicationId: string | undefined,
 ): { commands: string[]; queryParams: Record<string, string> } | null {
-  const normalized = (format ?? '').toLowerCase();
-  if (!fileId || !publicationId || !isReadableFormat(normalized)) {
+  const source = fileId && format ? resolveBookSource(fileId, format) : null;
+  if (!source || !publicationId) {
     return null;
   }
-  return { commands: ['/read', fileId], queryParams: { format: normalized, publication: publicationId } };
+  return {
+    commands: ['/read', source.fileId],
+    queryParams: { format: source.sourceFormat, publication: publicationId },
+  };
 }

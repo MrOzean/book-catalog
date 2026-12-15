@@ -1,0 +1,35 @@
+@if (mode() === 'full') {
+  <footer class="reader__footer">
+    <button
+      nz-button
+      nzType="text"
+      type="button"
+      [attr.aria-label]="'reader.prevPage' | transloco"
+      (click)="previous.emit()"
+    >
+      <span nz-icon nzType="left"></span>
+    </button>
+    <nz-slider
+      class="reader__seek"
+      [nzMin]="0"
+      [nzMax]="100"
+      [ngModel]="progress()"
+      nzTooltipVisible="never"
+      (nzOnAfterChange)="onSeek($event)"
+    />
+    <span class="reader__progress">{{ progress() }}%</span>
+    <button
+      nz-button
+      nzType="text"
+      type="button"
+      [attr.aria-label]="'reader.nextPage' | transloco"
+      (click)="next.emit()"
+    >
+      <span nz-icon nzType="right"></span>
+    </button>
+  </footer>
+} @else if (mode() === 'bar') {
+  <div class="reader__progressbar" aria-hidden="true">
+    <div class="reader__progressbar-fill" [style.width.%]="progress()"></div>
+  </div>
+}

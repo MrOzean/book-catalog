@@ -1,0 +1,26 @@
+.reader__toc {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reader__toc-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-text);
+  border-radius: var(--radius-card);
+
+  &:hover {
+    background: var(--color-code);
+  }
+
+  &--active {
+    color: var(--color-accent);
+    font-weight: 600;
+  }
+}

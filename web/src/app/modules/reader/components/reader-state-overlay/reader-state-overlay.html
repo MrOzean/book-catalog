@@ -1,0 +1,35 @@
+@if (state() !== 'ready') {
+  <div class="reader__overlay">
+    @if (state() === 'loading') {
+      <nz-spin nzSimple [nzTip]="'reader.loading' | transloco">{{ 'reader.loading' | transloco }}</nz-spin>
+    }
+    @if (state() === 'missing') {
+      <nz-result nzStatus="404" [nzTitle]="'reader.missing' | transloco" />
+    }
+    @if (state() === 'unsupported') {
+      <nz-result nzStatus="warning" [nzTitle]="'reader.unsupported' | transloco" />
+    }
+    @if (state() === 'offline') {
+      <nz-result
+        nzStatus="info"
+        [nzTitle]="'reader.offlineTitle' | transloco"
+        [nzSubTitle]="'reader.offlineSubtitle' | transloco"
+      >
+        <div nz-result-extra>
+          <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+            {{ 'reader.offlineAction' | transloco }}
+          </a>
+        </div>
+      </nz-result>
+    }
+    @if (state() === 'error') {
+      <nz-result nzStatus="error" [nzTitle]="'reader.loadError' | transloco">
+        <div nz-result-extra>
+          <button nz-button nzType="primary" type="button" (click)="retry.emit()">
+            {{ 'common.retry' | transloco }}
+          </button>
+        </div>
+      </nz-result>
+    }
+  </div>
+}

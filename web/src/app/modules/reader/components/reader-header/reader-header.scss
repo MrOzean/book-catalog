@@ -1,0 +1,85 @@
+// Панель остаётся непосредственным flex-элементом контейнера читалки.
+:host {
+  display: contents;
+}
+
+// Панель красится переменными --reader-chrome-* (выставляет страница
+// по настройке «Панели»); без них — токены приложения. Кнопки наследуют цвет.
+.reader__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  color: var(--reader-chrome-text, var(--color-text));
+  background: var(--reader-chrome-bg, var(--color-surface));
+  border-bottom: 1px solid var(--reader-chrome-border, var(--color-border));
+
+  .ant-btn {
+    color: inherit;
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+
+  &--compact {
+    padding: 0 8px;
+
+    .reader__title {
+      font-size: 0.85rem;
+    }
+  }
+
+  // Режим header=hidden: шапка всплывает поверх книги из hot-зоны.
+  &--overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+  }
+}
+
+// Невидимая кромка сверху: hover/тап показывает скрытую шапку.
+.reader__hotzone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  z-index: 10;
+  cursor: pointer;
+}
+
+.reader__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-family: var(--font-display);
+}
+
+.reader__bar-progress {
+  color: var(--reader-chrome-muted, var(--color-muted));
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.reader__action--active {
+  color: var(--reader-chrome-accent, var(--color-accent)) !important;
+}
+
+// На узких экранах подпись кнопки «назад» прячем, остаётся иконка.
+@media (max-width: 576px) {
+  .reader__back-text {
+    display: none;
+  }
+}

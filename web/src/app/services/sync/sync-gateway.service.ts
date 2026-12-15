@@ -10,16 +10,10 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
-import { cfiFromLocator } from '@app/services/reading/reading.service';
-import type { PositionDoc } from '@app/modules/reader/reader-position';
-import type { ReaderAnnotationDoc } from '@app/modules/reader/reader-annotations';
-import {
-  EnqueueInput,
-  OutboxDoc,
-  SyncApplyEvent,
-  SyncMetadataDoc,
-  newSyncId
-} from './sync-types';
+import { cfiFromLocator, isReaderLocator } from '@app/services/reading/reader-locator';
+import type { PositionDoc } from '@app/services/reading/reader-position';
+import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
+import { EnqueueInput, OutboxDoc, SyncApplyEvent, SyncMetadataDoc, newSyncId } from './sync-types';
 
 /** Пауза перед отправкой накопленных операций (листание/серия правок схлопывается). */
 export const SYNC_PUSH_DEBOUNCE_MS = 1_500;
@@ -91,7 +85,8 @@ export class SyncGateway {
     // Смена пользователя (login/logout) — останавливаем старый цикл: его
     // операции остаются в IndexedDB под прежним userId и не смешиваются.
     effect(() => {
-      const userId = this.authStore.state() === 'authenticated' ? this.authStore.user()?.id ?? null : null;
+      const userId =
+        this.authStore.state() === 'authenticated' ? (this.authStore.user()?.id ?? null) : null;
       if (userId !== this.activeUserId) {
         this.activeUserId = userId;
         this.clearTimers();
@@ -198,7 +193,7 @@ export class SyncGateway {
       updatedAt: input.updatedAt,
       deviceId: this.device.id,
       ...(input.data !== undefined ? { data: input.data } : {}),
-      createdAt: now
+      createdAt: now,
     };
     await this.putOutbox(doc);
     await this.refreshPendingCount(userId);
@@ -303,7 +298,7 @@ export class SyncGateway {
   private async pushPending(userId: string): Promise<boolean> {
     await this.outbox.ready();
     const all = (await this.outbox.find({ userId }, { async: true }).fetch()).sort((a, b) =>
-      a.createdAt.localeCompare(b.createdAt)
+      a.createdAt.localeCompare(b.createdAt),
     );
     if (all.length === 0) {
       return true;
@@ -317,7 +312,7 @@ export class SyncGateway {
       baseVersion: doc.baseVersion,
       updatedAt: doc.updatedAt,
       deviceId: doc.deviceId,
-      ...(doc.data !== undefined ? { data: doc.data } : {})
+      ...(doc.data !== undefined ? { data: doc.data } : {}),
     }));
 
     let results;
@@ -327,9 +322,9 @@ export class SyncGateway {
           batch: {
             batchId: newSyncId(),
             deviceId: this.device.id,
-            operations
-          }
-        })
+            operations,
+          },
+        }),
       );
       results = response.results ?? [];
     } catch {
@@ -356,7 +351,12 @@ export class SyncGateway {
           await this.applyServerEntity(userId, doc.entityType, doc.entityId, result.entity);
         }
       } else if (result.status === 'rejected') {
-        console.warn('sync: операция отклонена сервером', doc.entityType, doc.entityId, result.error);
+        console.warn(
+          'sync: операция отклонена сервером',
+          doc.entityType,
+          doc.entityId,
+          result.error,
+        );
       }
       this.notifyApplied(userId, doc.entityType, doc.entityId, doc.operation);
     }
@@ -375,7 +375,9 @@ export class SyncGateway {
 
     try {
       for (;;) {
-        const response = await firstValueFrom(this.api.getApiV1SyncPull({ cursor, limit: PULL_PAGE_SIZE }));
+        const response = await firstValueFrom(
+          this.api.getApiV1SyncPull({ cursor, limit: PULL_PAGE_SIZE }),
+        );
         if (this.currentUserId() !== userId) {
           return false;
         }
@@ -422,7 +424,10 @@ export class SyncGateway {
     if (!entityType || !entityId) {
       return;
     }
-    const pending = await this.outbox.findOne({ id: `${userId}:${entityType}:${entityId}` }, { async: true });
+    const pending = await this.outbox.findOne(
+      { id: `${userId}:${entityType}:${entityId}` },
+      { async: true },
+    );
 
     if (entityType === 'progress') {
       if (entry.operation === 'delete') {
@@ -453,7 +458,9 @@ export class SyncGateway {
           this.notifyApplied(userId, entityType, entityId, 'delete');
         } else if (local?.dirty && pending?.operation === 'upsert') {
           // Серверное удаление новее нашей отложенной правки (tombstone-гард).
-          const deletedAt = timeMs(isRecord(entry.payload) ? entry.payload['deletedAt'] : undefined);
+          const deletedAt = timeMs(
+            isRecord(entry.payload) ? entry.payload['deletedAt'] : undefined,
+          );
           if (deletedAt >= timeMs(local.updatedAt)) {
             await this.annotations.removeOne({ id: entityId });
             await this.outbox.removeOne({ id: pending.id });
@@ -493,23 +500,25 @@ export class SyncGateway {
     userId: string,
     entityType: OutboxDoc['entityType'],
     entityId: string,
-    raw: unknown
+    raw: unknown,
   ): Promise<void> {
     if (entityType === 'progress') {
       const progress = raw as reading_Progress;
-      const cfi = cfiFromLocator(progress?.locator);
-      if (!cfi || !progress.updatedAt) {
+      const locator = progress?.locator;
+      if (!isReaderLocator(locator) || !progress.updatedAt) {
         return;
       }
+      const cfi = cfiFromLocator(locator);
       await this.putPosition({
         id: `${userId}:${entityId}`,
         userId,
         fileId: entityId,
-        cfi,
+        locator,
+        ...(cfi ? { cfi } : {}),
         fraction: progress.fraction ?? 0,
         updatedAt: progress.updatedAt,
         deviceId: progress.deviceId ?? '',
-        dirty: false
+        dirty: false,
       });
       return;
     }
@@ -520,8 +529,8 @@ export class SyncGateway {
         return;
       }
       const annotation = raw as reading_Annotation;
-      const cfi = cfiFromLocator(annotation?.locator);
-      if (!cfi || !annotation.kind || !annotation.updatedAt) {
+      const locator = annotation?.locator;
+      if (!isReaderLocator(locator) || !annotation.kind || !annotation.updatedAt) {
         return;
       }
       const existing = await this.annotations.findOne({ id: entityId }, { async: true });
@@ -530,7 +539,8 @@ export class SyncGateway {
         userId,
         fileId: annotation.fileId ?? existing?.fileId ?? '',
         kind: annotation.kind,
-        locator: { type: 'cfi', cfi },
+        // Не сужаем серверный локатор до CFI: page/unknown проходят без потерь.
+        locator,
         color: annotation.color ?? '',
         excerpt: annotation.excerpt ?? '',
         body: annotation.body ?? '',
@@ -540,7 +550,7 @@ export class SyncGateway {
         deviceId: annotation.deviceId ?? '',
         synced: true,
         dirty: false,
-        deleted: false
+        deleted: false,
       });
       return;
     }
@@ -557,7 +567,7 @@ export class SyncGateway {
     userId: string,
     entityType: OutboxDoc['entityType'],
     entityId: string,
-    operation: OutboxDoc['operation']
+    operation: OutboxDoc['operation'],
   ): void {
     for (const listener of this.applyListeners) {
       listener({ userId, entityType, entityId, operation });
@@ -598,23 +608,30 @@ export class SyncGateway {
   }
 
   private async putPosition(doc: PositionDoc): Promise<void> {
-    const updated = await this.positions.updateOne({ id: doc.id }, { $set: doc });
+    // При смене типа позиции legacy-CFI прежнего движка не должно остаться.
+    const modifier = cfiFromLocator(doc.locator)
+      ? { $set: doc }
+      : { $set: doc, $unset: { cfi: true } };
+    const updated = await this.positions.updateOne({ id: doc.id }, modifier);
     if (updated === 0) {
       try {
         await this.positions.insert(doc);
       } catch {
-        await this.positions.updateOne({ id: doc.id }, { $set: doc });
+        await this.positions.updateOne({ id: doc.id }, modifier);
       }
     }
   }
 
   private async putAnnotation(doc: ReaderAnnotationDoc): Promise<void> {
-    const updated = await this.annotations.updateOne({ id: doc.id }, { $set: doc });
+    const updated = await this.annotations.updateOne(
+      { id: doc.id },
+      { $set: doc as Record<string, any> },
+    );
     if (updated === 0) {
       try {
         await this.annotations.insert(doc);
       } catch {
-        await this.annotations.updateOne({ id: doc.id }, { $set: doc });
+        await this.annotations.updateOne({ id: doc.id }, { $set: doc as Record<string, any> });
       }
     }
   }

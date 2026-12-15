@@ -1,5 +1,5 @@
 import { bookStyles, fontStack, READER_FONTS, READER_THEME_PALETTES, themePalette } from './book-styles';
-import { DEFAULT_READER_PREFS, ReaderCustomFont } from './reader-prefs';
+import { DEFAULT_READER_PREFS, ReaderCustomFont } from '../../reader-prefs';
 
 const CUSTOM_FONT: ReaderCustomFont = {
   id: 'abc123',
