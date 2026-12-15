@@ -13,7 +13,14 @@
   (retry)="reload()"
 >
   <div dataTableActions>
-    <button nz-button nzType="default" nzSize="small" type="button" (click)="reload()" [disabled]="loading()">
+    <button
+      nz-button
+      nzType="default"
+      nzSize="small"
+      type="button"
+      (click)="reload()"
+      [disabled]="!online() || loading()"
+    >
       <span nz-icon nzType="reload"></span>
       {{ 'common.refresh' | transloco }}
     </button>
@@ -22,6 +29,9 @@
       nzType="default"
       nzSize="small"
       type="button"
+      [disabled]="!online()"
+      [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+      nz-tooltip
       nz-popconfirm
       [nzPopconfirmTitle]="'admin.issues.cleanupConfirm' | transloco"
       [nzOkText]="'admin.issues.cleanupOk' | transloco"

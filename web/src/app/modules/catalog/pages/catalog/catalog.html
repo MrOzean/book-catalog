@@ -140,24 +140,32 @@
   }
 
   @if (offline()) {
-    <section class="catalog__offline">
-      <nz-empty [nzNotFoundContent]="'catalog.offlineTitle' | transloco">
-        <p>{{ 'catalog.offlineHint' | transloco }}</p>
-        <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
-          {{ 'reader.offlineAction' | transloco }}
-        </a>
-      </nz-empty>
-    </section>
-  } @else if (error(); as errorKind) {
+    <nz-alert
+      class="catalog__offline-banner"
+      nzType="info"
+      nzShowIcon
+      [nzMessage]="'catalog.offlineBanner' | transloco"
+    />
+  }
+
+  @if (error(); as errorKind) {
     <nz-alert
       nzType="error"
       nzShowIcon
       [nzMessage]="(errorKind === 'search' ? 'catalog.errorSearch' : 'catalog.errorLoad') | transloco"
     />
   } @else {
-    <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
-      @if (!loading() && items().length === 0) {
-        <nz-empty [nzNotFoundContent]="'catalog.empty' | transloco" />
+    <nz-spin [nzSpinning]="loading() || (offline() && !offlineReady())" [nzTip]="'catalog.loading' | transloco">
+      @if (!loading() && !(offline() && !offlineReady()) && items().length === 0) {
+        @if (offline() && !hasDownloaded() && !query().q && chips().length === 0) {
+          <nz-empty [nzNotFoundContent]="'catalog.offlineEmpty' | transloco">
+            <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+              {{ 'reader.offlineAction' | transloco }}
+            </a>
+          </nz-empty>
+        } @else {
+          <nz-empty [nzNotFoundContent]="(offline() ? 'catalog.offlineEmptySearch' : 'catalog.empty') | transloco" />
+        }
       } @else {
         <ul class="catalog__grid" [class.catalog__grid--list]="listView()">
           @for (publication of items(); track publication.id) {
@@ -251,6 +259,9 @@
   >
     <ng-container *nzDrawerContent>
       <div class="catalog__drawer">
+        @if (offline()) {
+          <p class="catalog__drawer-hint">{{ 'catalog.offlineFiltersHint' | transloco }}</p>
+        }
         <section class="catalog__drawer-group">
           <h3>{{ 'catalog.groups.main' | transloco }}</h3>
           <ng-container *ngTemplateOutlet="tplLibrary" />
@@ -331,6 +342,7 @@
         nzMode="multiple"
         [nzMaxTagCount]="1"
         nzAllowClear
+        [nzDisabled]="offline()"
         [ngModel]="query().libraryIds"
         [attr.aria-label]="'catalog.library.aria' | transloco"
         (ngModelChange)="onLibraryChange($event)"
@@ -361,6 +373,7 @@
   <ng-template #tplAvailability>
     <bc-select [label]="'filter.availability' | transloco">
       <nz-select
+        [nzDisabled]="offline()"
         [ngModel]="query().availability"
         [attr.aria-label]="'catalog.availability.aria' | transloco"
         (ngModelChange)="onAvailabilityChange($event)"
@@ -396,6 +409,7 @@
       [values]="query().authors"
       [libraryId]="facetLibraryId()"
       [label]="'filter.author' | transloco"
+      [localOptions]="offline() ? offlineAuthors() : null"
       (valuesChange)="onAuthorChange($event)"
     />
   </ng-template>
@@ -406,6 +420,7 @@
       [values]="query().series"
       [libraryId]="facetLibraryId()"
       [label]="'filter.series' | transloco"
+      [disabled]="offline()"
       (valuesChange)="onSeriesChange($event)"
     />
   </ng-template>
@@ -426,6 +441,7 @@
       [values]="query().keywords"
       [libraryId]="facetLibraryId()"
       [label]="'filter.keyword' | transloco"
+      [disabled]="offline()"
       (valuesChange)="onKeywordChange($event)"
     />
   </ng-template>
@@ -436,6 +452,7 @@
       class="catalog__isbn"
       [values]="query().isbns"
       [label]="'filter.isbn' | transloco"
+      [disabled]="offline()"
       (valuesChange)="onIsbnChange($event)"
     />
   </ng-template>
@@ -451,6 +468,7 @@
               [nzMin]="0"
               [nzMax]="2100"
               [nzPrecision]="0"
+              [nzDisabled]="offline()"
               [attr.aria-label]="'filter.yearMin' | transloco"
               (ngModelChange)="onYearMinChange($event)"
             />
@@ -461,6 +479,7 @@
               [nzMin]="0"
               [nzMax]="2100"
               [nzPrecision]="0"
+              [nzDisabled]="offline()"
               [attr.aria-label]="'filter.yearMax' | transloco"
               (ngModelChange)="onYearMaxChange($event)"
             />
@@ -473,6 +492,7 @@
             [nzMin]="0"
             [nzMax]="2100"
             [nzPrecision]="0"
+            [nzDisabled]="offline()"
             [attr.aria-label]="'filter.year' | transloco"
             (ngModelChange)="onExactYearChange($event)"
           />
@@ -483,6 +503,7 @@
         nzType="default"
         type="button"
         class="catalog__year-mode"
+        [disabled]="offline()"
         [title]="(yearRangeMode() ? 'catalog.yearMode.toExact' : 'catalog.yearMode.toRange') | transloco"
         [attr.aria-pressed]="yearRangeMode()"
         [attr.aria-label]="'catalog.yearMode.toggle' | transloco"
@@ -496,6 +517,7 @@
   <ng-template #tplRating>
     <bc-select [label]="'filter.ratingMin' | transloco">
       <nz-select
+        [nzDisabled]="offline()"
         [ngModel]="ratingMinValue()"
         [attr.aria-label]="'catalog.rating.aria' | transloco"
         (ngModelChange)="onRatingMinChange($event)"
@@ -511,6 +533,7 @@
   <ng-template #tplHideDuplicates>
     <label
       nz-checkbox
+      [nzDisabled]="offline()"
       [ngModel]="query().hideDuplicates"
       (ngModelChange)="onHideDuplicatesChange($event)"
     >
@@ -521,6 +544,7 @@
   <ng-template #tplHideRead>
     <label
       nz-checkbox
+      [nzDisabled]="offline()"
       [ngModel]="query().hideRead"
       (ngModelChange)="onHideReadChange($event)"
     >

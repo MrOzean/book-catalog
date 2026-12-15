@@ -69,6 +69,27 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+.data-table__offline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+
+  p {
+    margin: 0;
+  }
+}
+
+.data-table__offline-title {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.data-table__offline-hint {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
 .data-table__pagination {
   align-self: flex-end;
 }

@@ -15,6 +15,7 @@
     nzAllowClear
     [nzLoading]="loading()"
     [nzMaxTagCount]="maxTagCount()"
+    [nzDisabled]="disabled()"
     [nzPlaceHolder]="label() ? '' : placeholder()"
     [attr.aria-label]="ariaLabel() || label() || placeholder()"
     [ngModel]="values()"

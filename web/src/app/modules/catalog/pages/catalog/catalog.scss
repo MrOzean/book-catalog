@@ -256,6 +256,12 @@ nz-empty {
   }
 }
 
+.catalog__drawer-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
 .catalog__drawer-group {
   // Единый гэп контролов дроверов (см. filter-drawer__body,
   // admin-libraries__form): парящий лейбл следующего поля выступает над

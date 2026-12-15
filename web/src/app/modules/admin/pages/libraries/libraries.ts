@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -13,11 +13,13 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSwitchComponent } from 'ng-zorro-antd/switch';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -47,6 +49,7 @@ import {
     NzSelectComponent,
     NzSwitchComponent,
     NzTagComponent,
+    NzTooltipDirective,
     DataTable,
     Input,
     Select
@@ -60,7 +63,10 @@ export class AdminLibrariesPage {
   private readonly searchService = inject(SearchService);
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  private readonly network = inject(NetworkStatus);
   protected readonly launcher = inject(JobLauncher);
+
+  protected readonly online = this.network.online;
 
   protected readonly libraries = signal<catalog_Library[]>([]);
   protected readonly loading = signal(true);
@@ -76,10 +82,21 @@ export class AdminLibrariesPage {
   protected form: LibraryForm = emptyLibraryForm();
 
   constructor() {
-    this.load();
+    // Загружаем при старте и при возврате сети; без сети бэк не дёргаем.
+    effect(() => {
+      if (this.online()) {
+        untracked(() => this.load());
+      } else {
+        this.loading.set(false);
+      }
+    });
   }
 
   protected load(): void {
+    if (!this.online()) {
+      this.loading.set(false);
+      return;
+    }
     this.loading.set(true);
     this.error.set(false);
     this.librariesService.getApiV1Libraries().subscribe({
@@ -95,6 +112,9 @@ export class AdminLibrariesPage {
   }
 
   protected openCreate(): void {
+    if (!this.online()) {
+      return;
+    }
     this.form = emptyLibraryForm();
     this.editingId.set(null);
     this.saveError.set(false);
@@ -102,6 +122,9 @@ export class AdminLibrariesPage {
   }
 
   protected openEdit(library: catalog_Library): void {
+    if (!this.online()) {
+      return;
+    }
     this.form = libraryFormFrom(library);
     this.editingId.set(library.id ?? null);
     this.saveError.set(false);
@@ -122,7 +145,7 @@ export class AdminLibrariesPage {
   }
 
   protected canSave(): boolean {
-    return canSaveLibrary(this.form);
+    return this.online() && canSaveLibrary(this.form);
   }
 
   protected async save(): Promise<void> {
@@ -151,7 +174,7 @@ export class AdminLibrariesPage {
 
   /** nz-switch односторонний: при ошибке значение в таблице не меняется, откатывать нечего. */
   protected toggleEnabled(library: catalog_Library, enabled: boolean): void {
-    if (!library.id) {
+    if (!library.id || !this.online()) {
       return;
     }
     this.librariesService.patchApiV1Libraries({ request: { id: library.id, enabled } }).subscribe({
@@ -165,10 +188,16 @@ export class AdminLibrariesPage {
   }
 
   protected startImport(library: catalog_Library): void {
+    if (!this.online()) {
+      return;
+    }
     this.launcher.launch(`${library.id}:import`, () => this.importsService.postApiV1LibrariesImport({ request: { libraryId: library.id } }), 'admin.libraries.importQueued');
   }
 
   protected startReindex(library: catalog_Library): void {
+    if (!this.online()) {
+      return;
+    }
     this.launcher.launch(`${library.id}:reindex`, () => this.searchService.postApiV1SearchReindex({ request: { libraryId: library.id } }), 'admin.libraries.reindexQueued');
   }
 

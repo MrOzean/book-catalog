@@ -32,6 +32,7 @@ import { SearchService } from '@app/api/generated/services/SearchService';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { DeviceService } from '@app/services/device/device.service';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
@@ -44,6 +45,14 @@ import { SearchInput } from '@app/ui/search-input/search-input';
 import { Select } from '@app/ui/select/select';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
 import { CatalogFacetValues } from '../../catalog-facet-values';
+import {
+  OfflineSearchResult,
+  offlineAuthorNames,
+  offlineFilterResetPatch,
+  offlineGenreCodes,
+  offlineLanguageCodes,
+  searchOfflineCatalog
+} from '../../catalog-offline';
 import { CatalogPrefs, QuickFilterKey } from '../../catalog-prefs';
 import { activeFilterChips, parseCatalogQuery, CatalogQuery, FilterChipKey } from '../../catalog-query';
 import { GenreSelect } from '../../genre-select/genre-select';
@@ -144,9 +153,14 @@ export class CatalogPage {
   private readonly device = inject(DeviceService);
   private readonly message = inject(NzMessageService);
   private readonly network = inject(NetworkStatus);
+  private readonly downloads = inject(DownloadManager);
 
   protected readonly online = this.network.online;
-  protected readonly offline = signal(false);
+  protected readonly offline = computed(() => !this.online());
+  /** Первичное чтение манифестов загрузок из IndexedDB завершено. */
+  protected readonly offlineReady = signal(false);
+  private readonly downloadedDocs = this.downloads.items;
+  private wasOffline = !this.online();
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
   protected readonly page = signal<catalog_PublicationPage | null>(null);
@@ -154,7 +168,9 @@ export class CatalogPage {
   protected readonly error = signal<CatalogError>('');
   protected readonly sortOptions = SORT_OPTIONS;
 
-  protected readonly genreNodes = computed(() => this.genres.nodesPresent(this.genreCodes()));
+  protected readonly genreNodes = computed(() =>
+    this.genres.nodesPresent(this.offline() ? offlineGenreCodes(this.downloadedDocs()) : this.genreCodes())
+  );
 
   /** Библиотеки для фильтра. */
   protected readonly libraries = signal<catalog_Library[]>([]);
@@ -191,7 +207,25 @@ export class CatalogPage {
   protected readonly languageOptions = computed(() => {
     const names = this.languageDisplay();
     const locale = this.language.current();
-    return this.languageCodes().map((code) => ({ code, label: languageName(names, code, locale) }));
+    const codes = this.offline() ? offlineLanguageCodes(this.downloadedDocs()) : this.languageCodes();
+    return codes.map((code) => ({ code, label: languageName(names, code, locale) }));
+  });
+
+  /** Локальные подсказки автора из скачанных книг (офлайн). */
+  protected readonly offlineAuthors = computed(() => offlineAuthorNames(this.downloadedDocs()));
+  protected readonly hasDownloaded = computed(() =>
+    this.downloadedDocs().some((doc) => doc.state === 'ready')
+  );
+
+  /** Порция накопления бесконечной ленты в офлайне (кратна PAGE_SIZE). */
+  private readonly offlineLimit = signal(PAGE_SIZE);
+
+  private readonly offlineResult = computed<OfflineSearchResult | null>(() => {
+    if (!this.offline() || !this.offlineReady()) {
+      return null;
+    }
+    const page = this.infinite() ? Math.max(1, Math.ceil(this.offlineLimit() / PAGE_SIZE)) : this.query().page;
+    return searchOfflineCatalog(this.downloadedDocs(), this.query(), { page, pageSize: PAGE_SIZE });
   });
 
   protected readonly chips = computed<FilterChipItem[]>(() =>
@@ -240,11 +274,16 @@ export class CatalogPage {
   protected readonly filtersOpen = signal(false);
   protected readonly panelOpen = signal(false);
 
-  /** Показанные карточки: в режиме ленты — накопленные порции, иначе страница. */
-  protected readonly items = computed<catalog_Publication[]>(() =>
-    this.infinite() ? this.accumulated() : (this.page()?.items ?? [])
+  /** Показанные карточки: офлайн — локальный поиск по загрузкам, иначе ответ сервера. */
+  protected readonly items = computed<catalog_Publication[]>(() => {
+    if (this.offline()) {
+      return this.offlineResult()?.items ?? [];
+    }
+    return this.infinite() ? this.accumulated() : (this.page()?.items ?? []);
+  });
+  protected readonly hasMore = computed(() =>
+    this.offline() ? (this.offlineResult()?.hasMore ?? false) : (this.page()?.hasMore ?? false)
   );
-  protected readonly hasMore = computed(() => this.page()?.hasMore ?? false);
   protected readonly loadingMore = signal(false);
   protected readonly moreError = signal(false);
   private readonly accumulated = signal<catalog_Publication[]>([]);
@@ -268,6 +307,8 @@ export class CatalogPage {
   protected readonly toolbarStuck = signal(false);
 
   constructor() {
+    void this.downloads.ready().then(() => this.offlineReady.set(true));
+
     // Диапазон включаем сразу, если в URL пришли разные границы года.
     const initial = this.query();
     this.yearRangeMode.set(initial.yearMin > 0 && initial.yearMax > 0 && initial.yearMin !== initial.yearMax);
@@ -280,14 +321,26 @@ export class CatalogPage {
         this.cursorsQueryKey = queryKey;
       }
       this.query.set(query);
+      if (this.offline() && this.resetOfflineFilters(query)) {
+        return;
+      }
+      this.offlineLimit.set(PAGE_SIZE);
       this.load(query);
     });
 
-    // Вернулась сеть после офлайн-заглушки — загружаем текущую выдачу.
+    // Переход в офлайн: сбрасываем неприменимые фильтры и считаем локально.
+    // Возврат сети после офлайна: загружаем серверную выдачу текущего запроса.
     effect(() => {
-      if (this.online() && this.offline()) {
+      const online = this.online();
+      if (!online) {
+        this.offlineLimit.set(PAGE_SIZE);
+        if (!this.resetOfflineFilters(this.query())) {
+          this.load(this.query());
+        }
+      } else if (this.wasOffline) {
         this.load(this.query());
       }
+      this.wasOffline = !online;
     });
 
     // Фасетки каталога (языки, жанры) грузим один раз на библиотеку —
@@ -376,12 +429,33 @@ export class CatalogPage {
     return value;
   }
 
-  protected updateParams(patch: Record<string, string | number | boolean | string[] | null>): void {
+  protected updateParams(
+    patch: Record<string, string | number | boolean | string[] | null>,
+    replaceUrl = false
+  ): void {
     void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: patch,
-      queryParamsHandling: 'merge'
+      queryParamsHandling: 'merge',
+      replaceUrl
     });
+  }
+
+  /**
+   * В офлайне сбрасывает из URL фильтры, которые нельзя применить к локальным
+   * манифестам, и номер страницы (он мог указывать за пределы скачанного списка).
+   * Возвращает true, если навигация инициирована.
+   */
+  private resetOfflineFilters(query: CatalogQuery): boolean {
+    if (this.online()) {
+      return false;
+    }
+    const patch = offlineFilterResetPatch(query);
+    if (!patch && query.page <= 1) {
+      return false;
+    }
+    this.updateParams({ ...(patch ?? {}), page: null }, true);
+    return true;
   }
 
   /** Обновляет списочный query-параметр: пустой список удаляет параметр. */
@@ -576,6 +650,10 @@ export class CatalogPage {
     if (!this.infinite() || this.loading() || this.loadingMore() || !this.hasMore()) {
       return;
     }
+    if (this.offline()) {
+      this.offlineLimit.update((limit) => limit + PAGE_SIZE);
+      return;
+    }
     const query = this.query();
     const nextPage = this.lastLoadedPage + 1;
     const cursor = this.pageCursors.get(nextPage);
@@ -637,16 +715,15 @@ export class CatalogPage {
   private load(query: CatalogQuery): void {
     this.activeRequest?.unsubscribe();
     if (!this.online()) {
-      // Без сети полный каталог не запрашиваем — показываем заглушку
-      // со ссылкой на скачанные книги вместо красных ошибок в консоли.
+      // Без сети серверный каталог не запрашиваем — выдача считается локально
+      // по манифестам загрузок в offlineResult.
       this.coverLoader.cancelPending();
       this.loading.set(false);
       this.loadingMore.set(false);
+      this.moreError.set(false);
       this.error.set('');
-      this.offline.set(true);
       return;
     }
-    this.offline.set(false);
     // Карточки прежней страницы остаются в DOM до прихода новых данных:
     // гасим их загрузки обложек, чтобы не качать впустую и не держать
     // соединения браузера.

@@ -1,8 +1,17 @@
 <section class="library">
   <a class="library__back" routerLink="/admin/libraries">{{ 'admin.library.back' | transloco }}</a>
 
-  <nz-spin [nzSpinning]="loading()">
-    @if (error()) {
+  <nz-spin [nzSpinning]="online() && loading()">
+    @if (!online() && !library()) {
+      <div class="library__offline">
+        <nz-empty [nzNotFoundContent]="offlineContentTpl">
+          <ng-template #offlineContentTpl>
+            <p>{{ 'common.offlineTitle' | transloco }}</p>
+            <span class="library__offline-hint">{{ 'common.offlineHint' | transloco }}</span>
+          </ng-template>
+        </nz-empty>
+      </div>
+    } @else if (online() && error()) {
       <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.library.error' | transloco">
         <button nz-button nzType="default" nzSize="small" nzAction type="button" (click)="load()">
           {{ 'common.retry' | transloco }}
@@ -30,6 +39,9 @@
             nz-button
             nzType="default"
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="launcher.isLaunching(libraryId + ':import')"
             (click)="startImport()"
           >
@@ -40,6 +52,9 @@
             nz-button
             nzType="default"
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="launcher.isLaunching(libraryId + ':reindex')"
             (click)="startReindex()"
           >
@@ -50,6 +65,9 @@
             nz-button
             nzType="default"
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="launcher.isLaunching(libraryId + ':availability')"
             (click)="refreshAvailability()"
           >
@@ -60,6 +78,9 @@
             nz-button
             nzType="default"
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="launcher.isLaunching(libraryId + ':enrich')"
             (click)="enrichLibrary()"
           >
@@ -70,13 +91,25 @@
             nz-button
             nzType="default"
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="launcher.isLaunching(libraryId + ':cleanup')"
             (click)="cleanupLibrary()"
           >
             <span nz-icon nzType="clear"></span>
             {{ 'admin.library.cleanup' | transloco }}
           </button>
-          <button nz-button nzType="default" nzDanger type="button" (click)="openDelete()">
+          <button
+            nz-button
+            nzType="default"
+            nzDanger
+            type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
+            (click)="openDelete()"
+          >
             <span nz-icon nzType="delete"></span>
             {{ 'admin.library.delete' | transloco }}
           </button>
@@ -169,7 +202,7 @@
     nzDanger
     type="button"
     [nzLoading]="deleting()"
-    [disabled]="!canDelete()"
+    [disabled]="!online() || !canDelete()"
     (click)="confirmDelete()"
   >
     {{ (deleting() ? 'admin.library.deleting' : 'admin.library.deleteConfirm') | transloco }}

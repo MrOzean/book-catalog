@@ -10,11 +10,19 @@
     (retry)="load()"
   >
     <div dataTableActions>
-      <button nz-button nzType="default" type="button" (click)="load()" [disabled]="loading()">
+      <button nz-button nzType="default" type="button" (click)="load()" [disabled]="!online() || loading()">
         <span nz-icon nzType="reload"></span>
         {{ 'common.refresh' | transloco }}
       </button>
-      <button nz-button nzType="primary" type="button" (click)="openCreate()">
+      <button
+        nz-button
+        nzType="primary"
+        type="button"
+        [disabled]="!online()"
+        [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+        nz-tooltip
+        (click)="openCreate()"
+      >
         <span nz-icon nzType="plus"></span>
         {{ 'admin.users.add' | transloco }}
       </button>
@@ -42,7 +50,7 @@
       <td>
         <nz-select
           [ngModel]="user.role"
-          [nzDisabled]="user.id === currentUserId() || busyIds().has(user.id ?? '')"
+          [nzDisabled]="!online() || user.id === currentUserId() || busyIds().has(user.id ?? '')"
           [attr.aria-label]="'admin.users.colRole' | transloco"
           (ngModelChange)="changeRole(user, $event)"
         >
@@ -70,7 +78,7 @@
             nzType="default"
             nzSize="small"
             type="button"
-            [disabled]="!user.id || busyIds().has(user.id ?? '')"
+            [disabled]="!online() || !user.id || busyIds().has(user.id ?? '')"
             (click)="openPassword(user)"
           >
             <span nz-icon nzType="key"></span>
@@ -82,7 +90,7 @@
               nzType="default"
               nzSize="small"
               type="button"
-              [disabled]="!user.id || busyIds().has(user.id ?? '')"
+              [disabled]="!online() || !user.id || busyIds().has(user.id ?? '')"
               (click)="openIdentities(user)"
             >
               <span nz-icon nzType="link"></span>
@@ -96,7 +104,7 @@
             nzDanger
             type="button"
             [nzLoading]="busyIds().has(user.id ?? '')"
-            [disabled]="user.id === currentUserId()"
+            [disabled]="!online() || user.id === currentUserId()"
             nz-popconfirm
             [nzPopconfirmTitle]="'admin.users.deleteConfirm' | transloco : { login: user.login }"
             (nzOnConfirm)="remove(user)"
@@ -165,7 +173,7 @@
       nzType="primary"
       type="button"
       [nzLoading]="creating()"
-      [disabled]="!canCreate()"
+      [disabled]="!online() || !canCreate()"
       (click)="create()"
     >
       {{ (creating() ? 'admin.users.creating' : 'admin.users.create') | transloco }}
@@ -228,6 +236,7 @@
               <nz-select
                 [(ngModel)]="relinkTargetId"
                 nzSize="small"
+                [nzDisabled]="!online()"
                 [nzPlaceHolder]="'admin.users.oidcRelinkTarget' | transloco"
                 [attr.aria-label]="'admin.users.oidcRelinkTarget' | transloco"
               >
@@ -241,7 +250,7 @@
                 nzSize="small"
                 type="button"
                 [nzLoading]="identityBusy()"
-                [disabled]="!relinkTargetId"
+                [disabled]="!online() || !relinkTargetId"
                 (click)="relink(identity)"
               >
                 {{ 'admin.users.oidcRelink' | transloco }}
@@ -253,6 +262,7 @@
                 nzDanger
                 type="button"
                 [nzLoading]="identityBusy()"
+                [disabled]="!online()"
                 nz-popconfirm
                 [nzPopconfirmTitle]="'admin.users.oidcUnlinkConfirm' | transloco"
                 (nzOnConfirm)="unlinkIdentity(identity)"
@@ -277,7 +287,7 @@
       nzType="primary"
       type="button"
       [nzLoading]="passwordSaving()"
-      [disabled]="newPassword.length < 8"
+      [disabled]="!online() || newPassword.length < 8"
       (click)="savePassword()"
     >
       {{ (passwordSaving() ? 'admin.users.saving' : 'admin.users.passwordSubmit') | transloco }}

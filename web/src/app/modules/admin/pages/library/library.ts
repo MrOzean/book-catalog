@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
@@ -14,12 +15,14 @@ import { NzSkeletonComponent } from 'ng-zorro-antd/skeleton';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzStatisticComponent } from 'ng-zorro-antd/statistic';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_LibraryStats } from '@app/api/generated/models/catalog_LibraryStats';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { JobLauncher } from '../../job-launcher';
 import { AdminGenerationsSection } from './generations/generations';
 import { AdminIssuesSection } from './issues/issues';
@@ -34,6 +37,7 @@ import { AdminIssuesSection } from './issues/issues';
     TranslocoPipe,
     NzAlertComponent,
     NzButtonComponent,
+    NzEmptyComponent,
     NzIconDirective,
     NzInputDirective,
     NzModalModule,
@@ -42,6 +46,7 @@ import { AdminIssuesSection } from './issues/issues';
     NzSpinComponent,
     NzStatisticComponent,
     NzTagComponent,
+    NzTooltipDirective,
     AdminGenerationsSection,
     AdminIssuesSection
   ],
@@ -55,7 +60,10 @@ export class AdminLibraryPage {
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
   private readonly router = inject(Router);
+  private readonly network = inject(NetworkStatus);
   protected readonly launcher = inject(JobLauncher);
+
+  protected readonly online = this.network.online;
 
   protected readonly libraryId = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
 
@@ -78,10 +86,22 @@ export class AdminLibraryPage {
   protected deleteConfirm = '';
 
   constructor() {
-    this.load();
+    // Загружаем при старте и при возврате сети; без сети бэк не дёргаем.
+    effect(() => {
+      if (this.online()) {
+        untracked(() => this.load());
+      } else {
+        this.loading.set(false);
+        this.statsLoading.set(false);
+      }
+    });
   }
 
   protected load(): void {
+    if (!this.online()) {
+      this.loading.set(false);
+      return;
+    }
     this.loading.set(true);
     this.error.set(false);
     this.notFound.set(false);
@@ -103,6 +123,10 @@ export class AdminLibraryPage {
   }
 
   protected loadStats(): void {
+    if (!this.online()) {
+      this.statsLoading.set(false);
+      return;
+    }
     this.statsLoading.set(true);
     this.statsError.set(false);
     this.librariesService.getApiV1LibrariesStats({ libraryId: this.libraryId }).subscribe({
@@ -159,6 +183,9 @@ export class AdminLibraryPage {
   }
 
   protected openDelete(): void {
+    if (!this.online()) {
+      return;
+    }
     this.deleteConfirm = '';
     this.deleteOpen.set(true);
   }
@@ -171,7 +198,11 @@ export class AdminLibraryPage {
 
   /** Backend требует подтверждение точным именем библиотеки. */
   protected canDelete(): boolean {
-    return this.deleteConfirm.trim() !== '' && this.deleteConfirm.trim() === (this.library()?.name ?? '');
+    return (
+      this.online() &&
+      this.deleteConfirm.trim() !== '' &&
+      this.deleteConfirm.trim() === (this.library()?.name ?? '')
+    );
   }
 
   protected confirmDelete(): void {

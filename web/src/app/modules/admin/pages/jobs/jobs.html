@@ -10,7 +10,15 @@
     (retry)="refresh()"
   >
     <div dataTableActions>
-      <button nz-button nzType="default" type="button" (click)="refresh()" [disabled]="loading()">
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        (click)="refresh()"
+        [disabled]="!online() || loading()"
+        [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+        nz-tooltip
+      >
         <span nz-icon nzType="reload"></span>
         {{ 'common.refresh' | transloco }}
       </button>
@@ -140,6 +148,9 @@
             nzSize="small"
             nzDanger
             type="button"
+            [disabled]="!online()"
+            [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+            nz-tooltip
             [nzLoading]="canceling().has(job.id ?? '')"
             (click)="cancel(job)"
           >

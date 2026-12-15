@@ -7,9 +7,11 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_ScanIssue } from '@app/api/generated/models/catalog_ScanIssue';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { DataTable } from '@app/ui/data-table/data-table';
 
 const PAGE_SIZE = 10;
@@ -25,6 +27,7 @@ const PAGE_SIZE = 10;
     NzIconDirective,
     NzPopconfirmDirective,
     NzTagComponent,
+    NzTooltipDirective,
     DataTable
   ],
   templateUrl: './issues.html',
@@ -39,6 +42,8 @@ export class AdminIssuesSection {
   private readonly importsService = inject(ImportsService);
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+
+  protected readonly online = inject(NetworkStatus).online;
 
   protected readonly items = signal<catalog_ScanIssue[]>([]);
   protected readonly loading = signal(true);
@@ -58,6 +63,8 @@ export class AdminIssuesSection {
     effect(() => {
       this.libraryId();
       this.generationId();
+      // Возврат сети перезагружает первую страницу.
+      this.online();
       // untracked: fetch читает page(), иначе переход по страницам сбрасывал бы себя.
       untracked(() => {
         this.page.set(1);
@@ -80,7 +87,7 @@ export class AdminIssuesSection {
   }
 
   protected cleanup(): void {
-    if (this.cleaning()) {
+    if (!this.online() || this.cleaning()) {
       return;
     }
     this.cleaning.set(true);
@@ -106,6 +113,11 @@ export class AdminIssuesSection {
 
   private fetch(): void {
     const seq = ++this.requestSeq;
+    if (!this.online()) {
+      this.loading.set(false);
+      this.error.set(false);
+      return;
+    }
     this.loading.set(true);
     this.importsService
       .getApiV1LibrariesIssues({

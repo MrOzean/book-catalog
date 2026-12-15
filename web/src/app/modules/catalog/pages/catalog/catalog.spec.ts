@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, ParamMap, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
@@ -9,6 +9,7 @@ import {
   CloseOutline,
   ColumnWidthOutline,
   FilterOutline,
+  InfoCircleFill,
   MenuOutline,
   MinusOutline,
   SearchOutline,
@@ -19,6 +20,10 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { OpenAPI } from '@app/api/generated';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadDoc, DownloadManager } from '@app/services/books/download-manager.service';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { CatalogPage } from './catalog';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -37,6 +42,7 @@ describe('CatalogPage cursor pagination', () => {
 
   beforeEach(async () => {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     // Тестовое окружение без localStorage — минимальный стаб для CatalogPrefs.
     const store = new Map<string, string>();
     (globalThis as Record<string, unknown>)['localStorage'] = {
@@ -70,6 +76,7 @@ describe('CatalogPage cursor pagination', () => {
           CloseOutline,
           ColumnWidthOutline,
           FilterOutline,
+          InfoCircleFill,
           MenuOutline,
           MinusOutline,
           SearchOutline,
@@ -286,6 +293,96 @@ describe('CatalogPage cursor pagination', () => {
     ).items();
     expect(items.map((item) => item.id)).toEqual(['p1', 'p2']);
 
+    http.verify();
+  });
+
+  it('searches downloaded books offline without backend requests and resets unsupported filters', async () => {
+    const auth = TestBed.inject(AuthStore);
+    auth.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
+    auth.state.set('authenticated');
+    const manager = TestBed.inject(DownloadManager);
+    const collection = (
+      manager as unknown as { collection: { insert: (doc: DownloadDoc) => Promise<unknown> } }
+    ).collection;
+    const baseDoc: DownloadDoc = {
+      id: 'user-1:file-1',
+      userId: 'user-1',
+      publicationId: 'pub-1',
+      fileId: 'file-1',
+      format: 'fb2',
+      localFormat: 'fb2',
+      title: 'Война и мир',
+      authors: ['Лев Толстой'],
+      language: 'ru',
+      genres: ['fiction'],
+      annotation: '',
+      state: 'ready',
+      bytesTotal: 100,
+      bytesReceived: 100,
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z'
+    };
+    await collection.insert(baseDoc);
+    await collection.insert({
+      ...baseDoc,
+      id: 'user-1:file-2',
+      fileId: 'file-2',
+      publicationId: 'pub-2',
+      format: 'epub',
+      title: 'Властелин колец',
+      authors: ['Джон Толкин'],
+      language: 'en',
+      genres: ['fantasy']
+    });
+    await manager.refresh();
+
+    const network = TestBed.inject(NetworkStatus);
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    // Открываем каталог онлайн с фильтрами года и доступности, затем теряем сеть.
+    params$.next(convertToParamMap({ yearMin: '2000', availability: 'missing', author: 'Толстой' }));
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http.expectOne((r) => r.url.includes('field=languages')).flush({ items: [] });
+    http.expectOne((r) => r.url.includes('field=genres')).flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+    const onlineSearch = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    onlineSearch.flush({ items: [], hasMore: false });
+    await tick();
+
+    network.online.set(false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    // Неподдерживаемые фильтры сброшены из URL (replaceUrl), автор сохранён.
+    expect(navigate).toHaveBeenCalledWith([], {
+      relativeTo: expect.anything(),
+      queryParams: { yearMin: null, availability: null, page: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true
+    });
+
+    // Подтверждаем навигацию очищенными параметрами: локально остаётся «Война и мир».
+    params$.next(convertToParamMap({ author: 'Толстой' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    let items = (fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }).items();
+    expect(items.map((item) => item.id)).toEqual(['pub-1']);
+
+    // Локальный поиск по названию и жанру без запросов к backend.
+    params$.next(convertToParamMap({ q: 'властелин', genre: 'fantasy' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    items = (fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }).items();
+    expect(items.map((item) => item.id)).toEqual(['pub-2']);
+
+    http.expectNone((r) => r.url.startsWith('/api/'));
     http.verify();
   });
 });

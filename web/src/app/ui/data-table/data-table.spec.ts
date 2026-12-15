@@ -5,6 +5,7 @@ import { TranslocoTestingModule } from '@jsverse/transloco';
 import { ColumnHeightOutline, LeftOutline, RightOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
+import { NetworkStatus } from '@app/services/network-status.service';
 import { DataTable } from './data-table';
 
 interface Row {
@@ -19,6 +20,7 @@ interface Row {
       titleKey="t.title"
       emptyKey="t.empty"
       [items]="items"
+      [error]="error"
       [total]="total"
       [hasMore]="hasMore"
       [page]="page"
@@ -38,6 +40,7 @@ interface Row {
 })
 class HostComponent {
   items: Row[] = [];
+  error = false;
   total: number | null = null;
   hasMore: boolean | null = null;
   page = 1;
@@ -144,5 +147,35 @@ describe('DataTable', () => {
     await render(fixture);
 
     expect(fixture.nativeElement.querySelector('.data-table__empty')).toBeNull();
+  });
+
+  it('shows an offline stub instead of the error/empty state when offline', async () => {
+    const fixture = await setup();
+    fixture.componentInstance.items = [{ id: '1', name: 'A' }];
+    fixture.componentInstance.total = 25;
+    fixture.componentInstance.error = true;
+    await render(fixture);
+
+    const network = TestBed.inject(NetworkStatus);
+    const wasOnline = network.online();
+    try {
+      network.online.set(false);
+      fixture.componentInstance.items = [];
+      await render(fixture);
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('.data-table__empty--offline')).not.toBeNull();
+      expect(host.querySelector('.data-table__offline-title')?.textContent).toContain('common.offlineTitle');
+      expect(host.querySelector('nz-alert')).toBeNull();
+      expect(host.querySelector('nz-pagination')).toBeNull();
+
+      // Возврат сети восстанавливает обычное состояние ошибки.
+      network.online.set(true);
+      await render(fixture);
+      expect(host.querySelector('.data-table__empty--offline')).toBeNull();
+      expect(host.querySelector('nz-alert')).not.toBeNull();
+    } finally {
+      network.online.set(wasOnline);
+    }
   });
 });

@@ -46,6 +46,9 @@ export class SuggestInput {
   readonly limit = input(20);
   readonly debounceMs = input(300);
   readonly maxTagCount = input(2);
+  readonly disabled = input(false);
+  /** Локальный источник подсказок (без HTTP): null — обычные серверные подсказки. */
+  readonly localOptions = input<string[] | null>(null);
 
   readonly valuesChange = output<string[]>();
 
@@ -66,6 +69,8 @@ export class SuggestInput {
     effect(() => {
       this.field();
       this.libraryId();
+      this.disabled();
+      this.localOptions();
       this.network.online();
       this.search$.next(this.lastQuery);
     });
@@ -74,11 +79,25 @@ export class SuggestInput {
       .pipe(
         // Debounce — только для набора текста; initial-загрузка топ-значений
         // (пустой запрос) стартует сразу.
-        debounce((value) => timer(value.trim() ? this.debounceMs() : 0)),
+        debounce((value) => timer(value.trim() && !this.localOptions() ? this.debounceMs() : 0)),
         // switchMap отписывается от предыдущего запроса: устаревший ответ
         // не может перезаписать подсказки более свежего ввода. Индикатор
         // при отмене не гасим — его погасит ответ актуального запроса.
         switchMap((value) => {
+          if (this.disabled()) {
+            this.options.set([]);
+            return of(null);
+          }
+          const local = this.localOptions();
+          if (local) {
+            const needle = value.trim().toLowerCase().replaceAll('ё', 'е');
+            this.options.set(
+              local
+                .filter((option) => !needle || option.toLowerCase().replaceAll('ё', 'е').includes(needle))
+                .slice(0, this.limit())
+            );
+            return of(null);
+          }
           if (!this.field() || !this.network.online()) {
             this.options.set([]);
             return of(null);

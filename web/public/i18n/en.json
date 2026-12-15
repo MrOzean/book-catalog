@@ -44,6 +44,9 @@
     "retry": "Try again",
     "cancel": "Cancel",
     "loadError": "Failed to load data.",
+    "offlineTitle": "No connection to the server",
+    "offlineHint": "Data will load once you reconnect.",
+    "offlineActionDisabled": "This action requires a server connection",
     "paginationAria": "Pages",
     "prevPage": "← Back",
     "nextPage": "Next →",
@@ -89,8 +92,10 @@
     "disabled": "disabled"
   },
   "catalog": {
-    "offlineTitle": "Catalog is unavailable offline",
-    "offlineHint": "Full catalog search requires a server connection. Offline you can read books downloaded to this device.",
+    "offlineBanner": "No connection to the server: searching books downloaded to this device.",
+    "offlineEmpty": "No downloaded books yet. Connect to the network and save books with “Save on this device” on a book page.",
+    "offlineEmptySearch": "Nothing found among downloaded books.",
+    "offlineFiltersHint": "Offline you can search and filter by author, genre, language and format. The other filters are available online only.",
     "title": "Catalog",
     "loading": "Loading publications…",
     "loadingMore": "Loading more…",
@@ -395,6 +400,7 @@
     }
   },
   "admin": {
+    "offlineBanner": "No connection to the server: managing sources, jobs and users is available only online.",
     "nav": {
       "aria": "Administration sections",
       "libraries": "Sources",

@@ -6,6 +6,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
 import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
+import { NetworkStatus } from '@app/services/network-status.service';
 
 /**
  * Запуск фоновых задач из админки: защита от повторного клика по ключу,
@@ -16,6 +17,9 @@ import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
 export class JobLauncher {
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  private readonly network = inject(NetworkStatus);
+
+  readonly online = this.network.online;
 
   private readonly active = signal<ReadonlySet<string>>(new Set());
 
@@ -30,6 +34,10 @@ export class JobLauncher {
     onSuccess?: (job: jobs_Job) => void
   ): void {
     if (this.active().has(key)) {
+      return;
+    }
+    if (!this.online()) {
+      this.message.warning(this.transloco.translate('common.offlineActionDisabled'));
       return;
     }
     this.active.update((set) => new Set(set).add(key));

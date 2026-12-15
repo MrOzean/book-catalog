@@ -47,6 +47,7 @@ export class GenreSelect {
   readonly values = input.required<string[]>();
   /** Подпись контрола при пустом выборе. */
   readonly label = input.required<string>();
+  readonly disabled = input(false);
 
   readonly valuesChange = output<string[]>();
 
@@ -107,6 +108,9 @@ export class GenreSelect {
   protected onActivate(event: Event): void {
     event.preventDefault();
     event.stopPropagation();
+    if (this.disabled()) {
+      return;
+    }
     this.open.set(true);
   }
 

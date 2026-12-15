@@ -18,6 +18,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { OpenAPI } from '@app/api/generated';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { JobLauncher } from '../../job-launcher';
 import { AdminLibrariesPage } from './libraries';
 import { buildCreateInput, buildUpdateInput, canSaveLibrary, emptyLibraryForm, libraryFormFrom } from './library-form';
@@ -90,8 +91,11 @@ describe('library-form helpers', () => {
 });
 
 describe('AdminLibrariesPage', () => {
-  async function setup() {
+  async function setup(initiallyOffline = false) {
     OpenAPI.BASE = '';
+    const onLineSpy = initiallyOffline
+      ? vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+      : undefined;
     await TestBed.configureTestingModule({
       imports: [
         AdminLibrariesPage,
@@ -119,6 +123,7 @@ describe('AdminLibrariesPage', () => {
     }).compileComponents();
 
     const fixture = TestBed.createComponent(AdminLibrariesPage);
+    onLineSpy?.mockRestore();
     await fixture.whenStable();
     return fixture;
   }
@@ -215,5 +220,49 @@ describe('AdminLibrariesPage', () => {
 
     expect(fixture.componentInstance['libraries']()[0].enabled).toBe(false);
     http.verify();
+  });
+
+  it('does not send requests offline, blocks actions and reloads when back online', async () => {
+    const fixture = await setup(true);
+    const network = TestBed.inject(NetworkStatus);
+    const http = TestBed.inject(HttpTestingController);
+    try {
+      await tick();
+      fixture.detectChanges();
+
+      const page = fixture.componentInstance;
+      expect(page['loading']()).toBe(false);
+      expect(page['drawerOpen']()).toBe(false);
+
+      // Действия без сети заблокированы и не открывают дровер / не шлют запросы.
+      page['openCreate']();
+      page['startImport'](FLIBUSTA);
+      page['toggleEnabled'](FLIBUSTA, false);
+      expect(page['drawerOpen']()).toBe(false);
+      expect(page['launcher'].isLaunching('lib-1:import')).toBe(false);
+      http.verify();
+
+      fixture.detectChanges();
+      await tick();
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('.data-table__empty--offline')).not.toBeNull();
+      const addButton = host.querySelector<HTMLButtonElement>('[dataTableActions] button:nth-child(2)');
+      expect(addButton?.disabled).toBe(true);
+
+      // Возврат сети автоматически загружает список источников.
+      network.online.set(true);
+      await fixture.whenStable();
+      await tick();
+      flushLibraries(http);
+      await tick();
+      fixture.detectChanges();
+
+      expect(page['libraries']()).toEqual([FLIBUSTA]);
+      const enabledAddButton = host.querySelector<HTMLButtonElement>('[dataTableActions] button:nth-child(2)');
+      expect(enabledAddButton?.disabled).toBe(false);
+      http.verify();
+    } finally {
+      network.online.set(true);
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, contentChild, inject, input, output } from '@angular/core';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
@@ -7,6 +7,8 @@ import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzTableModule } from 'ng-zorro-antd/table';
+
+import { NetworkStatus } from '@app/services/network-status.service';
 
 /**
  * Единая таблица приложения: заголовок с действиями, состояния error/empty,
@@ -43,6 +45,11 @@ import { NzTableModule } from 'ng-zorro-antd/table';
   styleUrl: './data-table.scss'
 })
 export class DataTable<T> {
+  private readonly network = inject(NetworkStatus);
+
+  /** При офлайне вместо ошибки/пустого списка показываем офлайн-заглушку. */
+  protected readonly online = this.network.online;
+
   readonly titleKey = input.required<string>();
   readonly headingLevel = input<1 | 2>(2);
   readonly items = input.required<T[]>();

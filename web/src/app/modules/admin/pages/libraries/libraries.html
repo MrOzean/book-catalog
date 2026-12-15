@@ -10,11 +10,19 @@
     (retry)="load()"
   >
     <div dataTableActions>
-      <button nz-button nzType="default" type="button" (click)="load()" [disabled]="loading()">
+      <button nz-button nzType="default" type="button" (click)="load()" [disabled]="!online() || loading()">
         <span nz-icon nzType="reload"></span>
         {{ 'common.refresh' | transloco }}
       </button>
-      <button nz-button nzType="primary" type="button" (click)="openCreate()">
+      <button
+        nz-button
+        nzType="primary"
+        type="button"
+        [disabled]="!online()"
+        [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+        nz-tooltip
+        (click)="openCreate()"
+      >
         <span nz-icon nzType="plus"></span>
         {{ 'admin.libraries.add' | transloco }}
       </button>
@@ -49,6 +57,7 @@
       <td>
         <nz-switch
           [ngModel]="library.enabled !== false"
+          [nzDisabled]="!online()"
           (ngModelChange)="toggleEnabled(library, $event)"
           [attr.aria-label]="'admin.libraries.colEnabled' | transloco"
         />
@@ -60,6 +69,7 @@
             nzType="default"
             nzSize="small"
             type="button"
+            [disabled]="!online()"
             [nzLoading]="isLaunching(library, 'import')"
             (click)="startImport(library)"
           >
@@ -71,13 +81,21 @@
             nzType="default"
             nzSize="small"
             type="button"
+            [disabled]="!online()"
             [nzLoading]="isLaunching(library, 'reindex')"
             (click)="startReindex(library)"
           >
             <span nz-icon nzType="sync"></span>
             {{ 'admin.libraries.reindex' | transloco }}
           </button>
-          <button nz-button nzType="default" nzSize="small" type="button" (click)="openEdit(library)">
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            type="button"
+            [disabled]="!online()"
+            (click)="openEdit(library)"
+          >
             <span nz-icon nzType="edit"></span>
             {{ 'admin.libraries.edit' | transloco }}
           </button>

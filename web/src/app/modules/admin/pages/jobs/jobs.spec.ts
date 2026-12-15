@@ -10,6 +10,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { AdminJobsPage, parseJobsFilters } from './jobs';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -225,5 +226,33 @@ describe('AdminJobsPage', () => {
     expect(fixture.componentInstance['progressOf'](SUCCEEDED_IMPORT)).toBeNull();
     fixture.destroy();
     http.verify();
+  });
+
+  it('blocks cancelling a job while offline', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+
+    await tick();
+    flushInitial(http, [RUNNING_REINDEX]);
+    await tick();
+
+    const network = TestBed.inject(NetworkStatus);
+    const wasOnline = network.online();
+    try {
+      network.online.set(false);
+      fixture.detectChanges();
+
+      fixture.componentInstance['cancel'](RUNNING_REINDEX);
+      await tick();
+      http.verify();
+
+      fixture.detectChanges();
+      await tick();
+      const cancelButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('tbody button');
+      expect(cancelButton?.disabled).toBe(true);
+    } finally {
+      network.online.set(wasOnline);
+      fixture.destroy();
+    }
   });
 });

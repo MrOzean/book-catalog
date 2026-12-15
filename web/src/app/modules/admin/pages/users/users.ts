@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -12,6 +12,7 @@ import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
 import type { users_Identity } from '@app/api/generated/models/users_Identity';
@@ -19,6 +20,7 @@ import type { users_Role } from '@app/api/generated/models/users_Role';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -49,6 +51,7 @@ const EMPTY_CREATE_FORM: CreateUserForm = { login: '', password: '', displayName
     NzPopconfirmDirective,
     NzSelectComponent,
     NzTagComponent,
+    NzTooltipDirective,
     DataTable,
     Input,
     Select
@@ -61,6 +64,9 @@ export class AdminUsersPage {
   private readonly authStore = inject(AuthStore);
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  private readonly network = inject(NetworkStatus);
+
+  protected readonly online = this.network.online;
 
   protected readonly users = signal<users_User[]>([]);
   protected readonly loading = signal(true);
@@ -93,10 +99,21 @@ export class AdminUsersPage {
   protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
 
   constructor() {
-    this.load();
+    // Загружаем при старте и при возврате сети; без сети бэк не дёргаем.
+    effect(() => {
+      if (this.online()) {
+        untracked(() => this.load());
+      } else {
+        this.loading.set(false);
+      }
+    });
   }
 
   protected load(): void {
+    if (!this.online()) {
+      this.loading.set(false);
+      return;
+    }
     this.loading.set(true);
     this.error.set(false);
     this.authService.getApiV1Users().subscribe({
@@ -112,6 +129,9 @@ export class AdminUsersPage {
   }
 
   protected openCreate(): void {
+    if (!this.online()) {
+      return;
+    }
     this.createForm = { ...EMPTY_CREATE_FORM };
     this.createError.set('');
     this.createOpen.set(true);
@@ -124,7 +144,7 @@ export class AdminUsersPage {
   }
 
   protected canCreate(): boolean {
-    return this.createForm.login.trim().length > 0 && this.createForm.password.length >= 8;
+    return this.online() && this.createForm.login.trim().length > 0 && this.createForm.password.length >= 8;
   }
 
   protected create(): void {
@@ -158,7 +178,7 @@ export class AdminUsersPage {
 
   protected changeRole(user: users_User, role: users_Role): void {
     const id = user.id;
-    if (!id || user.role === role || this.busyIds().has(id)) {
+    if (!id || !this.online() || user.role === role || this.busyIds().has(id)) {
       return;
     }
     this.markBusy(id, true);
@@ -178,6 +198,9 @@ export class AdminUsersPage {
   }
 
   protected openPassword(user: users_User): void {
+    if (!this.online()) {
+      return;
+    }
     this.newPassword = '';
     this.passwordError.set('');
     this.passwordUser.set(user);
@@ -191,7 +214,7 @@ export class AdminUsersPage {
 
   protected savePassword(): void {
     const user = this.passwordUser();
-    if (!user?.id || this.newPassword.length < 8 || this.passwordSaving()) {
+    if (!user?.id || !this.online() || this.newPassword.length < 8 || this.passwordSaving()) {
       return;
     }
     this.passwordSaving.set(true);
@@ -226,6 +249,9 @@ export class AdminUsersPage {
   }
 
   protected openIdentities(user: users_User): void {
+    if (!this.online()) {
+      return;
+    }
     this.relinkTargetId = '';
     this.identitiesUser.set(user);
   }
@@ -239,7 +265,7 @@ export class AdminUsersPage {
   /** Переносит привязку к выбранному пользователю (сценарий «провайдер заменён»). */
   protected relink(identity: users_Identity): void {
     const owner = this.identitiesUser();
-    if (!owner?.id || !this.relinkTargetId || !identity.issuer || !identity.subject || this.identityBusy()) {
+    if (!this.online() || !owner?.id || !this.relinkTargetId || !identity.issuer || !identity.subject || this.identityBusy()) {
       return;
     }
     this.identityBusy.set(true);
@@ -263,7 +289,7 @@ export class AdminUsersPage {
 
   protected unlinkIdentity(identity: users_Identity): void {
     const owner = this.identitiesUser();
-    if (!owner?.id || !identity.issuer || !identity.subject || this.identityBusy()) {
+    if (!this.online() || !owner?.id || !identity.issuer || !identity.subject || this.identityBusy()) {
       return;
     }
     this.identityBusy.set(true);
@@ -301,7 +327,7 @@ export class AdminUsersPage {
 
   protected remove(user: users_User): void {
     const id = user.id;
-    if (!id || this.busyIds().has(id)) {
+    if (!id || !this.online() || this.busyIds().has(id)) {
       return;
     }
     this.markBusy(id, true);

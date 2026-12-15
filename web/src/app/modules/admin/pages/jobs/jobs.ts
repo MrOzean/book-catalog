@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -10,6 +10,7 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_ImportStatus } from '@app/api/generated/models/catalog_ImportStatus';
 import type { jobs_Job } from '@app/api/generated/models/jobs_Job';
@@ -20,6 +21,7 @@ import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { JobsService } from '@app/api/generated/services/JobsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { formatBytes } from '@app/services/format';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
@@ -77,6 +79,7 @@ export function parseJobsFilters(params: { get(name: string): string | null }): 
     NzOptionComponent,
     NzSelectComponent,
     NzTagComponent,
+    NzTooltipDirective,
     DataTable,
     FilterChips,
     FilterDrawer,
@@ -93,6 +96,9 @@ export class AdminJobsPage {
   private readonly transloco = inject(TranslocoService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly network = inject(NetworkStatus);
+
+  protected readonly online = this.network.online;
 
   protected readonly jobs = signal<jobs_Job[]>([]);
   protected readonly loading = signal(true);
@@ -132,6 +138,7 @@ export class AdminJobsPage {
   });
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private wasOffline = !this.online();
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.clearPoll());
@@ -139,6 +146,23 @@ export class AdminJobsPage {
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
       this.filters.set(parseJobsFilters(params));
       this.refresh();
+    });
+
+    // Потеря сети останавливает polling, возврат — перезагружает список и продолжает опрос.
+    effect(() => {
+      if (!this.online()) {
+        this.wasOffline = true;
+        this.clearPoll();
+        this.loading.set(false);
+        return;
+      }
+      if (this.wasOffline) {
+        this.wasOffline = false;
+        untracked(() => {
+          this.loadLibraryNames();
+          this.refresh();
+        });
+      }
     });
   }
 
@@ -203,7 +227,7 @@ export class AdminJobsPage {
 
   protected cancel(job: jobs_Job): void {
     const jobId = job.id;
-    if (!jobId || this.canceling().has(jobId)) {
+    if (!jobId || !this.online() || this.canceling().has(jobId)) {
       return;
     }
     this.canceling.update((set) => new Set(set).add(jobId));
@@ -233,6 +257,9 @@ export class AdminJobsPage {
   }
 
   private loadLibraryNames(): void {
+    if (!this.online()) {
+      return;
+    }
     this.librariesService.getApiV1Libraries().subscribe({
       next: (response) => {
         const names = new Map<string, string>();
@@ -250,6 +277,11 @@ export class AdminJobsPage {
   }
 
   private fetchJobs(): void {
+    if (!this.online()) {
+      this.clearPoll();
+      this.loading.set(false);
+      return;
+    }
     const filters = this.filters();
     this.jobsService
       .getApiV1Jobs({
@@ -284,6 +316,9 @@ export class AdminJobsPage {
   }
 
   private loadImportProgress(): void {
+    if (!this.online()) {
+      return;
+    }
     this.importsService.getApiV1LibrariesImportStatus({}).subscribe({
       next: (page) => {
         const latest = new Map<string, catalog_ImportStatus>();
@@ -306,6 +341,9 @@ export class AdminJobsPage {
 
   private schedulePoll(): void {
     this.clearPoll();
+    if (!this.online()) {
+      return;
+    }
     this.pollTimer = setTimeout(() => this.fetchJobs(), JOBS_POLL_INTERVAL_MS);
   }
 

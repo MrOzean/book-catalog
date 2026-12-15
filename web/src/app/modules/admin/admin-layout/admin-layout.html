@@ -5,5 +5,9 @@
     <a routerLink="users" routerLinkActive="is-active">{{ 'admin.nav.users' | transloco }}</a>
   </nav>
 
+  @if (!online()) {
+    <nz-alert nzType="info" nzShowIcon [nzMessage]="'admin.offlineBanner' | transloco" />
+  }
+
   <router-outlet />
 </section>
