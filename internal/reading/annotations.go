@@ -44,6 +44,10 @@ var annotationColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
 // пользователю — изоляция не раскрывает факт существования).
 var ErrAnnotationNotFound = errors.New("reading annotation not found")
 
+// ErrAnnotationVersionConflict — baseVersion push-правки не совпадает с
+// текущей версией на сервере (строка не изменена).
+var ErrAnnotationVersionConflict = errors.New("reading annotation version conflict")
+
 // Annotation — закладка/выделение/заметка пользователя в файле книги.
 // Локатор форматно-специфичен (CFI), поэтому аннотации живут на уровне
 // файла, а не публикации.
@@ -67,8 +71,11 @@ type Annotation struct {
 }
 
 // AnnotationInput — вход создания аннотации. PublicationID/ContentHash
-// заполняет HTTP-слой резолвом fileId через каталог.
+// заполняет HTTP-слой резолвом fileId через каталог. ID опционален:
+// обычный REST создаёт с серверным UUIDv7, а sync push передаёт UUID
+// из локального outbox клиента. UpdatedAt — клиентское время правки.
 type AnnotationInput struct {
+	ID            uuid.UUID
 	FileID        uuid.UUID
 	PublicationID uuid.UUID
 	Kind          AnnotationKind
@@ -78,16 +85,20 @@ type AnnotationInput struct {
 	Body          string
 	DeviceID      string
 	ContentHash   string
+	UpdatedAt     *time.Time
 }
 
 // AnnotationPatch — правка аннотации: nil-поле не меняется. Меняются только
 // color и body (заметку можно переписать, выделению — сменить цвет; непустой
 // body у выделения превращает его в заметку); локатор неизменен: перенос
-// якоря — это новая аннотация.
+// якоря — это новая аннотация. BaseVersion > 0 включает проверку версии
+// (иначе ErrAnnotationVersionConflict); UpdatedAt — клиентское время.
 type AnnotationPatch struct {
-	Color    *string
-	Body     *string
-	DeviceID string
+	Color       *string
+	Body        *string
+	DeviceID    string
+	BaseVersion int64
+	UpdatedAt   *time.Time
 }
 
 // AnnotationPage — страница списка аннотаций файла.
@@ -102,10 +113,15 @@ type AnnotationPage struct {
 
 // AnnotationStore — персистентность аннотаций чтения (часть users.sqlite).
 type AnnotationStore interface {
-	// CreateAnnotation вставляет аннотацию с серверным UUIDv7 и version=1.
+	// GetAnnotation возвращает аннотацию пользователя;
+	// ErrAnnotationNotFound при отсутствии.
+	GetAnnotation(ctx context.Context, userID, annotationID uuid.UUID) (Annotation, error)
+	// CreateAnnotation вставляет аннотацию (UUIDv7 и version=1, либо
+	// переданный annotation.ID для sync push).
 	CreateAnnotation(ctx context.Context, userID uuid.UUID, annotation Annotation) (Annotation, error)
 	// UpdateAnnotation применяет patch к аннотации пользователя
-	// (version++, updated_at=now); ErrAnnotationNotFound при отсутствии.
+	// (version++, updated_at=now); ErrAnnotationNotFound при отсутствии,
+	// ErrAnnotationVersionConflict при несовпадении patch.BaseVersion.
 	UpdateAnnotation(ctx context.Context, userID, annotationID uuid.UUID, patch AnnotationPatch, now time.Time) (Annotation, error)
 	// DeleteAnnotation удаляет аннотацию пользователя;
 	// ErrAnnotationNotFound при отсутствии.
@@ -151,7 +167,11 @@ func (service *Service) CreateAnnotation(ctx context.Context, userID uuid.UUID, 
 	}
 
 	now := service.now().UTC()
+	if input.UpdatedAt != nil {
+		now = input.UpdatedAt.UTC()
+	}
 	return service.annotations.CreateAnnotation(ctx, userID, Annotation{
+		ID:            input.ID,
 		FileID:        input.FileID,
 		PublicationID: input.PublicationID,
 		Kind:          input.Kind,
@@ -164,6 +184,14 @@ func (service *Service) CreateAnnotation(ctx context.Context, userID uuid.UUID, 
 		DeviceID:      deviceID,
 		ContentHash:   input.ContentHash,
 	})
+}
+
+// GetAnnotation возвращает аннотацию текущего пользователя.
+func (service *Service) GetAnnotation(ctx context.Context, userID, annotationID uuid.UUID) (Annotation, error) {
+	if annotationID == uuid.Nil {
+		return Annotation{}, ValidationError("annotationId is required")
+	}
+	return service.annotations.GetAnnotation(ctx, userID, annotationID)
 }
 
 // UpdateAnnotation правит color/body аннотации пользователя.

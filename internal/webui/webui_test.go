@@ -63,12 +63,14 @@ func TestSPAHandler(t *testing.T) {
 	t.Parallel()
 
 	handler, err := NewHandler(fstest.MapFS{
-		"index.html":          {Data: []byte("<!doctype html><app-root></app-root>")},
-		"main-PHGFGEOF.js":    {Data: []byte("console.log('ok')")},
-		"genres.json":         {Data: []byte(`{"sf":"Science fiction"}`)},
-		"reader/worker.js":    {Data: []byte("postMessage('ready')")},
-		"reader/nested/file":  {Data: []byte("asset without extension")},
-		"reader/nested/dir/x": {Data: []byte("nested asset")},
+		"index.html":           {Data: []byte("<!doctype html><app-root></app-root>")},
+		"main-PHGFGEOF.js":     {Data: []byte("console.log('ok')")},
+		"genres.json":          {Data: []byte(`{"sf":"Science fiction"}`)},
+		"manifest.webmanifest": {Data: []byte(`{"name":"Book Catalog"}`)},
+		"ngsw-worker.js":       {Data: []byte("self.addEventListener('fetch', () => {})")},
+		"reader/worker.js":     {Data: []byte("postMessage('ready')")},
+		"reader/nested/file":   {Data: []byte("asset without extension")},
+		"reader/nested/dir/x":  {Data: []byte("nested asset")},
 	})
 	if err != nil {
 		t.Fatalf("create UI handler: %v", err)
@@ -121,6 +123,19 @@ func TestSPAHandler(t *testing.T) {
 			wantStatus:       http.StatusOK,
 			wantBody:         `{"sf":"Science fiction"}`,
 			wantContentType:  "application/json",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "web app manifest has manifest MIME type",
+			requestPath:      "/manifest.webmanifest",
+			wantStatus:       http.StatusOK,
+			wantContentType:  "application/manifest+json; charset=utf-8",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "service worker is not cached immutably",
+			requestPath:      "/ngsw-worker.js",
+			wantStatus:       http.StatusOK,
 			wantCacheControl: "no-cache",
 		},
 		{

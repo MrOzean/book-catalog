@@ -101,6 +101,11 @@ func (h *spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
+		// Расширение .webmanifest не зарегистрировано в MIME-реестре Windows,
+		// поэтому без явного типа manifest уходил бы как text/plain.
+		if strings.HasSuffix(name, ".webmanifest") {
+			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		}
 		h.fileServer.ServeHTTP(w, r)
 		return
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {

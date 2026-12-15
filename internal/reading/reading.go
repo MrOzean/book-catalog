@@ -138,11 +138,14 @@ type ProgressInput struct {
 }
 
 // StatusInput — вход записи статуса. Status StatusNone удаляет запись.
+// UpdatedAt опционален (используется sync push для сохранения времени
+// правки клиента; без него берётся серверное время).
 type StatusInput struct {
 	PublicationID uuid.UUID
 	Status        Status
 	ContentHash   string
 	DeviceID      string
+	UpdatedAt     *time.Time
 }
 
 // SaveProgressResult — итог LWW-upsert прогресса.
@@ -393,10 +396,14 @@ func (service *Service) PutStatus(ctx context.Context, userID uuid.UUID, input S
 		return StatusRecord{}, err
 	}
 
+	updatedAt := service.now().UTC()
+	if input.UpdatedAt != nil {
+		updatedAt = input.UpdatedAt.UTC()
+	}
 	record := StatusRecord{
 		PublicationID: input.PublicationID,
 		Status:        input.Status,
-		UpdatedAt:     service.now().UTC(),
+		UpdatedAt:     updatedAt,
 		DeviceID:      deviceID,
 		ContentHash:   input.ContentHash,
 	}

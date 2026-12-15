@@ -117,11 +117,11 @@ func newLibraryLifecycleHarness(t *testing.T) *libraryLifecycleHarness {
 	)
 	jobsManager := jobs.NewManager(testLogger(), 0)
 	handler := New(testLogger(), Dependencies{
-		Catalog:    catalog.NewService(libraryStore, publicationStore),
-		Importer:   importer,
-		Search:     searchService,
-		Enricher:   enrich.NewService(publicationStore, libraryStore, 1, nil),
-		Jobs:       jobsManager,
+		Catalog:  catalog.NewService(libraryStore, publicationStore),
+		Importer: importer,
+		Search:   searchService,
+		Enricher: enrich.NewService(publicationStore, libraryStore, 1, nil),
+		Jobs:     jobsManager,
 	}).Handler()
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

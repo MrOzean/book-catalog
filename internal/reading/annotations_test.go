@@ -18,6 +18,10 @@ type fakeAnnotationStore struct {
 	page    PageRequest
 }
 
+func (store *fakeAnnotationStore) GetAnnotation(context.Context, uuid.UUID, uuid.UUID) (Annotation, error) {
+	return Annotation{}, ErrAnnotationNotFound
+}
+
 func (store *fakeAnnotationStore) CreateAnnotation(_ context.Context, _ uuid.UUID, annotation Annotation) (Annotation, error) {
 	store.created = annotation
 	annotation.ID = uuid.Must(uuid.NewV7())

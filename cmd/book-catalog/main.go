@@ -25,8 +25,8 @@ import (
 	catalogstore "bookcatalog/internal/catalog/sqlite"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
-	"bookcatalog/internal/cpulimit"
 	"bookcatalog/internal/covers"
+	"bookcatalog/internal/cpulimit"
 	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/iolimit"
@@ -36,6 +36,7 @@ import (
 	"bookcatalog/internal/reading"
 	readingsqlite "bookcatalog/internal/reading/sqlite"
 	"bookcatalog/internal/storage"
+	"bookcatalog/internal/syncer"
 	"bookcatalog/internal/users"
 	userssqlite "bookcatalog/internal/users/sqlite"
 	"bookcatalog/internal/webui"
@@ -76,6 +77,8 @@ func (probe readersReadiness) PingContext(ctx context.Context) error {
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
 // @tag.name reading
 // @tag.description Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить чтение», история сессий.
+// @tag.name sync
+// @tag.description Cursor-based синхронизация личных данных между устройствами (журнал изменений, pull/push).
 
 // main — точка входа: при наличии аргумента выполняет служебную команду
 // (healthcheck, reset-admin, backup, restore), иначе запускает HTTP-сервер.
@@ -303,7 +306,8 @@ func run() error {
 
 	// Пользователи и сессии. Open mode: пока ни одного пользователя не
 	// создано, API работает без авторизации; bootstrap-admin через env.
-	userService := users.NewService(userssqlite.NewStore(databases.Users), logger, cfg.SessionTTL)
+	userStore := userssqlite.NewStore(databases.Users)
+	userService := users.NewService(userStore, logger, cfg.SessionTTL)
 	if err := userService.LoadHasUsers(context.Background()); err != nil {
 		return fmt.Errorf("check users: %w", err)
 	}
@@ -326,6 +330,21 @@ func run() error {
 	// Проекция «прочитано» обслуживает персональный фильтр поиска hideRead:
 	// read-set для SQLite-browse и декорация readUsers при индексации.
 	searchService.SetReadSetProvider(readingStateService)
+
+	// Cursor-based синхронизация личных данных (M3): журнал sync_journal
+	// пишется в транзакциях readingsqlite/userssqlite, push идёт через те же
+	// доменные сервисы (автостатус, read_marks, LWW и baseVersion).
+	syncService := syncer.NewService(
+		syncer.NewStore(databases.Users),
+		readingStateService,
+		userService,
+		importer,
+		importer,
+	)
+	// SSE-уведомления после коммита транзакций (REST, sync push и любые
+	// другие пути записи): клиент по событию выполняет обычный pull.
+	readingStore.SetChangeNotifier(syncService.Notify)
+	userStore.SetChangeNotifier(syncService.Notify)
 
 	// Фоновое обогащение файлов библиотеки одним проходом: контентные хэши
 	// (второй слой идентичности личных данных: перепривязка после
@@ -388,6 +407,7 @@ func run() error {
 			BookImages:           bookImagesService,
 			Maintenance:          maintenanceService,
 			ReadingState:         readingStateService,
+			Sync:                 syncService,
 			Enricher:             enrichService,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},

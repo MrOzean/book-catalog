@@ -18,6 +18,7 @@ import (
 
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/storage/sqlite"
+	"bookcatalog/internal/syncer"
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -30,12 +31,25 @@ const readSetChunkSize = 500
 // Store — SQLite-реализация reading.Store: чтение через reader-пул,
 // записи — короткими транзакциями через writer-пул.
 type Store struct {
-	db *sqlite.DB
+	db     *sqlite.DB
+	notify func(userID uuid.UUID)
 }
 
 // NewStore создаёт хранилище поверх открытой users-базы.
 func NewStore(db *sqlite.DB) *Store {
 	return &Store{db: db}
+}
+
+// SetChangeNotifier регистрирует уведомление об изменениях после коммита
+// (будит SSE-подписчиков syncer; pull остаётся механизмом доставки).
+func (store *Store) SetChangeNotifier(notify func(userID uuid.UUID)) {
+	store.notify = notify
+}
+
+func (store *Store) changed(userID uuid.UUID) {
+	if store.notify != nil {
+		store.notify(userID)
+	}
 }
 
 // SaveProgress выполняет LWW-upsert позиции одной транзакцией вместе с
@@ -106,6 +120,10 @@ func (store *Store) SaveProgress(
 	}
 
 	if applied {
+		if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityProgress,
+			stored.FileID, syncer.OpUpsert, stored, now); err != nil {
+			return reading.SaveProgressResult{}, err
+		}
 		// Событие истории пишется только по принятой записи: отклонённая
 		// stale-позиция не должна создавать фантомные сессии.
 		if err := coalesceEvent(ctx, tx, userID, stored, sessionGap); err != nil {
@@ -113,8 +131,21 @@ func (store *Store) SaveProgress(
 		}
 		// Автостатус — тоже только по принятой записи (stale-позиция с
 		// другого устройства не должна перекрашивать полки).
-		if err := autoStatusFromProgress(ctx, tx, userID, stored); err != nil {
+		statusChanged, err := autoStatusFromProgress(ctx, tx, userID, stored)
+		if err != nil {
 			return reading.SaveProgressResult{}, err
+		}
+		if statusChanged {
+			// Изменение статуса от прогресса — такое же изменение для
+			// других устройств, как и ручная смена статуса.
+			autoStatus, err := getStatusTx(ctx, tx, userID, stored.PublicationID)
+			if err != nil {
+				return reading.SaveProgressResult{}, err
+			}
+			if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityStatus,
+				autoStatus.PublicationID, syncer.OpUpsert, autoStatus, now); err != nil {
+				return reading.SaveProgressResult{}, err
+			}
 		}
 	}
 
@@ -125,6 +156,9 @@ func (store *Store) SaveProgress(
 
 	if err := tx.Commit(); err != nil {
 		return reading.SaveProgressResult{}, fmt.Errorf("commit save progress: %w", err)
+	}
+	if applied {
+		store.changed(userID)
 	}
 	return reading.SaveProgressResult{
 		Progress:    stored,
@@ -209,12 +243,12 @@ func coalesceEvent(
 // возвратом назад по книге (WHERE отсекает), а неизменный статус не
 // переписывается — updated_at/device_id статуса не должны дёргаться на
 // каждой перелистанной странице.
-func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, progress reading.Progress) error {
+func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, progress reading.Progress) (bool, error) {
 	target := reading.StatusReading
 	if progress.Fraction >= reading.ReadDoneFraction {
 		target = reading.StatusDone
 	}
-	if _, err := tx.ExecContext(ctx, `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO reading_status (
 			user_id, publication_id, status, content_hash, updated_at, device_id
 		) VALUES (?, ?, ?, ?, ?, ?)
@@ -235,10 +269,15 @@ func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, p
 		progress.ContentHash,
 		progress.UpdatedAt.UnixNano(),
 		progress.DeviceID,
-	); err != nil {
-		return fmt.Errorf("auto reading status: %w", err)
+	)
+	if err != nil {
+		return false, fmt.Errorf("auto reading status: %w", err)
 	}
-	return nil
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("auto reading status rows: %w", err)
+	}
+	return affected > 0, nil
 }
 
 // recomputeReadMark пересчитывает проекцию read_marks одной публикации:
@@ -357,10 +396,13 @@ func (store *Store) DeleteProgress(ctx context.Context, userID, fileID uuid.UUID
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var publicationIDRaw []byte
+	var (
+		publicationIDRaw []byte
+		lastDeviceID     string
+	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT publication_id FROM reading_progress WHERE user_id = ? AND file_id = ?
-	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(fileID)).Scan(&publicationIDRaw)
+		SELECT publication_id, device_id FROM reading_progress WHERE user_id = ? AND file_id = ?
+	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(fileID)).Scan(&publicationIDRaw, &lastDeviceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return reading.MarkChange{}, fmt.Errorf("%w: %s", reading.ErrProgressNotFound, fileID)
 	}
@@ -378,13 +420,24 @@ func (store *Store) DeleteProgress(ctx context.Context, userID, fileID uuid.UUID
 		return reading.MarkChange{}, fmt.Errorf("delete reading progress: %w", err)
 	}
 
-	markChanged, err := recomputeReadMark(ctx, tx, userID, publicationID, time.Now().UTC())
+	now := time.Now().UTC()
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityProgress, fileID, syncer.OpDelete, map[string]any{
+		"fileId":        fileID,
+		"publicationId": publicationID,
+		"deletedAt":     now,
+		"deviceId":      lastDeviceID,
+	}, now); err != nil {
+		return reading.MarkChange{}, err
+	}
+
+	markChanged, err := recomputeReadMark(ctx, tx, userID, publicationID, now)
 	if err != nil {
 		return reading.MarkChange{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return reading.MarkChange{}, fmt.Errorf("commit delete progress: %w", err)
 	}
+	store.changed(userID)
 	return reading.MarkChange{MarkChanged: markChanged, PublicationID: publicationID}, nil
 }
 
@@ -479,10 +532,24 @@ func (store *Store) SetStatus(
 	defer func() { _ = tx.Rollback() }()
 
 	if record.Status == reading.StatusNone {
-		if _, err := tx.ExecContext(ctx, `
+		result, err := tx.ExecContext(ctx, `
 			DELETE FROM reading_status WHERE user_id = ? AND publication_id = ?
-		`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(record.PublicationID)); err != nil {
+		`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(record.PublicationID))
+		if err != nil {
 			return reading.MarkChange{}, fmt.Errorf("delete reading status: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return reading.MarkChange{}, fmt.Errorf("delete reading status rows: %w", err)
+		}
+		if affected > 0 {
+			if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityStatus, record.PublicationID, syncer.OpDelete, map[string]any{
+				"publicationId": record.PublicationID,
+				"deletedAt":     record.UpdatedAt,
+				"deviceId":      record.DeviceID,
+			}, record.UpdatedAt); err != nil {
+				return reading.MarkChange{}, err
+			}
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, `
@@ -507,6 +574,10 @@ func (store *Store) SetStatus(
 		); err != nil {
 			return reading.MarkChange{}, fmt.Errorf("upsert reading status: %w", err)
 		}
+		if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityStatus,
+			record.PublicationID, syncer.OpUpsert, record, record.UpdatedAt); err != nil {
+			return reading.MarkChange{}, err
+		}
 	}
 
 	markChanged, err := recomputeReadMark(ctx, tx, userID, record.PublicationID, record.UpdatedAt)
@@ -516,6 +587,7 @@ func (store *Store) SetStatus(
 	if err := tx.Commit(); err != nil {
 		return reading.MarkChange{}, fmt.Errorf("commit set status: %w", err)
 	}
+	store.changed(userID)
 	return reading.MarkChange{MarkChanged: markChanged, PublicationID: record.PublicationID}, nil
 }
 
@@ -836,6 +908,20 @@ func getProgressTx(ctx context.Context, tx *sql.Tx, userID, fileID uuid.UUID) (r
 		return reading.Progress{}, fmt.Errorf("load stored progress: %w", err)
 	}
 	return progress, nil
+}
+
+// getStatusTx читает статус публикации внутри транзакции (например, после
+// автостатуса от прогресса, чтобы записать его в sync-журнал).
+func getStatusTx(ctx context.Context, tx *sql.Tx, userID, publicationID uuid.UUID) (reading.StatusRecord, error) {
+	record, err := scanStatus(tx.QueryRowContext(ctx, `
+		SELECT publication_id, status, content_hash, updated_at, device_id
+		FROM reading_status
+		WHERE user_id = ? AND publication_id = ?
+	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(publicationID)))
+	if err != nil {
+		return reading.StatusRecord{}, fmt.Errorf("load stored status: %w", err)
+	}
+	return record, nil
 }
 
 // progressScanner — общий интерфейс *sql.Row и *sql.Rows для scanProgress.

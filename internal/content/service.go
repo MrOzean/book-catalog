@@ -66,6 +66,9 @@ type File struct {
 	Format   string
 	Size     int64
 	ModTime  time.Time
+	// Hash — контентный хэш исходного файла (xxh64:<hex>) для проверки
+	// целостности загрузок DownloadManager'ом (M3).
+	Hash string
 }
 
 // Cover — изображение обложки публикации и его MIME-тип.
@@ -316,6 +319,7 @@ func openPlainFile(rootPath string, mediaFile catalog.MediaFile) (File, error) {
 		Format:   mediaFile.Format,
 		Size:     info.Size(),
 		ModTime:  info.ModTime().UTC(),
+		Hash:     mediaFile.Hash,
 	}, nil
 }
 
@@ -361,6 +365,7 @@ func openArchivedFile(rootPath string, mediaFile catalog.MediaFile) (File, error
 		Format:  mediaFile.Format,
 		Size:    size,
 		ModTime: mediaFile.Mtime,
+		Hash:    mediaFile.Hash,
 	}, nil
 }
 

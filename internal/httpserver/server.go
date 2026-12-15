@@ -28,6 +28,7 @@ import (
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/reading"
+	"bookcatalog/internal/syncer"
 	"bookcatalog/internal/users"
 )
 
@@ -132,6 +133,9 @@ type Dependencies struct {
 	// ReadingState — личные данные чтения (прогресс, статусы, история);
 	// nil — маршруты /api/v1/reading/* не регистрируются.
 	ReadingState *reading.Service
+	// Sync — cursor-based синхронизация личных данных (M3);
+	// nil — маршруты /api/v1/sync/* не регистрируются.
+	Sync *syncer.Service
 	// Enricher — задача library.enrich (хэши + аннотации); nil — endpoint
 	// /api/v1/libraries/enrich не регистрируется и после импорта задача
 	// не ставится.
@@ -196,6 +200,7 @@ var streamingPaths = map[string]bool{
 	"/api/v1/publications/file":     true,
 	"/api/v1/publications/cover":    true,
 	"/api/v1/publications/resource": true,
+	"/api/v1/sync/events":           true,
 }
 
 // timeoutExemptPaths — endpoint'ы вне API-таймаута: потоковые плюс тяжёлые
@@ -209,6 +214,7 @@ var timeoutExemptPaths = map[string]bool{
 	"/api/v1/publications/resource":  true,
 	"/api/v1/libraries/stats":        true,
 	"/api/v1/libraries/publications": true,
+	"/api/v1/sync/events":            true,
 }
 
 // apiTimeout ограничивает время обработки JSON API-запросов. Хендлеры и
@@ -309,6 +315,11 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/reading/annotations", s.requireAuth(s.handleCreateReadingAnnotation))
 		s.mux.HandleFunc("PATCH /api/v1/reading/annotations", s.requireAuth(s.handlePatchReadingAnnotation))
 		s.mux.HandleFunc("POST /api/v1/reading/annotations/delete", s.requireAuth(s.handleDeleteReadingAnnotation))
+	}
+	if s.deps.Sync != nil && s.deps.Users != nil {
+		s.mux.HandleFunc("GET /api/v1/sync/pull", s.requireAuth(s.handleSyncPull))
+		s.mux.HandleFunc("POST /api/v1/sync/push", s.requireAuth(s.handleSyncPush))
+		s.mux.HandleFunc("GET /api/v1/sync/events", s.requireAuth(s.handleSyncEvents))
 	}
 	if s.deps.Search != nil {
 		s.mux.HandleFunc("GET /api/v1/search/publications", s.requireAuth(s.handleSearchPublications))
@@ -933,6 +944,11 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.Name))
+	// Контентный хэш оригинала — клиентский DownloadManager сверяет им
+	// скачанный файл (для convert байты другие, там хэш не выставляется).
+	if file.Hash != "" {
+		w.Header().Set("X-Content-Hash", file.Hash)
+	}
 
 	// Seekable-файлы (обычные файлы folder-источника) отдаются через
 	// http.ServeContent: он сам разбирает Range и выставляет Content-Length.
@@ -1748,6 +1764,17 @@ type statusRecorder struct {
 func (recorder *statusRecorder) WriteHeader(status int) {
 	recorder.status = status
 	recorder.ResponseWriter.WriteHeader(status)
+}
+
+// Flush пробрасывает сброс буфера в нижележащий ResponseWriter: без него
+// обёртка statusRecorder скрывала бы http.Flusher и ломала SSE-стриминг.
+func (recorder *statusRecorder) Flush() {
+	_ = http.NewResponseController(recorder.ResponseWriter).Flush()
+}
+
+// Unwrap позволяет http.ResponseController разворачивать обёртку.
+func (recorder *statusRecorder) Unwrap() http.ResponseWriter {
+	return recorder.ResponseWriter
 }
 
 // recoverPanics перехватывает паники хендлеров: логирует стек и возвращает

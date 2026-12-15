@@ -5,6 +5,7 @@ package userssqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/storage/sqlite"
+	"bookcatalog/internal/syncer"
 	"bookcatalog/internal/users"
 )
 
@@ -23,13 +25,20 @@ func logger() *slog.Logger { return slog.Default().With("component", "users.sqli
 // Store — SQLite-реализация users.Store: запросы идут через reader-пул,
 // изменения — через writer-пул.
 type Store struct {
-	db  *sqlite.DB
-	now func() time.Time
+	db     *sqlite.DB
+	now    func() time.Time
+	notify func(userID uuid.UUID)
 }
 
 // NewStore создаёт хранилище поверх открытой users-базы.
 func NewStore(db *sqlite.DB) *Store {
 	return &Store{db: db, now: time.Now}
+}
+
+// SetChangeNotifier регистрирует уведомление об изменении настроек после
+// коммита (будит SSE-подписчиков syncer).
+func (store *Store) SetChangeNotifier(notify func(userID uuid.UUID)) {
+	store.notify = notify
 }
 
 // Count возвращает число пользователей в базе.
@@ -477,15 +486,35 @@ func (store *Store) GetSettings(ctx context.Context, userID uuid.UUID) ([]byte, 
 	return []byte(settings), nil
 }
 
-// PutSettings сохраняет JSON-документ настроек пользователя (upsert).
+// PutSettings сохраняет JSON-документ настроек пользователя (upsert) и
+// пишет событие в sync-журнал одной транзакцией.
 func (store *Store) PutSettings(ctx context.Context, userID uuid.UUID, settings []byte) error {
-	_, err := store.db.Writer().ExecContext(ctx, `
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save user settings: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := store.now().UTC()
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO user_settings (user_id, settings, updated_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at
-	`, sqlite.EncodeUUID(userID), string(settings), sqlite.FormatTime(store.now().UTC()))
-	if err != nil {
+	`, sqlite.EncodeUUID(userID), string(settings), sqlite.FormatTime(now)); err != nil {
 		return fmt.Errorf("save user settings: %w", err)
+	}
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntitySettings, userID, syncer.OpUpsert, map[string]any{
+		"userId":    userID,
+		"settings":  json.RawMessage(settings),
+		"updatedAt": now,
+	}, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save user settings: %w", err)
+	}
+	if store.notify != nil {
+		store.notify(userID)
 	}
 	return nil
 }

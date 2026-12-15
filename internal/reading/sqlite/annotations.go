@@ -11,33 +11,60 @@ import (
 
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/storage/sqlite"
+	"bookcatalog/internal/syncer"
 )
 
 // Аннотации чтения (закладки/выделения/заметки) поверх таблицы
-// reading_annotations (миграция 00005). Удаление физическое: tombstones
-// и merge по UUID добавит sync-журнал M3.
+// reading_annotations (миграция 00005). Удаление физическое, а tombstone
+// записывается в sync_journal (миграция 00006) в той же транзакции.
+
+// GetAnnotation возвращает аннотацию пользователя.
+func (store *Store) GetAnnotation(ctx context.Context, userID, annotationID uuid.UUID) (reading.Annotation, error) {
+	annotation, err := scanAnnotation(store.db.Reader().QueryRowContext(ctx, `
+		SELECT id, file_id, publication_id, kind, locator, color, excerpt, body,
+		       version, content_hash, created_at, updated_at, device_id
+		FROM reading_annotations
+		WHERE user_id = ? AND id = ?
+	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(annotationID)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return reading.Annotation{}, fmt.Errorf("%w: %s", reading.ErrAnnotationNotFound, annotationID)
+	}
+	if err != nil {
+		return reading.Annotation{}, fmt.Errorf("get reading annotation: %w", err)
+	}
+	return annotation, nil
+}
 
 // CreateAnnotation вставляет аннотацию с серверным UUIDv7 (время-упорядочен:
-// keyset-курсор списка и стабильный id для sync M3).
+// keyset-курсор списка) либо с переданным клиентом ID (sync push) и пишет
+// событие в sync-журнал одной транзакцией.
 func (store *Store) CreateAnnotation(
 	ctx context.Context,
 	userID uuid.UUID,
 	annotation reading.Annotation,
 ) (reading.Annotation, error) {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return reading.Annotation{}, fmt.Errorf("generate annotation UUIDv7: %w", err)
+	if annotation.ID == uuid.Nil {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return reading.Annotation{}, fmt.Errorf("generate annotation UUIDv7: %w", err)
+		}
+		annotation.ID = id
 	}
-	annotation.ID = id
 	annotation.Version = 1
-	if _, err := store.db.Writer().ExecContext(ctx, `
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return reading.Annotation{}, fmt.Errorf("begin create annotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO reading_annotations (
 			id, user_id, file_id, publication_id, kind, locator,
 			color, excerpt, body, version, content_hash,
 			created_at, updated_at, device_id
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
 	`,
-		sqlite.EncodeUUID(id),
+		sqlite.EncodeUUID(annotation.ID),
 		sqlite.EncodeUUID(userID),
 		sqlite.EncodeUUID(annotation.FileID),
 		sqlite.EncodeUUID(annotation.PublicationID),
@@ -53,6 +80,14 @@ func (store *Store) CreateAnnotation(
 	); err != nil {
 		return reading.Annotation{}, fmt.Errorf("insert reading annotation: %w", err)
 	}
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation,
+		annotation.ID, syncer.OpUpsert, annotation, annotation.UpdatedAt); err != nil {
+		return reading.Annotation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return reading.Annotation{}, fmt.Errorf("commit create annotation: %w", err)
+	}
+	store.changed(userID)
 	return annotation, nil
 }
 
@@ -97,6 +132,9 @@ func (store *Store) UpdateAnnotation(
 		return reading.Annotation{}, reading.ValidationError("only a note can have body")
 	}
 
+	if patch.UpdatedAt != nil {
+		now = patch.UpdatedAt.UTC()
+	}
 	set := "version = version + 1, updated_at = ?, device_id = ?"
 	args := []any{now.UnixNano(), patch.DeviceID}
 	if patch.Color != nil {
@@ -112,11 +150,25 @@ func (store *Store) UpdateAnnotation(
 		args = append(args, string(reading.AnnotationNote))
 	}
 	args = append(args, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(annotationID))
-	if _, err := tx.ExecContext(ctx, `
+	where := "user_id = ? AND id = ?"
+	if patch.BaseVersion > 0 {
+		where += " AND version = ?"
+		args = append(args, patch.BaseVersion)
+	}
+	result, err := tx.ExecContext(ctx, `
 		UPDATE reading_annotations SET `+set+`
-		WHERE user_id = ? AND id = ?
-	`, args...); err != nil {
+		WHERE `+where, args...)
+	if err != nil {
 		return reading.Annotation{}, fmt.Errorf("update reading annotation: %w", err)
+	}
+	if patch.BaseVersion > 0 {
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return reading.Annotation{}, fmt.Errorf("update reading annotation rows: %w", err)
+		}
+		if affected == 0 {
+			return reading.Annotation{}, reading.ErrAnnotationVersionConflict
+		}
 	}
 
 	annotation, err := scanAnnotation(tx.QueryRowContext(ctx, `
@@ -128,16 +180,27 @@ func (store *Store) UpdateAnnotation(
 	if err != nil {
 		return reading.Annotation{}, fmt.Errorf("load updated annotation: %w", err)
 	}
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation,
+		annotation.ID, syncer.OpUpsert, annotation, now); err != nil {
+		return reading.Annotation{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return reading.Annotation{}, fmt.Errorf("commit update annotation: %w", err)
 	}
+	store.changed(userID)
 	return annotation, nil
 }
 
 // DeleteAnnotation удаляет аннотацию пользователя (изоляция: чужая аннотация
-// неотличима от несуществующей).
+// неотличима от несуществующей) и пишет tombstone в sync-журнал.
 func (store *Store) DeleteAnnotation(ctx context.Context, userID, annotationID uuid.UUID) error {
-	result, err := store.db.Writer().ExecContext(ctx, `
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete annotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	result, err := tx.ExecContext(ctx, `
 		DELETE FROM reading_annotations WHERE user_id = ? AND id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(annotationID))
 	if err != nil {
@@ -150,6 +213,17 @@ func (store *Store) DeleteAnnotation(ctx context.Context, userID, annotationID u
 	if affected == 0 {
 		return fmt.Errorf("%w: %s", reading.ErrAnnotationNotFound, annotationID)
 	}
+	now := time.Now().UTC()
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation, annotationID, syncer.OpDelete, map[string]any{
+		"id":        annotationID,
+		"deletedAt": now,
+	}, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete annotation: %w", err)
+	}
+	store.changed(userID)
 	return nil
 }
 

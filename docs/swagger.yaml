@@ -1053,6 +1053,125 @@ definitions:
       updatedAt:
         type: string
     type: object
+  syncer.EntityType:
+    enum:
+    - progress
+    - status
+    - annotation
+    - settings
+    type: string
+    x-enum-varnames:
+    - EntityProgress
+    - EntityStatus
+    - EntityAnnotation
+    - EntitySettings
+  syncer.Entry:
+    properties:
+      createdAt:
+        type: string
+      entityId:
+        type: string
+      entityType:
+        $ref: '#/definitions/syncer.EntityType'
+      operation:
+        $ref: '#/definitions/syncer.Operation'
+      payload:
+        type: object
+      seq:
+        type: integer
+    type: object
+  syncer.Operation:
+    enum:
+    - upsert
+    - delete
+    type: string
+    x-enum-varnames:
+    - OpUpsert
+    - OpDelete
+  syncer.OperationResult:
+    properties:
+      duplicate:
+        description: |-
+          Duplicate=true — операция уже обрабатывалась ранее; результат возвращён
+          из кэша идемпотентности, повторного применения не было.
+        type: boolean
+      entity:
+        type: object
+      error:
+        type: string
+      operationId:
+        type: string
+      status:
+        $ref: '#/definitions/syncer.OperationStatus'
+    type: object
+  syncer.OperationStatus:
+    enum:
+    - applied
+    - conflict
+    - rejected
+    type: string
+    x-enum-varnames:
+    - StatusApplied
+    - StatusConflict
+    - StatusRejected
+  syncer.PullResponse:
+    properties:
+      changes:
+        items:
+          $ref: '#/definitions/syncer.Entry'
+        type: array
+      hasMore:
+        type: boolean
+      nextCursor:
+        type: integer
+      reset:
+        description: |-
+          Reset=true — курсор клиента больше текущего max(seq) журнала
+          (например, после restore users.sqlite из резервной копии): клиент
+          должен сбросить локальный курсор и выполнить полную синхронизацию.
+        type: boolean
+    type: object
+  syncer.PushBatch:
+    properties:
+      batchId:
+        type: string
+      deviceId:
+        type: string
+      operations:
+        items:
+          $ref: '#/definitions/syncer.PushOperation'
+        type: array
+    type: object
+  syncer.PushOperation:
+    properties:
+      baseVersion:
+        type: integer
+      data:
+        type: object
+      deviceId:
+        type: string
+      entityId:
+        type: string
+      entityType:
+        $ref: '#/definitions/syncer.EntityType'
+      operation:
+        $ref: '#/definitions/syncer.Operation'
+      operationId:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  syncer.PushResponse:
+    properties:
+      batchId:
+        type: string
+      nextCursor:
+        type: integer
+      results:
+        items:
+          $ref: '#/definitions/syncer.OperationResult'
+        type: array
+    type: object
   users.Identity:
     properties:
       createdAt:
@@ -3181,6 +3300,110 @@ paths:
       summary: Сохранить настройки пользователя
       tags:
       - auth
+  /api/v1/sync/events:
+    get:
+      description: 'Открывает поток Server-Sent Events. Событие ready сообщает текущий
+        cursor журнала при подключении, событие change — что в журнале появились изменения
+        пользователя. Это только ускоритель: клиент обязан получать данные через GET
+        /api/v1/sync/pull от своего курсора.'
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE-поток (retry, ready, change, keep-alive)
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Realtime-уведомления синхронизации (SSE)
+      tags:
+      - sync
+  /api/v1/sync/pull:
+    get:
+      description: Возвращает до limit записей журнала личных данных (прогресс, статусы,
+        аннотации, настройки) с seq > cursor в порядке возрастания seq. Курсор — монотонный
+        номер записи журнала, не время устройства. Клиент сохраняет nextCursor даже
+        при hasMore=false. Если cursor больше max(seq) журнала (после restore из бэкапа),
+        возвращается reset=true и nextCursor=текущий max(seq) — клиент начинает полную
+        синхронизацию.
+      parameters:
+      - description: Позиция в журнале (0 — с начала)
+        in: query
+        minimum: 0
+        name: cursor
+        type: integer
+      - default: 200
+        description: Размер страницы
+        in: query
+        maximum: 500
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/syncer.PullResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Получить изменения для синхронизации
+      tags:
+      - sync
+  /api/v1/sync/push:
+    post:
+      consumes:
+      - application/json
+      description: 'Применяет до 500 операций outbox устройства. Каждая операция идемпотентна
+        по operationId: повторная доставка возвращает сохранённый результат без повторной
+        записи. Конфликты версий (baseVersion) и LWW возвращаются со статусом conflict
+        и актуальной сущностью. После push клиент выполняет pull от своего cursor.'
+      parameters:
+      - description: Пакет операций устройства
+        in: body
+        name: batch
+        required: true
+        schema:
+          $ref: '#/definitions/syncer.PushBatch'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/syncer.PushResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отправить изменения на синхронизацию
+      tags:
+      - sync
   /api/v1/users:
     get:
       description: Возвращает локальных и OIDC-пользователей. Только для admin.
@@ -3477,3 +3700,6 @@ tags:
 - description: 'Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить
     чтение», история сессий.'
   name: reading
+- description: Cursor-based синхронизация личных данных между устройствами (журнал
+    изменений, pull/push).
+  name: sync

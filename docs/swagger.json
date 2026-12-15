@@ -2962,6 +2962,146 @@
                 }
             }
         },
+        "/api/v1/sync/events": {
+            "get": {
+                "description": "Открывает поток Server-Sent Events. Событие ready сообщает текущий cursor журнала при подключении, событие change — что в журнале появились изменения пользователя. Это только ускоритель: клиент обязан получать данные через GET /api/v1/sync/pull от своего курсора.",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Realtime-уведомления синхронизации (SSE)",
+                "responses": {
+                    "200": {
+                        "description": "SSE-поток (retry, ready, change, keep-alive)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/pull": {
+            "get": {
+                "description": "Возвращает до limit записей журнала личных данных (прогресс, статусы, аннотации, настройки) с seq \u003e cursor в порядке возрастания seq. Курсор — монотонный номер записи журнала, не время устройства. Клиент сохраняет nextCursor даже при hasMore=false. Если cursor больше max(seq) журнала (после restore из бэкапа), возвращается reset=true и nextCursor=текущий max(seq) — клиент начинает полную синхронизацию.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Получить изменения для синхронизации",
+                "parameters": [
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Позиция в журнале (0 — с начала)",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 200,
+                        "description": "Размер страницы",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/syncer.PullResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/sync/push": {
+            "post": {
+                "description": "Применяет до 500 операций outbox устройства. Каждая операция идемпотентна по operationId: повторная доставка возвращает сохранённый результат без повторной записи. Конфликты версий (baseVersion) и LWW возвращаются со статусом conflict и актуальной сущностью. После push клиент выполняет pull от своего cursor.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync"
+                ],
+                "summary": "Отправить изменения на синхронизацию",
+                "parameters": [
+                    {
+                        "description": "Пакет операций устройства",
+                        "name": "batch",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/syncer.PushBatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/syncer.PushResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/users": {
             "get": {
                 "description": "Возвращает локальных и OIDC-пользователей. Только для admin.",
@@ -4938,6 +5078,173 @@
                 }
             }
         },
+        "syncer.EntityType": {
+            "type": "string",
+            "enum": [
+                "progress",
+                "status",
+                "annotation",
+                "settings"
+            ],
+            "x-enum-varnames": [
+                "EntityProgress",
+                "EntityStatus",
+                "EntityAnnotation",
+                "EntitySettings"
+            ]
+        },
+        "syncer.Entry": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "entityId": {
+                    "type": "string"
+                },
+                "entityType": {
+                    "$ref": "#/definitions/syncer.EntityType"
+                },
+                "operation": {
+                    "$ref": "#/definitions/syncer.Operation"
+                },
+                "payload": {
+                    "type": "object"
+                },
+                "seq": {
+                    "type": "integer"
+                }
+            }
+        },
+        "syncer.Operation": {
+            "type": "string",
+            "enum": [
+                "upsert",
+                "delete"
+            ],
+            "x-enum-varnames": [
+                "OpUpsert",
+                "OpDelete"
+            ]
+        },
+        "syncer.OperationResult": {
+            "type": "object",
+            "properties": {
+                "duplicate": {
+                    "description": "Duplicate=true — операция уже обрабатывалась ранее; результат возвращён\nиз кэша идемпотентности, повторного применения не было.",
+                    "type": "boolean"
+                },
+                "entity": {
+                    "type": "object"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "operationId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/syncer.OperationStatus"
+                }
+            }
+        },
+        "syncer.OperationStatus": {
+            "type": "string",
+            "enum": [
+                "applied",
+                "conflict",
+                "rejected"
+            ],
+            "x-enum-varnames": [
+                "StatusApplied",
+                "StatusConflict",
+                "StatusRejected"
+            ]
+        },
+        "syncer.PullResponse": {
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/syncer.Entry"
+                    }
+                },
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "nextCursor": {
+                    "type": "integer"
+                },
+                "reset": {
+                    "description": "Reset=true — курсор клиента больше текущего max(seq) журнала\n(например, после restore users.sqlite из резервной копии): клиент\nдолжен сбросить локальный курсор и выполнить полную синхронизацию.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "syncer.PushBatch": {
+            "type": "object",
+            "properties": {
+                "batchId": {
+                    "type": "string"
+                },
+                "deviceId": {
+                    "type": "string"
+                },
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/syncer.PushOperation"
+                    }
+                }
+            }
+        },
+        "syncer.PushOperation": {
+            "type": "object",
+            "properties": {
+                "baseVersion": {
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "object"
+                },
+                "deviceId": {
+                    "type": "string"
+                },
+                "entityId": {
+                    "type": "string"
+                },
+                "entityType": {
+                    "$ref": "#/definitions/syncer.EntityType"
+                },
+                "operation": {
+                    "$ref": "#/definitions/syncer.Operation"
+                },
+                "operationId": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "syncer.PushResponse": {
+            "type": "object",
+            "properties": {
+                "batchId": {
+                    "type": "string"
+                },
+                "nextCursor": {
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/syncer.OperationResult"
+                    }
+                }
+            }
+        },
         "users.Identity": {
             "type": "object",
             "properties": {
@@ -5026,6 +5333,10 @@
         {
             "description": "Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить чтение», история сессий.",
             "name": "reading"
+        },
+        {
+            "description": "Cursor-based синхронизация личных данных между устройствами (журнал изменений, pull/push).",
+            "name": "sync"
         }
     ]
 }
