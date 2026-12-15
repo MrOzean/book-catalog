@@ -139,7 +139,16 @@
     />
   }
 
-  @if (error(); as errorKind) {
+  @if (offline()) {
+    <section class="catalog__offline">
+      <nz-empty [nzNotFoundContent]="'catalog.offlineTitle' | transloco">
+        <p>{{ 'catalog.offlineHint' | transloco }}</p>
+        <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+          {{ 'reader.offlineAction' | transloco }}
+        </a>
+      </nz-empty>
+    </section>
+  } @else if (error(); as errorKind) {
     <nz-alert
       nzType="error"
       nzShowIcon

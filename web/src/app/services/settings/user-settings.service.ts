@@ -6,6 +6,7 @@ import { Collection } from '@signaldb/core';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { createLocalCollection } from '@app/services/local-db';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 
 /**
  * Персональные настройки пользователя: единый JSON-документ (язык интерфейса,
@@ -54,25 +55,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class UserSettingsService {
   private readonly authService = inject(AuthService);
   private readonly authStore = inject(AuthStore);
+  private readonly sync = inject(SyncGateway);
   private readonly collection = createCollection();
 
   /** Для кого документ синхронизирован: защита от повторных GET и чужих данных. */
   private loadedFor: string | null = null;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
   private pushing = false;
-
-  constructor() {
-    // Возврат сети — повод немедленно дожать отложенные изменения.
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', () => {
-        void this.docOf(this.loadedFor ?? '').then((doc) => {
-          if (doc?.dirty) {
-            this.schedulePush(0);
-          }
-        });
-      });
-    }
-  }
 
   /** Персистить настройки можно только для реального (не open mode) пользователя. */
   private canPersist(): boolean {
@@ -153,7 +142,33 @@ export class UserSettingsService {
       [META_UPDATED_AT]: new Date().toISOString()
     };
     await this.putLocal(userId, next, true);
-    this.schedulePush(SETTINGS_PUSH_DEBOUNCE_MS);
+    await this.enqueuePush(userId);
+  }
+
+  /** Применяет настройки, полученные SyncGateway от другого устройства. */
+  async applyRemoteSettings(userId: string, data: Record<string, unknown>): Promise<void> {
+    if (this.loadedFor !== userId) {
+      return;
+    }
+    const local = await this.docOf(userId);
+    if (local?.dirty && timestampOf(local.data) > timestampOf(data)) {
+      return;
+    }
+    await this.putLocal(userId, data, false);
+  }
+
+  private async enqueuePush(userId: string): Promise<void> {
+    const doc = await this.docOf(userId);
+    if (!doc?.dirty) {
+      return;
+    }
+    await this.sync.enqueue({
+      entityType: 'settings',
+      entityId: userId,
+      operation: 'upsert',
+      updatedAt: timestampOf(doc.data) || new Date().toISOString(),
+      data: doc.data
+    });
   }
 
   /** Сброс при logout: документы per-user и остаются офлайн-кэшем. */
@@ -189,28 +204,16 @@ export class UserSettingsService {
     }, delay);
   }
 
-  /** Фоновая отправка документа на сервер; при сбое — повтор по таймеру. */
+  /** Фоновая отправка документа через общий SyncGateway. */
   private async push(): Promise<void> {
     const userId = this.loadedFor;
     if (!userId || !this.canPersist() || this.pushing) {
       return;
     }
-    const local = await this.docOf(userId);
-    if (!local?.dirty) {
-      return;
-    }
     this.pushing = true;
     try {
-      await firstValueFrom(this.authService.putApiV1Settings({ settings: local.data }));
-      const fresh = await this.docOf(userId);
-      if (fresh && timestampOf(fresh.data) === timestampOf(local.data)) {
-        await this.collection.updateOne({ id: userId }, { $set: { dirty: false } });
-      } else {
-        // За время push документ изменился — отправляем свежую версию.
-        this.schedulePush(SETTINGS_PUSH_DEBOUNCE_MS);
-      }
-    } catch {
-      this.schedulePush(SETTINGS_PUSH_RETRY_MS);
+      await this.enqueuePush(userId);
+      await this.sync.syncNow();
     } finally {
       this.pushing = false;
     }

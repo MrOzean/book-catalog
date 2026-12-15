@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { of } from 'rxjs';
@@ -19,11 +19,16 @@ import { PublicationsService } from '@app/api/generated/services/PublicationsSer
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { reading_Progress } from '@app/api/generated/models/reading_Progress';
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { downloadUrl, formatBytes } from '@app/services/format';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+import { NetworkStatus } from '@app/services/network-status.service';
+import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
+import { AuthStore } from '@app/services/auth/auth-store';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
+import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
 import { isReadableFormat } from '@app/modules/reader/readable-formats';
 
 @Component({
@@ -42,7 +47,8 @@ import { isReadableFormat } from '@app/modules/reader/readable-formats';
     NzTagComponent,
     NzTooltipDirective,
     Cover,
-    RadioGroup
+    RadioGroup,
+    SaveOfflineButton
   ],
   templateUrl: './publication.html',
   styleUrl: './publication.scss'
@@ -52,10 +58,22 @@ export class PublicationPage {
   private readonly publicationsService = inject(PublicationsService);
   private readonly genreDictionary = inject(GenreDictionary);
   private readonly reading = inject(ReadingStateService);
+  private readonly downloads = inject(DownloadManager);
+  private readonly readingCache = inject(ReadingCacheService);
+  private readonly network = inject(NetworkStatus);
+  private readonly authStore = inject(AuthStore);
+
+  protected readonly online = this.network.online;
+  /** Файл публикации доступен в OPFS (скачан явно или сохранён читалкой). */
+  protected readonly fileOnDevice = signal(false);
 
   protected readonly publication = signal<catalog_Publication | null>(null);
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
+  /** Книга не найдена в локальных кэшах, а сервер без сети недоступен. */
+  protected readonly offlineUnavailable = signal(false);
+  /** Карточка показана из локального манифеста загрузок без сети. */
+  protected readonly offlineFallback = signal(false);
 
   /** Колонки nz-descriptions по брейкпоинтам: на телефоне — одна. */
   protected readonly descriptionColumns = { xxl: 2, xl: 2, lg: 2, md: 2, sm: 2, xs: 1 };
@@ -137,14 +155,33 @@ export class PublicationPage {
   });
 
   protected readonly fileSize = computed(() => formatBytes(this.publication()?.file?.size));
+  protected readonly formatBytes = formatBytes;
 
   constructor() {
+    void this.downloads.ready();
+
+    // Проверяем наличие файла в OPFS: без сети кнопку скачивания блокируем.
+    effect(() => {
+      const file = this.publication()?.file;
+      this.downloads.items();
+      if (!file?.id) {
+        this.fileOnDevice.set(false);
+        return;
+      }
+      const fileId = file.id;
+      void this.downloads
+        .checkLocal([{ fileId, format: file.format ?? 'fb2' }])
+        .then((ids) => this.fileOnDevice.set(ids.has(fileId)));
+    });
+
     this.route.paramMap
       .pipe(
         map((params) => params.get('id') ?? ''),
         switchMap((id) => {
           this.loading.set(true);
           this.notFound.set(false);
+          this.offlineUnavailable.set(false);
+          this.offlineFallback.set(false);
           this.publication.set(null);
           this.status.set('none');
           this.progressItems.set([]);
@@ -162,8 +199,38 @@ export class PublicationPage {
               }
             }),
             catchError(() => {
-              this.notFound.set(true);
-              this.loading.set(false);
+              // Без сети ищем карточку в манифестах загрузок и кэше полок.
+              void Promise.all([this.downloads.ready(), this.readingCache.get(this.authStore.user()?.id ?? '', 'continue')])
+                .then(async () => {
+                  const local = this.downloads.items().find((item) => item.publicationId === id);
+                  const cached =
+                    (await this.readingCache.findPublication(this.authStore.user()?.id ?? '', id)) ?? null;
+                  if (local) {
+                    this.publication.set({
+                      id: local.publicationId,
+                      title: local.title,
+                      authors: local.authors.map((name) => ({ name })),
+                      language: local.language,
+                      genres: local.genres,
+                      annotation: local.annotation,
+                      file: {
+                        id: local.fileId,
+                        format: local.format,
+                        size: local.bytesTotal,
+                        availability: 'available'
+                      }
+                    });
+                    this.offlineFallback.set(true);
+                  } else if (cached) {
+                    this.publication.set(cached);
+                    this.offlineFallback.set(true);
+                  } else if (!this.network.online()) {
+                    this.offlineUnavailable.set(true);
+                  } else {
+                    this.notFound.set(true);
+                  }
+                  this.loading.set(false);
+                });
               return of(null);
             })
           );

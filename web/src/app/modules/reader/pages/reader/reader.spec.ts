@@ -25,6 +25,7 @@ import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { ReaderEngine } from '../../reader-engine';
 import { ReaderPositionService } from '../../reader-position';
 import { ReaderPage } from './reader';
@@ -103,6 +104,7 @@ describe('ReaderPage', () => {
 
   async function setup(queryParams: Record<string, string> = { format: 'fb2', publication: 'pub-1' }) {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     engine = createEngineMock();
     await TestBed.configureTestingModule({
       imports: [
@@ -717,8 +719,38 @@ describe('ReaderPage', () => {
 
   const PROGRESS_GET = (r: { url: string; method: string }): boolean =>
     r.url.startsWith('/api/v1/reading/progress') && r.method === 'GET';
-  const PROGRESS_PUT = (r: { url: string; method: string }): boolean =>
-    r.url.startsWith('/api/v1/reading/progress') && r.method === 'PUT';
+  const SYNC_PUSH = (r: { url: string; method: string }): boolean =>
+    r.url === '/api/v1/sync/push' && r.method === 'POST';
+  const SYNC_PULL = (r: { url: string }): boolean => r.url.startsWith('/api/v1/sync/pull');
+
+  function flushSyncPull(changes: unknown[] = []): void {
+    http.expectOne(SYNC_PULL).flush({ changes, nextCursor: 1, hasMore: false });
+  }
+
+  /** Отвечает на push аннотации успехом с серверным снимком и завершает pull. */
+  async function flushAnnotationPush(entity: Record<string, unknown>, patchCheck?: (op: Record<string, unknown>) => void): Promise<void> {
+    const push = http.expectOne(SYNC_PUSH);
+    const op = JSON.parse(push.request.body as string).operations[0];
+    expect(op.entityType).toBe('annotation');
+    patchCheck?.(op);
+    push.flush({
+      results: [{
+        operationId: op.operationId,
+        status: 'applied',
+        entity: {
+          version: 1,
+          updatedAt: '2026-12-09T10:06:00.000Z',
+          createdAt: '2026-12-09T10:06:00.000Z',
+          ...entity,
+          id: op['entityId']
+        }
+      }],
+      nextCursor: 1
+    });
+    await settle();
+    flushSyncPull();
+    await settle();
+  }
   const ANNOTATIONS_GET = (r: { url: string; method: string }): boolean =>
     r.url.startsWith('/api/v1/reading/annotations') && r.method === 'GET';
 
@@ -807,21 +839,32 @@ describe('ReaderPage', () => {
 
     const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
     onRelocate({ fraction: 0.25, cfi: 'cfi-new', tocItem: { href: 'part1' } });
-    // Локальный debounce (500 мс) прошёл, серверный (5 с) — ещё нет.
+    // Локальный debounce (500 мс) прошёл, отправка outbox — ещё нет.
     await new Promise((resolve) => setTimeout(resolve, 700));
-    http.expectNone(PROGRESS_PUT);
+    http.expectNone(SYNC_PUSH);
 
     // Уход со страницы дожимает push немедленно.
     fixture.destroy();
     await settle();
-    const push = http.expectOne(PROGRESS_PUT);
-    const body = JSON.parse(push.request.body as string) as Record<string, unknown>;
-    expect(body['fileId']).toBe('file-1');
-    expect(body['locator']).toEqual({ type: 'cfi', cfi: 'cfi-new' });
-    expect(body['fraction']).toBe(0.25);
-    expect(typeof body['deviceId']).toBe('string');
-    expect(typeof body['updatedAt']).toBe('string');
-    push.flush({ progress: { fileId: 'file-1', fraction: 0.25 }, applied: true });
+    const push = http.expectOne(SYNC_PUSH);
+    const body = JSON.parse(push.request.body as string);
+    const op = body.operations[0];
+    expect(op.entityType).toBe('progress');
+    expect(op['entityId']).toBe('file-1');
+    expect(op['data'].locator).toEqual({ type: 'cfi', cfi: 'cfi-new' });
+    expect(op['data'].fraction).toBe(0.25);
+    expect(typeof op.deviceId).toBe('string');
+    expect(typeof op.updatedAt).toBe('string');
+    push.flush({
+      results: [{
+        operationId: op.operationId,
+        status: 'applied',
+        entity: { fileId: 'file-1', fraction: 0.25, locator: { type: 'cfi', cfi: 'cfi-new' }, updatedAt: op.updatedAt }
+      }],
+      nextCursor: 1
+    });
+    await settle();
+    flushSyncPull();
     await settle();
   });
 
@@ -839,17 +882,24 @@ describe('ReaderPage', () => {
 
     fixture.destroy();
     await settle();
-    const push = http.expectOne(PROGRESS_PUT);
-    // Другое устройство записало более свежую позицию — LWW отклонил нашу.
+    const push = http.expectOne(SYNC_PUSH);
+    const op = JSON.parse(push.request.body as string).operations[0];
+    // Другое устройство записало более свежую позицию — сервер вернул conflict.
     push.flush({
-      progress: {
-        fileId: 'file-1',
-        fraction: 0.9,
-        locator: { type: 'cfi', cfi: 'cfi-other-device' },
-        updatedAt: '2999-12-04T12:00:00.000Z'
-      },
-      applied: false
+      results: [{
+        operationId: op.operationId,
+        status: 'conflict',
+        entity: {
+          fileId: 'file-1',
+          fraction: 0.9,
+          locator: { type: 'cfi', cfi: 'cfi-other-device' },
+          updatedAt: '2999-12-04T12:00:00.000Z'
+        }
+      }],
+      nextCursor: 1
     });
+    await settle();
+    flushSyncPull();
     await settle();
 
     // Открытую книгу не двигали, но локальная запись сошлась к серверной.
@@ -926,36 +976,24 @@ describe('ReaderPage', () => {
     page.currentTocLabel.set('Глава 1');
     page.toggleBookmark();
     await settle();
-    const create = http.expectOne('/api/v1/reading/annotations');
-    expect(create.request.method).toBe('POST');
-    const body = JSON.parse(create.request.body as string) as Record<string, unknown>;
-    expect(body).toMatchObject({
-      fileId: 'file-1',
-      kind: 'bookmark',
-      locator: { type: 'cfi', cfi: 'cfi-pos' },
-      excerpt: 'Глава 1'
-    });
-    create.flush({
-      annotation: {
-        id: 'ann-b1',
-        fileId: 'file-1',
-        kind: 'bookmark',
-        locator: { type: 'cfi', cfi: 'cfi-pos' },
-        excerpt: 'Глава 1',
-        createdAt: '2026-12-09T10:02:00.000Z'
+    await flushAnnotationPush(
+      { fileId: 'file-1', kind: 'bookmark', locator: { type: 'cfi', cfi: 'cfi-pos' }, excerpt: 'Глава 1' },
+      (op) => {
+        expect(op['data']).toMatchObject({
+          fileId: 'file-1',
+          kind: 'bookmark',
+          locator: { type: 'cfi', cfi: 'cfi-pos' },
+          excerpt: 'Глава 1'
+        });
       }
-    });
-    await settle();
+    );
     expect(page.annotations().length).toBe(1);
     expect(page.bookmarked()).toBe(true);
 
     // Повторное нажатие на той же позиции снимает закладку.
     page.toggleBookmark();
     await settle();
-    const remove = http.expectOne('/api/v1/reading/annotations/delete');
-    expect(JSON.parse(remove.request.body as string)).toEqual({ annotationId: 'ann-b1' });
-    remove.flush({ ok: true });
-    await settle();
+    await flushAnnotationPush({}, (op) => expect(op['operation']).toBe('delete'));
     expect(page.annotations().length).toBe(0);
     expect(page.bookmarked()).toBe(false);
   });
@@ -972,25 +1010,17 @@ describe('ReaderPage', () => {
     page.selectionDraft.set({ cfi: 'cfi-sel', text: 'важный абзац', x: 10, y: 10, above: true });
     page.highlightSelection('#7ed67e');
     await settle();
-    const create = http.expectOne('/api/v1/reading/annotations');
-    expect(JSON.parse(create.request.body as string)).toMatchObject({
-      kind: 'highlight',
-      locator: { type: 'cfi', cfi: 'cfi-sel' },
-      color: '#7ed67e',
-      excerpt: 'важный абзац'
-    });
-    create.flush({
-      annotation: {
-        id: 'ann-h2',
-        fileId: 'file-1',
-        kind: 'highlight',
-        locator: { type: 'cfi', cfi: 'cfi-sel' },
-        color: '#7ed67e',
-        excerpt: 'важный абзац',
-        createdAt: '2026-12-09T10:03:00.000Z'
+    await flushAnnotationPush(
+      { fileId: 'file-1', kind: 'highlight', locator: { type: 'cfi', cfi: 'cfi-sel' }, color: '#7ed67e', excerpt: 'важный абзац' },
+      (op) => {
+        expect(op['data']).toMatchObject({
+          kind: 'highlight',
+          locator: { type: 'cfi', cfi: 'cfi-sel' },
+          color: '#7ed67e',
+          excerpt: 'важный абзац'
+        });
       }
-    });
-    await settle();
+    );
 
     expect(engine.addAnnotation).toHaveBeenCalledWith({ value: 'cfi-sel', kind: 'highlight', color: '#7ed67e' });
     expect(page.annotations().length).toBe(1);
@@ -1010,7 +1040,9 @@ describe('ReaderPage', () => {
         locator: { type: 'cfi', cfi: 'cfi-n1' },
         excerpt: 'контекст',
         body: 'первая мысль',
-        createdAt: '2026-12-09T10:04:00.000Z'
+        version: 1,
+        createdAt: '2026-12-09T10:04:00.000Z',
+        updatedAt: '2026-12-09T10:04:00.000Z'
       }
     ]);
 
@@ -1020,31 +1052,19 @@ describe('ReaderPage', () => {
     page.updateNoteDraftText('вторая редакция');
     page.saveNoteDraft();
     await settle();
-    const patch = http.expectOne('/api/v1/reading/annotations');
-    expect(patch.request.method).toBe('PATCH');
-    expect(JSON.parse(patch.request.body as string)).toMatchObject({
-      annotationId: 'ann-n1',
-      body: 'вторая редакция'
-    });
-    patch.flush({
-      annotation: {
-        id: 'ann-n1',
-        fileId: 'file-1',
-        kind: 'note',
-        locator: { type: 'cfi', cfi: 'cfi-n1' },
-        body: 'вторая редакция',
-        createdAt: '2026-12-09T10:04:00.000Z'
+    await flushAnnotationPush(
+      { fileId: 'file-1', kind: 'note', locator: { type: 'cfi', cfi: 'cfi-n1' }, body: 'вторая редакция', version: 2 },
+      (op) => {
+        expect(op['entityId']).toBe('ann-n1');
+        expect(op['data']).toMatchObject({ body: 'вторая редакция', kind: 'note' });
       }
-    });
-    await settle();
+    );
     expect(page.annotations()[0].body).toBe('вторая редакция');
 
     // Удаление: список и движок обновляются после подтверждения сервера.
     page.removeAnnotation({ id: 'ann-n1', cfi: 'cfi-n1' });
     await settle();
-    const remove = http.expectOne('/api/v1/reading/annotations/delete');
-    remove.flush({ ok: true });
-    await settle();
+    await flushAnnotationPush({}, (op) => expect(op['operation']).toBe('delete'));
     expect(engine.removeAnnotation).toHaveBeenCalledWith('cfi-n1');
     expect(page.annotations().length).toBe(0);
   });
@@ -1063,21 +1083,15 @@ describe('ReaderPage', () => {
     page.toggleBookmark();
     await settle();
 
-    const create = http.expectOne('/api/v1/reading/annotations');
-    const body = JSON.parse(create.request.body as string) as { excerpt: string };
-    expect(body.excerpt.length).toBeLessThanOrEqual(500);
-    expect(body.excerpt.endsWith('…')).toBe(true);
-    create.flush({
-      annotation: {
-        id: 'ann-long',
-        fileId: 'file-1',
-        kind: 'bookmark',
-        locator: { type: 'cfi', cfi: 'cfi-long' },
-        excerpt: body.excerpt,
-        createdAt: '2026-12-09T10:05:00.000Z'
+    let excerpt = '';
+    await flushAnnotationPush(
+      { fileId: 'file-1', kind: 'bookmark', locator: { type: 'cfi', cfi: 'cfi-long' } },
+      (op) => {
+        excerpt = (op['data'] as { excerpt: string }).excerpt;
+        expect(excerpt.length).toBeLessThanOrEqual(500);
+        expect(excerpt.endsWith('…')).toBe(true);
       }
-    });
-    await settle();
+    );
     expect(page.annotations().length).toBe(1);
   });
 
@@ -1095,13 +1109,13 @@ describe('ReaderPage', () => {
     page.saveNoteDraft();
     await settle();
 
-    const patch = http.expectOne('/api/v1/reading/annotations');
-    expect(patch.request.method).toBe('PATCH');
-    expect(JSON.parse(patch.request.body as string)).toMatchObject({ annotationId: 'ann-1', body: 'мысль к фрагменту' });
-    patch.flush({
-      annotation: { ...ANNOTATION_HIGHLIGHT, kind: 'note', body: 'мысль к фрагменту', version: 2 }
-    });
-    await settle();
+    await flushAnnotationPush(
+      { ...ANNOTATION_HIGHLIGHT, kind: 'note', body: 'мысль к фрагменту', version: 2 },
+      (op) => {
+        expect(op['entityId']).toBe('ann-1');
+        expect(op['data']).toMatchObject({ body: 'мысль к фрагменту', kind: 'note' });
+      }
+    );
 
     expect(page.annotations()[0]).toMatchObject({ id: 'ann-1', kind: 'note', color: '#ffcc00', body: 'мысль к фрагменту' });
   });
@@ -1145,33 +1159,46 @@ describe('ReaderPage', () => {
     page.toggleBookmark();
     await settle();
 
-    // Первый POST упал (нет сети) — закладка осталась в списке с локальным id.
-    const failed = http.expectOne('/api/v1/reading/annotations');
+    // Первый push упал (нет сети) — закладка осталась в списке с локальным id.
+    const { ReaderAnnotationsStore } = await import('../../reader-annotations');
+    const store = TestBed.inject(ReaderAnnotationsStore);
+    const firstFlush = store.flush();
+    await settle();
+    const failed = http.expectOne(SYNC_PUSH);
+    const operationId = JSON.parse(failed.request.body as string).operations[0].operationId;
     failed.flush({ error: 'offline' }, { status: 0, statusText: 'Unknown Error' });
+    await firstFlush;
     await settle();
     expect(page.annotations().length).toBe(1);
     const localId = page.annotations()[0].id;
 
-    const { ReaderAnnotationsStore } = await import('../../reader-annotations');
-    const store = TestBed.inject(ReaderAnnotationsStore);
     const retry = store.flush();
     await settle();
-    const resent = http.expectOne('/api/v1/reading/annotations');
+    const resent = http.expectOne(SYNC_PUSH);
+    expect(JSON.parse(resent.request.body as string).operations[0].operationId).toBe(operationId);
     resent.flush({
-      annotation: {
-        id: 'ann-server-1',
-        fileId: 'file-1',
-        kind: 'bookmark',
-        locator: { type: 'cfi', cfi: 'cfi-offline' },
-        excerpt: 'Офлайн-глава',
-        createdAt: '2026-12-09T10:06:00.000Z',
-        updatedAt: '2026-12-09T10:06:00.000Z'
-      }
+      results: [{
+        operationId,
+        status: 'applied',
+        entity: {
+          id: localId,
+          fileId: 'file-1',
+          kind: 'bookmark',
+          locator: { type: 'cfi', cfi: 'cfi-offline' },
+          excerpt: 'Офлайн-глава',
+          version: 1,
+          createdAt: '2026-12-09T10:06:00.000Z',
+          updatedAt: '2026-12-09T10:06:00.000Z'
+        }
+      }],
+      nextCursor: 1
     });
+    await settle();
+    flushSyncPull();
     await retry;
     await settle();
 
-    expect(page.annotations().map((item) => item.id)).toEqual(['ann-server-1']);
-    expect(page.annotations()[0].id).not.toBe(localId);
+    // Локальный UUIDv4 закладки сохраняется и после синхронизации.
+    expect(page.annotations().map((item) => item.id)).toEqual([localId]);
   });
 });

@@ -2,7 +2,19 @@
   <a class="publication__back" routerLink="/catalog">{{ 'publication.back' | transloco }}</a>
 
   <nz-spin [nzSpinning]="loading()" [nzTip]="'publication.loading' | transloco">
-    @if (notFound() || (!loading() && !publication())) {
+    @if (offlineUnavailable()) {
+      <nz-result
+        nzStatus="info"
+        [nzTitle]="'publication.offlineUnavailableTitle' | transloco"
+        [nzSubTitle]="'publication.offlineUnavailableHint' | transloco"
+      >
+        <div nz-result-extra>
+          <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+            {{ 'reader.offlineAction' | transloco }}
+          </a>
+        </div>
+      </nz-result>
+    } @else if (notFound() || (!loading() && !publication())) {
       <nz-result nzStatus="404" [nzTitle]="'publication.notFound' | transloco" />
     } @else if (publication(); as book) {
       <div class="publication__layout">
@@ -21,6 +33,10 @@
 
         <div class="publication__info">
           <h1>{{ book.title || ('publication.noTitle' | transloco) }}</h1>
+
+          @if (offlineFallback()) {
+            <nz-tag nzColor="blue">{{ 'publication.offlineFallback' | transloco }}</nz-tag>
+          }
 
           @if (book.authors?.length) {
             <p class="publication__authors">
@@ -129,11 +145,26 @@
               </a>
             }
             @if (download(); as url) {
-              <a nz-button [nzType]="readLink() ? 'default' : 'primary'" [href]="url" download>
-                <span nz-icon nzType="download"></span>
-                {{ 'publication.download' | transloco }}
-              </a>
+              @if (!online() && !fileOnDevice()) {
+                <button
+                  nz-button
+                  [nzType]="readLink() ? 'default' : 'primary'"
+                  type="button"
+                  disabled
+                  nz-tooltip
+                  [nzTooltipTitle]="'reading.notOnDeviceHint' | transloco"
+                >
+                  <span nz-icon nzType="download"></span>
+                  {{ 'publication.download' | transloco }}
+                </button>
+              } @else {
+                <a nz-button [nzType]="readLink() ? 'default' : 'primary'" [href]="url" download>
+                  <span nz-icon nzType="download"></span>
+                  {{ 'publication.download' | transloco }}
+                </a>
+              }
             }
+            <bc-save-offline-button [publication]="book" />
           </div>
 
           @if (readingEnabled()) {

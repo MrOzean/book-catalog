@@ -21,13 +21,18 @@
     "showAll": "Show all →",
     "emptyShelf": "This shelf is empty so far.",
     "emptyHistory": "No reading history yet.",
+    "emptyCache": "The saved list is empty.",
+    "offlineCacheBanner": "Offline: showing the saved list. Only books downloaded to this device can be read without a connection.",
+    "notOnDevice": "Not on device",
+    "notOnDeviceHint": "This book is not downloaded on this device. Connect to the network to read or download it.",
     "lastRead": "Last read: {{date}}",
     "statusSince": "On the shelf since {{date}}",
     "tabs": {
       "reading": "Reading",
       "want": "Want to read",
       "done": "Finished",
-      "history": "History"
+      "history": "History",
+      "downloads": "On device"
     }
   },
   "action": {
@@ -68,7 +73,9 @@
     "recentTitle": "Recent additions",
     "recentError": "Failed to load recent additions.",
     "recentEmpty": "The catalog is empty.",
-    "librariesTitle": "Libraries"
+    "librariesTitle": "Libraries",
+    "offlineBanner": "Offline. Showing saved reading; books not downloaded to this device will be available once you reconnect.",
+    "offlineSectionHint": "The catalog and libraries are available online. Offline you can read books saved on this device."
   },
   "library": {
     "kind": {
@@ -82,6 +89,8 @@
     "disabled": "disabled"
   },
   "catalog": {
+    "offlineTitle": "Catalog is unavailable offline",
+    "offlineHint": "Full catalog search requires a server connection. Offline you can read books downloaded to this device.",
     "title": "Catalog",
     "loading": "Loading publications…",
     "loadingMore": "Loading more…",
@@ -169,6 +178,9 @@
     "empty": "Nothing found. Try another letter or query.",
     "error": "Failed to load the list.",
     "truncated": "Showing the first {{limit}} values — refine the search.",
+    "offlineAuthors": "No connection to the server: showing authors of books downloaded on this device.",
+    "offlineSeries": "No connection to the server: the full list of series is available online.",
+    "offlineSeriesEmpty": "Connect to the network or open downloaded books in the “On device” tab.",
     "authors": {
       "placeholder": "Search authors…"
     },
@@ -186,6 +198,8 @@
     "back": "← Catalog",
     "loading": "Loading publication…",
     "notFound": "Publication not found. It may have been removed by an import.",
+    "offlineUnavailableTitle": "No connection to the server",
+    "offlineUnavailableHint": "This book is not downloaded on this device and is not in the saved reading lists.",
     "coverAlt": "Cover: {{title}}",
     "noCover": "No cover",
     "noTitle": "Untitled",
@@ -205,7 +219,29 @@
     "stateMissing": "file missing",
     "path": "Path",
     "download": "Download file",
+    "saveOffline": "Save on this device",
+    "offlineSaveHint": "Connect to the network to download the book to this device",
+    "savingProgress": "Saving… {{percent}}%",
+    "saving": "Saving…",
+    "offlineSaved": "Saved on this device",
+    "offlineFallback": "Offline: showing the downloaded book card",
     "read": "Read"
+  },
+  "downloads": {
+    "title": "On device",
+    "searchLabel": "Search downloaded books",
+    "offlineBanner": "No connection to the server — downloaded books and local search are available.",
+    "storageUsage": "{{usage}} of {{quota}} used",
+    "storageUnknown": "OPFS storage is not available in this browser",
+    "persist": "Persist storage",
+    "persisted": "Storage persisted",
+    "empty": "Nothing saved yet. Use “Save on this device” on a book page to add books.",
+    "emptySearch": "No downloaded books match your query.",
+    "read": "Read",
+    "retry": "Retry",
+    "remove": "Remove",
+    "removeConfirm": "Remove the downloaded book from this device?",
+    "error": "Download error"
   },
   "reader": {
     "back": "Close",
@@ -213,6 +249,9 @@
     "missing": "The book file was not found or has been deleted.",
     "unsupported": "This format cannot be read in the browser yet.",
     "loadError": "Failed to open the book.",
+    "offlineTitle": "Book is not downloaded on this device",
+    "offlineSubtitle": "Only books saved on this device are available offline.",
+    "offlineAction": "Open downloaded books",
     "toc": "Table of contents",
     "tocUntitled": "Untitled",
     "settings": "Reading settings",
@@ -589,6 +628,8 @@
     "viewGrid": "Grid",
     "viewList": "List",
     "readingFeed": "Feed layout",
+    "autoDownloadOnRead": "Save on this device when reading",
+    "autoDownloadOnReadHint": "Books are saved to browser storage when opened in the reader and remain available offline.",
     "interfaceCompactPanel": "Compact catalog panel",
     "interfaceDensity": "Table density",
     "densityComfortable": "Comfortable",

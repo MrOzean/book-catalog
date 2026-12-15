@@ -8,6 +8,7 @@ import { catchError, debounce, switchMap } from 'rxjs/operators';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { Select } from '@app/ui/select/select';
 
 /** Поля каталога, для которых есть серверные подсказки значений. */
@@ -54,16 +55,18 @@ export class SuggestInput {
   protected readonly loading = signal(false);
 
   private readonly searchService = inject(SearchService);
+  private readonly network = inject(NetworkStatus);
   private readonly search$ = new Subject<string>();
   private lastQuery = '';
 
   constructor() {
-    // Первичная загрузка топ-значений и перезагрузка при смене поля или
-    // библиотеки: открыв дропдаун, пользователь должен видеть хотя бы топ,
-    // а не пустую панель. Эффект срабатывает и на инициализации инпутов.
+    // Первичная загрузка топ-значений и перезагрузка при смене поля,
+    // библиотеки или возврате сети: открыв дропдаун, пользователь должен
+    // видеть хотя бы топ, а не пустую панель. Офлайн запросы не шлём.
     effect(() => {
       this.field();
       this.libraryId();
+      this.network.online();
       this.search$.next(this.lastQuery);
     });
 
@@ -76,7 +79,7 @@ export class SuggestInput {
         // не может перезаписать подсказки более свежего ввода. Индикатор
         // при отмене не гасим — его погасит ответ актуального запроса.
         switchMap((value) => {
-          if (!this.field()) {
+          if (!this.field() || !this.network.online()) {
             this.options.set([]);
             return of(null);
           }

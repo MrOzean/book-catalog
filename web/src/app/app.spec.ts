@@ -11,11 +11,22 @@ import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { OpenAPI } from './api/generated';
 import { App, isReaderUrl } from './app';
 import { LanguageService } from './services/i18n/language.service';
+import { resetLocalCollectionsForTests } from './services/local-db';
 import { SETTINGS_PUSH_DEBOUNCE_MS } from './services/settings/user-settings.service';
+import { SYNC_PUSH_DEBOUNCE_MS } from './services/sync/sync-gateway.service';
 import { VersionCheckService } from './services/version-check.service';
 
 /** Сгенерированный клиент отправляет HTTP-запрос после резолва промисов — даём микротаску выполниться. */
-const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+const tick = async (): Promise<void> => {
+  for (let i = 0; i < 3; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+};
+
+/** Первичный pull SyncGateway после загрузки сессии. */
+function flushInitialSyncPull(http: HttpTestingController): void {
+  http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({ changes: [], nextCursor: 0, hasMore: false });
+}
 
 const TEST_LANGS = {
   ru: {
@@ -32,6 +43,7 @@ describe('App', () => {
 
   beforeEach(async () => {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     await TestBed.configureTestingModule({
       imports: [
         App,
@@ -64,6 +76,8 @@ describe('App', () => {
     request.flush({ id: '1', login: 'admin', displayName: 'Админ', role: 'admin' });
     await tick();
     http.expectOne('/api/v1/settings').flush({});
+    await tick();
+    flushInitialSyncPull(http);
     await fixture.whenStable();
 
     expect(fixture.componentInstance).toBeTruthy();
@@ -76,6 +90,7 @@ describe('App', () => {
     await tick();
     http.expectOne('/api/v1/settings').flush({});
     await tick();
+    flushInitialSyncPull(http);
     await fixture.whenStable();
     fixture.detectChanges();
 
@@ -94,6 +109,8 @@ describe('App', () => {
     http.expectOne('/api/v1/auth/me').flush({ id: '1', login: 'admin', role: 'reader' });
     await tick();
     http.expectOne('/api/v1/settings').flush({ ui: { language: target } });
+    await tick();
+    flushInitialSyncPull(http);
 
     await vi.waitFor(() => expect(language.current()).toBe(target));
   });
@@ -104,25 +121,31 @@ describe('App', () => {
     http.expectOne('/api/v1/auth/me').flush({ id: '1', login: 'admin', role: 'reader' });
     await tick();
     http.expectOne('/api/v1/settings').flush({ ui: { language: 'ru' }, reader: { fontSize: 18 } });
-    // Ждём окончания первичной синхронизации настроек (несколько async-хопов).
     await tick();
+    flushInitialSyncPull(http);
     await tick();
 
     vi.useFakeTimers();
     try {
       fixture.componentInstance['onLanguageChange']('en');
-      // Локальное применение мгновенное, PUT уходит фоном после debounce.
+      // Локальное применение мгновенное, операция уходит через SyncGateway после debounce.
       expect(TestBed.inject(LanguageService).current()).toBe('en');
       await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_DEBOUNCE_MS);
-      await vi.advanceTimersByTimeAsync(0);
-      const request = http.expectOne('/api/v1/settings');
-      expect(request.request.method).toBe('PUT');
-      const body = JSON.parse(request.request.body as string) as Record<string, unknown>;
+      await vi.advanceTimersByTimeAsync(SYNC_PUSH_DEBOUNCE_MS);
+      const request = http.expectOne('/api/v1/sync/push');
+      expect(request.request.method).toBe('POST');
+      const body = JSON.parse(request.request.body as string) as {
+        operations: Array<{ operationId: string; entityType: string; data: Record<string, unknown> }>;
+      };
+      const op = body.operations[0];
+      expect(op.entityType).toBe('settings');
       // Merge на клиенте: чужие секции (reader) не затираются.
-      expect(body['ui']).toEqual({ language: 'en' });
-      expect(body['reader']).toEqual({ fontSize: 18 });
-      expect(typeof body['_updatedAt']).toBe('string');
-      request.flush({ ok: true });
+      expect(op.data['ui']).toEqual({ language: 'en' });
+      expect(op.data['reader']).toEqual({ fontSize: 18 });
+      expect(typeof op.data['_updatedAt']).toBe('string');
+      request.flush({ results: [{ operationId: op.operationId, status: 'applied' }], nextCursor: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      flushInitialSyncPull(http);
       await vi.advanceTimersByTimeAsync(0);
     } finally {
       vi.useRealTimers();
@@ -150,6 +173,7 @@ describe('App', () => {
       .expectOne('/api/v1/auth/me')
       .flush({ id: '00000000-0000-0000-0000-000000000000', login: 'open-mode', role: 'admin' });
     await tick();
+    flushInitialSyncPull(http);
     await fixture.whenStable();
     fixture.detectChanges();
 

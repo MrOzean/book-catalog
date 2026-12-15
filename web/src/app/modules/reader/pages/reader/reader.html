@@ -249,6 +249,21 @@
         <nz-result nzStatus="warning" [nzTitle]="'reader.unsupported' | transloco" />
       </div>
     }
+    @if (state() === 'offline') {
+      <div class="reader__overlay">
+        <nz-result
+          nzStatus="info"
+          [nzTitle]="'reader.offlineTitle' | transloco"
+          [nzSubTitle]="'reader.offlineSubtitle' | transloco"
+        >
+          <div nz-result-extra>
+            <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+              {{ 'reader.offlineAction' | transloco }}
+            </a>
+          </div>
+        </nz-result>
+      </div>
+    }
     @if (state() === 'error') {
       <div class="reader__overlay">
         <nz-result nzStatus="error" [nzTitle]="'reader.loadError' | transloco">

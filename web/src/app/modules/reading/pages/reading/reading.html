@@ -8,18 +8,23 @@
     </nz-tabs>
   </div>
 
-  @if (error()) {
+  @if (tab() === 'downloads') {
+    <bc-downloads-panel />
+  } @else if (error()) {
     <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
       <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
         {{ 'common.retry' | transloco }}
       </button>
     </nz-alert>
   } @else {
+    @if (fromCache()) {
+      <nz-alert nzType="info" nzShowIcon [nzMessage]="'reading.offlineCacheBanner' | transloco" />
+    }
     <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
       @if (!loading() && rows().length === 0) {
         <nz-empty
           [nzNotFoundContent]="
-            (tab() === 'history' ? 'reading.emptyHistory' : 'reading.emptyShelf') | transloco
+            (tab() === 'history' ? 'reading.emptyHistory' : fromCache() ? 'reading.emptyCache' : 'reading.emptyShelf') | transloco
           "
         />
       } @else {
@@ -58,17 +63,37 @@
 
               <div class="reading__actions">
                 @if (readLink(row); as link) {
-                  <a
-                    nz-button
-                    nzType="primary"
-                    class="reading__read"
-                    [routerLink]="link.commands"
-                    [queryParams]="link.queryParams"
-                  >
-                    <span nz-icon nzType="read"></span>
-                    {{ readLabelKey() | transloco }}
-                  </a>
+                  @if (!online() && !isLocal(row)) {
+                    <button
+                      nz-button
+                      nzType="primary"
+                      class="reading__read"
+                      type="button"
+                      disabled
+                      nz-tooltip
+                      [nzTooltipTitle]="'reading.notOnDeviceHint' | transloco"
+                    >
+                      <span nz-icon nzType="read"></span>
+                      {{ readLabelKey() | transloco }}
+                    </button>
+                  } @else {
+                    <a
+                      nz-button
+                      nzType="primary"
+                      class="reading__read"
+                      [routerLink]="link.commands"
+                      [queryParams]="link.queryParams"
+                    >
+                      <span nz-icon nzType="read"></span>
+                      {{ readLabelKey() | transloco }}
+                    </a>
+                  }
                 }
+                <bc-save-offline-button
+                  class="reading__read"
+                  [publication]="row.publication"
+                  (finished)="refreshAvailability()"
+                />
                 @if (tab() !== 'history') {
                   <bc-radio-group
                     size="small"

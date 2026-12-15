@@ -113,4 +113,70 @@ describe('FacetsPage', () => {
     });
     http.verify();
   });
+
+  it('makes no backend requests offline and lists authors of downloaded books', async () => {
+    const fixture = await setup('authors');
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne((r) => r.url.startsWith('/api/v1/search/filters')).flush({ items: [] });
+    await tick();
+
+    const { AuthStore } = await import('@app/services/auth/auth-store');
+    const { resetLocalCollectionsForTests } = await import('@app/services/local-db');
+    const { DownloadManager } = await import('@app/services/books/download-manager.service');
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    resetLocalCollectionsForTests();
+    const auth = TestBed.inject(AuthStore);
+    auth.state.set('authenticated');
+    auth.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
+    const manager = TestBed.inject(DownloadManager);
+    (manager as unknown as { itemsSignal: { set: (docs: unknown[]) => void } }).itemsSignal.set([
+      {
+        id: 'user-1:file-1',
+        userId: 'user-1',
+        publicationId: 'pub-1',
+        fileId: 'file-1',
+        format: 'fb2',
+        localFormat: 'fb2',
+        title: 'Книга',
+        authors: ['Булгаков Михаил', 'Абнетт Дэн'],
+        language: '',
+        genres: [],
+        annotation: '',
+        state: 'ready',
+        bytesTotal: 10,
+        bytesReceived: 10,
+        createdAt: '2026-12-01T10:00:00Z',
+        updatedAt: '2026-12-01T10:00:00Z'
+      }
+    ]);
+    TestBed.inject(NetworkStatus).online.set(false);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['items']()).toEqual(['Абнетт Дэн', 'Булгаков Михаил']);
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
+
+    fixture.componentInstance['onLetter']('б');
+    params$.next(convertToParamMap({ letter: 'б' }));
+    await tick();
+    fixture.detectChanges();
+    expect(fixture.componentInstance['items']()).toEqual(['Булгаков Михаил']);
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
+    http.verify();
+  });
+
+  it('shows an offline stub without requests on the series page', async () => {
+    const fixture = await setup('series');
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne((r) => r.url.startsWith('/api/v1/search/filters')).flush({ items: [] });
+    await tick();
+
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    TestBed.inject(NetworkStatus).online.set(false);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['items']()).toEqual([]);
+    expect((fixture.nativeElement as HTMLElement).querySelector('nz-empty')).not.toBeNull();
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
+    http.verify();
+  });
 });

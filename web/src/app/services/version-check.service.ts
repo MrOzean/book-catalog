@@ -1,5 +1,7 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 
+import { NetworkStatus } from './network-status.service';
+
 /** Как часто сверяем сборку UI с серверной (setTimeout-цепочка, как в jobs). */
 export const VERSION_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -36,6 +38,7 @@ export function extractHashedAssets(root: ParentNode): string[] {
 @Injectable({ providedIn: 'root' })
 export class VersionCheckService {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly network = inject(NetworkStatus);
 
   private readonly updateAvailableState = signal(false);
   /** На сервере лежит сборка, отличная от загруженной в браузер. */
@@ -60,6 +63,9 @@ export class VersionCheckService {
    * dev-server без version.json и временная недоступность — не повод для шума.
    */
   async check(): Promise<void> {
+    if (!this.network.online()) {
+      return;
+    }
     try {
       // fetch, а не HttpClient: проверка не должна проходить через
       // auth-интерцептор (401 → /login) и клиентский таймаут API.

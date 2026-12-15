@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
@@ -9,6 +9,8 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { SearchInput } from '@app/ui/search-input/search-input';
 
 /** Фасеты каталога с отдельными страницами навигации. */
@@ -65,12 +67,15 @@ export class FacetsPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly searchService = inject(SearchService);
+  private readonly network = inject(NetworkStatus);
+  private readonly downloads = inject(DownloadManager);
 
   protected readonly facet: FacetKind = this.route.snapshot.data['facet'] ?? 'authors';
   protected readonly placeholderKey = `facet.${this.facet}.placeholder`;
   protected readonly alphabet = ALPHABET;
   protected readonly limit = LIMIT;
 
+  protected readonly online = this.network.online;
   protected readonly query = signal<FacetQuery>(parseFacetQuery(this.route.snapshot.queryParamMap));
   protected readonly items = signal<string[]>([]);
   protected readonly loading = signal(true);
@@ -79,10 +84,16 @@ export class FacetsPage {
   private activeRequest?: Subscription;
 
   constructor() {
+    void this.downloads.ready();
+
     this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const query = parseFacetQuery(params);
-      this.query.set(query);
-      this.load(query);
+      this.query.set(parseFacetQuery(params));
+    });
+
+    // Загружаем список при старте, смене фильтров и возврате сети.
+    effect(() => {
+      this.online();
+      this.load(this.query());
     });
   }
 
@@ -117,9 +128,17 @@ export class FacetsPage {
 
   private load(query: FacetQuery): void {
     this.activeRequest?.unsubscribe();
-    this.loading.set(true);
     this.error.set(false);
 
+    if (!this.online()) {
+      // Без сети бэк не дёргаем: авторов собираем из скачанных книг,
+      // для серий локальных данных нет — страница покажет заглушку.
+      this.loading.set(false);
+      this.items.set(this.facet === 'authors' ? this.localAuthors(query) : []);
+      return;
+    }
+
+    this.loading.set(true);
     // Буква алфавита — prefix-запрос («А…»), свободный текст — подстрока.
     this.activeRequest = this.searchService
       .getApiV1SearchFilters({
@@ -137,10 +156,39 @@ export class FacetsPage {
           this.loading.set(false);
         },
         error: () => {
-          this.items.set([]);
-          this.error.set(true);
+          if (!this.online()) {
+            this.items.set([]);
+            this.error.set(false);
+          } else {
+            this.items.set([]);
+            this.error.set(true);
+          }
           this.loading.set(false);
         }
       });
+  }
+
+  /** Авторы скачанных на устройство книг с локальным фильтром по букве/подстроке. */
+  private localAuthors(query: FacetQuery): string[] {
+    const letter = query.letter.toLowerCase();
+    const needle = query.q.toLowerCase();
+    const names = new Set<string>();
+    for (const doc of this.downloads.items()) {
+      for (const author of doc.authors) {
+        const name = author.trim();
+        if (!name) {
+          continue;
+        }
+        const lower = name.toLowerCase();
+        if (letter && !lower.startsWith(letter)) {
+          continue;
+        }
+        if (needle && !lower.includes(needle)) {
+          continue;
+        }
+        names.add(name);
+      }
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
   }
 }

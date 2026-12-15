@@ -18,6 +18,7 @@ export function isReaderUrl(url: string): boolean {
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
+import { SyncGateway } from './services/sync/sync-gateway.service';
 import { ThemeService } from './services/theme.service';
 import { VersionCheckService } from './services/version-check.service';
 
@@ -46,6 +47,7 @@ export class App {
   // То же для темы: дублирует раннее применение инлайн-скриптом index.html.
   protected readonly theme = inject(ThemeService);
   private readonly userSettings = inject(UserSettingsService);
+  private readonly sync = inject(SyncGateway);
   protected readonly versionCheck = inject(VersionCheckService);
   private readonly router = inject(Router);
 
@@ -71,20 +73,36 @@ export class App {
         this.isReaderPage.set(isReaderUrl(event.urlAfterRedirects));
       });
 
-    // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.
-    void this.authStore.ensureLoaded().then(async () => {
-      // Язык из профиля приоритетнее localStorage: на новом устройстве
-      // интерфейс сразу на привычном языке.
-      await this.userSettings.load();
-      const saved = await this.userSettings.uiLanguage();
-      if ((saved === 'ru' || saved === 'en') && saved !== this.language.current()) {
-        this.language.setLanguage(saved);
+    // Настройки, изменённые на другом устройстве, применяем по мере pull.
+    this.sync.onDidApply((event) => {
+      if (event.entityType === 'settings' && typeof event.data === 'object' && event.data !== null) {
+        void this.userSettings.applyRemoteSettings(event.userId, event.data as Record<string, unknown>).then(() =>
+          this.applySavedLanguage()
+        );
       }
     });
+
+    // Сразу выясняем состояние сессии: в open mode /auth/me вернёт синтетического админа.
+    void this.authStore.ensureLoaded().then(async () => {
+      await this.userSettings.load();
+      await this.applySavedLanguage();
+      // Единый cursor-sync прогресса, аннотаций и настроек (M3).
+      void this.sync.start();
+    });
+  }
+
+  private async applySavedLanguage(): Promise<void> {
+    // Язык из профиля приоритетнее localStorage: на новом устройстве
+    // интерфейс сразу на привычном языке.
+    const saved = await this.userSettings.uiLanguage();
+    if ((saved === 'ru' || saved === 'en') && saved !== this.language.current()) {
+      this.language.setLanguage(saved);
+    }
   }
 
   protected async logout(): Promise<void> {
     await this.authStore.logout();
+    this.sync.reset();
     this.userSettings.reset();
     await this.router.navigate(['/login']);
   }

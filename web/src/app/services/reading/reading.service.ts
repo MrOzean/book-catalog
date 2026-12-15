@@ -13,6 +13,7 @@ import type { reading_Progress } from '@app/api/generated/models/reading_Progres
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
+import { NetworkStatus } from '@app/services/network-status.service';
 
 /**
  * Фасад личных данных чтения (M2): серверный прогресс по ReaderLocator,
@@ -87,6 +88,7 @@ export class ReadingStateService {
   private readonly api = inject(ReadingService);
   private readonly authStore = inject(AuthStore);
   private readonly device = inject(DeviceService);
+  private readonly network = inject(NetworkStatus);
 
   /**
    * Личные данные чтения есть у любого аутентифицированного пользователя,
@@ -97,7 +99,7 @@ export class ReadingStateService {
 
   /** Серверная позиция файла; null — не читалась (404) или сервер недоступен. */
   async progressOf(fileId: string): Promise<reading_Progress | null> {
-    if (!this.enabled()) {
+    if (!this.enabled() || !this.network.online()) {
       return null;
     }
     try {
@@ -114,7 +116,7 @@ export class ReadingStateService {
 
   /** Все позиции публикации (разные файлы/форматы); пусто при сбое. */
   async progressByPublication(publicationId: string): Promise<reading_Progress[]> {
-    if (!this.enabled()) {
+    if (!this.enabled() || !this.network.online()) {
       return [];
     }
     try {
@@ -158,7 +160,7 @@ export class ReadingStateService {
 
   /** Статус чтения публикации; 'none' — не задан или сервер недоступен. */
   async statusOf(publicationId: string): Promise<reading_Status> {
-    if (!this.enabled()) {
+    if (!this.enabled() || !this.network.online()) {
       return 'none';
     }
     try {

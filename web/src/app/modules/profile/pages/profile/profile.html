@@ -273,6 +273,17 @@
             (ngModelChange)="onReadingFeedChange($event)"
           />
         </div>
+        <div class="profile__setting">
+          <label
+            nz-checkbox
+            class="profile__setting-checkbox"
+            [ngModel]="readingPrefs.autoDownloadOnRead()"
+            (ngModelChange)="readingPrefs.setAutoDownloadOnRead($event)"
+          >
+            {{ 'profile.autoDownloadOnRead' | transloco }}
+          </label>
+          <p class="profile__setting-hint">{{ 'profile.autoDownloadOnReadHint' | transloco }}</p>
+        </div>
       </section>
     </div>
   </nz-card>

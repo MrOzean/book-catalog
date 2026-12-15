@@ -153,4 +153,29 @@ describe('PublicationPage', () => {
     await tick();
     expect(page.status()).toBe('want');
   });
+
+  it('disables the download file button offline when the file is not in OPFS', async () => {
+    await setup();
+    const fixture = await openPage();
+    const { DownloadManager } = await import('@app/services/books/download-manager.service');
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    const checkLocal = vi.spyOn(TestBed.inject(DownloadManager), 'checkLocal').mockResolvedValue(new Set());
+
+    TestBed.inject(NetworkStatus).online.set(false);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    const downloadButton = element.querySelector('button[disabled]');
+    expect(downloadButton?.textContent).toContain('publication.download');
+    expect(element.querySelector('a[download]')).toBeNull();
+
+    // Когда файл есть в OPFS — ссылка скачивания остаётся активной.
+    checkLocal.mockResolvedValue(new Set(['file-1']));
+    const manager = TestBed.inject(DownloadManager);
+    (manager as unknown as { itemsSignal: { set: (docs: unknown[]) => void } }).itemsSignal.set([]);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+    expect(element.querySelector('a[download]')).not.toBeNull();
+  });
 });

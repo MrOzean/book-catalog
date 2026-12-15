@@ -5,11 +5,12 @@ import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } fr
 import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { MenuOutline, ReadOutline, TableOutline } from '@ant-design/icons-angular/icons';
+import { DownloadOutline, LoadingOutline, MenuOutline, ReadOutline, TableOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { ReadingPage, parseReadingQuery } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
 
@@ -58,6 +59,7 @@ describe('ReadingPage', () => {
 
   async function setup(initialParams: Record<string, string> = {}) {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     params$ = new BehaviorSubject(convertToParamMap(initialParams));
     await TestBed.configureTestingModule({
       imports: [
@@ -72,7 +74,7 @@ describe('ReadingPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([MenuOutline, ReadOutline, TableOutline]),
+        provideNzIcons([DownloadOutline, LoadingOutline, MenuOutline, ReadOutline, TableOutline]),
         { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } }
       ]
     }).compileComponents();
@@ -244,6 +246,31 @@ describe('ReadingPage', () => {
     await tick();
 
     expect(page.rows().length).toBe(1);
+  });
+
+  it('keeps the cached shelf alive offline and disables books missing on the device', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    const network = TestBed.inject(NetworkStatus);
+    network.online.set(false);
+    const page = fixture.componentInstance as unknown as {
+      load: () => void;
+      fromCache: () => boolean;
+      rows: () => unknown[];
+    };
+    page.load();
+    fixture.detectChanges();
+    await tick();
+
+    expect(page.fromCache()).toBe(true);
+    expect(page.rows()).toHaveLength(1);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('button.reading__read')?.hasAttribute('disabled')).toBe(true);
+    expect(element.querySelector('a.reading__read')).toBeNull();
   });
 
   it('shows an error state with retry when loading fails', async () => {

@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { NetworkStatus } from '@app/services/network-status.service';
 
 /**
  * Значения подстановки каталога для выпадающих списков (не автоподсказок):
@@ -14,14 +15,22 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 export class CatalogFacetValues {
   private readonly searchService = inject(SearchService);
   private readonly librariesService = inject(LibrariesService);
+  private readonly network = inject(NetworkStatus);
   private readonly cache = new Map<string, Promise<string[]>>();
   private librariesPending?: Promise<catalog_Library[]>;
 
   /** Библиотеки для фильтра каталога; список стабилен в рамках сессии. */
   libraries(): Promise<catalog_Library[]> {
+    if (!this.network.online()) {
+      return Promise.resolve([]);
+    }
     this.librariesPending ??= firstValueFrom(this.librariesService.getApiV1Libraries())
       .then((response) => response.items ?? [])
-      .catch(() => [] as catalog_Library[]);
+      .catch(() => {
+        // Сетевой сбой не кэшируем: при следующем вызове онлайн повторим.
+        this.librariesPending = undefined;
+        return [] as catalog_Library[];
+      });
     return this.librariesPending;
   }
 
@@ -39,6 +48,9 @@ export class CatalogFacetValues {
   }
 
   private values(field: 'languages' | 'genres', libraryId: string, limit: number): Promise<string[]> {
+    if (!this.network.online()) {
+      return Promise.resolve([]);
+    }
     const key = `${field}:${libraryId || '*'}`;
     let pending = this.cache.get(key);
     if (!pending) {
@@ -50,7 +62,10 @@ export class CatalogFacetValues {
         })
       )
         .then((page) => page.items ?? [])
-        .catch(() => [] as string[]);
+        .catch(() => {
+          this.cache.delete(key);
+          return [] as string[];
+        });
       this.cache.set(key, pending);
     }
     return pending;

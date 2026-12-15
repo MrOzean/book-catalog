@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
@@ -8,6 +9,36 @@ export type AuthState = 'unknown' | 'guest' | 'authenticated';
 
 /** Синтетический пользователь open mode: сессии нет, logout для него бессмысленен. */
 export const OPEN_MODE_USER_ID = '00000000-0000-0000-0000-000000000000';
+
+/** Кэш последнего профиля для входа в офлайн-режим PWA (M3). */
+const LAST_USER_KEY = 'bookcatalog.lastUser';
+
+function readSavedUser(): users_User | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(LAST_USER_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<users_User>;
+    return parsed && typeof parsed.id === 'string' && typeof parsed.login === 'string'
+      ? (parsed as users_User)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedUser(user: users_User | null): void {
+  try {
+    if (user) {
+      globalThis.localStorage?.setItem(LAST_USER_KEY, JSON.stringify(user));
+    } else {
+      globalThis.localStorage?.removeItem(LAST_USER_KEY);
+    }
+  } catch {
+    // localStorage недоступен — офлайн-восстановление просто не сработает.
+  }
+}
 
 @Injectable({ providedIn: 'root' })
 export class AuthStore {
@@ -20,15 +51,29 @@ export class AuthStore {
   readonly isAdmin = computed(() => this.userSignal()?.role === 'admin');
   readonly isOpenMode = computed(() => this.userSignal()?.id === OPEN_MODE_USER_ID);
 
-  /** Загружает текущего пользователя; 401 переводит store в состояние guest. */
+  /**
+   * Загружает текущего пользователя. 401 — выход в guest. Сетевая ошибка
+   * (сервер недоступен / нет сети в PWA) — восстанавливает последний профиль,
+   * чтобы authGuard пускал к уже скачанным на устройство книгам без сети.
+   */
   async load(): Promise<users_User | null> {
     try {
       const user = await firstValueFrom(this.authService.getApiV1AuthMe());
       this.userSignal.set(user);
       this.state.set('authenticated');
-    } catch {
-      this.userSignal.set(null);
-      this.state.set('guest');
+      writeSavedUser(user);
+    } catch (err) {
+      const saved = err instanceof HttpErrorResponse && err.status === 401 ? null : readSavedUser();
+      if (saved) {
+        this.userSignal.set(saved);
+        this.state.set('authenticated');
+      } else {
+        this.userSignal.set(null);
+        this.state.set('guest');
+        if (err instanceof HttpErrorResponse && err.status === 401) {
+          writeSavedUser(null);
+        }
+      }
     }
     return this.userSignal();
   }
@@ -63,6 +108,7 @@ export class AuthStore {
   }
 
   markGuest(): void {
+    writeSavedUser(null);
     this.userSignal.set(null);
     this.state.set('guest');
   }

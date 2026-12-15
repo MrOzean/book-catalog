@@ -1,0 +1,98 @@
+<section class="downloads">
+  <div class="downloads__toolbar">
+    <bc-search-input
+      [label]="'downloads.searchLabel' | transloco"
+      [value]="query()"
+      (valueChange)="query.set($event)"
+    />
+  </div>
+
+  @if (storage(); as info) {
+    <div class="downloads__storage">
+      @if (info.supported) {
+        <span>
+          @if (info.quota > 0) {
+            {{ 'downloads.storageUsage' | transloco: { usage: formatBytes(info.usage), quota: formatBytes(info.quota) } }}
+          }
+        </span>
+        @if (info.persisted) {
+          <nz-tag nzColor="green">{{ 'downloads.persisted' | transloco }}</nz-tag>
+        } @else {
+          <button nz-button nzType="default" nzSize="small" type="button" (click)="persist()">
+            {{ 'downloads.persist' | transloco }}
+          </button>
+        }
+      } @else {
+        <span class="downloads__muted">{{ 'downloads.storageUnknown' | transloco }}</span>
+      }
+    </div>
+  }
+
+  @if (filtered().length === 0) {
+    <nz-empty [nzNotFoundContent]="(query() ? 'downloads.emptySearch' : 'downloads.empty') | transloco" />
+  } @else {
+    <ul class="downloads__list">
+      @for (item of filtered(); track item.id) {
+        <li class="downloads__row">
+          <bc-cover class="downloads__cover" [fileId]="item.fileId" [alt]="item.title">
+            <div class="downloads__cover-placeholder" aria-hidden="true">
+              {{ 'publication.noCover' | transloco }}
+            </div>
+          </bc-cover>
+
+          <div class="downloads__info">
+            <span class="downloads__title">{{ item.title }}</span>
+            @if (item.authors.length) {
+              <span class="downloads__authors">{{ item.authors.join(', ') }}</span>
+            }
+            <div class="downloads__meta">
+              <nz-tag>{{ item.localFormat.toUpperCase() }}</nz-tag>
+              @if (item.state === 'ready') {
+                <span>{{ formatBytes(item.bytesReceived) }}</span>
+              } @else if (item.state === 'downloading') {
+                <span>{{ formatBytes(item.bytesReceived) }} / {{ formatBytes(item.bytesTotal) }}</span>
+              } @else if (item.error && item.error !== 'interrupted') {
+                <span class="downloads__error">{{ item.error }}</span>
+              }
+            </div>
+            @if (item.state !== 'ready') {
+              <nz-progress
+                [nzPercent]="percentOf(item)"
+                [nzStatus]="item.state === 'failed' ? 'exception' : 'active'"
+                [nzStrokeWidth]="6"
+              />
+            }
+          </div>
+
+          <div class="downloads__actions">
+            @if (item.state === 'ready') {
+              @if (readLinkOf(item); as link) {
+                <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
+                  <span nz-icon nzType="read"></span>
+                  {{ 'downloads.read' | transloco }}
+                </a>
+              }
+            } @else {
+              <button nz-button nzType="primary" type="button" (click)="resume(item)">
+                <span nz-icon nzType="reload"></span>
+                {{ 'downloads.retry' | transloco }}
+              </button>
+            }
+            <button
+              nz-button
+              nzType="text"
+              nzDanger
+              type="button"
+              nz-popconfirm
+              [nzPopconfirmTitle]="'downloads.removeConfirm' | transloco"
+              (nzOnConfirm)="remove(item)"
+            >
+              <span nz-icon nzType="delete"></span>
+              {{ 'downloads.remove' | transloco }}
+            </button>
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</section>

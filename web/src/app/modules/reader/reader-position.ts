@@ -14,13 +14,15 @@ export interface ReaderPosition {
 }
 
 /** Документ коллекции: позиция пользователя в конкретном файле. */
-interface PositionDoc extends ReaderPosition {
+export interface PositionDoc extends ReaderPosition {
   /** `${userId}:${fileId}` — первичный ключ. */
   id: string;
   userId: string;
   fileId: string;
-  /** Устройство последнего изменения: в sync M3 — подавление эха и конфликты. */
+  /** Устройство последнего изменения: tie-break LWW и диагностика. */
   deviceId: string;
+  /** Есть локальная правка, ожидающая отправки через SyncGateway. */
+  dirty?: boolean;
 }
 
 /**
@@ -54,7 +56,13 @@ export class ReaderPositionService {
    * перезаписывать чужую LWW-метку свежей нельзя, иначе устаревшая
    * позиция станет «новее» реальной.
    */
-  async save(fileId: string, cfi: string, fraction: number, updatedAt?: string): Promise<ReaderPosition> {
+  async save(
+    fileId: string,
+    cfi: string,
+    fraction: number,
+    updatedAt?: string,
+    options?: { dirty?: boolean }
+  ): Promise<ReaderPosition> {
     const userId = this.ownerId();
     const id = `${userId}:${fileId}`;
     const patch = {
@@ -63,6 +71,7 @@ export class ReaderPositionService {
       cfi,
       fraction,
       deviceId: this.device.id,
+      dirty: options?.dirty ?? false,
       updatedAt: updatedAt ?? new Date().toISOString()
     };
     // upsert в SignalDB v2 не создаёт документ из селектора — update, а при

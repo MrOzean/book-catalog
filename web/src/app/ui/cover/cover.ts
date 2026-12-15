@@ -15,6 +15,8 @@ import {
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { coverUrl } from '@app/services/format';
+import { NetworkStatus } from '@app/services/network-status.service';
+import { CoverCache } from './cover-cache';
 import { CoverLoader } from './cover-loader';
 
 /**
@@ -41,6 +43,8 @@ import { CoverLoader } from './cover-loader';
 })
 export class Cover {
   private readonly loader = inject(CoverLoader);
+  private readonly cache = inject(CoverCache);
+  private readonly network = inject(NetworkStatus);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -55,6 +59,8 @@ export class Cover {
   private readonly visible = signal(false);
 
   private objectUrl: string | null = null;
+  /** URL, для которого создан текущий objectUrl (чтобы не отзывать его при offline). */
+  private loadedUrl: string | null = null;
 
   constructor() {
     effect((onCleanup) => {
@@ -78,8 +84,32 @@ export class Cover {
     effect((onCleanup) => {
       const url = coverUrl(this.fileId());
       const visible = this.visible();
-      this.reset();
-      if (!url || !visible) {
+      const online = this.network.online();
+      if (!url) {
+        this.reset();
+        return;
+      }
+      if (url !== this.loadedUrl) {
+        this.reset();
+      }
+      // Офлайн сеть не дёргаем, но уже загруженную обложку (object URL живёт
+      // в памяти вкладки) оставляем, а для новой смотрим локальный кэш.
+      if (!visible || this.loadedUrl === url) {
+        return;
+      }
+      if (!online) {
+        let cancelled = false;
+        void this.cache.get(url).then((blob) => {
+          if (cancelled || !blob?.size || typeof URL.createObjectURL !== 'function') {
+            return;
+          }
+          this.objectUrl = URL.createObjectURL(blob);
+          this.loadedUrl = url;
+          this.src.set(this.objectUrl);
+        });
+        onCleanup(() => {
+          cancelled = true;
+        });
         return;
       }
       this.loading.set(true);
@@ -92,6 +122,7 @@ export class Cover {
             return;
           }
           this.objectUrl = URL.createObjectURL(blob);
+          this.loadedUrl = url;
           this.src.set(this.objectUrl);
         },
         // Ошибка (404/сеть) — остаётся плейсхолдер; 410 дополнительно
@@ -122,6 +153,7 @@ export class Cover {
 
   private reset(): void {
     this.revokeObjectUrl();
+    this.loadedUrl = null;
     this.src.set(null);
   }
 

@@ -34,6 +34,25 @@
 
   @if (error()) {
     <nz-alert nzType="error" nzShowIcon [nzMessage]="'facet.error' | transloco" />
+  } @else if (!online()) {
+    <nz-alert
+      nzType="info"
+      nzShowIcon
+      [nzMessage]="(facet === 'authors' ? 'facet.offlineAuthors' : 'facet.offlineSeries') | transloco"
+    />
+    @if (facet === 'series') {
+      <nz-empty [nzNotFoundContent]="'facet.offlineSeriesEmpty' | transloco" />
+    } @else if (items().length === 0) {
+      <nz-empty [nzNotFoundContent]="'facet.empty' | transloco" />
+    } @else {
+      <ul class="facets__list">
+        @for (item of items(); track item) {
+          <li>
+            <a [routerLink]="['/catalog']" [queryParams]="catalogParams(item)">{{ item }}</a>
+          </li>
+        }
+      </ul>
+    }
   } @else {
     <nz-spin [nzSpinning]="loading()" [nzTip]="'facet.loading' | transloco">
       @if (!loading() && items().length === 0) {

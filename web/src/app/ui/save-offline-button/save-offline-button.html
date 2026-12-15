@@ -1,0 +1,46 @@
+@if (doc()?.state === 'ready') {
+  <a
+    nz-button
+    nzType="default"
+    class="save-offline-button save-offline-button--saved"
+    routerLink="/reading"
+    [queryParams]="{ tab: 'downloads' }"
+  >
+    <span nz-icon nzType="download"></span>
+    {{ 'publication.offlineSaved' | transloco }}
+  </a>
+} @else if (doc()?.state === 'downloading') {
+  <button
+    nz-button
+    nzType="default"
+    class="save-offline-button save-offline-button--downloading"
+    type="button"
+    disabled
+  >
+    @if (percent(); as value) {
+      <span class="save-offline-button__fill" [style.width.%]="value"></span>
+    }
+    <span nz-icon nzType="loading" class="save-offline-button__spin"></span>
+    <span class="save-offline-button__label">
+      @if (percent(); as value) {
+        {{ 'publication.savingProgress' | transloco: { percent: value } }}
+      } @else {
+        {{ 'publication.saving' | transloco }}
+      }
+    </span>
+  </button>
+} @else {
+  <button
+    nz-button
+    nzType="default"
+    class="save-offline-button"
+    type="button"
+    [disabled]="!online()"
+    [nzTooltipTitle]="online() ? '' : ('publication.offlineSaveHint' | transloco)"
+    nz-tooltip
+    (click)="save()"
+  >
+    <span nz-icon nzType="download"></span>
+    {{ 'publication.saveOffline' | transloco }}
+  </button>
+}

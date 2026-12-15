@@ -33,6 +33,104 @@ export class BookFileStore {
     return `${fileId}.${format}`;
   }
 
+  private partName(fileId: string, format: string): string {
+    return `${fileId}.${format}.part`;
+  }
+
+  /** Размер незавершённой загрузки (.part) — для resume через Range. */
+  async partSize(fileId: string, format: string): Promise<number> {
+    const dir = await this.directory();
+    if (!dir) {
+      return 0;
+    }
+    try {
+      const handle = await dir.getFileHandle(this.partName(fileId, format));
+      return (await handle.getFile()).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Открывает поток записи в .part. keepExisting=true — дозапись после
+   * существующих байтов (resume); false — перезапись с нуля.
+   */
+  async openPart(
+    fileId: string,
+    format: string,
+    keepExisting: boolean
+  ): Promise<FileSystemWritableFileStream | null> {
+    const dir = await this.directory();
+    if (!dir) {
+      return null;
+    }
+    try {
+      const handle = await dir.getFileHandle(this.partName(fileId, format), { create: true });
+      const existing = keepExisting ? (await handle.getFile()).size : 0;
+      const writable = await handle.createWritable({ keepExistingData: keepExisting });
+      if (keepExisting && existing > 0) {
+        await writable.seek(existing);
+      } else {
+        await writable.truncate(0);
+      }
+      return writable;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Атомарно (насколько позволяет OPFS) переводит .part в готовый файл книги. */
+  async promotePart(fileId: string, format: string): Promise<boolean> {
+    const dir = await this.directory();
+    if (!dir) {
+      return false;
+    }
+    try {
+      const partHandle = await dir.getFileHandle(this.partName(fileId, format));
+      const movable = partHandle as FileSystemFileHandle & { move?: (name: string) => Promise<void> };
+      if (typeof movable.move === 'function') {
+        await movable.move(this.fileName(fileId, format));
+        return true;
+      }
+      const data = await partHandle.getFile();
+      const finalHandle = await dir.getFileHandle(this.fileName(fileId, format), { create: true });
+      const writable = await finalHandle.createWritable();
+      await writable.write(data);
+      await writable.close();
+      await dir.removeEntry(this.partName(fileId, format));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async deletePart(fileId: string, format: string): Promise<void> {
+    const dir = await this.directory();
+    if (!dir) {
+      return;
+    }
+    try {
+      await dir.removeEntry(this.partName(fileId, format));
+    } catch {
+      // Частичного файла нет.
+    }
+  }
+
+  /** Проверяет наличие готового файла в OPFS без чтения его содержимого. */
+  async has(fileId: string, format: string): Promise<boolean> {
+    const dir = await this.directory();
+    if (!dir) {
+      return false;
+    }
+    try {
+      const handle = await dir.getFileHandle(this.fileName(fileId, format));
+      const file = await handle.getFile();
+      return file.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** Файл из кэша или null (нет в кэше / OPFS недоступен). */
   async get(fileId: string, format: string): Promise<File | null> {
     const dir = await this.directory();

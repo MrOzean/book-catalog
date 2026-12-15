@@ -1,0 +1,45 @@
+:host {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.save-offline-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  text-decoration: none;
+}
+
+// Полоса прогресса заполняет фон прямо в кнопке, текст и иконка — поверх неё.
+.save-offline-button--downloading:disabled {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--ant-primary-color) 35%, var(--color-border));
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.save-offline-button__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--ant-primary-color) 18%, var(--color-surface));
+  transition: width 0.25s ease;
+  pointer-events: none;
+}
+
+.save-offline-button__spin,
+.save-offline-button__label {
+  position: relative;
+  z-index: 1;
+}
+
+.save-offline-button--saved,
+.save-offline-button--saved:hover,
+.save-offline-button--saved:focus,
+.save-offline-button--saved:active {
+  border-color: color-mix(in srgb, var(--ant-success-color) 55%, var(--color-surface));
+  background: color-mix(in srgb, var(--ant-success-color) 14%, var(--color-surface));
+  color: var(--ant-success-color);
+}

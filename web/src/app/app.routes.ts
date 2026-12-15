@@ -1,4 +1,5 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes } from '@angular/router';
 
 import { adminGuard } from './services/auth/admin.guard';
 import { authGuard } from './services/auth/auth.guard';
@@ -30,6 +31,10 @@ export const routes: Routes = [
       {
         path: 'reading',
         loadChildren: () => import('./modules/reading/reading.routes').then((m) => m.READING_ROUTES)
+      },
+      {
+        path: 'downloads',
+        redirectTo: () => inject(Router).createUrlTree(['/reading'], { queryParams: { tab: 'downloads' } })
       },
       {
         path: 'profile',

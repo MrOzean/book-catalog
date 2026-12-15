@@ -1,6 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 
 const INFINITE_STORAGE_KEY = 'bookcatalog.reading.infiniteScroll';
+const AUTO_DOWNLOAD_STORAGE_KEY = 'bookcatalog.reading.autoDownloadOnRead';
 
 /** localStorage может отсутствовать (тесты) — не падаем. */
 function storage(): Storage | null {
@@ -23,9 +24,18 @@ function loadInfiniteScroll(): boolean {
 @Injectable({ providedIn: 'root' })
 export class ReadingPrefs {
   readonly infiniteScroll = signal<boolean>(loadInfiniteScroll());
+  /** Автоматически сохранять книгу на устройство при открытии в читалке (M3). */
+  readonly autoDownloadOnRead = signal<boolean>(
+    storage()?.getItem(AUTO_DOWNLOAD_STORAGE_KEY) === 'true'
+  );
 
   setInfiniteScroll(value: boolean): void {
     storage()?.setItem(INFINITE_STORAGE_KEY, String(value));
     this.infiniteScroll.set(value);
+  }
+
+  setAutoDownloadOnRead(value: boolean): void {
+    storage()?.setItem(AUTO_DOWNLOAD_STORAGE_KEY, String(value));
+    this.autoDownloadOnRead.set(value);
   }
 }

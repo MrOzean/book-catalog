@@ -28,13 +28,16 @@ import { NzSliderComponent } from 'ng-zorro-antd/slider';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { BookFileStore } from '@app/services/books/book-file-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { downloadUrl } from '@app/services/format';
+import { NetworkStatus } from '@app/services/network-status.service';
 import {
   ReadingStateService,
   cfiFromLocator,
   pickFresher,
   toLocator
 } from '@app/services/reading/reading.service';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { ColorInput } from '@app/ui/color-input/color-input';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Textarea } from '@app/ui/textarea/textarea';
@@ -70,6 +73,7 @@ import {
   ReaderPrefsService
 } from '../../reader-prefs';
 import { ReaderPosition, ReaderPositionService } from '../../reader-position';
+import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { isReadableFormat, SERVER_CONVERTED_FORMATS } from '../../readable-formats';
 import { compare as compareCfi } from '../../vendor/foliate-js/epubcfi.js';
 import type {
@@ -80,7 +84,7 @@ import type {
 } from '../../vendor/foliate-js/view';
 
 /** Состояние загрузки книги. */
-type ReaderState = 'loading' | 'ready' | 'missing' | 'unsupported' | 'error';
+type ReaderState = 'loading' | 'ready' | 'missing' | 'unsupported' | 'error' | 'offline';
 
 /** Задержка сохранения позиции: relocate стреляет на каждый скролл. */
 const POSITION_SAVE_DEBOUNCE_MS = 500;
@@ -224,11 +228,15 @@ export class ReaderPage {
   private readonly transloco = inject(TranslocoService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly bookFiles = inject(BookFileStore);
+  private readonly downloads = inject(DownloadManager);
+  private readonly network = inject(NetworkStatus);
   private readonly positions = inject(ReaderPositionService);
   private readonly reading = inject(ReadingStateService);
   private readonly annotationStore = inject(ReaderAnnotationsStore);
+  private readonly sync = inject(SyncGateway);
   protected readonly engine = inject(ReaderEngine);
   protected readonly prefsService = inject(ReaderPrefsService);
+  private readonly readingPrefs = inject(ReadingPrefs);
   protected readonly languageService = inject(LanguageService);
 
   private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
@@ -357,6 +365,7 @@ export class ReaderPage {
   );
 
   private fileId = '';
+  private bookFormat = 'fb2';
   private started = false;
   private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
   /** Последняя позиция из relocate — для flush при уходе со страницы. */
@@ -399,6 +408,17 @@ export class ReaderPage {
         void this.refreshLocalAnnotations();
       }
     };
+    // Входящие изменения от других устройств (SyncGateway pull): обновляем
+    // подсветку/дровер аннотаций открытой книги без перезагрузки страницы.
+    const unsubscribeSync = this.sync.onDidApply((event) => {
+      if (event.entityType === 'annotation' && event.entityId && this.fileId) {
+        void this.annotationStore.listLocal(this.fileId).then((docs) => {
+          if (docs.some((doc) => doc.id === event.entityId || event.operation === 'delete')) {
+            void this.refreshLocalAnnotations();
+          }
+        });
+      }
+    });
     // После появления/смены попапа или шапки измеряем его реальные размеры.
     effect(() => {
       this.selectionDraft();
@@ -429,6 +449,7 @@ export class ReaderPage {
     });
     this.destroyRef.onDestroy(() => {
       fontStyleEl?.remove();
+      unsubscribeSync();
       if (this.annotationStore.onSynced) {
         this.annotationStore.onSynced = undefined;
       }
@@ -613,6 +634,7 @@ export class ReaderPage {
       return;
     }
     this.fileId = fileId;
+    this.bookFormat = bookFormat;
 
     // Зависший/недоступный OPFS не должен мешать открытию по сети.
     const cached = await withTimeout(this.bookFiles.get(fileId, bookFormat), OPFS_TIMEOUT_MS, 'чтение OPFS-кэша').catch(
@@ -622,6 +644,10 @@ export class ReaderPage {
       await this.openBook(host, cached, bookFormat);
       return;
     }
+    if (!this.network.online()) {
+      this.state.set('offline');
+      return;
+    }
     this.http
       .get(url, { responseType: 'blob' })
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -629,11 +655,25 @@ export class ReaderPage {
         next: (blob) => {
           // Кэш пишется фоном: открытию книги он не нужен.
           void this.bookFiles.put(fileId, bookFormat, blob);
-          void this.openBook(host, blob, bookFormat);
+          void this.openBook(host, blob, bookFormat).then(() => {
+            // Автозагрузка при чтении (настройка в профиле): регистрируем
+            // уже скачанный blob без повторного сетевого запроса.
+            if (this.readingPrefs.autoDownloadOnRead() && this.reading.enabled()) {
+              void this.downloads.registerDownloaded(
+                {
+                  publicationId: this.route.snapshot.queryParamMap.get('publication') ?? '',
+                  fileId,
+                  format: bookFormat,
+                  title: this.title()
+                },
+                blob
+              );
+            }
+          });
         },
         error: (err: unknown) => {
           const status = err instanceof HttpErrorResponse ? err.status : 0;
-          this.state.set(status === 404 || status === 410 ? 'missing' : 'error');
+          this.state.set(status === 0 ? 'offline' : status === 404 || status === 410 ? 'missing' : 'error');
         }
       });
   }
@@ -746,11 +786,13 @@ export class ReaderPage {
   }
 
   /**
-   * Локальная запись мгновенна (SignalDB), серверный push — отдельным
-   * длинным debounce: серия листаний схлопывается в один PUT.
+   * Локальная запись мгновенна (SignalDB), постановка в outbox SyncGateway —
+   * отдельным длинным debounce: серия листаний схлопывается в одну операцию.
    */
   private async savePosition(cfi: string, fraction: number): Promise<void> {
-    const saved = await this.positions.save(this.fileId, cfi, fraction).catch(() => null);
+    const saved = await this.positions
+      .save(this.fileId, cfi, fraction, undefined, { dirty: this.reading.enabled() })
+      .catch(() => null);
     if (saved) {
       this.schedulePush({ cfi, fraction, updatedAt: saved.updatedAt });
     }
@@ -770,25 +812,26 @@ export class ReaderPage {
     }, SERVER_PUSH_DEBOUNCE_MS);
   }
 
-  /** Немедленная отправка ожидающей позиции на сервер (таймер/уход со страницы). */
+  /** Постановка ожидающей позиции в outbox SyncGateway (таймер/уход со страницы). */
   private async flushPush(): Promise<void> {
     const pending = this.pendingPush;
     this.pendingPush = null;
-    if (!pending) {
+    if (!pending || !this.reading.enabled()) {
       return;
     }
-    const result = await this.reading.pushProgress(this.fileId, pending.cfi, pending.fraction, pending.updatedAt);
-    if (result && !result.applied) {
-      // LWW отклонил запись: на другом устройстве позиция свежее. Открытую
-      // книгу не дёргаем (читатель на месте), но локальную запись сходим к
-      // серверной — при следующем открытии возьмётся она.
-      const cfi = cfiFromLocator(result.progress.locator);
-      if (cfi && result.progress.updatedAt) {
-        await this.positions
-          .save(this.fileId, cfi, result.progress.fraction ?? 0, result.progress.updatedAt)
-          .catch(() => null);
+    // LWW-конфликт и схождение локальной записи с серверной выполняет
+    // SyncGateway по ответу push/pull — открытую книгу он не дёргает.
+    await this.sync.enqueue({
+      entityType: 'progress',
+      entityId: this.fileId,
+      operation: 'upsert',
+      updatedAt: pending.updatedAt,
+      data: {
+        locator: toLocator(pending.cfi),
+        fraction: pending.fraction,
+        format: this.bookFormat
       }
-    }
+    });
   }
 
   /** Flush позиции при уничтожении страницы: локальная запись + push по цепочке. */
@@ -796,12 +839,17 @@ export class ReaderPage {
     if (this.lastPosition) {
       const { cfi, fraction } = this.lastPosition;
       this.lastPosition = null;
-      const saved = await this.positions.save(this.fileId, cfi, fraction).catch(() => null);
+      const saved = await this.positions
+        .save(this.fileId, cfi, fraction, undefined, { dirty: this.reading.enabled() })
+        .catch(() => null);
       if (saved) {
         this.pendingPush = { cfi, fraction, updatedAt: saved.updatedAt };
       }
     }
     await this.flushPush();
+    if (this.reading.enabled()) {
+      await this.sync.syncNow();
+    }
   }
 
   /**

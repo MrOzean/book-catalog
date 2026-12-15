@@ -95,6 +95,39 @@ h1 {
   }
 }
 
+.continue-card--disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+
+  .continue-card__cover-wrap {
+    filter: grayscale(0.6);
+  }
+}
+
+.continue-card__offline {
+  color: var(--color-muted);
+  font-size: 0.78rem;
+}
+
+.home__offline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-card);
+
+  h2,
+  p {
+    margin: 0;
+  }
+
+  p {
+    color: var(--color-muted);
+  }
+}
+
 // Рамка и скругление — на обёртке: overflow клипает и обложку, и блок
 // прогресса, поэтому углы не «торчат» независимо от радиусов внутри.
 .continue-card__cover-wrap {

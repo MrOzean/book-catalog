@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -35,6 +35,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import { DeviceService } from '@app/services/device/device.service';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { NumberInput } from '@app/ui/number-input/number-input';
@@ -106,6 +107,7 @@ function backendErrorMessage(err: unknown): string | null {
   imports: [
     FormsModule,
     NgTemplateOutlet,
+    RouterLink,
     TranslocoPipe,
     NzAlertComponent,
     NzBadgeComponent,
@@ -141,6 +143,10 @@ export class CatalogPage {
   private readonly prefs = inject(CatalogPrefs);
   private readonly device = inject(DeviceService);
   private readonly message = inject(NzMessageService);
+  private readonly network = inject(NetworkStatus);
+
+  protected readonly online = this.network.online;
+  protected readonly offline = signal(false);
 
   protected readonly query = signal<CatalogQuery>(parseCatalogQuery(this.route.snapshot.queryParamMap));
   protected readonly page = signal<catalog_PublicationPage | null>(null);
@@ -275,6 +281,13 @@ export class CatalogPage {
       }
       this.query.set(query);
       this.load(query);
+    });
+
+    // Вернулась сеть после офлайн-заглушки — загружаем текущую выдачу.
+    effect(() => {
+      if (this.online() && this.offline()) {
+        this.load(this.query());
+      }
     });
 
     // Фасетки каталога (языки, жанры) грузим один раз на библиотеку —
@@ -623,6 +636,17 @@ export class CatalogPage {
 
   private load(query: CatalogQuery): void {
     this.activeRequest?.unsubscribe();
+    if (!this.online()) {
+      // Без сети полный каталог не запрашиваем — показываем заглушку
+      // со ссылкой на скачанные книги вместо красных ошибок в консоли.
+      this.coverLoader.cancelPending();
+      this.loading.set(false);
+      this.loadingMore.set(false);
+      this.error.set('');
+      this.offline.set(true);
+      return;
+    }
+    this.offline.set(false);
     // Карточки прежней страницы остаются в DOM до прихода новых данных:
     // гасим их загрузки обложек, чтобы не качать впустую и не держать
     // соединения браузера.

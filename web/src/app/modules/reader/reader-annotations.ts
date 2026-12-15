@@ -1,14 +1,14 @@
-import { DestroyRef, Injectable, inject } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import type { reading_Annotation } from '@app/api/generated/models/reading_Annotation';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService, ReaderLocator } from '@app/services/reading/reading.service';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 
-/** Пауза перед повторной попыткой отправки после сбоя сети/сервера. */
-export const ANNOTATIONS_SYNC_RETRY_MS = 10_000;
 const PAGE_SIZE = 200;
 
 /**
@@ -97,28 +97,12 @@ export class ReaderAnnotationsStore {
   private readonly authStore = inject(AuthStore);
   private readonly device = inject(DeviceService);
   private readonly reading = inject(ReadingStateService);
+  private readonly network = inject(NetworkStatus);
+  private readonly sync = inject(SyncGateway);
   private readonly collection = createLocalCollection<ReaderAnnotationDoc>('readerAnnotations');
 
   /** Уведомление страницы о завершённом фоновом обмене с сервером. */
   onSynced?: (fileId: string) => void;
-
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private flushing = false;
-  private flushAgain = false;
-
-  constructor() {
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', () => {
-        void this.flush();
-      });
-    }
-    inject(DestroyRef).onDestroy(() => {
-      if (this.retryTimer !== null) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-      }
-    });
-  }
 
   private ownerId(): string {
     return this.authStore.user()?.id || 'guest';
@@ -141,8 +125,8 @@ export class ReaderAnnotationsStore {
    * возвращает локальный список.
    */
   async reconcile(fileId: string): Promise<ReaderAnnotationDoc[]> {
-    if (!this.reading.enabled()) {
-      return [];
+    if (!this.reading.enabled() || !this.network.online()) {
+      return this.listLocal(fileId);
     }
     const userId = this.ownerId();
     const local = await this.listLocal(fileId);
@@ -192,7 +176,7 @@ export class ReaderAnnotationsStore {
       }
     }
 
-    void this.flush();
+    // Досылка грязных документов — через SyncGateway (debounce/online).
     return this.listLocal(fileId);
   }
 
@@ -221,6 +205,7 @@ export class ReaderAnnotationsStore {
       deleted: false
     };
     await this.collection.insert(doc);
+    await this.enqueueUpsert(doc);
     void this.flush();
     return doc;
   }
@@ -245,11 +230,15 @@ export class ReaderAnnotationsStore {
       dirty: true
     };
     await this.put(next);
+    await this.enqueueUpsert(next);
     void this.flush();
     return next;
   }
 
-  /** Локальное удаление: tombstone (dirty), физически уйдёт после DELETE на сервере. */
+  /**
+   * Локальное удаление: tombstone (dirty) уезжает через SyncGateway;
+   * ещё не отправленная на сервер аннотация просто удаляется из кэша и outbox.
+   */
   async remove(id: string): Promise<boolean> {
     if (!this.reading.enabled()) {
       return false;
@@ -259,101 +248,48 @@ export class ReaderAnnotationsStore {
     if (!doc || doc.deleted) {
       return false;
     }
-    await this.put({ ...doc, deleted: true, dirty: true, updatedAt: new Date().toISOString() });
+    if (!doc.synced) {
+      await this.collection.removeOne({ id });
+      await this.sync.cancel('annotation', id);
+      return true;
+    }
+    const updatedAt = new Date().toISOString();
+    await this.put({ ...doc, deleted: true, dirty: true, updatedAt });
+    await this.sync.enqueue({
+      entityType: 'annotation',
+      entityId: id,
+      operation: 'delete',
+      baseVersion: doc.version,
+      updatedAt
+    });
     void this.flush();
     return true;
   }
 
-  /** Дожимает очередь локальных правок на сервер; при сбое планирует retry. */
+  /** Дожимает очередь локальных правок через общий SyncGateway. */
   async flush(): Promise<void> {
     if (!this.reading.enabled()) {
       return;
     }
-    if (this.flushing) {
-      this.flushAgain = true;
-      return;
-    }
-    this.flushing = true;
-    const userId = this.ownerId();
-    const touchedFiles = new Set<string>();
-    try {
-      await this.collection.ready();
-      do {
-        this.flushAgain = false;
-        const dirty = (await this.collection.find({ userId }, { async: true }).fetch()).filter((doc) => doc.dirty);
-        for (const doc of dirty) {
-          // Пользователь сменился во время отправки — остаток уйдёт при следующем входе.
-          if (this.ownerId() !== userId) {
-            return;
-          }
-          const ok = await this.pushOne(doc);
-          if (!ok) {
-            this.scheduleRetry();
-            return;
-          }
-          touchedFiles.add(doc.fileId);
-        }
-      } while (this.flushAgain);
-      for (const fileId of touchedFiles) {
-        this.onSynced?.(fileId);
-      }
-    } finally {
-      this.flushing = false;
-    }
+    await this.sync.syncNow();
   }
 
-  private async pushOne(doc: ReaderAnnotationDoc): Promise<boolean> {
-    if (doc.deleted) {
-      if (doc.synced && !(await this.reading.deleteAnnotation(doc.id))) {
-        return false;
-      }
-      // Tombstone оставляем с чистым флагом как задел merge M3 (не показывается).
-      await this.put({ ...doc, synced: false, dirty: false });
-      return true;
-    }
-
-    if (!doc.synced) {
-      const created = await this.reading.createAnnotation({
+  private async enqueueUpsert(doc: ReaderAnnotationDoc): Promise<void> {
+    await this.sync.enqueue({
+      entityType: 'annotation',
+      entityId: doc.id,
+      operation: 'upsert',
+      baseVersion: doc.synced ? doc.version : 0,
+      updatedAt: doc.updatedAt,
+      data: {
         fileId: doc.fileId,
         kind: doc.kind,
         locator: doc.locator,
-        color: doc.color || undefined,
-        excerpt: doc.excerpt || undefined,
-        body: doc.body || undefined
-      });
-      const serverDoc = created ? docFromServer(created, doc.userId, doc.fileId) : null;
-      if (!serverDoc) {
-        return false;
+        color: doc.color,
+        excerpt: doc.excerpt,
+        body: doc.body
       }
-      const fresh = await this.collection.findOne({ id: doc.id }, { async: true });
-      await this.collection.removeOne({ id: doc.id });
-      if (fresh?.deleted) {
-        await this.reading.deleteAnnotation(serverDoc.id);
-        return true;
-      }
-      // Правили, пока летел POST: применяем свежие поля к серверному id.
-      const changed = fresh && fresh.updatedAt !== doc.updatedAt;
-      await this.put(
-        changed
-          ? { ...serverDoc, ...fresh, id: serverDoc.id, version: serverDoc.version, dirty: true, synced: true }
-          : serverDoc
-      );
-      return true;
-    }
-
-    const updated = await this.reading.updateAnnotation(doc.id, {
-      color: doc.color,
-      ...(doc.kind === 'note' ? { body: doc.body } : {})
     });
-    if (!updated) {
-      return false;
-    }
-    const serverDoc = docFromServer(updated, doc.userId, doc.fileId);
-    const fresh = await this.collection.findOne({ id: doc.id }, { async: true });
-    if (serverDoc && fresh && fresh.updatedAt === doc.updatedAt) {
-      await this.put(serverDoc);
-    }
-    return true;
   }
 
   private async put(doc: ReaderAnnotationDoc): Promise<void> {
@@ -365,15 +301,5 @@ export class ReaderAnnotationsStore {
         await this.collection.updateOne({ id: doc.id }, { $set: doc });
       }
     }
-  }
-
-  private scheduleRetry(): void {
-    if (this.retryTimer !== null) {
-      return;
-    }
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      void this.flush();
-    }, ANNOTATIONS_SYNC_RETRY_MS);
   }
 }

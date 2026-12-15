@@ -5,6 +5,10 @@
     <p class="home__description">{{ 'home.description' | transloco }}</p>
   </header>
 
+  @if (!online()) {
+    <nz-alert nzType="info" nzShowIcon [nzMessage]="'home.offlineBanner' | transloco" />
+  }
+
   @if (readingEnabled() && (continueLoading() || continueError() || continueItems().length > 0)) {
     <section class="home__section">
       <div class="home__section-head">
@@ -21,31 +25,19 @@
       } @else {
         <nz-spin [nzSpinning]="continueLoading()" [nzTip]="'catalog.loading' | transloco">
           <ul class="home__continue">
-            @for (item of continueItems(); track item.progress?.fileId) {
+            @for (item of continueItems(); track item.progressFileId) {
               <li>
                 @if (continueLink(item); as link) {
-                  <a class="continue-card" [routerLink]="link.commands" [queryParams]="link.queryParams">
-                    <div class="continue-card__cover-wrap">
-                      <bc-cover
-                        class="continue-card__cover"
-                        [fileId]="item.publication?.file?.id"
-                        [alt]="'publication.coverAlt' | transloco: { title: item.publication?.title ?? '' }"
-                      >
-                        <div class="continue-card__placeholder" aria-hidden="true">
-                          {{ 'publication.noCover' | transloco }}
-                        </div>
-                      </bc-cover>
-                      <!-- Прогресс — на нижней кромке обложки: не зависит от
-                           длины названия и не «плавает» между карточками. -->
-                      <nz-progress
-                        class="continue-card__progress"
-                        [nzPercent]="continuePercent(item)"
-                        [nzShowInfo]="false"
-                        nzSize="small"
-                      />
+                  @if (!online() && !isLocal(item)) {
+                    <div class="continue-card continue-card--disabled" [title]="'reading.notOnDeviceHint' | transloco">
+                      <ng-container [ngTemplateOutlet]="continueCard" [ngTemplateOutletContext]="{ item, link: null }" />
+                      <span class="continue-card__offline">{{ 'reading.notOnDevice' | transloco }}</span>
                     </div>
-                    <span class="continue-card__title">{{ item.publication?.title }}</span>
-                  </a>
+                  } @else {
+                    <a class="continue-card" [routerLink]="link.commands" [queryParams]="link.queryParams">
+                      <ng-container [ngTemplateOutlet]="continueCard" [ngTemplateOutletContext]="{ item, link }" />
+                    </a>
+                  }
                 }
               </li>
             }
@@ -55,6 +47,28 @@
     </section>
   }
 
+  <ng-template #continueCard let-item="item">
+    <div class="continue-card__cover-wrap">
+      <bc-cover
+        class="continue-card__cover"
+        [fileId]="item.publication.file?.id"
+        [alt]="'publication.coverAlt' | transloco: { title: item.publication.title ?? '' }"
+      >
+        <div class="continue-card__placeholder" aria-hidden="true">
+          {{ 'publication.noCover' | transloco }}
+        </div>
+      </bc-cover>
+      <nz-progress
+        class="continue-card__progress"
+        [nzPercent]="continuePercent(item)"
+        [nzShowInfo]="false"
+        nzSize="small"
+      />
+    </div>
+    <span class="continue-card__title">{{ item.publication.title }}</span>
+  </ng-template>
+
+  @if (online()) {
   <section class="home__section">
     <div class="home__section-head">
       <h2>{{ 'home.recentTitle' | transloco }}</h2>
@@ -136,4 +150,13 @@
       </nz-spin>
     }
   </section>
+  } @else {
+    <section class="home__offline-card">
+      <h2>{{ 'downloads.title' | transloco }}</h2>
+      <p>{{ 'home.offlineSectionHint' | transloco }}</p>
+      <a nz-button nzType="primary" routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+        {{ 'reader.offlineAction' | transloco }}
+      </a>
+    </section>
+  }
 </section>

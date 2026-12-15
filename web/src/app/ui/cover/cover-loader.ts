@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { Observable, Subscriber, Subscription } from 'rxjs';
 
+import { CoverCache } from './cover-cache';
+
 interface CoverTask {
   url: string;
   subscriber: Subscriber<Blob>;
@@ -24,6 +26,7 @@ interface CoverTask {
 @Injectable({ providedIn: 'root' })
 export class CoverLoader {
   private readonly http = inject(HttpClient);
+  private readonly cache = inject(CoverCache);
 
   private readonly maxConcurrent = 4;
   private active = 0;
@@ -77,6 +80,9 @@ export class CoverLoader {
     this.running.add(task);
     task.inner = this.http.get(task.url, { responseType: 'blob' }).subscribe({
       next: (blob) => {
+        if (blob?.size > 0) {
+          void this.cache.put(task.url, blob);
+        }
         task.subscriber.next(blob);
         task.subscriber.complete();
       },

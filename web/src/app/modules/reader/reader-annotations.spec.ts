@@ -4,11 +4,13 @@ import { TestBed } from '@angular/core/testing';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { ReaderAnnotationsStore, newLocalId } from './reader-annotations';
 import { toLocator } from '@app/services/reading/reading.service';
 
 const tick = async (): Promise<void> => {
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     await new Promise((resolve) => setTimeout(resolve));
   }
 };
@@ -24,20 +26,31 @@ const USER_B = { ...USER_A, id: '22222222-2222-2222-2222-222222222222', login: '
 
 describe('ReaderAnnotationsStore', () => {
   let store: ReaderAnnotationsStore;
+  let sync: SyncGateway;
   let http: HttpTestingController;
   let authStore: AuthStore;
 
   beforeEach(() => {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()]
     });
     store = TestBed.inject(ReaderAnnotationsStore);
+    sync = TestBed.inject(SyncGateway);
     http = TestBed.inject(HttpTestingController);
     authStore = TestBed.inject(AuthStore);
     authStore.state.set('authenticated');
     authStore.applyUser(USER_A);
   });
+
+  afterEach(() => {
+    http.verify();
+  });
+
+  function flushPull(changes: unknown[] = []): void {
+    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({ changes, nextCursor: 1, hasMore: false });
+  }
 
   it('generates valid unique local UUIDs', () => {
     const a = newLocalId();
@@ -46,59 +59,112 @@ describe('ReaderAnnotationsStore', () => {
     expect(a).not.toBe(b);
   });
 
-  it('queues an offline create, syncs it later and upgrades a highlight to a note', async () => {
+  it('queues an offline create, syncs it via push keeping local id and upgrades a highlight to a note', async () => {
     const doc = await store.create({ fileId: 'file-1', kind: 'highlight', locator: toLocator('/6/2'), color: '#ffcc00', excerpt: 'текст' });
     expect(doc?.synced).toBe(false);
     await tick();
+    http.expectNone('/api/v1/reading/annotations');
 
-    const post = http.expectOne('/api/v1/reading/annotations');
-    post.flush({
-      annotation: {
-        id: 'srv-1',
-        fileId: 'file-1',
-        kind: 'highlight',
-        locator: { type: 'cfi', cfi: '/6/2' },
-        color: '#ffcc00',
-        excerpt: 'текст',
-        createdAt: '2026-12-09T10:00:00.000Z',
-        updatedAt: '2026-12-09T10:00:00.000Z'
-      }
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    expect(body.operations).toHaveLength(1);
+    expect(body.operations[0]).toMatchObject({
+      entityType: 'annotation',
+      entityId: doc!.id,
+      operation: 'upsert',
+      baseVersion: 0
+    });
+    push.flush({
+      results: [{
+        operationId: body.operations[0].operationId,
+        status: 'applied',
+        entity: {
+          id: doc!.id,
+          fileId: 'file-1',
+          kind: 'highlight',
+          locator: { type: 'cfi', cfi: '/6/2' },
+          color: '#ffcc00',
+          excerpt: 'текст',
+          version: 1,
+          createdAt: '2026-12-09T10:00:00.000Z',
+          updatedAt: '2026-12-09T10:00:00.000Z'
+        }
+      }],
+      nextCursor: 1
     });
     await tick();
-    expect((await store.listLocal('file-1')).map((item) => item.id)).toEqual(['srv-1']);
+    flushPull();
+    await tick();
+
+    // Локальный UUID сохранился — подмена серверным id больше не нужна.
+    const syncedDocs = await store.listLocal('file-1');
+    expect(syncedDocs).toHaveLength(1);
+    expect(syncedDocs[0]).toMatchObject({ id: doc!.id, version: 1, dirty: false, synced: true });
 
     // Добавление текста к выделению локально делает его заметкой.
-    const updated = await store.update('srv-1', { body: 'комментарий' });
+    const updated = await store.update(doc!.id, { body: 'комментарий' });
     expect(updated?.kind).toBe('note');
     await tick();
-    const patch = http.expectOne('/api/v1/reading/annotations');
-    expect(JSON.parse(patch.request.body as string)).toMatchObject({ annotationId: 'srv-1', body: 'комментарий' });
+    const patch = http.expectOne('/api/v1/sync/push');
+    const patchBody = JSON.parse(patch.request.body as string);
+    expect(patchBody.operations[0]).toMatchObject({
+      entityType: 'annotation',
+      entityId: doc!.id,
+      operation: 'upsert',
+      baseVersion: 1,
+      data: { body: 'комментарий', kind: 'note' }
+    });
     patch.flush({
-      annotation: {
-        id: 'srv-1',
-        fileId: 'file-1',
-        kind: 'note',
-        locator: { type: 'cfi', cfi: '/6/2' },
-        color: '#ffcc00',
-        body: 'комментарий',
-        version: 2,
-        createdAt: '2026-12-09T10:00:00.000Z',
-        updatedAt: '2026-12-09T10:05:00.000Z'
-      }
+      results: [{
+        operationId: patchBody.operations[0].operationId,
+        status: 'applied',
+        entity: {
+          id: doc!.id,
+          fileId: 'file-1',
+          kind: 'note',
+          locator: { type: 'cfi', cfi: '/6/2' },
+          color: '#ffcc00',
+          body: 'комментарий',
+          version: 2,
+          createdAt: '2026-12-09T10:00:00.000Z',
+          updatedAt: '2026-12-09T10:05:00.000Z'
+        }
+      }],
+      nextCursor: 2
     });
     await tick();
-    expect((await store.listLocal('file-1'))[0]).toMatchObject({ kind: 'note', body: 'комментарий', dirty: false });
+    flushPull();
+    await tick();
+    expect((await store.listLocal('file-1'))[0]).toMatchObject({ kind: 'note', body: 'комментарий', dirty: false, version: 2 });
+  });
+
+  it('removes an unsynced annotation locally without sending a delete', async () => {
+    const doc = await store.create({ fileId: 'file-1', kind: 'bookmark', locator: toLocator('/6/4') });
+    await tick();
+    // Автоматический push после create упал (офлайн) — операция осталась в outbox.
+    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    await tick();
+
+    expect(await store.remove(doc!.id)).toBe(true);
+    const flushing = store.flush();
+    await tick();
+    flushPull();
+    await flushing;
+    expect(await store.listLocal('file-1')).toEqual([]);
+    expect(sync.pendingCount()).toBe(0);
+    http.expectNone('/api/v1/sync/push');
   });
 
   it('keeps offline edits when the server is unreachable and isolates users', async () => {
     const pending = store.reconcile('file-1');
     await tick();
     http.expectOne((req) => req.url.startsWith('/api/v1/reading/annotations')).flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    await tick();
     expect(await pending).toEqual([]);
 
     await store.create({ fileId: 'file-1', kind: 'bookmark', locator: toLocator('/6/4'), excerpt: 'метка' });
     await tick();
-    http.expectOne('/api/v1/reading/annotations').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    http.expectOne('/api/v1/sync/push').flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
     await tick();
 
     authStore.applyUser(USER_B);

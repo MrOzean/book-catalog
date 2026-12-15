@@ -36,12 +36,37 @@ services/                    — публичные сервисы прилож�
   local-db.ts                — ЕДИНАЯ локальная БД (SignalDB + @signaldb/indexeddb,
                                база bookcatalog): все object stores объявляются только
                                здесь (settings, readerPrefs, readerPositions,
-                               readerAnnotations) — адаптер
+                               readerAnnotations, syncOutbox, syncMetadata) — адаптер
                                при открытии удаляет сторы вне schema, а два
                                prepareIndexedDB с разными схемами на одну БД ломают
                                друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
-                               createLocalCollection(name) — коллекция с write-through
-                               в IndexedDB; в тестах (нет indexedDB) — в памяти
+                               createLocalCollection(name) — разделяемая коллекция
+                               (один экземпляр на стор через реестр) с write-through
+                               в IndexedDB; в тестах (нет indexedDB) — общий кэш
+                               в памяти, между тестами сбрасывается через
+                               resetLocalCollectionsForTests()
+  sync/                      — sync-gateway.service (M3): единый клиентский цикл
+                               синхронизации личных данных push → pull поверх
+                               серверного журнала (/api/v1/sync/*). Локальные сервисы
+                               (позиции, аннотации, настройки) мгновенно пишут в свои
+                               коллекции и ставят операцию в outbox (syncOutbox,
+                               ключ `${userId}:${entityType}:${entityId}`, повторная
+                               правка заменяет операцию с НОВЫМ operationId — старая
+                               могла уже уйти на сервер). syncNow() отправляет батч
+                               (debounce 1.5 с, retry 10 с, online/visibilitychange),
+                               обрабатывает applied/conflict
+                               (сходится к серверной сущности, открытую книгу не
+                               двигает) и затем тянет pull по монотонному курсору
+                               (syncMetadata). reset=true от сервера (после restore
+                               БД) очищает чистые кэши, сохраняя dirty-правки.
+                               Собственных online-слушателей в сервисах больше нет —
+                               только SyncGateway. Realtime — EventSource на
+                               /api/v1/sync/events: события ready/change будят
+                               syncNow() (SSE — только ускоритель pull, reconnect
+                               EventSource + ready с cursor наверстывают пропущенное);
+                               при смене пользователя/logout поток закрывается.
+                               Подписка на входящие изменения —
+                               onDidApply (для настроек несёт data с JSON-документом)
   device/                    — device.service: идентичность устройства (стабильный
                                deviceId в localStorage — нужен синхронно и до БД;
                                потерял localStorage = новое устройство) + имя
@@ -59,19 +84,44 @@ services/                    — публичные сервисы прилож�
                                loop…» от пагинатора читалки (в dev он летит сотнями
                                через provideBrowserGlobalErrorListeners и топит
                                реальные ошибки); остальные ошибки — как обычно
-  books/                     — book-file-store: кэш файлов книг в OPFS (каталог books,
-                               имя `<fileId>.<format>` — расширение нужно движку).
-                               Читалка открывает книгу из кэша без сети; запись фоном,
-                               сбои quota глотаются (кэш опционален). Задел
-                               DownloadManager'а M3 (resume/checksum/quota — там)
+  books/                     — book-file-store: файлы книг в OPFS (каталог books,
+                               имя `<fileId>.<format>` — расширение нужно движку;
+                               незавершённые загрузки — `<fileId>.<format>.part`
+                               с openPart/promotePart/deletePart). Читалка открывает
+                               книгу из кэша без сети; фоновая запись при чтении
+                               опциональна, а явные загрузки ведёт
+                               download-manager.service (M3): манифесты в коллекции
+                               downloads (LOCAL_DB_VERSION 5), resume через Range
+                               (206; архивы отвечают 200 → перезапись с нуля),
+                               проверка xxh64 (xxh64.ts, BigInt) по заголовку
+                               X-Content-Hash, estimate()/persist(), прогрев
+                               обложки через SW. auth-store хранит последний профиль
+                               в localStorage для офлайн-входа PWA (сетевая ошибка
+                               /auth/me, но не 401). Страница /downloads —
+                               вкладка «На устройстве» в /reading
+                               (modules/reading/downloads-panel: локальный поиск,
+                               квота, прогресс; /downloads — редирект туда).
+                               reading-cache.service (LOCAL_DB_VERSION 6,
+                               коллекция readingCache) хранит снимки полок и
+                               «Продолжить чтение»: офлайн списки на главной и в
+                               /reading остаются живыми, а нескачанные книги
+                               (нет в OPFS — проверка DownloadManager.checkLocal,
+                               включая онлайн-кэш читалки) блокируются для чтения.
+                               NetworkStatus (services/network-status.service) —
+                               единый сигнал online: при офлайне Cover, каталог,
+                               фасетки, полки, VersionCheck и SyncGateway не шлют
+                               заведомо обречённые запросы, а страницы показывают
+                               офлайн-заглушки. В профиле («Моё чтение») настройка
+                               autoDownloadOnRead — регистрация скачанного
+                               читалкой blob в DownloadManager без повторного запроса
   settings/                  — user-settings.service: персональные настройки (язык ui.language).
-                               Первая ступень sync-архитектуры M3 на SignalDB v2:
-                               коллекция settings (документ на userId) из общей
-                               локальной БД (local-db.ts), локальные
-                               правки мгновенны, на сервер (PUT /api/v1/settings) уезжают фоном:
-                               debounce SETTINGS_PUSH_DEBOUNCE_MS, retry SETTINGS_PUSH_RETRY_MS,
-                               flush по событию online; конфликт — last-writer-wins по
-                               _updatedAt внутри JSON-документа (сервер хранит его как есть).
+                               Коллекция settings (документ на userId) из общей
+                               локальной БД (local-db.ts), локальные правки мгновенны,
+                               на сервер уезжают через SyncGateway (enqueue settings
+                               upsert + push по SETTINGS_PUSH_DEBOUNCE_MS); конфликт —
+                               last-writer-wins по _updatedAt внутри JSON-документа
+                               (как на клиенте, так и в syncer на сервере), входящие
+                               изменения применяются через applyRemoteSettings из App.
                                Гость и open mode — без персистентности. Грабли SignalDB v2:
                                синхронный findOne вне reactive scope запрещён — читаем
                                findOne({id}, { async: true }); upsert не создаёт документ из
@@ -134,7 +184,10 @@ ui/                          — переиспользуемые компоне
                                контролами и футером «Сбросить/Применить» (черновик)
   cover/                     — обложка публикации: загрузка blob'ом через HttpClient
                                (отмена запроса при уничтожении компонента, object URL
-                               с revoke), lazy-старт по IntersectionObserver,
+                               с revoke; уже показанная обложка НЕ сбрасывается при
+                               переходе в offline, а для новой без сети читается
+                               CoverCache — cover-cache.ts на Cache API, до 500 шт.,
+                               прогревается при скачивании книги в DownloadManager), lazy-старт по IntersectionObserver,
                                спиннер на время загрузки — в СОБСТВЕННОМ
                                абсолютном центрирующем слое (.cover__spin):
                                страницы вешают на хост классы с display: block,
@@ -151,6 +204,12 @@ ui/                          — переиспользуемые компоне
                                активные и ожидающие загрузки — страница каталога
                                вызывает его при старте загрузки новой порции,
                                т.к. старые карточки живут до прихода данных
+  save-offline-button/       — кнопка «Сохранить на этом устройстве» / прогресс
+                               внутри кнопки / «Сохранено на этом устройстве»
+                               (ссылка на /reading?tab=downloads); состояние из
+                               DownloadManager, без сети новая загрузка disabled;
+                               выход finished — для перепроверки OPFS. Используется
+                               на странице публикации и в строках полок /reading
   publication-card/          — карточка книги (обложка, авторы, серия, жанры,
                                аннотация — publication.annotation, бейджи);
                                input layout: 'grid' (плитка) | 'list' (широкая
@@ -394,18 +453,18 @@ modules/                     — смысловые блоки = lazy chunks
             formFactor — на телефоне лента);
            reader-position.ts — позиции CFI+fraction в SignalDB (readerPositions,
            id `<userId>:<fileId>`, deviceId последнего изменения) — модель
-            готова к cursor-sync M3. Серверная синхронизация позиции (M2) —
-            композиция в странице: локальная запись мгновенна (debounce
-            500 мс), поверх — серверный push с отдельным debounce
-            (SERVER_PUSH_DEBOUNCE_MS 5 с) и flush при уходе со страницы
-            (best-effort, без retry-очереди — outbox это M3); при открытии
+            dirty. Серверная синхронизация позиции (M2 → M3): локальная запись
+            мгновенна (debounce 500 мс), постановка в outbox SyncGateway — с
+            debounce SERVER_PUSH_DEBOUNCE_MS (5 с) и flush при уходе со
+            страницы (запрос переживает компонент); push/pull, retry и
+            разрешение конфликтов выполняет SyncGateway. При открытии
             книги локальная и серверная позиции сходятся по LWW
             (savedPosition: победившая серверная фиксируется локально с
             ИСХОДНЫМ updatedAt — перезапись свежей меткой сломала бы LWW);
-            applied=false в ответе push НЕ двигает открытую книгу — только
+            конфликт при push/pull НЕ двигает открытую книгу — только
             сходится локальная запись; гость — без сервера. save()
-            reader-position принимает явный updatedAt и возвращает
-            записанную позицию (метка LWW для push).
+            reader-position принимает явный updatedAt, options.dirty и
+            возвращает записанную позицию (метка LWW для push).
            Сноски — вендоренный footnotes.js: клик по ссылке-сноске
            (EPUB-семантика или эвристика superscript) перехватывается
            движком, фрагмент рендерится ОТДЕЛЬНЫМ попап-вью в нижнем листе;
@@ -428,9 +487,11 @@ modules/                     — смысловые блоки = lazy chunks
            выделения/заметки — через ReaderAnnotationsStore (коллекция
            readerAnnotations, IndexedDB; гостю UI скрыт — annotationsEnabled
            = reading.enabled). Создание/правка/удаление мгновенно пишутся
-           локально (удаление — tombstone dirty/deleted) и дожимаются фоном
-           (POST/PATCH/DELETE через ReadingStateService, retry 10 с + online;
-           после POST локальный id заменяется серверным UUIDv7). Выделение
+           локально (удаление синхронизированной — tombstone dirty/deleted,
+           неотправленной — удаление из кэша и outbox) и уезжают через
+           SyncGateway; сервер принимает клиентский UUID аннотации, поэтому
+           локальный id стабилен и не заменяется серверным. Входящие
+           pull-изменения обновляют подсветку/дровер через onDidApply. Выделение
            текста в книге (selectionchange с debounce; попап позиционируется
            в координатах stage-wrap через frameElement — приём клик-зон;
            mousedown на попапе гасится, чтобы не схлопнуть выделение) →
@@ -496,6 +557,8 @@ modules/                     — смысловые блоки = lazy chunks
            sort=relevance, order всегда desc)
            facets — общая страница авторов/серий (route data facet), алфавитная
            навигация: буква = match=prefix, строка поиска = match=contains;
+           без сети к бэку не обращается: на авторах фильтрует локальный список
+           авторов скачанных книг (DownloadManager), на сериях — заглушка;
            заголовка h1 нет намеренно (статичный текст дублировал активный
            пункт навигации и съедал первый экран)
            расширенные фильтры каталога: API принимает OR-списки повторением

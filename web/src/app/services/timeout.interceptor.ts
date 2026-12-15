@@ -28,7 +28,8 @@ const TIMEOUT_EXEMPT_URLS = [
   '/api/v1/publications/cover',
   '/api/v1/publications/resource',
   '/api/v1/libraries/stats',
-  '/api/v1/libraries/publications'
+  '/api/v1/libraries/publications',
+  '/api/v1/sync/events'
 ];
 
 /** Применяет API_REQUEST_TIMEOUT_MS к запросам /api/; прочие URL не трогает. */

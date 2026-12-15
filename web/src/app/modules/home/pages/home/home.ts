@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
@@ -14,7 +15,10 @@ import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
-import type { httpserver_ReadingContinueItem } from '@app/api/generated/models/httpserver_ReadingContinueItem';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { NetworkStatus } from '@app/services/network-status.service';
+import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { Cover } from '@app/ui/cover/cover';
@@ -24,13 +28,15 @@ const RECENT_PAGE_SIZE = 12;
 const CONTINUE_PAGE_SIZE = 12;
 
 /**
- * Главная — дашборд: свежие поступления каталога (тот же поисковый API,
- * сортировка по дате добавления) и компактный список библиотек.
+ * Главная — дашборд: свежие поступления каталога и компактный список
+ * библиотек. «Продолжить чтение» кэшируется в IndexedDB: офлайн блок
+ * остаётся живым, а нескачанные книги блокируются для чтения.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-home',
   imports: [
+    NgTemplateOutlet,
     RouterLink,
     TranslocoPipe,
     NzAlertComponent,
@@ -50,6 +56,12 @@ export class HomePage {
   private readonly librariesService = inject(LibrariesService);
   private readonly searchService = inject(SearchService);
   private readonly reading = inject(ReadingStateService);
+  private readonly network = inject(NetworkStatus);
+  private readonly cache = inject(ReadingCacheService);
+  private readonly downloads = inject(DownloadManager);
+  private readonly authStore = inject(AuthStore);
+
+  protected readonly online = this.network.online;
 
   protected readonly libraries = signal<catalog_Library[]>([]);
   protected readonly loading = signal(true);
@@ -59,51 +71,110 @@ export class HomePage {
   protected readonly recentLoading = signal(true);
   protected readonly recentError = signal(false);
 
-  /** «Продолжить чтение»: видно только пользователю (включая open mode). */
   protected readonly readingEnabled = this.reading.enabled;
-  protected readonly continueItems = signal<httpserver_ReadingContinueItem[]>([]);
+  protected readonly continueItems = signal<ReadingRow[]>([]);
   protected readonly continueLoading = signal(true);
   protected readonly continueError = signal(false);
+  protected readonly continueFromCache = signal(false);
+  protected readonly availableIds = signal<ReadonlySet<string>>(new Set());
+  private availabilitySeq = 0;
 
   constructor() {
-    this.loadLibraries();
-    this.loadRecent();
-    // Сессия загружается после конструктора — реагируем на появление
-    // пользователя; для гостя секция так и останется скрытой.
+    void this.downloads.ready();
+
     effect(() => {
+      const online = this.online();
+      if (!online) {
+        this.loading.set(false);
+        this.recentLoading.set(false);
+        this.continueLoading.set(false);
+        void this.loadContinueFromCache();
+        return;
+      }
+      this.loadLibraries();
+      this.loadRecent();
       if (this.reading.enabled()) {
         this.loadContinue();
       }
     });
+
+    effect(() => {
+      const list = this.continueItems();
+      const seq = ++this.availabilitySeq;
+      const files = list
+        .map((row) => ({
+          fileId: row.progressFileId ?? row.publication.file?.id ?? '',
+          format: row.progressFormat ?? row.publication.file?.format ?? 'fb2'
+        }))
+        .filter((file) => !!file.fileId);
+      void this.downloads.checkLocal(files).then((available) => {
+        if (seq === this.availabilitySeq) {
+          this.availableIds.set(available);
+        }
+      });
+    });
   }
 
-  /** «Продолжить чтение»: свежие начатые книги; элементы без карточки (книга исчезла из каталога) пропускаем. */
   protected loadContinue(): void {
+    if (!this.online()) {
+      void this.loadContinueFromCache();
+      return;
+    }
     this.continueLoading.set(true);
     this.continueError.set(false);
     this.reading.continueReading(1, CONTINUE_PAGE_SIZE).subscribe({
       next: (response) => {
-        this.continueItems.set((response.items ?? []).filter((item) => item.publication));
+        this.continueFromCache.set(false);
+        const rows: ReadingRow[] = (response.items ?? [])
+          .filter((item) => !!item.publication)
+          .map((item) => ({
+            key: `c:${item.publication?.id}`,
+            publication: item.publication!,
+            status: 'reading',
+            fraction: item.progress?.fraction,
+            progressFileId: item.progress?.fileId,
+            progressFormat: item.progress?.format
+          }));
+        this.continueItems.set(rows);
         this.continueLoading.set(false);
+        void this.cache.save(this.authStore.user()?.id ?? '', 'continue', rows);
       },
       error: () => {
-        this.continueError.set(true);
-        this.continueLoading.set(false);
+        void this.loadContinueFromCache();
       }
     });
   }
 
-  /** Ссылка на читалку для элемента «Продолжить чтение»; null — формат не читается в браузере. */
-  protected continueLink(item: httpserver_ReadingContinueItem): { commands: string[]; queryParams: Record<string, string> } | null {
-    return readerLink(item.progress?.fileId, item.progress?.format, item.publication?.id);
+  private async loadContinueFromCache(): Promise<void> {
+    const snapshot = await this.cache.get(this.authStore.user()?.id ?? '', 'continue');
+    const rows = snapshot?.rows ?? [];
+    this.continueItems.set(rows);
+    this.continueFromCache.set(!this.online() || rows.length > 0);
+    this.continueError.set(this.online() && rows.length === 0);
+    this.continueLoading.set(false);
   }
 
-  /** Прогресс элемента «Продолжить чтение» в процентах. */
-  protected continuePercent(item: httpserver_ReadingContinueItem): number {
-    return Math.round((item.progress?.fraction ?? 0) * 100);
+  protected continueLink(row: ReadingRow): { commands: string[]; queryParams: Record<string, string> } | null {
+    return readerLink(
+      row.progressFileId ?? row.publication.file?.id,
+      row.progressFormat ?? row.publication.file?.format,
+      row.publication.id
+    );
+  }
+
+  protected continuePercent(row: ReadingRow): number {
+    return Math.round((row.fraction ?? 0) * 100);
+  }
+
+  protected isLocal(row: ReadingRow): boolean {
+    return this.availableIds().has(row.progressFileId ?? row.publication.file?.id ?? '');
   }
 
   protected loadLibraries(): void {
+    if (!this.online()) {
+      this.loading.set(false);
+      return;
+    }
     this.loading.set(true);
     this.error.set(false);
     this.librariesService.getApiV1Libraries().subscribe({
@@ -112,14 +183,17 @@ export class HomePage {
         this.loading.set(false);
       },
       error: () => {
-        this.error.set(true);
+        this.error.set(!this.online() ? false : true);
         this.loading.set(false);
       }
     });
   }
 
-  /** Свежие поступления: первые N публикаций по дате добавления в каталог. */
   protected loadRecent(): void {
+    if (!this.online()) {
+      this.recentLoading.set(false);
+      return;
+    }
     this.recentLoading.set(true);
     this.recentError.set(false);
     this.searchService
@@ -135,7 +209,7 @@ export class HomePage {
           this.recentLoading.set(false);
         },
         error: () => {
-          this.recentError.set(true);
+          this.recentError.set(this.online());
           this.recentLoading.set(false);
         }
       });

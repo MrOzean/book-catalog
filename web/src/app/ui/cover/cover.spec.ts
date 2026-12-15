@@ -5,6 +5,8 @@ import { TestBed } from '@angular/core/testing';
 
 import { Cover } from './cover';
 
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+
 @Component({
   imports: [Cover],
   template: `
@@ -152,6 +154,37 @@ describe('Cover', () => {
     http
       .expectOne('/api/v1/publications/cover?fileId=file-2')
       .flush(new Blob(['img2'], { type: 'image/png' }));
+  });
+
+  it('keeps the loaded cover visible when switching to offline', async () => {
+    const fixture = createHost();
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-1')
+      .flush(new Blob(['img'], { type: 'image/png' }));
+    fixture.detectChanges();
+
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    const network = TestBed.inject(NetworkStatus);
+    network.online.set(false);
+    fixture.detectChanges();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('img')?.getAttribute('src')).toBe('blob:cover-1');
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('reads a cover from CoverCache without HTTP when offline', async () => {
+    const { CoverCache } = await import('./cover-cache');
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    TestBed.inject(NetworkStatus).online.set(false);
+    vi.spyOn(TestBed.inject(CoverCache), 'get').mockResolvedValue(new Blob(['cached'], { type: 'image/png' }));
+
+    const fixture = createHost();
+    await tick();
+    fixture.detectChanges();
+
+    http.expectNone('/api/v1/publications/cover?fileId=file-1');
+    expect((fixture.nativeElement as HTMLElement).querySelector('img')?.getAttribute('src')).toBe('blob:cover-1');
   });
 
   it('does not request until visible when not eager', () => {

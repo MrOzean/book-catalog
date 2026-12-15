@@ -24,21 +24,29 @@ import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzProgressComponent } from 'ng-zorro-antd/progress';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTabsComponent, NzTabComponent } from 'ng-zorro-antd/tabs';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { httpserver_ReadingHistoryItem } from '@app/api/generated/models/httpserver_ReadingHistoryItem';
 import type { httpserver_ReadingStatusShelfItem } from '@app/api/generated/models/httpserver_ReadingStatusShelfItem';
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { NetworkStatus } from '@app/services/network-status.service';
+import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService, ShelfStatus } from '@app/services/reading/reading.service';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
+import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
+import { DownloadsPanel } from '../../downloads-panel/downloads-panel';
 import { ReadingPrefs } from '../../reading-prefs';
 
-/** Вкладки «Моего чтения»: три полки по статусам и история сессий. */
-export type ReadingTab = ShelfStatus | 'history';
+/** Вкладки «Моего чтения»: полки по статусам, история и скачанные книги. */
+export type ReadingTab = ShelfStatus | 'history' | 'downloads';
 
-export const READING_TABS: readonly ReadingTab[] = ['reading', 'want', 'done', 'history'];
+export const READING_TABS: readonly ReadingTab[] = ['reading', 'want', 'done', 'history', 'downloads'];
 
 const PAGE_SIZE = 20;
 /** Запас сентинела ленты до нижней кромки: догрузка начинается заранее. */
@@ -52,25 +60,6 @@ export function parseReadingQuery(params: ParamMap): { tab: ReadingTab; page: nu
     tab: tab && READING_TABS.includes(tab) ? tab : 'reading',
     page: Number.isInteger(page) && page > 0 ? page : 1
   };
-}
-
-/** Нормализованная строка списка: полка (статус) или сессия истории. */
-export interface ReadingRow {
-  key: string;
-  publication: catalog_Publication;
-  /** Текущий статус публикации ('none' для истории — он там неизвестен). */
-  status: reading_Status;
-  /** Дата установки статуса (полки). */
-  statusUpdatedAt?: string;
-  /** Дата последней активности сессии (история). */
-  sessionAt?: string;
-  /** Прогресс на конец сессии, 0..1 (история). */
-  sessionFraction?: number;
-  /** Последняя позиция чтения публикации, 0..1 (полки; undefined — не читалась). */
-  fraction?: number;
-  /** Файл/формат последней позиции — «Продолжить чтение» открывает именно его. */
-  progressFileId?: string;
-  progressFormat?: string;
 }
 
 function shelfRow(item: httpserver_ReadingStatusShelfItem): ReadingRow | null {
@@ -102,12 +91,9 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
 }
 
 /**
- * «Моё чтение» (/reading): полки «Читаю/Хочу прочитать/Прочитано» и история
- * чтения. Вкладка — в query-параметре (?tab=), страница пейджера — там же
- * (?page=); режим ленты (ReadingPrefs) листает курсорами и номер страницы
- * из URL игнорирует. Элементы без карточки публикации (книга исчезла из
- * каталога до reconciler'а) пропускаются. Доступен и в open mode (данные
- * под синтетическим Nil UUID).
+ * «Моё чтение» (/reading): полки «Читаю/Хочу прочитать/Прочитано», история
+ * и вкладка «На устройстве». Списки полок кэшируются в IndexedDB: без сети
+ * они остаются живыми, а книги, которых нет в OPFS, блокируются для чтения.
  */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -126,8 +112,11 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
     NzSpinComponent,
     NzTabsComponent,
     NzTabComponent,
+    NzTooltipDirective,
     Cover,
-    RadioGroup
+    RadioGroup,
+    SaveOfflineButton,
+    DownloadsPanel
   ],
   templateUrl: './reading.html',
   styleUrl: './reading.scss'
@@ -137,17 +126,26 @@ export class ReadingPage {
   private readonly router = inject(Router);
   private readonly reading = inject(ReadingStateService);
   private readonly prefs = inject(ReadingPrefs);
+  private readonly network = inject(NetworkStatus);
+  private readonly cache = inject(ReadingCacheService);
+  private readonly downloads = inject(DownloadManager);
+  private readonly sync = inject(SyncGateway);
+  private readonly authStore = inject(AuthStore);
 
   protected readonly tabs = READING_TABS;
   protected readonly pageSize = PAGE_SIZE;
+  protected readonly online = this.network.online;
 
   protected readonly tab = signal<ReadingTab>('reading');
   protected readonly page = signal(1);
   protected readonly total = signal(0);
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
+  /** Список показан из локального снимка (без сети или при сбое сети). */
+  protected readonly fromCache = signal(false);
+  /** Файлы текущих строк, доступные локально без сети. */
+  protected readonly availableIds = signal<ReadonlySet<string>>(new Set());
 
-  /** Режим листания: пейджер или бесконечная лента (предпочтение в localStorage). */
   protected readonly infinite = this.prefs.infiniteScroll;
 
   private readonly pageRows = signal<ReadingRow[]>([]);
@@ -158,16 +156,17 @@ export class ReadingPage {
   protected readonly hasMore = this.hasMoreSignal.asReadonly();
   private nextCursor = '';
 
-  /** Показанные строки: в режиме ленты — накопленные порции, иначе страница. */
   protected readonly rows = computed<ReadingRow[]>(() =>
     this.infinite() ? this.accumulated() : this.pageRows()
   );
 
   private activeRequest?: Subscription;
-  /** Сентинел бесконечной ленты: пересечение с вьюпортом догружает порцию. */
+  private availabilitySeq = 0;
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
   constructor() {
+    void this.downloads.ready();
+
     this.route.queryParamMap
       .pipe(
         map((params) => parseReadingQuery(params)),
@@ -179,10 +178,34 @@ export class ReadingPage {
         this.load();
       });
 
-    // Бесконечная лента: пока режим включён, сентинел подгружает следующую
-    // порцию при приближении к нижней кромке списка.
+    // При возврате сети обновляем онлайн-вкладку свежими данными сервера.
+    effect(() => {
+      if (this.online() && this.tab() !== 'downloads' && this.fromCache()) {
+        this.load();
+      }
+    });
+
+    // Проверяем локальное наличие файлов для кнопок чтения/скачивания.
+    effect(() => {
+      const list = this.rows();
+      // Перепроверяем и при изменении манифестов загрузок (книга докачалась).
+      this.downloads.items();
+      const seq = ++this.availabilitySeq;
+      const files = list
+        .map((row) => ({
+          fileId: row.progressFileId ?? row.publication.file?.id ?? '',
+          format: row.progressFormat ?? row.publication.file?.format ?? 'fb2'
+        }))
+        .filter((file) => !!file.fileId);
+      void this.downloads.checkLocal(files).then((available) => {
+        if (seq === this.availabilitySeq) {
+          this.availableIds.set(available);
+        }
+      });
+    });
+
     effect((onCleanup) => {
-      if (!this.infinite()) {
+      if (!this.infinite() || this.tab() === 'downloads') {
         return;
       }
       const el = this.sentinel()?.nativeElement;
@@ -201,11 +224,15 @@ export class ReadingPage {
       onCleanup(() => observer.disconnect());
     });
 
-    // Страховка IntersectionObserver (как в каталоге): он стреляет только
-    // на СМЕНЕ пересечения, поэтому после каждой догрузки позицию сентинела
-    // проверяем вручную — иначе на высоком экране лента «застрянет».
     effect((onCleanup) => {
-      if (!this.infinite() || this.loading() || this.loadingMore() || this.moreError() || !this.hasMore()) {
+      if (
+        !this.infinite() ||
+        this.tab() === 'downloads' ||
+        this.loading() ||
+        this.loadingMore() ||
+        this.moreError() ||
+        !this.hasMore()
+      ) {
         return;
       }
       const el = this.sentinel()?.nativeElement;
@@ -234,21 +261,30 @@ export class ReadingPage {
     });
   }
 
-  /** Первая порция текущей вкладки (пейджер — страница из URL, лента — с начала). */
   protected load(): void {
     this.activeRequest?.unsubscribe();
-    this.loading.set(true);
     this.loadingMore.set(false);
     this.moreError.set(false);
     this.error.set(false);
     this.nextCursor = '';
+    if (this.tab() === 'downloads') {
+      this.loading.set(false);
+      this.pageRows.set([]);
+      this.accumulated.set([]);
+      return;
+    }
+    if (!this.online()) {
+      this.loading.set(false);
+      void this.loadFromCache();
+      return;
+    }
+    this.loading.set(true);
     this.accumulated.set([]);
     this.request(this.infinite() ? 1 : this.page(), '');
   }
 
-  /** Догрузка следующей порции ленты по keyset-курсору (и повтор после сбоя). */
   protected loadMore(): void {
-    if (!this.infinite() || this.loading() || this.loadingMore() || !this.hasMore()) {
+    if (!this.infinite() || this.tab() === 'downloads' || this.loading() || this.loadingMore() || !this.hasMore()) {
       return;
     }
     this.moreError.set(false);
@@ -256,14 +292,21 @@ export class ReadingPage {
     this.request(0, this.nextCursor);
   }
 
-  /** Запрос порции: page>0 — page-режим (с total), cursor — keyset-догрузка. */
   private request(page: number, cursor: string): void {
     const tab = this.tab();
-    const onError = () => {
+    if (tab === 'downloads') {
+      return;
+    }
+    const onError = (err: unknown) => {
+      const offlineFailure = !this.online() || (err as { status?: number })?.status === 0;
       if (cursor) {
-        // Догрузка ленты: показанные строки остаются, под ними — повтор.
         this.loadingMore.set(false);
         this.moreError.set(true);
+        return;
+      }
+      if (offlineFailure) {
+        this.loading.set(false);
+        void this.loadFromCache();
         return;
       }
       this.error.set(true);
@@ -278,6 +321,7 @@ export class ReadingPage {
       const rows = (response.items ?? [])
         .map((item) => ('event' in item ? historyRow(item) : shelfRow(item)))
         .filter((row): row is ReadingRow => row !== null);
+      this.fromCache.set(false);
       if (cursor) {
         this.accumulated.update((items) => [...items, ...rows]);
         this.loadingMore.set(false);
@@ -286,6 +330,8 @@ export class ReadingPage {
         this.accumulated.set(rows);
         this.total.set(response.total ?? 0);
         this.loading.set(false);
+        // Кэшируем первую страницу полки для живого офлайн-режима.
+        void this.cache.save(this.userId(), tab, rows);
       }
       this.nextCursor = response.nextCursor ?? '';
       this.hasMoreSignal.set(response.hasMore ?? false);
@@ -297,9 +343,26 @@ export class ReadingPage {
         : this.reading.shelf(tab, page || 1, PAGE_SIZE, cursor || undefined).subscribe({ next: onNext, error: onError });
   }
 
-  /** Ссылка на читалку для строки; null — формат не читается в браузере. */
+  private async loadFromCache(): Promise<void> {
+    const tab = this.tab();
+    if (tab === 'downloads') {
+      return;
+    }
+    const snapshot = await this.cache.get(this.userId(), tab);
+    // Пока читали IndexedDB, сеть могла вернуться и запустить свежий запрос.
+    if (this.online() || this.tab() !== tab) {
+      return;
+    }
+    const rows = snapshot?.rows ?? [];
+    this.pageRows.set(rows);
+    this.accumulated.set(rows);
+    this.total.set(rows.length);
+    this.hasMoreSignal.set(false);
+    this.fromCache.set(true);
+    this.error.set(false);
+  }
+
   protected readLink(row: ReadingRow): { commands: string[]; queryParams: Record<string, string> } | null {
-    // При наличии позиции открываем файл, который реально читали.
     return readerLink(
       row.progressFileId ?? row.publication.file?.id,
       row.progressFormat ?? row.publication.file?.format,
@@ -307,7 +370,24 @@ export class ReadingPage {
     );
   }
 
-  /** Подпись главной кнопки строки: на полке «Читаю» — «Продолжить чтение». */
+  protected fileIdOf(row: ReadingRow): string {
+    return row.progressFileId ?? row.publication.file?.id ?? '';
+  }
+
+  protected isLocal(row: ReadingRow): boolean {
+    return this.availableIds().has(this.fileIdOf(row));
+  }
+
+  protected refreshAvailability(): void {
+    const files = this.rows()
+      .map((row) => ({
+        fileId: this.fileIdOf(row),
+        format: row.progressFormat ?? row.publication.file?.format ?? 'fb2'
+      }))
+      .filter((file) => !!file.fileId);
+    void this.downloads.checkLocal(files).then((available) => this.availableIds.set(available));
+  }
+
   protected readonly readLabelKey = computed(() =>
     this.tab() === 'reading' ? 'reading.continueTitle' : 'publication.read'
   );
@@ -319,31 +399,47 @@ export class ReadingPage {
       .join(', ');
   }
 
-  /** Прогресс строки в процентах: сессия истории или последняя позиция полки. */
   protected rowPercent(row: ReadingRow): number {
     return Math.round((row.sessionFraction ?? row.fraction ?? 0) * 100);
   }
 
-  /**
-   * Смена статуса с полки: книга уходит с текущей вкладки (оптимистично —
-   * после подтверждения сервера), при сбое радиогруппа откатывается
-   * пересозданием списка.
-   */
   protected setStatus(row: ReadingRow, status: reading_Status): void {
     const publicationId = row.publication.id;
     if (!publicationId || status === row.status) {
       return;
     }
+    if (!this.online()) {
+      // Офлайн-правка полки: убираем из кэшированной полки и ставим status
+      // в outbox SyncGateway — он применит изменение при возврате сети.
+      void this.cache.removeFromShelves(this.userId(), publicationId);
+      void this.sync.enqueue({
+        entityType: 'status',
+        entityId: publicationId,
+        operation: 'upsert',
+        updatedAt: new Date().toISOString(),
+        data: { status }
+      });
+      this.pageRows.update((rows) => rows.filter((candidate) => candidate.key !== row.key));
+      this.accumulated.update((rows) => rows.filter((candidate) => candidate.key !== row.key));
+      this.total.update((total) => Math.max(0, total - 1));
+      return;
+    }
     void this.reading.putStatus(publicationId, status).then((saved) => {
       if (saved === null) {
-        // Откат визуального состояния радиогруппы — пересозданием списка.
         this.pageRows.set([...this.pageRows()]);
         this.accumulated.set([...this.accumulated()]);
         return;
       }
+      void this.cache.removeFromShelves(this.userId(), publicationId);
       this.pageRows.update((rows) => rows.filter((candidate) => candidate.key !== row.key));
       this.accumulated.update((rows) => rows.filter((candidate) => candidate.key !== row.key));
       this.total.update((total) => Math.max(0, total - 1));
     });
   }
+
+  private userId(): string {
+    return this.authStore.user()?.id ?? '';
+  }
 }
+
+export type { ReadingRow };

@@ -27,6 +27,11 @@ nz-spin {
   min-height: 160px;
 }
 
+bc-downloads-panel {
+  display: block;
+  margin-top: 12px;
+}
+
 .reading__list {
   display: flex;
   flex-direction: column;
@@ -99,7 +104,8 @@ nz-spin {
   font-size: 0.82rem;
 }
 
-// Действия — колонкой: крупная кнопка чтения сверху, статусы под ней.
+// Действия — колонкой: кнопки чтения и сохранения одного размера сверху,
+// радиогруппа статуса под ними.
 .reading__actions {
   display: flex;
   flex-direction: column;

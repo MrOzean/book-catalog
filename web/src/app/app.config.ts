@@ -7,9 +7,14 @@ import {
   provideZonelessChangeDetection
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
+import { provideServiceWorker } from '@angular/service-worker';
 
 import { provideTransloco } from '@jsverse/transloco';
 import {
+  CaretDownOutline,
+  CaretUpOutline,
+  CheckCircleFill,
+  CheckOutline,
   ClearOutline,
   CloseCircleFill,
   CloseOutline,
@@ -17,13 +22,18 @@ import {
   ColumnWidthOutline,
   DeleteOutline,
   DisconnectOutline,
+  DoubleLeftOutline,
+  DoubleRightOutline,
   DownOutline,
   DownloadOutline,
   EditOutline,
+  EllipsisOutline,
+  ExclamationCircleFill,
   FilterOutline,
   FlagFill,
   FlagOutline,
   HighlightOutline,
+  InfoCircleFill,
   KeyOutline,
   LeftOutline,
   LinkOutline,
@@ -63,8 +73,15 @@ import { timeoutInterceptor } from './services/timeout.interceptor';
 OpenAPI.BASE = '';
 
 // CloseCircleFill/WarningFill нужны nz-result (статусы error/warning читалки),
-// FlagFill — активной закладке читалки.
+// FlagFill — активной закладке читалки. InfoCircleFill/CheckCircleFill/
+// ExclamationCircleFill/EllipsisOutline/CaretDownOutline/CheckOutline и др. —
+// внутренние иконки nz-alert/nz-popconfirm/nz-tabs/nz-select/nz-pagination:
+// без регистрации здесь zorro тянет их svg по HTTP и они пропадают офлайн.
 const APP_ICONS = [
+  CaretDownOutline,
+  CaretUpOutline,
+  CheckCircleFill,
+  CheckOutline,
   ClearOutline,
   CloseCircleFill,
   CloseOutline,
@@ -72,13 +89,18 @@ const APP_ICONS = [
   ColumnWidthOutline,
   DeleteOutline,
   DisconnectOutline,
+  DoubleLeftOutline,
+  DoubleRightOutline,
   DownOutline,
   DownloadOutline,
   EditOutline,
+  EllipsisOutline,
+  ExclamationCircleFill,
   FilterOutline,
   FlagFill,
   FlagOutline,
   HighlightOutline,
+  InfoCircleFill,
   KeyOutline,
   LeftOutline,
   LinkOutline,
@@ -113,6 +135,12 @@ export const appConfig: ApplicationConfig = {
     provideZonelessChangeDetection(),
     provideHttpClient(withFetch(), withInterceptors([timeoutInterceptor, authInterceptor])),
     provideRouter(routes),
+    // PWA (M3): кэширует app shell и обложки; книги скачивает только
+    // DownloadManager по явному действию пользователя.
+    provideServiceWorker('ngsw-worker.js', {
+      enabled: !isDevMode(),
+      registrationStrategy: 'registerWhenStable:30000'
+    }),
     provideNzIcons(APP_ICONS),
     provideNzI18n(initialLanguage === 'en' ? en_US : ru_RU),
     provideTransloco({

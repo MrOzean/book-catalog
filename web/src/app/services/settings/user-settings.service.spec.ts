@@ -4,9 +4,10 @@ import { TestBed } from '@angular/core/testing';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { SYNC_PUSH_DEBOUNCE_MS, SyncGateway } from '@app/services/sync/sync-gateway.service';
 import {
   SETTINGS_PUSH_DEBOUNCE_MS,
-  SETTINGS_PUSH_RETRY_MS,
   UserSettingsService
 } from './user-settings.service';
 
@@ -23,15 +24,18 @@ const USER = {
 describe('UserSettingsService', () => {
   let http: HttpTestingController;
   let service: UserSettingsService;
+  let sync: SyncGateway;
   let authStore: AuthStore;
 
   beforeEach(() => {
     OpenAPI.BASE = '';
+    resetLocalCollectionsForTests();
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()]
     });
     http = TestBed.inject(HttpTestingController);
     service = TestBed.inject(UserSettingsService);
+    sync = TestBed.inject(SyncGateway);
     authStore = TestBed.inject(AuthStore);
   });
 
@@ -45,10 +49,15 @@ describe('UserSettingsService', () => {
     authStore.state.set('authenticated');
   }
 
+  function flushPull(nextCursor = 1): void {
+    http.expectOne((r) => r.url.startsWith('/api/v1/sync/pull')).flush({ changes: [], nextCursor, hasMore: false });
+  }
+
   it('does nothing for a guest', async () => {
     await service.load();
     await service.saveUiLanguage('en');
     http.expectNone((r) => r.url.includes('/api/v1/settings'));
+    http.expectNone((r) => r.url.includes('/api/v1/sync'));
   });
 
   it('does nothing for the synthetic open-mode user', async () => {
@@ -73,7 +82,7 @@ describe('UserSettingsService', () => {
     http.expectNone((r) => r.url.includes('/api/v1/settings'));
   });
 
-  it('applies a language change locally at once and pushes it in the background', async () => {
+  it('applies a language change locally at once and pushes it through SyncGateway', async () => {
     authenticate();
     const loading = service.load();
     await tick();
@@ -84,23 +93,29 @@ describe('UserSettingsService', () => {
     await service.saveUiLanguage('en');
     // Локально применено мгновенно, сети ещё нет.
     expect(await service.uiLanguage()).toBe('en');
-    http.expectNone((r) => r.url.includes('/api/v1/settings'));
+    http.expectNone((r) => r.url.includes('/api/v1/sync'));
 
     await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(SYNC_PUSH_DEBOUNCE_MS);
+    const request = http.expectOne((r) => r.url === '/api/v1/sync/push' && r.method === 'POST');
+    const body = JSON.parse(request.request.body as string);
+    expect(body.operations).toHaveLength(1);
+    const op = body.operations[0];
+    expect(op.entityType).toBe('settings');
+    expect(op.data['ui']).toEqual({ language: 'en' });
+    expect(typeof op.data['_updatedAt']).toBe('string');
+    request.flush({ results: [{ operationId: op.operationId, status: 'applied', entity: op.data }], nextCursor: 1 });
     await vi.advanceTimersByTimeAsync(0);
-    const request = http.expectOne((r) => r.url === '/api/v1/settings' && r.method === 'PUT');
-    const body = JSON.parse(request.request.body as string) as Record<string, unknown>;
-    expect(body['ui']).toEqual({ language: 'en' });
-    expect(typeof body['_updatedAt']).toBe('string');
-    request.flush({ ok: true });
+    flushPull();
     await vi.advanceTimersByTimeAsync(0);
 
     // Подтверждено — повторных отправок нет.
-    await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_RETRY_MS * 2);
-    http.expectNone((r) => r.url.includes('/api/v1/settings'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    http.expectNone((r) => r.url.includes('/api/v1/sync'));
+    expect(sync.pendingCount()).toBe(0);
   });
 
-  it('retries a failed push and flushes immediately on the online event', async () => {
+  it('retries a failed push with the same operationId and flushes immediately on the online event', async () => {
     authenticate();
     const loading = service.load();
     await tick();
@@ -110,20 +125,25 @@ describe('UserSettingsService', () => {
     vi.useFakeTimers();
     await service.saveUiLanguage('en');
     await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_DEBOUNCE_MS);
+    await vi.advanceTimersByTimeAsync(SYNC_PUSH_DEBOUNCE_MS);
+    const first = http.expectOne((r) => r.url === '/api/v1/sync/push' && r.method === 'POST');
+    const operationId = JSON.parse(first.request.body as string).operations[0].operationId;
+    first.flush({ error: 'unavailable' }, { status: 503, statusText: 'Service Unavailable' });
     await vi.advanceTimersByTimeAsync(0);
-    http
-      .expectOne((r) => r.url === '/api/v1/settings' && r.method === 'PUT')
-      .flush({ error: 'unavailable' }, { status: 503, statusText: 'Service Unavailable' });
-    await vi.advanceTimersByTimeAsync(0);
+    expect(sync.pendingCount()).toBe(1);
 
     // Возврат сети дожимает изменения, не дожидаясь retry-таймера.
     window.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(0);
-    const retry = http.expectOne((r) => r.url === '/api/v1/settings' && r.method === 'PUT');
-    retry.flush({ ok: true });
-    await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_RETRY_MS * 2);
-    http.expectNone((r) => r.url.includes('/api/v1/settings'));
+    const retry = http.expectOne((r) => r.url === '/api/v1/sync/push' && r.method === 'POST');
+    expect(JSON.parse(retry.request.body as string).operations[0].operationId).toBe(operationId);
+    retry.flush({ results: [{ operationId, status: 'applied' }], nextCursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    flushPull();
+    await vi.advanceTimersByTimeAsync(20_000);
+    http.expectNone((r) => r.url.includes('/api/v1/sync'));
+    expect(sync.pendingCount()).toBe(0);
   });
 
   it('keeps a newer dirty local copy instead of an older server one', async () => {
@@ -138,9 +158,9 @@ describe('UserSettingsService', () => {
 
     await service.saveUiLanguage('en');
     await vi.advanceTimersByTimeAsync(SETTINGS_PUSH_DEBOUNCE_MS);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(SYNC_PUSH_DEBOUNCE_MS);
     http
-      .expectOne((r) => r.url === '/api/v1/settings' && r.method === 'PUT')
+      .expectOne((r) => r.url === '/api/v1/sync/push' && r.method === 'POST')
       .flush({ error: 'unavailable' }, { status: 503, statusText: 'Service Unavailable' });
     await vi.advanceTimersByTimeAsync(0);
 
@@ -158,9 +178,11 @@ describe('UserSettingsService', () => {
     expect(await service.uiLanguage()).toBe('en');
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(0);
-    http
-      .expectOne((r) => r.url === '/api/v1/settings' && r.method === 'PUT')
-      .flush({ ok: true });
+    const resent = http.expectOne((r) => r.url === '/api/v1/sync/push' && r.method === 'POST');
+    const body = JSON.parse(resent.request.body as string);
+    resent.flush({ results: [{ operationId: body.operations[0].operationId, status: 'applied' }], nextCursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    flushPull();
     await vi.advanceTimersByTimeAsync(0);
   });
 });
