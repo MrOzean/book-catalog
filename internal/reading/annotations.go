@@ -168,7 +168,7 @@ func (service *Service) CreateAnnotation(ctx context.Context, userID uuid.UUID, 
 
 	now := service.now().UTC()
 	if input.UpdatedAt != nil {
-		now = input.UpdatedAt.UTC()
+		now = ClampFuture(*input.UpdatedAt, now)
 	}
 	return service.annotations.CreateAnnotation(ctx, userID, Annotation{
 		ID:            input.ID,
@@ -221,7 +221,12 @@ func (service *Service) UpdateAnnotation(ctx context.Context, userID, annotation
 		return Annotation{}, err
 	}
 	patch.DeviceID = deviceID
-	return service.annotations.UpdateAnnotation(ctx, userID, annotationID, patch, service.now().UTC())
+	now := service.now().UTC()
+	if patch.UpdatedAt != nil {
+		clamped := ClampFuture(*patch.UpdatedAt, now)
+		patch.UpdatedAt = &clamped
+	}
+	return service.annotations.UpdateAnnotation(ctx, userID, annotationID, patch, now)
 }
 
 // DeleteAnnotation удаляет аннотацию пользователя.

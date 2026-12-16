@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
+import { SyncClock } from '@app/services/sync/sync-clock.service';
 import { cfiFromLocator, isReaderLocator } from './reader-locator';
 import type { ReaderLocator } from './reader-locator';
 
@@ -41,6 +42,7 @@ export interface PositionDoc extends Omit<ReaderPosition, 'locator'> {
 export class ReaderPositionService {
   private readonly authStore = inject(AuthStore);
   private readonly device = inject(DeviceService);
+  private readonly clock = inject(SyncClock);
   private readonly collection = createLocalCollection<PositionDoc>('readerPositions');
 
   private ownerId(): string {
@@ -90,7 +92,7 @@ export class ReaderPositionService {
       fraction,
       deviceId: this.device.id,
       dirty: options?.dirty ?? false,
-      updatedAt: updatedAt ?? new Date().toISOString(),
+      updatedAt: updatedAt ?? this.clock.now(),
     };
     // При смене CFI на page старое legacy-поле удаляем, а не оставляем ложный CFI.
     const modifier = cfi ? { $set: patch } : { $set: patch, $unset: { cfi: true } };

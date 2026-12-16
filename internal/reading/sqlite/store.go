@@ -93,7 +93,7 @@ func (store *Store) SaveProgress(
 			device_id = excluded.device_id
 		WHERE excluded.updated_at > reading_progress.updated_at
 			OR (excluded.updated_at = reading_progress.updated_at
-				AND excluded.device_id >= reading_progress.device_id)
+				AND excluded.device_id > reading_progress.device_id)
 		RETURNING version
 	`,
 		sqlite.EncodeUUID(userID),
@@ -200,7 +200,9 @@ func coalesceEvent(
 		return fmt.Errorf("find last reading event: %w", eventFoundErr)
 	default:
 		eventTime := time.Unix(0, eventUpdated).UTC()
-		if progress.UpdatedAt.Sub(eventTime) <= gap {
+		// Метка не должна откатывать событие назад (clock skew/старая
+		// офлайн-запись): такое изменение открывает отдельную сессию.
+		if !progress.UpdatedAt.Before(eventTime) && progress.UpdatedAt.Sub(eventTime) <= gap {
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE reading_events
 				SET updated_at = ?, end_fraction = ?

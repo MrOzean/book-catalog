@@ -32,6 +32,21 @@ const ReadDoneFraction = 0.98
 // лимит защищает базу от мусорных payload'ов.
 const MaxLocatorSize = 4096
 
+// MaxClockSkew — допустимое опережение клиентских часов относительно
+// серверного времени. Метки «из будущего» обрезаются до серверного now:
+// иначе устройство с уехавшими часами всегда выигрывает LWW.
+const MaxClockSkew = 5 * time.Minute
+
+// ClampFuture ограничивает клиентскую метку времени сверху: now+MaxClockSkew.
+func ClampFuture(t, now time.Time) time.Time {
+	t = t.UTC()
+	now = now.UTC()
+	if t.After(now.Add(MaxClockSkew)) {
+		return now
+	}
+	return t
+}
+
 // maxDeviceIDLength — лимит идентификатора устройства (генерируется
 // клиентом, uuid-подобная строка).
 const maxDeviceIDLength = 128
@@ -312,7 +327,7 @@ func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input
 	now := service.now().UTC()
 	updatedAt := now
 	if input.UpdatedAt != nil {
-		updatedAt = input.UpdatedAt.UTC()
+		updatedAt = ClampFuture(*input.UpdatedAt, now)
 	}
 	result, err := service.store.SaveProgress(ctx, userID, Progress{
 		FileID:        input.FileID,
@@ -398,7 +413,7 @@ func (service *Service) PutStatus(ctx context.Context, userID uuid.UUID, input S
 
 	updatedAt := service.now().UTC()
 	if input.UpdatedAt != nil {
-		updatedAt = input.UpdatedAt.UTC()
+		updatedAt = ClampFuture(*input.UpdatedAt, updatedAt)
 	}
 	record := StatusRecord{
 		PublicationID: input.PublicationID,

@@ -250,6 +250,40 @@ func TestSaveProgressCoalescesEvents(t *testing.T) {
 	}
 }
 
+func TestSaveProgressDoesNotRollEventBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	userID := uuid.Must(uuid.NewV7())
+	fileID := uuid.Must(uuid.NewV7())
+	publicationID := uuid.Must(uuid.NewV7())
+	base := time.Now().UTC().Truncate(time.Millisecond)
+	gap := 30 * time.Minute
+
+	if _, err := store.SaveProgress(ctx, userID, testProgress(fileID, publicationID, 0.5, base, "device-a"), gap, base); err != nil {
+		t.Fatalf("SaveProgress() error = %v", err)
+	}
+	if _, err := store.DeleteProgress(ctx, userID, fileID); err != nil {
+		t.Fatalf("DeleteProgress() error = %v", err)
+	}
+	// Позиция с меткой раньше уже записанной сессии не должна откатывать её назад.
+	back := base.Add(-10 * time.Minute)
+	if _, err := store.SaveProgress(ctx, userID, testProgress(fileID, publicationID, 0.1, back, "device-a"), gap, base); err != nil {
+		t.Fatalf("SaveProgress(back) error = %v", err)
+	}
+	page, err := store.ListEvents(ctx, userID, reading.PageRequest{Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("ListEvents() error = %v", err)
+	}
+	if len(page.Items) != 2 {
+		t.Fatalf("events = %d, want 2 separate sessions", len(page.Items))
+	}
+	if page.Items[1].UpdatedAt.Before(base) {
+		t.Fatalf("first session updatedAt = %v, must not move before %v", page.Items[1].UpdatedAt, base)
+	}
+}
+
 func TestReadMarkLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

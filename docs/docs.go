@@ -6310,6 +6310,10 @@ const docTemplate = `{
                 "reset": {
                     "description": "Reset=true — курсор клиента больше текущего max(seq) журнала\n(например, после restore users.sqlite из резервной копии): клиент\nдолжен сбросить локальный курсор и выполнить полную синхронизацию.",
                     "type": "boolean"
+                },
+                "serverTime": {
+                    "description": "ServerTime — серверное время ответа; клиент по нему правит смещение\nсвоих часов для LWW-меток.",
+                    "type": "string"
                 }
             }
         },
@@ -6373,6 +6377,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/syncer.OperationResult"
                     }
+                },
+                "serverTime": {
+                    "description": "ServerTime — серверное время ответа (калибровка часов клиента).",
+                    "type": "string"
                 }
             }
         },

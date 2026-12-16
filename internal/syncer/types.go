@@ -70,6 +70,9 @@ type PullResponse struct {
 	Changes    []Entry `json:"changes"`
 	NextCursor int64   `json:"nextCursor"`
 	HasMore    bool    `json:"hasMore"`
+	// ServerTime — серверное время ответа; клиент по нему правит смещение
+	// своих часов для LWW-меток.
+	ServerTime time.Time `json:"serverTime"`
 	// Reset=true — курсор клиента больше текущего max(seq) журнала
 	// (например, после restore users.sqlite из резервной копии): клиент
 	// должен сбросить локальный курсор и выполнить полную синхронизацию.
@@ -132,4 +135,6 @@ type PushResponse struct {
 	BatchID    string            `json:"batchId,omitempty"`
 	Results    []OperationResult `json:"results"`
 	NextCursor int64             `json:"nextCursor"`
+	// ServerTime — серверное время ответа (калибровка часов клиента).
+	ServerTime time.Time `json:"serverTime"`
 }

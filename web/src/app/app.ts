@@ -107,6 +107,9 @@ export class App {
   }
 
   protected async logout(): Promise<void> {
+    // Best-effort дожим отложенных правок, пока сессия ещё валидна;
+    // при офлайне/таймауте outbox остаётся до следующего входа.
+    await this.sync.flushBeforeLogout();
     await this.authStore.logout();
     this.sync.reset();
     this.userSettings.reset();

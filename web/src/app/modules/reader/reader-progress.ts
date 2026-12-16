@@ -8,13 +8,13 @@ import { withReaderTimeout } from './reader-async';
 import type { ReaderLocation } from './reader-contract';
 
 const POSITION_SAVE_DEBOUNCE_MS = 500;
-const SERVER_PUSH_DEBOUNCE_MS = 5_000;
 const POSITION_TIMEOUT_MS = 3_000;
 
 interface PendingPosition {
+  fileId: string;
+  localFormat: string;
   locator: ReaderLocator;
   fraction: number;
-  updatedAt: string;
 }
 
 /** Позиция открытой книги: локальный SignalDB, LWW-restore и SyncGateway outbox. */
@@ -27,9 +27,8 @@ export class ReaderProgressService {
   private fileId = '';
   private localFormat = '';
   private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  private pushTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastPosition: { locator: ReaderLocator; fraction: number } | null = null;
-  private pendingPush: PendingPosition | null = null;
+  private lastPosition: PendingPosition | null = null;
+  private saving: Promise<void> = Promise.resolve();
 
   /** Локальная и серверная позиции сходятся по LWW; сбой не мешает открытию. */
   async restore(fileId: string, localFormat: string): Promise<ReaderPosition | null> {
@@ -37,7 +36,6 @@ export class ReaderProgressService {
     this.fileId = fileId;
     this.localFormat = localFormat;
     this.lastPosition = null;
-    this.pendingPush = null;
     const [local, server] = await Promise.all([
       withReaderTimeout(this.positions.positionOf(fileId), POSITION_TIMEOUT_MS, 'загрузка позиции').catch(() => null),
       this.reading.progressOf(fileId)
@@ -63,11 +61,16 @@ export class ReaderProgressService {
     if (this.positionSaveTimer !== null) {
       clearTimeout(this.positionSaveTimer);
     }
-    const current = { locator: location.locator, fraction: location.fraction };
+    const current: PendingPosition = {
+      fileId: this.fileId,
+      localFormat: this.localFormat,
+      locator: location.locator,
+      fraction: location.fraction,
+    };
     this.lastPosition = current;
     this.positionSaveTimer = setTimeout(() => {
       this.positionSaveTimer = null;
-      void this.save(current.locator, current.fraction);
+      void this.persist(current);
     }, POSITION_SAVE_DEBOUNCE_MS);
   }
 
@@ -77,21 +80,10 @@ export class ReaderProgressService {
       clearTimeout(this.positionSaveTimer);
       this.positionSaveTimer = null;
     }
-    if (this.pushTimer !== null) {
-      clearTimeout(this.pushTimer);
-      this.pushTimer = null;
-    }
     if (this.lastPosition) {
-      const current = this.lastPosition;
-      this.lastPosition = null;
-      const saved = await this.positions
-        .save(this.fileId, current.locator, current.fraction, undefined, { dirty: this.reading.enabled() })
-        .catch(() => null);
-      if (saved) {
-        this.pendingPush = { locator: current.locator, fraction: current.fraction, updatedAt: saved.updatedAt };
-      }
+      void this.persist(this.lastPosition);
     }
-    await this.flushPush();
+    await this.saving;
     if (this.reading.enabled()) {
       await this.sync.syncNow();
     }
@@ -102,52 +94,38 @@ export class ReaderProgressService {
       clearTimeout(this.positionSaveTimer);
       this.positionSaveTimer = null;
     }
-    if (this.pushTimer !== null) {
-      clearTimeout(this.pushTimer);
-      this.pushTimer = null;
-    }
+    this.lastPosition = null;
   }
 
-  private async save(locator: ReaderLocator, fraction: number): Promise<void> {
-    const saved = await this.positions
-      .save(this.fileId, locator, fraction, undefined, { dirty: this.reading.enabled() })
-      .catch(() => null);
-    if (saved) {
-      this.schedulePush({ locator, fraction, updatedAt: saved.updatedAt });
+  /**
+   * Локальная запись + немедленная постановка в outbox (чтобы закрытие
+   * вкладки/logout не теряло позицию в окне отложенного push).
+   */
+  private persist(position: PendingPosition): Promise<void> {
+    if (this.lastPosition === position) {
+      this.lastPosition = null;
     }
-  }
-
-  private schedulePush(position: PendingPosition): void {
-    if (!this.reading.enabled()) {
-      return;
-    }
-    this.pendingPush = position;
-    if (this.pushTimer !== null) {
-      clearTimeout(this.pushTimer);
-    }
-    this.pushTimer = setTimeout(() => {
-      this.pushTimer = null;
-      void this.flushPush();
-    }, SERVER_PUSH_DEBOUNCE_MS);
-  }
-
-  private async flushPush(): Promise<void> {
-    const pending = this.pendingPush;
-    this.pendingPush = null;
-    if (!pending || !this.reading.enabled()) {
-      return;
-    }
-    // LWW-конфликт разрешает SyncGateway; открытую книгу он не двигает.
-    await this.sync.enqueue({
-      entityType: 'progress',
-      entityId: this.fileId,
-      operation: 'upsert',
-      updatedAt: pending.updatedAt,
-      data: {
-        locator: pending.locator,
-        fraction: pending.fraction,
-        format: this.localFormat
-      }
-    });
+    const enabled = this.reading.enabled();
+    this.saving = this.saving
+      .then(async () => {
+        const saved = await this.positions
+          .save(position.fileId, position.locator, position.fraction, undefined, { dirty: enabled })
+          .catch(() => null);
+        if (saved && enabled) {
+          await this.sync.enqueue({
+            entityType: 'progress',
+            entityId: position.fileId,
+            operation: 'upsert',
+            updatedAt: saved.updatedAt,
+            data: {
+              locator: position.locator,
+              fraction: position.fraction,
+              format: position.localFormat,
+            },
+          });
+        }
+      })
+      .catch(() => undefined);
+    return this.saving;
   }
 }

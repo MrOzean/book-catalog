@@ -10,6 +10,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { SyncClock } from '@app/services/sync/sync-clock.service';
 import { cfiFromLocator, isReaderLocator } from '@app/services/reading/reader-locator';
 import type { PositionDoc } from '@app/services/reading/reader-position';
 import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
@@ -60,6 +61,7 @@ export class SyncGateway {
   private readonly authStore = inject(AuthStore);
   private readonly device = inject(DeviceService);
   private readonly network = inject(NetworkStatus);
+  private readonly clock = inject(SyncClock);
 
   private readonly outbox = createLocalCollection<OutboxDoc>('syncOutbox');
   private readonly metadata = createLocalCollection<SyncMetadataDoc>('syncMetadata');
@@ -79,7 +81,10 @@ export class SyncGateway {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private eventSource: EventSource | null = null;
   private syncing = false;
+  private syncingEpoch = -1;
   private syncAgain = false;
+  /** Поколение сессии: старые in-flight ответы не применяются после logout/смены пользователя. */
+  private epoch = 0;
 
   constructor() {
     // Смена пользователя (login/logout) — останавливаем старый цикл: его
@@ -88,10 +93,19 @@ export class SyncGateway {
       const userId =
         this.authStore.state() === 'authenticated' ? (this.authStore.user()?.id ?? null) : null;
       if (userId !== this.activeUserId) {
+        // Первичный вход (null → user) не отменяет цикл: до аутентификации
+        // синхронизация не запускалась. Смена/выход пользователя — новая эпоха.
+        if (this.activeUserId !== null) {
+          this.epoch += 1;
+        }
         this.activeUserId = userId;
         this.clearTimers();
         this.closeEventStream();
+        this.syncing = false;
+        this.syncingEpoch = -1;
+        this.syncAgain = false;
         this.pendingCount.set(0);
+        this.lastSyncedAt.set(null);
         if (userId) {
           void this.refreshPendingCount(userId);
           this.openEventStream();
@@ -136,10 +150,33 @@ export class SyncGateway {
 
   /** Сброс при logout: локальные per-user данные остаются на устройстве. */
   reset(): void {
+    this.epoch += 1;
     this.activeUserId = null;
     this.clearTimers();
     this.closeEventStream();
+    this.syncing = false;
+    this.syncingEpoch = -1;
+    this.syncAgain = false;
     this.pendingCount.set(0);
+    this.lastSyncedAt.set(null);
+  }
+
+  /**
+   * Best-effort дожим outbox перед logout, пока сессия ещё валидна.
+   * При офлайне/таймауте операции остаются в IndexedDB и уедут после входа.
+   */
+  async flushBeforeLogout(timeoutMs = 2_000): Promise<void> {
+    if (!this.canSync() || !this.network.online()) {
+      return;
+    }
+    await Promise.race([
+      this.syncNow().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  }
+
+  private isCurrentSession(userId: string, epoch: number): boolean {
+    return this.epoch === epoch && this.currentUserId() === userId;
   }
 
   /**
@@ -215,37 +252,49 @@ export class SyncGateway {
     if (!this.canSync() || !this.network.online()) {
       return;
     }
-    if (this.syncing) {
-      this.syncAgain = true;
-      return;
-    }
     const userId = this.currentUserId();
     if (!userId) {
       return;
     }
+    const epoch = this.epoch;
+    if (this.syncing) {
+      if (this.syncingEpoch === epoch) {
+        this.syncAgain = true;
+      }
+      return;
+    }
     this.syncing = true;
+    this.syncingEpoch = epoch;
     try {
       do {
         this.syncAgain = false;
-        if (!(await this.pushPending(userId))) {
-          this.scheduleRetry();
+        if (!(await this.pushPending(userId, epoch))) {
+          if (this.isCurrentSession(userId, epoch)) {
+            this.scheduleRetry();
+          }
           return;
         }
-        if (!(await this.pullChanges(userId))) {
-          this.scheduleRetry();
+        if (!(await this.pullChanges(userId, epoch))) {
+          if (this.isCurrentSession(userId, epoch)) {
+            this.scheduleRetry();
+          }
+          return;
+        }
+        if (!this.isCurrentSession(userId, epoch)) {
           return;
         }
         if (this.retryTimer !== null) {
           clearTimeout(this.retryTimer);
           this.retryTimer = null;
         }
-        if (this.currentUserId() === userId) {
-          this.lastSyncedAt.set(Date.now());
-          await this.refreshPendingCount(userId);
-        }
-      } while (this.syncAgain && this.currentUserId() === userId);
+        this.lastSyncedAt.set(Date.now());
+        await this.refreshPendingCount(userId);
+      } while (this.syncAgain && this.isCurrentSession(userId, epoch));
     } finally {
-      this.syncing = false;
+      if (this.syncingEpoch === epoch) {
+        this.syncing = false;
+        this.syncingEpoch = -1;
+      }
     }
   }
 
@@ -295,8 +344,11 @@ export class SyncGateway {
   }
 
   /** Возвращает false при сетевом сбое (операции остаются в outbox). */
-  private async pushPending(userId: string): Promise<boolean> {
+  private async pushPending(userId: string, epoch: number): Promise<boolean> {
     await this.outbox.ready();
+    if (!this.isCurrentSession(userId, epoch)) {
+      return false;
+    }
     const all = (await this.outbox.find({ userId }, { async: true }).fetch()).sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt),
     );
@@ -315,9 +367,9 @@ export class SyncGateway {
       ...(doc.data !== undefined ? { data: doc.data } : {}),
     }));
 
-    let results;
+    let response;
     try {
-      const response = await firstValueFrom(
+      response = await firstValueFrom(
         this.api.postApiV1SyncPush({
           batch: {
             batchId: newSyncId(),
@@ -326,23 +378,37 @@ export class SyncGateway {
           },
         }),
       );
-      results = response.results ?? [];
     } catch {
       return false;
     }
+    const results = response.results ?? [];
+    this.clock.observe(response.serverTime);
 
-    if (this.currentUserId() !== userId) {
+    if (!this.isCurrentSession(userId, epoch)) {
       return false;
     }
     for (const doc of batchDocs) {
+      if (!this.isCurrentSession(userId, epoch)) {
+        return false;
+      }
       const result = results.find((item) => item.operationId === doc.operationId);
       if (!result) {
         continue;
       }
-      // Пока запрос летел, сущность могли изменить повторно: свежую операцию
-      // из outbox не удаляем и её локальное состояние старым ответом не затираем.
       const fresh = await this.outbox.findOne({ id: doc.id }, { async: true });
       if (!fresh || fresh.operationId !== doc.operationId) {
+        // Пока запрос летел, сущность изменили повторно: свежую локальную
+        // правку не затираем, но переносим в неё серверную версию, чтобы
+        // следующий push не получил конфликт из-за собственной старой операции.
+        if (fresh && result.entity !== undefined && result.entity !== null) {
+          await this.rebaseSuperseded(
+            userId,
+            doc.entityType,
+            doc.entityId,
+            fresh,
+            result.entity,
+          );
+        }
         continue;
       }
       await this.outbox.removeOne({ id: doc.id });
@@ -360,6 +426,9 @@ export class SyncGateway {
       }
       this.notifyApplied(userId, doc.entityType, doc.entityId, doc.operation);
     }
+    if (!this.isCurrentSession(userId, epoch)) {
+      return false;
+    }
     await this.refreshPendingCount(userId);
     // Если операций было больше размера батча — продолжаем в этом же цикле.
     if (all.length > batchDocs.length) {
@@ -368,8 +437,42 @@ export class SyncGateway {
     return true;
   }
 
-  private async pullChanges(userId: string): Promise<boolean> {
+  /**
+   * Старая операция успела примениться/отклониться на сервере, пока в
+   * outbox уже лежала более свежая правка той же сущности. Серверное
+   * удаление сильнее всего; для аннотации подтягиваем версию, сохраняя
+   * локальные изменённые поля.
+   */
+  private async rebaseSuperseded(
+    userId: string,
+    entityType: OutboxDoc['entityType'],
+    entityId: string,
+    fresh: OutboxDoc,
+    raw: unknown,
+  ): Promise<void> {
+    if (isRecord(raw) && raw['deleted'] === true) {
+      await this.applyServerEntity(userId, entityType, entityId, raw);
+      await this.outbox.removeOne({ id: fresh.id });
+      this.notifyApplied(userId, entityType, entityId, fresh.operation);
+      return;
+    }
+    if (entityType === 'annotation' && isRecord(raw)) {
+      const version = typeof raw['version'] === 'number' ? raw['version'] : 0;
+      if (version > 0 && fresh.baseVersion !== version) {
+        await this.putOutbox({ ...fresh, baseVersion: version });
+        const local = await this.annotations.findOne({ id: entityId }, { async: true });
+        if (local && local.userId === userId && !local.deleted) {
+          await this.annotations.updateOne({ id: entityId }, { $set: { version } });
+        }
+      }
+    }
+  }
+
+  private async pullChanges(userId: string, epoch: number): Promise<boolean> {
     await this.metadata.ready();
+    if (!this.isCurrentSession(userId, epoch)) {
+      return false;
+    }
     let meta = await this.metadata.findOne({ id: userId }, { async: true });
     let cursor = meta?.cursor ?? 0;
 
@@ -378,14 +481,21 @@ export class SyncGateway {
         const response = await firstValueFrom(
           this.api.getApiV1SyncPull({ cursor, limit: PULL_PAGE_SIZE }),
         );
-        if (this.currentUserId() !== userId) {
+        this.clock.observe(response.serverTime);
+        if (!this.isCurrentSession(userId, epoch)) {
           return false;
         }
         if (response.reset) {
           await this.resetCleanCaches(userId);
         }
         for (const entry of response.changes ?? []) {
+          if (!this.isCurrentSession(userId, epoch)) {
+            return false;
+          }
           await this.applyEntry(userId, entry);
+        }
+        if (!this.isCurrentSession(userId, epoch)) {
+          return false;
         }
         const nextCursor = response.nextCursor ?? cursor;
         await this.putMetadata({ id: userId, cursor: nextCursor });
@@ -449,23 +559,20 @@ export class SyncGateway {
 
     if (entityType === 'annotation') {
       if (entry.operation === 'delete') {
+        // Удаление по неизменяемому UUID окончательное: tombstone сильнее
+        // любой офлайн-правки, сравнение часов здесь не нужно.
         const local = await this.annotations.findOne({ id: entityId }, { async: true });
-        if (local && (!local.dirty || pending?.operation === 'delete')) {
+        if (local?.userId && local.userId !== userId) {
+          return;
+        }
+        if (local) {
           await this.annotations.removeOne({ id: entityId });
-          if (pending?.operation === 'delete') {
-            await this.outbox.removeOne({ id: pending.id });
-          }
+        }
+        if (pending) {
+          await this.outbox.removeOne({ id: pending.id });
+        }
+        if (local || pending) {
           this.notifyApplied(userId, entityType, entityId, 'delete');
-        } else if (local?.dirty && pending?.operation === 'upsert') {
-          // Серверное удаление новее нашей отложенной правки (tombstone-гард).
-          const deletedAt = timeMs(
-            isRecord(entry.payload) ? entry.payload['deletedAt'] : undefined,
-          );
-          if (deletedAt >= timeMs(local.updatedAt)) {
-            await this.annotations.removeOne({ id: entityId });
-            await this.outbox.removeOne({ id: pending.id });
-            this.notifyApplied(userId, entityType, entityId, 'delete');
-          }
         }
         return;
       }
@@ -503,6 +610,10 @@ export class SyncGateway {
     raw: unknown,
   ): Promise<void> {
     if (entityType === 'progress') {
+      if (isRecord(raw) && raw['deleted'] === true) {
+        await this.positions.removeOne({ id: `${userId}:${entityId}` });
+        return;
+      }
       const progress = raw as reading_Progress;
       const locator = progress?.locator;
       if (!isReaderLocator(locator) || !progress.updatedAt) {

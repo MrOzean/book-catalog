@@ -7,6 +7,7 @@ import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { createLocalCollection } from '@app/services/local-db';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import { SyncClock } from '@app/services/sync/sync-clock.service';
 
 /**
  * Персональные настройки пользователя: единый JSON-документ (язык интерфейса,
@@ -56,6 +57,7 @@ export class UserSettingsService {
   private readonly authService = inject(AuthService);
   private readonly authStore = inject(AuthStore);
   private readonly sync = inject(SyncGateway);
+  private readonly clock = inject(SyncClock);
   private readonly collection = createCollection();
 
   /** Для кого документ синхронизирован: защита от повторных GET и чужих данных. */
@@ -145,7 +147,7 @@ export class UserSettingsService {
     const next = {
       ...current,
       ui: { ...ui, [key]: value },
-      [META_UPDATED_AT]: new Date().toISOString()
+      [META_UPDATED_AT]: this.clock.now()
     };
     await this.putLocal(userId, next, true);
     await this.enqueuePush(userId);
@@ -177,7 +179,7 @@ export class UserSettingsService {
       entityType: 'settings',
       entityId: userId,
       operation: 'upsert',
-      updatedAt: timestampOf(doc.data) || new Date().toISOString(),
+      updatedAt: timestampOf(doc.data) || this.clock.now(),
       data: doc.data
     });
   }

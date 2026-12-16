@@ -8,6 +8,7 @@ import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import { SyncClock } from '@app/services/sync/sync-clock.service';
 import { isReaderLocator } from './reader-locator';
 import type { ReaderLocator } from './reader-locator';
 
@@ -106,6 +107,7 @@ export class ReaderAnnotationsStore {
   private readonly reading = inject(ReadingStateService);
   private readonly network = inject(NetworkStatus);
   private readonly sync = inject(SyncGateway);
+  private readonly clock = inject(SyncClock);
   private readonly collection = createLocalCollection<ReaderAnnotationDoc>('readerAnnotations');
 
   /** Уведомление страницы о завершённом фоновом обмене с сервером. */
@@ -197,7 +199,7 @@ export class ReaderAnnotationsStore {
       return null;
     }
     await this.collection.ready();
-    const now = new Date().toISOString();
+    const now = this.clock.now();
     const doc: ReaderAnnotationDoc = {
       id: newLocalId(),
       userId: this.ownerId(),
@@ -240,7 +242,7 @@ export class ReaderAnnotationsStore {
       color: patch.color ?? doc.color,
       body,
       kind: doc.kind === 'highlight' && body.trim() ? 'note' : doc.kind,
-      updatedAt: new Date().toISOString(),
+      updatedAt: this.clock.now(),
       dirty: true,
     };
     await this.put(next);
@@ -267,7 +269,7 @@ export class ReaderAnnotationsStore {
       await this.sync.cancel('annotation', id);
       return true;
     }
-    const updatedAt = new Date().toISOString();
+    const updatedAt = this.clock.now();
     await this.put({ ...doc, deleted: true, dirty: true, updatedAt });
     await this.sync.enqueue({
       entityType: 'annotation',

@@ -85,14 +85,19 @@ func (service *Service) Pull(ctx context.Context, userID uuid.UUID, cursor int64
 			return PullResponse{}, err
 		}
 		if cursor > lastSeq {
-			return PullResponse{Changes: []Entry{}, NextCursor: lastSeq, Reset: true}, nil
+			return PullResponse{
+				Changes:    []Entry{},
+				NextCursor: lastSeq,
+				Reset:      true,
+				ServerTime: service.now().UTC(),
+			}, nil
 		}
 	}
 	entries, err := service.store.Pull(ctx, userID, cursor, limit+1)
 	if err != nil {
 		return PullResponse{}, err
 	}
-	response := PullResponse{Changes: entries, NextCursor: cursor}
+	response := PullResponse{Changes: entries, NextCursor: cursor, ServerTime: service.now().UTC()}
 	if len(entries) > limit {
 		response.Changes = entries[:limit]
 		response.HasMore = true
@@ -154,6 +159,7 @@ func (service *Service) Push(ctx context.Context, userID uuid.UUID, batch PushBa
 	if err != nil {
 		return PushResponse{}, err
 	}
+	response.ServerTime = service.now().UTC()
 	return response, nil
 }
 
@@ -263,6 +269,23 @@ func (service *Service) applyProgress(ctx context.Context, userID uuid.UUID, op 
 	if err := decodePushData(op.Data, &data); err != nil {
 		return OperationResult{}, err
 	}
+	// Удалённый прогресс не воскрешаем офлайн-правкой, сделанной до удаления.
+	// Новая позиция после «начать заново» имеет метку позже tombstone.
+	if deletedAt, deleted, err := service.store.LastDeleteTime(ctx, userID, EntityProgress, op.EntityID); err != nil {
+		return OperationResult{}, err
+	} else if deleted {
+		effectiveAt := service.now().UTC()
+		if op.UpdatedAt != nil {
+			effectiveAt = reading.ClampFuture(*op.UpdatedAt, effectiveAt)
+		}
+		if !effectiveAt.After(deletedAt) {
+			encoded, marshalErr := json.Marshal(map[string]any{"fileId": op.EntityID, "deleted": true})
+			if marshalErr != nil {
+				return OperationResult{}, marshalErr
+			}
+			return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: encoded}, nil
+		}
+	}
 	if service.files == nil {
 		return OperationResult{}, errors.New("file resolver is not configured")
 	}
@@ -324,9 +347,12 @@ func (service *Service) applyStatus(ctx context.Context, userID uuid.UUID, op Pu
 		}
 	}
 	if target != reading.StatusNone && op.UpdatedAt != nil {
-		// LWW для статуса (у reading_status нет отдельной колонки version).
+		// LWW для статуса: (updatedAt, deviceId); равенство обеих меток —
+		// повторная доставка той же операции, ничего не пишем.
+		incoming := reading.ClampFuture(*op.UpdatedAt, service.now().UTC())
 		existing, err := service.reading.GetStatus(ctx, userID, op.EntityID)
-		if err == nil && existing.UpdatedAt.After(op.UpdatedAt.UTC()) {
+		if err == nil && (existing.UpdatedAt.After(incoming) ||
+			(existing.UpdatedAt.Equal(incoming) && existing.DeviceID >= deviceID)) {
 			encoded, marshalErr := json.Marshal(existing)
 			if marshalErr != nil {
 				return OperationResult{}, marshalErr
@@ -394,10 +420,12 @@ func (service *Service) applyAnnotation(ctx context.Context, userID uuid.UUID, o
 
 	existing, err := service.reading.GetAnnotation(ctx, userID, op.EntityID)
 	if err == nil {
-		if op.BaseVersion > 0 && existing.Version != op.BaseVersion {
+		// baseVersion=0 — создание; если запись уже есть, повторная доставка
+		// операции создания сходится к существующей без новой версии.
+		if op.BaseVersion == 0 {
 			return conflictResult(op.OperationID, existing)
 		}
-		if op.BaseVersion == 0 && op.UpdatedAt != nil && existing.UpdatedAt.After(op.UpdatedAt.UTC()) {
+		if existing.Version != op.BaseVersion {
 			return conflictResult(op.OperationID, existing)
 		}
 		updated, err := service.reading.UpdateAnnotation(ctx, userID, op.EntityID, reading.AnnotationPatch{
@@ -468,9 +496,26 @@ func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op 
 	}
 	// LWW по _updatedAt внутри JSON-документа — та же метка, по которой
 	// сходится клиентский UserSettingsService (см. web/AGENTS.md).
+	now := service.now().UTC()
+	decoder := json.NewDecoder(strings.NewReader(string(op.Data)))
+	decoder.UseNumber()
 	var incoming map[string]any
-	if err := json.Unmarshal(op.Data, &incoming); err != nil {
+	if err := decoder.Decode(&incoming); err != nil {
 		return OperationResult{}, ValidationError("settings must be a JSON object")
+	}
+	canonical := append(json.RawMessage(nil), op.Data...)
+	if rawTimestamp, ok := incoming["_updatedAt"].(string); ok {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawTimestamp); err == nil {
+			clamped := reading.ClampFuture(parsed, now)
+			if !clamped.Equal(parsed) {
+				incoming["_updatedAt"] = clamped.Format(time.RFC3339Nano)
+				encoded, marshalErr := json.Marshal(incoming)
+				if marshalErr != nil {
+					return OperationResult{}, marshalErr
+				}
+				canonical = encoded
+			}
+		}
 	}
 	current, err := service.users.GetSettings(ctx, userID)
 	if err != nil {
@@ -482,19 +527,20 @@ func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op 
 	if len(current) > 0 {
 		var stored map[string]any
 		if err := json.Unmarshal(current, &stored); err == nil {
-			if compareSettingsTimestamp(settingsTimestamp(stored), settingsTimestamp(incoming)) > 0 {
+			// Равная метка — повторная доставка того же документа.
+			if compareSettingsTimestamp(settingsTimestamp(stored), settingsTimestamp(incoming)) >= 0 {
 				return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: current}, nil
 			}
 		}
 	}
-	if err := service.users.PutSettings(ctx, userID, op.Data); err != nil {
+	if err := service.users.PutSettings(ctx, userID, canonical); err != nil {
 		var validationErr users.ValidationError
 		if errors.As(err, &validationErr) || errors.Is(err, users.ErrUserNotFound) {
 			return OperationResult{OperationID: op.OperationID, Status: StatusRejected, Error: err.Error()}, nil
 		}
 		return OperationResult{}, err
 	}
-	return OperationResult{OperationID: op.OperationID, Status: StatusApplied, Entity: op.Data}, nil
+	return OperationResult{OperationID: op.OperationID, Status: StatusApplied, Entity: canonical}, nil
 }
 
 func settingsTimestamp(document map[string]any) string {

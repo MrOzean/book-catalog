@@ -296,6 +296,178 @@ describe('SyncGateway', () => {
     }
   });
 
+  it('preserves a newer pending edit by rebasing it over the acknowledged in-flight op', async () => {
+    const firstTime = '2026-12-12T10:00:00.000Z';
+    const secondTime = '2026-12-12T10:00:01.000Z';
+    await gateway.enqueue({
+      entityType: 'annotation',
+      entityId: 'ann-1',
+      operation: 'upsert',
+      baseVersion: 1,
+      updatedAt: firstTime,
+      data: {
+        fileId: 'file-1',
+        kind: 'highlight',
+        locator: cfiLocator('/6/2'),
+        color: '#ffcc00',
+        excerpt: 'quote',
+        body: 'первая правка',
+      },
+    });
+    const cycle = gateway.syncNow();
+    await tick();
+    const push1 = http.expectOne('/api/v1/sync/push');
+    const firstOpId = JSON.parse(push1.request.body as string).operations[0].operationId;
+
+    // Пользователь успел изменить аннотацию ещё раз, пока первая операция в полёте.
+    await gateway.enqueue({
+      entityType: 'annotation',
+      entityId: 'ann-1',
+      operation: 'upsert',
+      baseVersion: 1,
+      updatedAt: secondTime,
+      data: {
+        fileId: 'file-1',
+        kind: 'highlight',
+        locator: cfiLocator('/6/2'),
+        color: '#00ff00',
+        excerpt: 'quote',
+        body: 'вторая правка',
+      },
+    });
+    push1.flush({
+      serverTime: '2026-12-12T10:00:05.000Z',
+      results: [
+        {
+          operationId: firstOpId,
+          status: 'applied',
+          entity: {
+            id: 'ann-1',
+            fileId: 'file-1',
+            kind: 'highlight',
+            locator: cfiLocator('/6/2'),
+            color: '#ffcc00',
+            excerpt: 'quote',
+            body: 'первая правка',
+            version: 2,
+            createdAt: firstTime,
+            updatedAt: firstTime,
+          },
+        },
+      ],
+      nextCursor: 1,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 1, hasMore: false, serverTime: '2026-12-12T10:00:05.000Z' });
+    await cycle;
+
+    expect(gateway.pendingCount()).toBe(1);
+
+    const cycle2 = gateway.syncNow();
+    await tick();
+    const push2 = http.expectOne('/api/v1/sync/push');
+    const secondOp = JSON.parse(push2.request.body as string).operations[0];
+    expect(secondOp.baseVersion).toBe(2);
+    expect(secondOp.data.body).toBe('вторая правка');
+    push2.flush({
+      serverTime: '2026-12-12T10:00:06.000Z',
+      results: [{ operationId: secondOp.operationId, status: 'applied' }],
+      nextCursor: 2,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 2, hasMore: false, serverTime: '2026-12-12T10:00:06.000Z' });
+    await cycle2;
+    expect(gateway.pendingCount()).toBe(0);
+  });
+
+  it('ignores late responses after logout and keeps the outbox for the next login', async () => {
+    await gateway.enqueue({
+      entityType: 'progress',
+      entityId: 'file-logout',
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      data: { locator: cfiLocator('/6/2'), fraction: 0.4 },
+    });
+    const cycle = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const opId = JSON.parse(push.request.body as string).operations[0].operationId;
+
+    authStore.markGuest();
+    await tick();
+    push.flush({
+      serverTime: '2026-12-12T10:00:05.000Z',
+      results: [
+        {
+          operationId: opId,
+          status: 'applied',
+          entity: {
+            fileId: 'file-logout',
+            fraction: 0.4,
+            locator: cfiLocator('/6/2'),
+            updatedAt: '2026-12-12T10:00:00.000Z',
+          },
+        },
+      ],
+      nextCursor: 1,
+    });
+    await cycle;
+
+    const positions = TestBed.inject(ReaderPositionService);
+    expect(await positions.positionOf('file-logout')).toBeNull();
+    expect(gateway.pendingCount()).toBe(0);
+
+    authStore.applyUser(USER);
+    authStore.state.set('authenticated');
+    await tick();
+    expect(gateway.pendingCount()).toBe(1);
+  });
+
+  it('removes a pending local annotation upsert when the server tombstone arrives', async () => {
+    const annotations = TestBed.inject(ReaderAnnotationsStore);
+    const local = await annotations.create({
+      fileId: 'file-1',
+      kind: 'bookmark',
+      locator: cfiLocator('/6/2'),
+      excerpt: 'закладка',
+    });
+    await tick();
+    http
+      .expectOne('/api/v1/sync/push')
+      .flush({ error: 'offline' }, { status: 0, statusText: 'Offline' });
+    await tick();
+
+    const cycle = gateway.syncNow();
+    await tick();
+    http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'annotation',
+            entityId: local!.id,
+            operation: 'delete',
+            // Метка удаления заведомо старше уехавших часов устройства —
+            // tombstone всё равно сильнее офлайн-правки.
+            payload: { id: local!.id, deletedAt: '2020-01-01T00:00:00.000Z' },
+          },
+        ],
+        nextCursor: 1,
+        hasMore: false,
+      });
+    await cycle;
+
+    expect(await annotations.listLocal('file-1')).toHaveLength(0);
+    expect(gateway.pendingCount()).toBe(0);
+  });
+
   it('clears clean caches on reset from the server while keeping dirty edits', async () => {
     const positions = TestBed.inject(ReaderPositionService);
     await positions.save('file-clean', cfiLocator('cfi-old'), 0.5, '2026-12-01T10:00:00.000Z');

@@ -1412,6 +1412,11 @@ definitions:
           (например, после restore users.sqlite из резервной копии): клиент
           должен сбросить локальный курсор и выполнить полную синхронизацию.
         type: boolean
+      serverTime:
+        description: |-
+          ServerTime — серверное время ответа; клиент по нему правит смещение
+          своих часов для LWW-меток.
+        type: string
     type: object
   syncer.PushBatch:
     properties:
@@ -1453,6 +1458,9 @@ definitions:
         items:
           $ref: '#/definitions/syncer.OperationResult'
         type: array
+      serverTime:
+        description: ServerTime — серверное время ответа (калибровка часов клиента).
+        type: string
     type: object
   users.Identity:
     properties:
