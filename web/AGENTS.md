@@ -335,8 +335,10 @@ modules/                     — смысловые блоки = lazy chunks
            open mode (id = Nil UUID) формы скрыты
   home/    home.routes.ts + pages/home/          — главная-дашборд: свежие поступления
            каталога (search API, sort=createdAt:desc) + компактные карточки библиотек
-  admin/   admin.routes.ts + admin-layout/ (локальная навигация, провайдер JobLauncher)
+  admin/   admin.routes.ts + pages/admin-layout/ (локальная навигация, провайдер JobLauncher)
            + pages/libraries/ + pages/library/ + pages/jobs/ + pages/users/ + pages/genres/
+           + components/ (genre-catalog, raw-genres, genre-aliases, genre-picker,
+           generations, issues)
            job-launcher.ts — общий запуск фоновых задач (защита от повторного клика,
            success/409/error-сообщения); провайдер в AdminLayout, состояние общее
            для всех страниц админки
@@ -347,7 +349,7 @@ modules/                     — смысловые блоки = lazy chunks
            /admin/libraries/:id — детали библиотеки: статистика (nz-statistic + skeleton
            на время загрузки), действия (импорт/reindex/доступность/извлечение
            аннотаций/вычисление хешей/очистка), удаление
-           с подтверждением точным именем; generations/ и issues/ — секции на bc-data-table
+           с подтверждением точным именем; components/generations/ и components/issues/ — секции на bc-data-table
            с серверной пагинацией (backend отдаёт total); эффект читает фильтры через
            untracked, чтобы page() не сбрасывал сам себя; очистка через nz-popconfirm;
            issues фильтруется по поколению (кнопка «Ошибки» в строке поколения →
@@ -558,6 +560,7 @@ modules/                     — смысловые блоки = lazy chunks
 - **Импорты**: через границы (`api`, `services`, `ui`, `modules`) — alias `@app/*`; внутри своего модуля — относительные.
 - Standalone-компоненты (standalone по умолчанию, без `standalone: true` в декораторе), **всегда `changeDetection: ChangeDetectionStrategy.OnPush`**, `inject()`, signals (`input()`/`output()`/`computed()`), новый control flow (`@if/@for`). Из-за OnPush мутации только через signals — plain-поля допустимы лишь под шаблонными событиями (ngModel и т.п.).
 - Все состояния страницы каталога — в query-параметрах URL (постоянные ссылки), парсинг в `catalog-query.ts` чистыми функциями.
+- **Возврат на место (view state)**: страницы не пишут restore-логику руками — используют `ViewStateLocator` (`services/navigation/view-state-locator.ts`) с `parse`/`toParams`/`keyOf`; для страниц только со скроллом — `ScrollViewStateLocator`. Локатор сам восстанавливает снимок из `ViewStateService` при пустом URL через `replaceUrl`, отбрасывает эхо своей навигации, отдаёт `restoredQuery`/`extra` (`infinitePages`) и `finishScrollRestore()`, сохраняет query+queryKey+scrollY. Явные query-параметры URL всегда важнее снимка; режимы `none/menu/always` — в `ViewStateService` (`menu` очищает снимок при клике по меню, `always` возвращает его и в том же разделе через `onMenuNavigate`/`consumeMenuRestore`). Ссылки возврата берут параметры через `viewState.savedQuery(key)` (например, «Назад в каталог» на странице публикации).
 - **API — только через сгенерированные сервисы** (`api/generated/services/*`). `OpenAPI.BASE = ''` выставлен в `app.config.ts` — запросы same-origin (dev-proxy → Go, cookie-сессии работают); в тестах без `app.config` его нужно выставлять вручную. Обложки/скачивание — прямые URL из `services/format.ts`.
 - **UI-kit — NG-ZORRO**, велосипеды не изобретаем. Используемые иконки регистрируются в `APP_ICONS` в `app.config.ts` (иначе NzIconService тянет svg по HTTP). В v22 вместо `nz-input-group` — `nz-input-wrapper` + `nzInputPrefix`.
 - **i18n — Transloco 9** (для Angular ≥20; стоит 9.0.0-alpha, stable 8.x несовместим по peer deps). Все строки — ключи в `public/i18n/ru.json` и `en.json` (оба файла всегда синхронно), в шаблонах `| transloco`, локаль zorro переключается в `LanguageService.setLanguage`.

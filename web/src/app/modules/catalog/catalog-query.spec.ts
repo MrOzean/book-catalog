@@ -3,6 +3,7 @@ import { convertToParamMap } from '@angular/router';
 import {
   RESET_CATALOG_FILTERS_PATCH,
   activeFilterChips,
+  catalogQueryToParams,
   DEFAULT_CATALOG_QUERY,
   parseCatalogQuery,
   removeCatalogFilterChip,
@@ -90,6 +91,32 @@ describe('parseCatalogQuery', () => {
     expect(query.availability).toBe('');
     expect(query.sort).toBe('title');
     expect(query.page).toBe(1);
+  });
+
+  it('serializes non-default state back into query params and round-trips', () => {
+    const query = parseCatalogQuery(
+      convertToParamMap({
+        q: 'лем',
+        libraryId: ['lib-1', 'lib-2'],
+        format: ['fb2', 'epub'],
+        availability: 'available',
+        language: ['ru', 'en'],
+        author: ['Лем'],
+        genre: ['sf_action', 'fantasy'],
+        yearMin: '1990',
+        yearMax: '2000',
+        ratingMin: '7',
+        sort: 'createdAt',
+        order: 'desc',
+        page: '3',
+        hideDuplicates: 'true',
+        hideRead: 'true',
+      }),
+    );
+
+    const params = catalogQueryToParams(query);
+    expect(parseCatalogQuery(convertToParamMap(params))).toEqual(query);
+    expect(catalogQueryToParams(DEFAULT_CATALOG_QUERY)).toEqual({});
   });
 
   it('drops invalid year bounds and ratingMin', () => {

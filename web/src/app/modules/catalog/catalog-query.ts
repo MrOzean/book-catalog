@@ -115,6 +115,69 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
   };
 }
 
+/**
+ * Обратная сериализация CatalogQuery в query-параметры URL (для сохранения
+ * состояния и восстановления после возврата в каталог). Пишем только
+ * непустые/не дефолтные значения, чтобы ссылки оставались компактными.
+ */
+export function catalogQueryToParams(query: CatalogQuery): Record<string, string | string[]> {
+  const params: Record<string, string | string[]> = {};
+  if (query.q) {
+    params['q'] = query.q;
+  }
+  if (query.libraryIds.length) {
+    params['libraryId'] = [...query.libraryIds];
+  }
+  if (query.formats.length) {
+    params['format'] = [...query.formats];
+  }
+  if (query.availability) {
+    params['availability'] = query.availability;
+  }
+  if (query.languages.length) {
+    params['language'] = [...query.languages];
+  }
+  if (query.authors.length) {
+    params['author'] = [...query.authors];
+  }
+  if (query.series.length) {
+    params['series'] = [...query.series];
+  }
+  if (query.genres.length) {
+    params['genre'] = [...query.genres];
+  }
+  if (query.keywords.length) {
+    params['keyword'] = [...query.keywords];
+  }
+  if (query.isbns.length) {
+    params['isbn'] = [...query.isbns];
+  }
+  if (query.yearMin > 0) {
+    params['yearMin'] = String(query.yearMin);
+  }
+  if (query.yearMax > 0) {
+    params['yearMax'] = String(query.yearMax);
+  }
+  if (query.ratingMin > 0) {
+    params['ratingMin'] = String(query.ratingMin);
+  }
+  const defaultSort = query.q ? 'relevance' : 'title';
+  if (query.sort !== defaultSort || (query.sort !== 'relevance' && query.order !== 'asc')) {
+    params['sort'] = query.sort;
+    params['order'] = query.order;
+  }
+  if (query.page > 1) {
+    params['page'] = String(query.page);
+  }
+  if (query.hideDuplicates) {
+    params['hideDuplicates'] = 'true';
+  }
+  if (query.hideRead) {
+    params['hideRead'] = 'true';
+  }
+  return params;
+}
+
 /** Неотрицательное целое из строки; пусто/невалидно → 0 (без фильтра). */
 function parseNonNegativeInt(raw: string | null): number {
   if (raw === null || raw.trim() === '') {

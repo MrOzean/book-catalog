@@ -23,6 +23,7 @@ import { DownloadManager } from '@app/services/books/download-manager.service';
 import { downloadUrl, formatBytes } from '@app/services/format';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { AuthStore } from '@app/services/auth/auth-store';
@@ -63,8 +64,11 @@ export class PublicationPage {
   private readonly readingCache = inject(ReadingCacheService);
   private readonly network = inject(NetworkStatus);
   private readonly authStore = inject(AuthStore);
+  private readonly viewState = inject(ViewStateService);
 
   protected readonly online = this.network.online;
+  /** Параметры возврата в каталог: снимок фильтров в menu/always, иначе чистый /catalog. */
+  protected readonly catalogQueryParams = this.viewState.savedQuery('catalog');
   /** Файл публикации доступен в OPFS (скачан явно или сохранён читалкой). */
   protected readonly fileOnDevice = signal(false);
 

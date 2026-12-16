@@ -1,17 +1,38 @@
 <section class="admin">
   <nav class="admin__nav" [attr.aria-label]="'admin.nav.aria' | transloco">
-    <a routerLink="libraries" routerLinkActive="is-active">{{ 'admin.nav.libraries' | transloco }}</a>
-    <a routerLink="jobs" routerLinkActive="is-active">{{ 'admin.nav.jobs' | transloco }}</a>
-    <a routerLink="users" routerLinkActive="is-active">{{ 'admin.nav.users' | transloco }}</a>
+    <a
+      routerLink="libraries"
+      routerLinkActive="is-active"
+      (click)="onMenuNavigate('/admin/libraries')"
+    >{{ 'admin.nav.libraries' | transloco }}</a>
+    <a
+      routerLink="jobs"
+      routerLinkActive="is-active"
+      (click)="onMenuNavigate('/admin/jobs')"
+    >{{ 'admin.nav.jobs' | transloco }}</a>
+    <a
+      routerLink="users"
+      routerLinkActive="is-active"
+      (click)="onMenuNavigate('/admin/users')"
+    >{{ 'admin.nav.users' | transloco }}</a>
     <a
       routerLink="genres"
       routerLinkActive="is-active"
       [routerLinkActiveOptions]="{ exact: true }"
+      (click)="onMenuNavigate('/admin/genres')"
     >
       {{ 'admin.nav.genreCatalog' | transloco }}
     </a>
-    <a routerLink="genres/raw" routerLinkActive="is-active">{{ 'admin.nav.genreRaw' | transloco }}</a>
-    <a routerLink="genres/aliases" routerLinkActive="is-active">{{ 'admin.nav.genreAliases' | transloco }}</a>
+    <a
+      routerLink="genres/raw"
+      routerLinkActive="is-active"
+      (click)="onMenuNavigate('/admin/genres/raw')"
+    >{{ 'admin.nav.genreRaw' | transloco }}</a>
+    <a
+      routerLink="genres/aliases"
+      routerLinkActive="is-active"
+      (click)="onMenuNavigate('/admin/genres/aliases')"
+    >{{ 'admin.nav.genreAliases' | transloco }}</a>
   </nav>
 
   @if (!online()) {

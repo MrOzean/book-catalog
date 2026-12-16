@@ -24,7 +24,7 @@ import { NetworkStatus } from '@app/services/network-status.service';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
 
-import { GenresAdminStore } from '../genres-admin-store';
+import { GenresAdminStore } from '../../pages/genres/genres-admin-store';
 import {
   NameRow,
   describeGenreError,
@@ -32,7 +32,7 @@ import {
   nameRows,
   namesFromRows,
   removedNameLangs
-} from '../genre-admin-utils';
+} from '../../pages/genres/genre-admin-utils';
 
 interface GroupForm {
   id: string;

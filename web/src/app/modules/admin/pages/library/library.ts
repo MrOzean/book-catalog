@@ -24,8 +24,8 @@ import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { JobLauncher } from '../../job-launcher';
-import { AdminGenerationsSection } from './generations/generations';
-import { AdminIssuesSection } from './issues/issues';
+import { AdminGenerationsSection } from '../../components/generations/generations';
+import { AdminIssuesSection } from '../../components/issues/issues';
 
 /** Детальная страница библиотеки: статистика, действия, поколения импорта и ошибки сканирования. */
 @Component({

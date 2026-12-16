@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { Select } from '@app/ui/select/select';
-import { GenresAdminStore } from '../genres-admin-store';
+import { GenresAdminStore } from '../../pages/genres/genres-admin-store';
 
 /** Селект канонического жанра с поиском по локализованному названию. */
 @Component({

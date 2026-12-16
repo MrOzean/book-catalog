@@ -2,6 +2,8 @@ import type { SearchService } from '@app/api/generated/services/SearchService';
 import { CatalogQuery } from '../../catalog-query';
 
 export const CATALOG_PAGE_SIZE = 24;
+/** Крупная порция для восстановления глубоко пролистанной ленты (бэкенд принимает до 200). */
+export const CATALOG_RESTORE_PAGE_SIZE = 100;
 
 type CatalogSearchParams = Parameters<SearchService['getApiV1SearchPublications']>[0];
 
@@ -10,6 +12,7 @@ export function catalogSearchParams(
   query: CatalogQuery,
   pageNumber: number,
   cursor = '',
+  pageSize = CATALOG_PAGE_SIZE,
 ): CatalogSearchParams {
   const list = (values: string[]): string[] | undefined => (values.length ? values : undefined);
   return {
@@ -17,7 +20,7 @@ export function catalogSearchParams(
     // page и cursor несовместимы: с известным курсором номер страницы не отправляем.
     page: cursor ? undefined : pageNumber,
     cursor: cursor || undefined,
-    pageSize: CATALOG_PAGE_SIZE,
+    pageSize,
     format: list(query.formats),
     availability: query.availability || undefined,
     language: list(query.languages),

@@ -1,5 +1,9 @@
 <section class="publication">
-  <a class="publication__back" routerLink="/catalog">{{ 'publication.back' | transloco }}</a>
+  <a
+    class="publication__back"
+    routerLink="/catalog"
+    [queryParams]="catalogQueryParams"
+  >{{ 'publication.back' | transloco }}</a>
 
   <nz-spin [nzSpinning]="loading()" [nzTip]="'publication.loading' | transloco">
     @if (offlineUnavailable()) {

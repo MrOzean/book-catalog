@@ -24,7 +24,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import { describeGenreError, localizedName, nameRows, namesFromRows } from './genre-admin-utils';
-import { GenreCatalog } from './genre-catalog/genre-catalog';
+import { GenreCatalog } from '../../components/genre-catalog/genre-catalog';
 import { AdminGenresPage } from './genres';
 import { GenresAdminStore } from './genres-admin-store';
 

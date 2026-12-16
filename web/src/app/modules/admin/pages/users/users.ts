@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -21,6 +21,8 @@ import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService } from '@app/services/navigation/view-state.service';
+import { ScrollViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -65,8 +67,10 @@ export class AdminUsersPage {
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
   private readonly network = inject(NetworkStatus);
+  private readonly viewState = inject(ViewStateService);
 
   protected readonly online = this.network.online;
+  private readonly scrollLocator: ScrollViewStateLocator;
 
   protected readonly users = signal<users_User[]>([]);
   protected readonly loading = signal(true);
@@ -99,6 +103,12 @@ export class AdminUsersPage {
   protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
 
   constructor() {
+    this.scrollLocator = new ScrollViewStateLocator(this.viewState, 'admin.users');
+    const cleanupScroll = this.scrollLocator.track();
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.scrollLocator.cancelScrollRestore();
+    });
     // Загружаем при старте и при возврате сети; без сети бэк не дёргаем.
     effect(() => {
       if (this.online()) {
@@ -120,10 +130,12 @@ export class AdminUsersPage {
       next: (response) => {
         this.users.set(response['items'] ?? []);
         this.loading.set(false);
+        this.scrollLocator.finishScrollRestore();
       },
       error: () => {
         this.error.set(true);
         this.loading.set(false);
+        this.scrollLocator.finishScrollRestore();
       }
     });
   }

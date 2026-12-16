@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -19,6 +19,8 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 import type { genres_Alias } from '@app/api/generated/models/genres_Alias';
 import { GenresService } from '@app/api/generated/services/GenresService';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
+import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
@@ -26,8 +28,8 @@ import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
 
 import { GenrePicker } from '../genre-picker/genre-picker';
-import { GenresAdminStore } from '../genres-admin-store';
-import { describeGenreError } from '../genre-admin-utils';
+import { GenresAdminStore } from '../../pages/genres/genres-admin-store';
+import { describeGenreError } from '../../pages/genres/genre-admin-utils';
 
 const PAGE_SIZE = 50;
 
@@ -51,6 +53,26 @@ export function parseAliasFilters(params: ParamMap): AliasFilters {
     enabled: enabled === 'true' || enabled === 'false' ? enabled : '',
     page: Number.isInteger(page) && page > 0 ? page : 1
   };
+}
+
+export function aliasFiltersToParams(filters: AliasFilters): Record<string, string> {
+  const query: Record<string, string> = {};
+  if (filters.search) {
+    query['aliasSearch'] = filters.search;
+  }
+  if (filters.genreId) {
+    query['aliasGenreId'] = filters.genreId;
+  }
+  if (filters.origin) {
+    query['aliasOrigin'] = filters.origin;
+  }
+  if (filters.enabled) {
+    query['aliasEnabled'] = filters.enabled;
+  }
+  if (filters.page > 1) {
+    query['aliasPage'] = String(filters.page);
+  }
+  return query;
 }
 
 const EMPTY_FILTERS: AliasFilters = { search: '', genreId: '', origin: '', enabled: '', page: 1 };
@@ -94,6 +116,7 @@ export class GenreAliases {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly network = inject(NetworkStatus);
+  private readonly viewState = inject(ViewStateService);
   protected readonly store = inject(GenresAdminStore);
 
   protected readonly online = this.network.online;
@@ -152,14 +175,29 @@ export class GenreAliases {
   protected form: AliasForm = { id: '', alias: '', genreId: '' };
 
   private wasOffline = !this.online();
+  private readonly locator: ViewStateLocator<AliasFilters>;
 
   constructor() {
-    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const filters = parseAliasFilters(params);
-      this.filters.set(filters);
-      this.page.set(filters.page);
-      this.load(filters);
+    this.locator = new ViewStateLocator<AliasFilters>(this.viewState, this.route, this.router, {
+      key: 'admin.genres.aliases',
+      parse: parseAliasFilters,
+      toParams: aliasFiltersToParams
     });
+    const restoredFilters = this.locator.restoredQuery;
+
+    const cleanupScroll = this.viewState.trackScroll('admin.genres.aliases', () => this.savedSnapshot());
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.saveState();
+      this.locator.cancelScrollRestore();
+    });
+    this.locator
+      .query$()
+      .pipe(takeUntilDestroyed())
+      .subscribe((filters) => this.applyQueryFilters(filters));
+    if (restoredFilters) {
+      this.applyQueryFilters(restoredFilters);
+    }
 
     effect(() => {
       if (!this.online()) {
@@ -174,9 +212,28 @@ export class GenreAliases {
     });
   }
 
+  private applyQueryFilters(filters: AliasFilters): void {
+    this.filters.set(filters);
+    this.page.set(filters.page);
+    this.load(filters);
+    this.saveState();
+  }
+
+  private savedSnapshot(): ViewStateSnapshot | null {
+    return this.locator.snapshot(this.filters());
+  }
+
+  private saveState(): void {
+    if (!this.locator.enabled) {
+      return;
+    }
+    this.locator.save(this.filters());
+  }
+
   protected load(filters: AliasFilters = this.filters()): void {
     if (!this.online()) {
       this.loading.set(false);
+      this.locator.finishScrollRestore();
       return;
     }
     this.loading.set(true);
@@ -195,10 +252,13 @@ export class GenreAliases {
           this.items.set(response.items ?? []);
           this.total.set(response.total ?? null);
           this.loading.set(false);
+          this.locator.markReady();
+          this.locator.finishScrollRestore();
         },
         error: () => {
           this.error.set(true);
           this.loading.set(false);
+          this.locator.finishScrollRestore();
         }
       });
   }

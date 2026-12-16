@@ -1,6 +1,13 @@
-import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  effect,
+  inject,
+  signal
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router, RouterLink, convertToParamMap } from '@angular/router';
 import { Subscription } from 'rxjs';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -11,6 +18,8 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { DownloadManager } from '@app/services/books/download-manager.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
+import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { SearchInput } from '@app/ui/search-input/search-input';
 
 /** Фасеты каталога с отдельными страницами навигации. */
@@ -51,6 +60,20 @@ export function parseFacetQuery(params: ParamMap): FacetQuery {
   };
 }
 
+export function facetQueryToParams(query: FacetQuery): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (query.letter) {
+    params['letter'] = query.letter;
+  }
+  if (query.q) {
+    params['q'] = query.q;
+  }
+  if (query.libraryId) {
+    params['libraryId'] = query.libraryId;
+  }
+  return params;
+}
+
 /**
  * Алфавитная навигация по авторам и сериям (/catalog/authors, /catalog/series).
  * Буква — серверный prefix-поиск, строка поиска — подстрока; выбор значения
@@ -69,6 +92,7 @@ export class FacetsPage {
   private readonly searchService = inject(SearchService);
   private readonly network = inject(NetworkStatus);
   private readonly downloads = inject(DownloadManager);
+  private readonly viewState = inject(ViewStateService);
 
   protected readonly facet: FacetKind = this.route.snapshot.data['facet'] ?? 'authors';
   protected readonly placeholderKey = `facet.${this.facet}.placeholder`;
@@ -76,25 +100,62 @@ export class FacetsPage {
   protected readonly limit = LIMIT;
 
   protected readonly online = this.network.online;
-  protected readonly query = signal<FacetQuery>(parseFacetQuery(this.route.snapshot.queryParamMap));
+  protected readonly query = signal<FacetQuery>(parseFacetQuery((this.route.snapshot?.queryParamMap ?? convertToParamMap({}))));
   protected readonly items = signal<string[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
 
   private activeRequest?: Subscription;
+  private readonly locator: ViewStateLocator<FacetQuery>;
+
+  private get stateKey(): string {
+    return `facets:${this.facet}`;
+  }
 
   constructor() {
     void this.downloads.ready();
 
-    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      this.query.set(parseFacetQuery(params));
+    this.locator = new ViewStateLocator<FacetQuery>(this.viewState, this.route, this.router, {
+      key: this.stateKey,
+      parse: parseFacetQuery,
+      toParams: facetQueryToParams
     });
+    const restoredQuery = this.locator.restoredQuery;
+    if (restoredQuery) {
+      this.query.set(restoredQuery);
+    }
+
+    this.locator
+      .query$()
+      .pipe(takeUntilDestroyed())
+      .subscribe((query) => {
+        this.query.set(query);
+        this.saveState();
+      });
 
     // Загружаем список при старте, смене фильтров и возврате сети.
     effect(() => {
       this.online();
       this.load(this.query());
     });
+
+    const cleanupScroll = this.viewState.trackScroll(this.stateKey, () => this.savedSnapshot());
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.saveState();
+      this.locator.cancelScrollRestore();
+    });
+  }
+
+  private savedSnapshot(): ViewStateSnapshot | null {
+    return this.locator.snapshot(this.query());
+  }
+
+  private saveState(): void {
+    if (!this.locator.enabled) {
+      return;
+    }
+    this.locator.save(this.query());
   }
 
   protected updateParams(patch: Record<string, string | null>): void {
@@ -135,6 +196,8 @@ export class FacetsPage {
       // для серий локальных данных нет — страница покажет заглушку.
       this.loading.set(false);
       this.items.set(this.facet === 'authors' ? this.localAuthors(query) : []);
+      this.locator.markReady();
+      this.locator.finishScrollRestore();
       return;
     }
 
@@ -154,6 +217,8 @@ export class FacetsPage {
           const items = [...(page.items ?? [])].sort((a, b) => a.localeCompare(b));
           this.items.set(items);
           this.loading.set(false);
+          this.locator.markReady();
+          this.locator.finishScrollRestore();
         },
         error: () => {
           if (!this.online()) {
@@ -164,6 +229,7 @@ export class FacetsPage {
             this.error.set(true);
           }
           this.loading.set(false);
+          this.locator.finishScrollRestore();
         }
       });
   }

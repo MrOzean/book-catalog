@@ -75,7 +75,52 @@ describe('PublicationPage', () => {
     return fixture;
   }
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    http.verify();
+    vi.unstubAllGlobals();
+  });
+
+  function stubStorage(entries: Record<string, string> = {}): void {
+    const store = new Map<string, string>(Object.entries(entries));
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+      clear: () => store.clear(),
+      key: (index: number) => [...store.keys()][index] ?? null,
+      length: 0
+    });
+  }
+
+  it('returns to the catalog with saved filters from view state', async () => {
+    stubStorage({
+      'bookcatalog.viewState.guest': JSON.stringify({
+        catalog: { query: { q: 'лем', genre: ['sf'] }, scrollY: 320 }
+      })
+    });
+    await setup();
+    const fixture = await openPage();
+    const back = (fixture.nativeElement as HTMLElement).querySelector('.publication__back');
+    const href = back?.getAttribute('href') ?? '';
+    expect(href).toContain('/catalog');
+    expect(href).toContain('q=');
+    expect(href).toContain('genre=sf');
+  });
+
+  it('returns to a clean catalog link when state saving is off', async () => {
+    stubStorage({
+      'bookcatalog.viewStateModes': JSON.stringify({
+        catalog: 'none',
+        reading: 'always',
+        facets: 'always',
+        admin: 'always'
+      })
+    });
+    await setup();
+    const fixture = await openPage();
+    const back = (fixture.nativeElement as HTMLElement).querySelector('.publication__back');
+    expect(back?.getAttribute('href')).toBe('/catalog');
+  });
 
   it('hides the reading block for guests and makes no reading requests', async () => {
     await setup();

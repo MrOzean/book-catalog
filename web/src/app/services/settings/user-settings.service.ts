@@ -116,20 +116,26 @@ export class UserSettingsService {
     }
   }
 
+  /** Значение UI-настройки из документа настроек (ui.<key>), если есть. */
+  async uiSetting(key: string): Promise<unknown> {
+    const data = (await this.docOf(this.currentUserId()))?.data;
+    if (data && isRecord(data['ui']) && key in data['ui']) {
+      return data['ui'][key];
+    }
+    return undefined;
+  }
+
   /** Сохранённый в профиле язык интерфейса (ui.language), если есть. */
   async uiLanguage(): Promise<string | null> {
-    const data = (await this.docOf(this.currentUserId()))?.data;
-    if (data && isRecord(data['ui']) && typeof data['ui']['language'] === 'string') {
-      return data['ui']['language'];
-    }
-    return null;
+    const language = await this.uiSetting('language');
+    return typeof language === 'string' ? language : null;
   }
 
   /**
-   * Сохраняет язык интерфейса: локально — мгновенно (SignalDB пишет в
+   * Сохраняет UI-настройку (ui.<key>): локально — мгновенно (SignalDB пишет в
    * IndexedDB сам), на сервер — фоном с debounce.
    */
-  async saveUiLanguage(lang: string): Promise<void> {
+  async saveUiSetting(key: string, value: unknown): Promise<void> {
     if (!this.canPersist()) {
       return;
     }
@@ -138,11 +144,16 @@ export class UserSettingsService {
     const ui = isRecord(current['ui']) ? current['ui'] : {};
     const next = {
       ...current,
-      ui: { ...ui, language: lang },
+      ui: { ...ui, [key]: value },
       [META_UPDATED_AT]: new Date().toISOString()
     };
     await this.putLocal(userId, next, true);
     await this.enqueuePush(userId);
+  }
+
+  /** Сохраняет язык интерфейса (ui.language). */
+  async saveUiLanguage(lang: string): Promise<void> {
+    await this.saveUiSetting('language', lang);
   }
 
   /** Применяет настройки, полученные SyncGateway от другого устройства. */

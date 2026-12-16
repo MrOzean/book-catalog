@@ -258,6 +258,31 @@
         >
           {{ 'profile.interfaceCompactPanel' | transloco }}
         </label>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.viewStateCatalog' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'none', label: 'profile.viewStateNone' | transloco },
+              { value: 'menu', label: 'profile.viewStateMenu' | transloco },
+              { value: 'always', label: 'profile.viewStateAlways' | transloco }
+            ]"
+            [ngModel]="viewState.modeFor('catalog')"
+            (ngModelChange)="onViewStateModeChange('catalog', $event)"
+          />
+        </div>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.viewStateFacets' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'none', label: 'profile.viewStateNone' | transloco },
+              { value: 'menu', label: 'profile.viewStateMenu' | transloco },
+              { value: 'always', label: 'profile.viewStateAlways' | transloco }
+            ]"
+            [ngModel]="viewState.modeFor('facets')"
+            (ngModelChange)="onViewStateModeChange('facets', $event)"
+          />
+          <p class="profile__setting-hint">{{ 'profile.viewStateHint' | transloco }}</p>
+        </div>
       </section>
 
       <section class="profile__group">
@@ -283,6 +308,34 @@
             {{ 'profile.autoDownloadOnRead' | transloco }}
           </label>
           <p class="profile__setting-hint">{{ 'profile.autoDownloadOnReadHint' | transloco }}</p>
+        </div>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.viewStateReading' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'none', label: 'profile.viewStateNone' | transloco },
+              { value: 'menu', label: 'profile.viewStateMenu' | transloco },
+              { value: 'always', label: 'profile.viewStateAlways' | transloco }
+            ]"
+            [ngModel]="viewState.modeFor('reading')"
+            (ngModelChange)="onViewStateModeChange('reading', $event)"
+          />
+        </div>
+      </section>
+
+      <section class="profile__group">
+        <h3>{{ 'profile.groupAdmin' | transloco }}</h3>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.viewStateAdmin' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'none', label: 'profile.viewStateNone' | transloco },
+              { value: 'menu', label: 'profile.viewStateMenu' | transloco },
+              { value: 'always', label: 'profile.viewStateAlways' | transloco }
+            ]"
+            [ngModel]="viewState.modeFor('admin')"
+            (ngModelChange)="onViewStateModeChange('admin', $event)"
+          />
         </div>
       </section>
     </div>

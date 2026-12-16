@@ -17,6 +17,7 @@ export function isReaderUrl(url: string): boolean {
 }
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
+import { ViewStateService } from './services/navigation/view-state.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
 import { SyncGateway } from './services/sync/sync-gateway.service';
 import { ThemeService } from './services/theme.service';
@@ -47,6 +48,7 @@ export class App {
   // То же для темы: дублирует раннее применение инлайн-скриптом index.html.
   protected readonly theme = inject(ThemeService);
   private readonly userSettings = inject(UserSettingsService);
+  private readonly viewState = inject(ViewStateService);
   private readonly sync = inject(SyncGateway);
   protected readonly versionCheck = inject(VersionCheckService);
   private readonly router = inject(Router);
@@ -76,9 +78,12 @@ export class App {
     // Настройки, изменённые на другом устройстве, применяем по мере pull.
     this.sync.onDidApply((event) => {
       if (event.entityType === 'settings' && typeof event.data === 'object' && event.data !== null) {
-        void this.userSettings.applyRemoteSettings(event.userId, event.data as Record<string, unknown>).then(() =>
-          this.applySavedLanguage()
-        );
+        void this.userSettings
+          .applyRemoteSettings(event.userId, event.data as Record<string, unknown>)
+          .then(async () => {
+            await this.applySavedLanguage();
+            await this.viewState.syncFromUserSettings();
+          });
       }
     });
 
@@ -86,6 +91,7 @@ export class App {
     void this.authStore.ensureLoaded().then(async () => {
       await this.userSettings.load();
       await this.applySavedLanguage();
+      await this.viewState.syncFromUserSettings();
       // Единый cursor-sync прогресса, аннотаций и настроек (M3).
       void this.sync.start();
     });
@@ -111,5 +117,10 @@ export class App {
     this.language.setLanguage(lang as LanguageCode);
     // Для авторизованного пользователя выбор дополнительно уезжает в профиль.
     void this.userSettings.saveUiLanguage(lang);
+  }
+
+  /** Клик по пункту главного меню: в режиме «сбрасывать через меню» чистим снимок раздела. */
+  protected onMenuNavigate(url: string): void {
+    this.viewState.onMenuNavigate(url);
   }
 }

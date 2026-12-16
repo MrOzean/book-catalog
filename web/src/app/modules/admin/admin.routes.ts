@@ -4,7 +4,7 @@ import { Routes } from '@angular/router';
 export const ADMIN_ROUTES: Routes = [
   {
     path: '',
-    loadComponent: () => import('./admin-layout/admin-layout').then((m) => m.AdminLayout),
+    loadComponent: () => import('./pages/admin-layout/admin-layout').then((m) => m.AdminLayout),
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'libraries' },
       {
@@ -30,15 +30,15 @@ export const ADMIN_ROUTES: Routes = [
           {
             path: '',
             pathMatch: 'full',
-            loadComponent: () => import('./pages/genres/genre-catalog/genre-catalog').then((m) => m.GenreCatalog)
+            loadComponent: () => import('./components/genre-catalog/genre-catalog').then((m) => m.GenreCatalog)
           },
           {
             path: 'raw',
-            loadComponent: () => import('./pages/genres/raw-genres/raw-genres').then((m) => m.RawGenres)
+            loadComponent: () => import('./components/raw-genres/raw-genres').then((m) => m.RawGenres)
           },
           {
             path: 'aliases',
-            loadComponent: () => import('./pages/genres/genre-aliases/genre-aliases').then((m) => m.GenreAliases)
+            loadComponent: () => import('./components/genre-aliases/genre-aliases').then((m) => m.GenreAliases)
           }
         ]
       }

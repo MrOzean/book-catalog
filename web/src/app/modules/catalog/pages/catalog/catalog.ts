@@ -1,6 +1,8 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  ElementRef,
   computed,
   effect,
   inject,
@@ -22,9 +24,12 @@ import { DownloadManager } from '@app/services/books/download-manager.service';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
+import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { CatalogFacetValues } from '../../catalog-facet-values';
+import { CatalogFeedCache } from '../../catalog-feed-cache';
 import {
   OfflineSearchResult,
   offlineAuthorNames,
@@ -39,6 +44,7 @@ import {
   CatalogQuery,
   FilterChipKey,
   activeFilterChips,
+  catalogQueryToParams,
   parseCatalogQuery,
   removeCatalogFilterChip,
 } from '../../catalog-query';
@@ -47,7 +53,30 @@ import { CatalogPanelDrawer } from '../../components/catalog-panel-drawer/catalo
 import { CatalogResults, CatalogError } from '../../components/catalog-results/catalog-results';
 import { CatalogToolbar } from '../../components/catalog-toolbar/catalog-toolbar';
 import { languageName } from '../../language-names';
-import { CATALOG_PAGE_SIZE, backendErrorMessage, catalogSearchParams } from './catalog-search';
+import {
+  CATALOG_PAGE_SIZE,
+  CATALOG_RESTORE_PAGE_SIZE,
+  backendErrorMessage,
+  catalogSearchParams,
+} from './catalog-search';
+
+/** Сохранённое состояние каталога: query/filters/page + прокрутка и порции ленты. */
+interface CatalogSavedState extends ViewStateSnapshot {
+  query?: Record<string, string | string[]>;
+  /** Нормализованный ключ query без номера страницы (индекс в режиме ленты). */
+  queryKey?: string;
+  scrollY?: number;
+  /** Сколько элементов бесконечной ленты было загружено (для возврата на позицию). */
+  infiniteItems?: number;
+  /** Устаревшее поле снимка: число порций по 24 элемента. */
+  infinitePages?: number;
+  /** Первая видимая карточка и её смещение от верхней кромки вьюпорта. */
+  anchorId?: string;
+  anchorOffset?: number;
+}
+
+/** Сколько кадров ждём появления карточки-якоря после обновления сигналов списка. */
+const ANCHOR_WAIT_MAX_FRAMES = 15;
 
 /** Страница каталога: URL, фасетки, серверная/офлайн-выдача и курсорная загрузка. */
 @Component({
@@ -66,6 +95,7 @@ import { CATALOG_PAGE_SIZE, backendErrorMessage, catalogSearchParams } from './c
   styleUrl: './catalog.scss',
 })
 export class CatalogPage {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly searchService = inject(SearchService);
@@ -77,6 +107,8 @@ export class CatalogPage {
   private readonly message = inject(NzMessageService);
   private readonly network = inject(NetworkStatus);
   private readonly downloads = inject(DownloadManager);
+  private readonly viewState = inject(ViewStateService);
+  private readonly feedCache = inject(CatalogFeedCache);
 
   protected readonly online = this.network.online;
   protected readonly offline = computed(() => !this.online());
@@ -199,16 +231,54 @@ export class CatalogPage {
   private readonly accumulated = signal<catalog_Publication[]>([]);
 
   private activeRequest?: Subscription;
-  private lastLoadedPage = 1;
+  private feedNextCursor = '';
+  private feedChunksLoaded = 0;
 
-  // Кэш курсоров последовательного листания: номер страницы → cursor из
-  // nextCursor предыдущей. Произвольный переход по номеру идёт через OFFSET
+  // Кэш курсоров последовательного листания страниц (номер страницы → cursor из
+  // nextCursor предыдущей). Произвольный переход по номеру идёт через OFFSET
   // один раз, дальше — по курсорам.
   private pageCursors = new Map<number, string>();
   private cursorsQueryKey = '';
 
+  /** Восстановление сохранённого состояния каталога (query/filters/страница/скролл). */
+  private readonly locator: ViewStateLocator<CatalogQuery>;
+  private restoreItemsTarget = 0;
+  private restoreQueryKey = '';
+  private loadedQueryKey = '';
+  private restoreAnchor: { id: string; offset: number } | null = null;
+
   constructor() {
     void this.downloads.ready().then(() => this.offlineReady.set(true));
+
+    // Восстанавливаем последнее состояние каталога при входе без фильтров
+    // (пункт меню, ссылка «Назад в каталог») и позицию прокрутки — в том
+    // числе при возврате кнопкой браузера, где query уже есть в URL.
+    this.locator = new ViewStateLocator<CatalogQuery>(this.viewState, this.route, this.router, {
+      key: 'catalog',
+      parse: parseCatalogQuery,
+      toParams: catalogQueryToParams,
+      keyOf: (query) => this.queryKeyOf(query),
+    });
+    const restoredQuery = this.locator.restoredQuery;
+    if (this.locator.restoreKey) {
+      this.restoreQueryKey = this.locator.restoreKey;
+      if (this.infinite()) {
+        const savedItems = this.locator.extra<number>('infiniteItems');
+        const savedPages = this.locator.extra<number>('infinitePages');
+        const targetItems =
+          typeof savedItems === 'number' && Number.isFinite(savedItems) && savedItems > 0
+            ? savedItems
+            : typeof savedPages === 'number' && Number.isFinite(savedPages) && savedPages > 0
+              ? savedPages * CATALOG_PAGE_SIZE
+              : 1;
+        this.restoreItemsTarget = Math.max(1, Math.round(targetItems));
+      }
+      const anchorId = this.locator.extra<string>('anchorId');
+      const anchorOffset = this.locator.extra<number>('anchorOffset');
+      if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+        this.restoreAnchor = { id: anchorId, offset: anchorOffset };
+      }
+    }
 
     // Диапазон включаем сразу, если в URL пришли разные границы года.
     const initial = this.query();
@@ -216,19 +286,20 @@ export class CatalogPage {
       initial.yearMin > 0 && initial.yearMax > 0 && initial.yearMin !== initial.yearMax,
     );
 
-    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const query = parseCatalogQuery(params);
-      const queryKey = JSON.stringify({ ...query, page: 0 });
-      if (queryKey !== this.cursorsQueryKey) {
-        this.pageCursors.clear();
-        this.cursorsQueryKey = queryKey;
-      }
-      this.query.set(query);
-      if (this.offline() && this.resetOfflineFilters(query)) {
-        return;
-      }
-      this.offlineLimit.set(CATALOG_PAGE_SIZE);
-      this.load(query);
+    this.locator
+      .query$()
+      .pipe(takeUntilDestroyed())
+      .subscribe((query) => this.applyQuery(query));
+    if (restoredQuery) {
+      this.applyQuery(restoredQuery);
+    }
+
+    // Сохраняем позицию прокрутки при скролле и уходе со страницы.
+    const cleanupScroll = this.viewState.trackScroll('catalog', () => this.savedSnapshot());
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.saveState();
+      this.locator.cancelScrollRestore();
     });
 
     // Переход в офлайн: сбрасываем неприменимые фильтры и считаем локально.
@@ -282,6 +353,122 @@ export class CatalogPage {
     });
   }
 
+  /** Ключ выдачи без номера страницы: смена фильтров сбрасывает курсоры. */
+  private queryKeyOf(query: CatalogQuery): string {
+    return JSON.stringify({ ...query, page: 0 });
+  }
+
+  /** Применяет query из URL (или восстановленный снимок) и запускает загрузку. */
+  private applyQuery(query: CatalogQuery): void {
+    const queryKey = this.queryKeyOf(query);
+    if (queryKey !== this.cursorsQueryKey) {
+      this.pageCursors.clear();
+      this.cursorsQueryKey = queryKey;
+      this.feedNextCursor = '';
+      this.feedChunksLoaded = 0;
+    }
+    this.query.set(query);
+    if (queryKey !== this.restoreQueryKey) {
+      this.locator.cancelScrollRestore();
+      this.restoreItemsTarget = 0;
+      this.restoreQueryKey = '';
+      this.restoreAnchor = null;
+    }
+    if (this.offline() && this.resetOfflineFilters(query)) {
+      return;
+    }
+    this.offlineLimit.set(CATALOG_PAGE_SIZE);
+    this.load(query);
+    if (!this.offline()) {
+      this.saveState();
+    }
+  }
+
+  /** Специфичные для каталога поля снимка: порции ленты и якорь прокрутки. */
+  private snapshotExtras(query: CatalogQuery, existing: CatalogSavedState | null): Record<string, unknown> {
+    const queryKey = this.queryKeyOf(query);
+    const sameAsExisting = existing?.queryKey === queryKey;
+    const loaded = this.loadedQueryKey === queryKey;
+    const existingItems =
+      typeof existing?.infiniteItems === 'number'
+        ? existing.infiniteItems
+        : typeof existing?.infinitePages === 'number'
+          ? existing.infinitePages * CATALOG_PAGE_SIZE
+          : undefined;
+    const infiniteItems = !this.infinite()
+      ? undefined
+      : loaded
+        ? Math.max(
+            1,
+            this.accumulated().length,
+            this.restoreItemsTarget > 0 ? this.restoreItemsTarget : 0
+          )
+        : sameAsExisting
+          ? existingItems
+          : undefined;
+
+    let anchorId = sameAsExisting ? existing?.anchorId : undefined;
+    let anchorOffset = sameAsExisting ? existing?.anchorOffset : undefined;
+    // Во время восстановления якорь не пересчитываем с верхней позиции окна.
+    if (loaded && !this.locator.restoring) {
+      const captured = this.captureAnchor();
+      if (captured) {
+        anchorId = captured.id;
+        anchorOffset = captured.offset;
+      }
+    }
+    const extras: Record<string, unknown> = { infiniteItems };
+    if (typeof infiniteItems === 'number') {
+      // Оставляем и старое поле для совместимости с прежними снимками.
+      extras['infinitePages'] = Math.max(1, Math.ceil(infiniteItems / CATALOG_PAGE_SIZE));
+    }
+    if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+      extras['anchorId'] = anchorId;
+      extras['anchorOffset'] = anchorOffset;
+    }
+    return extras;
+  }
+
+  /** Первая видимая карточка выдачи и её top относительно вьюпорта. */
+  private captureAnchor(): { id: string; offset: number } | null {
+    if (typeof window === 'undefined' || !this.items().length) {
+      return null;
+    }
+    const currentIds = new Set(this.items().map((item) => item.id));
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-publication-id]');
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < window.innerHeight) {
+        const id = node.dataset['publicationId'];
+        if (id && currentIds.has(id)) {
+          return { id, offset: Math.round(rect.top) };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Снимок текущего состояния для ViewStateService. */
+  private savedSnapshot(): ViewStateSnapshot | null {
+    if (this.offline()) {
+      return null;
+    }
+    const query = this.query();
+    return this.locator.snapshot(query, (existing) =>
+      this.snapshotExtras(query, existing as CatalogSavedState | null),
+    );
+  }
+
+  private saveState(): void {
+    if (this.offline() || !this.locator.enabled) {
+      return;
+    }
+    const query = this.query();
+    this.locator.save(query, (existing) =>
+      this.snapshotExtras(query, existing as CatalogSavedState | null),
+    );
+  }
+
   /**
    * В офлайне сбрасывает из URL фильтры, которые нельзя применить к локальным
    * манифестам, и номер страницы. Возвращает true, если инициирована навигация.
@@ -318,32 +505,253 @@ export class CatalogPage {
       return;
     }
     const query = this.query();
-    const nextPage = this.lastLoadedPage + 1;
-    const cursor = this.pageCursors.get(nextPage);
-    this.loadingMore.set(true);
+    this.requestFeedChunk(query, {
+      pageNumber: this.feedChunksLoaded + 1,
+      cursor: this.feedNextCursor,
+      pageSize: CATALOG_PAGE_SIZE,
+      initial: false
+    });
+  }
+
+  /** Запрос порции бесконечной ленты; при восстановлении размер порции может быть крупнее. */
+  private requestFeedChunk(
+    query: CatalogQuery,
+    options: { pageNumber: number; cursor: string; pageSize: number; initial: boolean }
+  ): void {
+    const queryKey = this.queryKeyOf(query);
+    if (options.initial) {
+      this.loading.set(true);
+    } else {
+      this.loadingMore.set(true);
+    }
     this.moreError.set(false);
-    this.searchService
-      .getApiV1SearchPublications(catalogSearchParams(query, nextPage, cursor))
+    this.activeRequest = this.searchService
+      .getApiV1SearchPublications(
+        catalogSearchParams(query, options.pageNumber, options.cursor, options.pageSize)
+      )
       .subscribe({
         next: (page) => {
-          if (page.nextCursor) {
-            this.pageCursors.set(nextPage + 1, page.nextCursor);
+          const items = page.items ?? [];
+          const hasMore = page.hasMore ?? false;
+          const nextCursor = page.nextCursor ?? '';
+          this.feedCache.appendFeedChunk(queryKey, {
+            requestedSize: options.pageSize,
+            items,
+            hasMore,
+            nextCursor
+          });
+          this.feedNextCursor = nextCursor;
+          if (options.initial) {
+            this.feedChunksLoaded = 1;
+            this.accumulated.set(items);
+            this.loading.set(false);
+          } else {
+            this.feedChunksLoaded += 1;
+            this.accumulated.update((current) => [...current, ...items]);
+            this.loadingMore.set(false);
           }
-          this.lastLoadedPage = nextPage;
           this.page.set(page);
-          this.accumulated.update((items) => [...items, ...(page.items ?? [])]);
-          this.loadingMore.set(false);
+          this.loadedQueryKey = queryKey;
+          this.locator.markReady();
+
+          const loadedCount = this.accumulated().length;
+          const shouldContinueRestore =
+            this.infinite() &&
+            this.restoreItemsTarget > 0 &&
+            loadedCount < this.restoreItemsTarget &&
+            items.length > 0 &&
+            hasMore &&
+            !!nextCursor;
+          if (shouldContinueRestore) {
+            const remaining = Math.max(1, this.restoreItemsTarget - loadedCount);
+            this.requestFeedChunk(query, {
+              pageNumber: this.feedChunksLoaded + 1,
+              cursor: nextCursor,
+              pageSize: Math.min(CATALOG_RESTORE_PAGE_SIZE, remaining),
+              initial: false
+            });
+            this.saveState();
+            return;
+          }
+          if (this.restoreItemsTarget > 0) {
+            this.restoreItemsTarget = 0;
+            this.restoreQueryKey = '';
+            this.finishCatalogScrollRestore();
+          }
+          this.saveState();
         },
         error: (err) => {
-          // Список на экране оставляем как есть — под ним кнопка повтора.
           const backendMessage = backendErrorMessage(err);
           if (backendMessage) {
             this.message.warning(backendMessage);
           }
+          if (options.initial) {
+            this.loading.set(false);
+            this.restoreItemsTarget = 0;
+            this.restoreAnchor = null;
+            this.locator.cancelScrollRestore();
+            this.restoreQueryKey = '';
+            // 400 валидации фильтров: показываем сообщение бэкенда тостом,
+            // прежнюю выдачу оставляем на месте.
+            if (backendMessage) {
+              return;
+            }
+            this.page.set(null);
+            this.accumulated.set([]);
+            this.error.set(query.q ? 'search' : 'load');
+            return;
+          }
+          // Список на экране оставляем как есть — под ним кнопка повтора.
           this.loadingMore.set(false);
           this.moreError.set(true);
+          if (this.restoreItemsTarget > 0) {
+            this.restoreItemsTarget = 0;
+            this.finishCatalogScrollRestore();
+          }
+          this.saveState();
         },
       });
+  }
+
+  /** Восстанавливает бесконечную ленту из памяти без сетевых запросов. */
+  private restoreFromCachedFeed(query: CatalogQuery): boolean {
+    const queryKey = this.queryKeyOf(query);
+    const cached = this.feedCache.getFeed(queryKey);
+    if (!cached) {
+      return false;
+    }
+    this.feedNextCursor = cached.nextCursor;
+    this.feedChunksLoaded = cached.chunkCount;
+    this.page.set({
+      items: cached.items,
+      hasMore: cached.hasMore,
+      nextCursor: cached.nextCursor,
+      page: cached.chunkCount,
+      pageSize: cached.lastRequestedSize
+    });
+    this.accumulated.set(cached.items);
+    this.loading.set(false);
+    this.loadingMore.set(false);
+    this.moreError.set(false);
+    this.error.set('');
+    this.loadedQueryKey = queryKey;
+    this.locator.markReady();
+
+    const shouldContinueRestore =
+      this.infinite() &&
+      this.restoreItemsTarget > 0 &&
+      cached.items.length < this.restoreItemsTarget &&
+      cached.hasMore &&
+      !!cached.nextCursor;
+    if (shouldContinueRestore) {
+      const remaining = Math.max(1, this.restoreItemsTarget - cached.items.length);
+      this.requestFeedChunk(query, {
+        pageNumber: this.feedChunksLoaded + 1,
+        cursor: cached.nextCursor,
+        pageSize: Math.min(CATALOG_RESTORE_PAGE_SIZE, remaining),
+        initial: false
+      });
+      return true;
+    }
+    if (this.restoreItemsTarget > 0) {
+      this.restoreItemsTarget = 0;
+      this.restoreQueryKey = '';
+      this.finishCatalogScrollRestore();
+    }
+    return true;
+  }
+
+  /** Запускает восстановление прокрутки каталога (по якорю, с откатом к scrollY). */
+  private finishCatalogScrollRestore(): void {
+    this.locator.finishScrollRestore((y, options) => this.restoreCatalogScroll(y, options));
+  }
+
+  private async restoreCatalogScroll(
+    y: number,
+    options: { key: string; signal: AbortSignal }
+  ): Promise<unknown> {
+    const anchor = this.restoreAnchor;
+    this.restoreAnchor = null;
+    if (anchor) {
+      const element = await this.waitForAnchorElement(anchor.id, options.signal);
+      if (options.signal.aborted) {
+        return false;
+      }
+      if (element) {
+        const currentScroll = window.scrollY || window.pageYOffset || 0;
+        const absoluteTop = element.getBoundingClientRect().top + currentScroll;
+        const target = Math.max(0, Math.round(absoluteTop - anchor.offset));
+        return this.viewState.restoreScroll(target, options);
+      }
+    }
+    return this.viewState.restoreScroll(y, options);
+  }
+
+  private findAnchorElement(id: string): HTMLElement | null {
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-publication-id]');
+    for (const node of nodes) {
+      if (node.dataset['publicationId'] === id) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /** Ждёт отрисовки карточки-якоря после обновления списка сигналами. */
+  private waitForAnchorElement(id: string, signal: AbortSignal): Promise<HTMLElement | null> {
+    const immediate = this.findAnchorElement(id);
+    if (immediate) {
+      return Promise.resolve(immediate);
+    }
+    return new Promise<HTMLElement | null>((resolve) => {
+      let done = false;
+      let frames = 0;
+      let frameId: number | ReturnType<typeof setTimeout> | null = null;
+      const clearFrame = (): void => {
+        if (frameId === null) {
+          return;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          cancelAnimationFrame(frameId as number);
+        } else {
+          clearTimeout(frameId as ReturnType<typeof setTimeout>);
+        }
+        frameId = null;
+      };
+      const finish = (element: HTMLElement | null): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        clearFrame();
+        signal.removeEventListener('abort', onAbort);
+        resolve(element);
+      };
+      const onAbort = (): void => finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      const schedule = (): void => {
+        if (typeof requestAnimationFrame === 'function') {
+          frameId = requestAnimationFrame(check);
+        } else {
+          frameId = setTimeout(check, 0);
+        }
+      };
+      const check = (): void => {
+        frameId = null;
+        if (signal.aborted) {
+          finish(null);
+          return;
+        }
+        const element = this.findAnchorElement(id);
+        if (element || frames >= ANCHOR_WAIT_MAX_FRAMES) {
+          finish(element);
+          return;
+        }
+        frames += 1;
+        schedule();
+      };
+      schedule();
+    });
   }
 
   private load(query: CatalogQuery): void {
@@ -359,29 +767,77 @@ export class CatalogPage {
     }
     // Старые карточки остаются в DOM до прихода данных: гасим их обложки.
     this.coverLoader.cancelPending();
-    this.loading.set(true);
     this.loadingMore.set(false);
     this.moreError.set(false);
     this.error.set('');
+    const queryKey = this.queryKeyOf(query);
 
-    // В режиме ленты номер страницы из URL игнорируем: накопление всегда
-    // начинается с первой порции, дальше листаем по курсорам.
-    const pageNumber = this.infinite() ? 1 : query.page;
+    if (this.infinite()) {
+      if (this.restoreFromCachedFeed(query)) {
+        return;
+      }
+      this.loading.set(true);
+      this.feedNextCursor = '';
+      this.feedChunksLoaded = 0;
+      const firstPageSize =
+        this.restoreItemsTarget > 1
+          ? Math.min(
+              CATALOG_RESTORE_PAGE_SIZE,
+              Math.max(CATALOG_PAGE_SIZE, this.restoreItemsTarget)
+            )
+          : CATALOG_PAGE_SIZE;
+      this.requestFeedChunk(query, {
+        pageNumber: 1,
+        cursor: '',
+        pageSize: firstPageSize,
+        initial: true
+      });
+      return;
+    }
+
+    const cachedPage = this.feedCache.getPage(queryKey, query.page);
+    if (cachedPage) {
+      if (cachedPage.nextCursor) {
+        this.pageCursors.set(query.page + 1, cachedPage.nextCursor);
+      }
+      this.page.set(cachedPage);
+      this.accumulated.set(cachedPage.items ?? []);
+      this.loading.set(false);
+      this.loadedQueryKey = queryKey;
+      this.locator.markReady();
+      this.restoreItemsTarget = 0;
+      this.restoreQueryKey = '';
+      this.finishCatalogScrollRestore();
+      return;
+    }
+
+    this.loading.set(true);
+    const pageNumber = query.page;
     const cursor = this.pageCursors.get(pageNumber);
     this.activeRequest = this.searchService
       .getApiV1SearchPublications(catalogSearchParams(query, pageNumber, cursor))
       .subscribe({
         next: (page) => {
+          this.feedCache.putPage(queryKey, pageNumber, page);
           if (page.nextCursor) {
             this.pageCursors.set(pageNumber + 1, page.nextCursor);
           }
-          this.lastLoadedPage = pageNumber;
           this.page.set(page);
           this.accumulated.set(page.items ?? []);
           this.loading.set(false);
+          this.loadedQueryKey = queryKey;
+          this.locator.markReady();
+          this.restoreItemsTarget = 0;
+          this.restoreQueryKey = '';
+          this.finishCatalogScrollRestore();
+          this.saveState();
         },
         error: (err) => {
           this.loading.set(false);
+          this.restoreItemsTarget = 0;
+          this.restoreAnchor = null;
+          this.locator.cancelScrollRestore();
+          this.restoreQueryKey = '';
           // 400 валидации фильтров: показываем сообщение бэкенда тостом,
           // прежнюю выдачу оставляем на месте.
           const backendMessage = backendErrorMessage(err);

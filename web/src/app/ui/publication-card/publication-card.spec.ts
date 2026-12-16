@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 
+import { OpenAPI } from '@app/api/generated';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 
 import { PublicationCard } from './publication-card';
@@ -26,6 +27,7 @@ describe('PublicationCard', () => {
   let http: HttpTestingController;
 
   beforeEach(async () => {
+    OpenAPI.BASE = '';
     // Эти тесты проверяют карточку, а не lazy-загрузку: без observer bc-cover
     // запрашивает обложку сразу независимо от окружения и порядка тестовых файлов.
     vi.stubGlobal('IntersectionObserver', undefined);

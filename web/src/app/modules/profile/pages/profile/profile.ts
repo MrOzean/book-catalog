@@ -21,6 +21,11 @@ import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DensityService } from '@app/services/density.service';
 import { LanguageCode, LanguageService } from '@app/services/i18n/language.service';
+import {
+  ViewStateArea,
+  ViewStateMode,
+  ViewStateService
+} from '@app/services/navigation/view-state.service';
 import { UserSettingsService } from '@app/services/settings/user-settings.service';
 import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.service';
 import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
@@ -71,6 +76,7 @@ export class ProfilePage {
   protected readonly language = inject(LanguageService);
   protected readonly theme = inject(ThemeService);
   protected readonly density = inject(DensityService);
+  protected readonly viewState = inject(ViewStateService);
   private readonly userSettings = inject(UserSettingsService);
 
   /** Поля пользовательской темы: ключ → подпись. */
@@ -160,6 +166,11 @@ export class ProfilePage {
   /** Вид карточек каталога: сетка/список. */
   protected onCatalogViewChange(value: string): void {
     this.catalogPrefs.setListView(value === 'list');
+  }
+
+  /** Режим сохранения поиска/фильтров/позиции для выбранной области. */
+  protected onViewStateModeChange(area: ViewStateArea, value: string): void {
+    this.viewState.setMode(area, value as ViewStateMode);
   }
 
   /** Вид ленты «Моего чтения». */

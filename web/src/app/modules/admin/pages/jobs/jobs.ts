@@ -22,6 +22,8 @@ import { JobsService } from '@app/api/generated/services/JobsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { formatBytes } from '@app/services/format';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
+import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
@@ -68,6 +70,20 @@ export function parseJobsFilters(params: { get(name: string): string | null }): 
   };
 }
 
+export function jobsFiltersToParams(filters: JobsFilters): Record<string, string> {
+  const query: Record<string, string> = {};
+  if (filters.status) {
+    query['status'] = filters.status;
+  }
+  if (filters.kind) {
+    query['kind'] = filters.kind;
+  }
+  if (filters.libraryId) {
+    query['libraryId'] = filters.libraryId;
+  }
+  return query;
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-jobs',
@@ -98,6 +114,7 @@ export class AdminJobsPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly network = inject(NetworkStatus);
+  private readonly viewState = inject(ViewStateService);
 
   protected readonly online = this.network.online;
 
@@ -140,14 +157,40 @@ export class AdminJobsPage {
 
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private wasOffline = !this.online();
+  private readonly locator: ViewStateLocator<JobsFilters>;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.clearPoll());
-    this.loadLibraryNames();
-    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      this.filters.set(parseJobsFilters(params));
-      this.refresh();
+    const destroyRef = inject(DestroyRef);
+    this.locator = new ViewStateLocator<JobsFilters>(this.viewState, this.route, this.router, {
+      key: 'admin.jobs',
+      parse: parseJobsFilters,
+      toParams: jobsFiltersToParams
     });
+    const restored = this.locator.restoredQuery;
+    if (restored) {
+      this.filters.set(restored);
+    }
+
+    const cleanupScroll = this.viewState.trackScroll('admin.jobs', () => this.savedSnapshot());
+    destroyRef.onDestroy(() => {
+      this.clearPoll();
+      cleanupScroll();
+      this.saveState();
+      this.locator.cancelScrollRestore();
+    });
+    this.loadLibraryNames();
+    this.locator
+      .query$()
+      .pipe(takeUntilDestroyed())
+      .subscribe((filters) => {
+        this.filters.set(filters);
+        this.refresh();
+        this.saveState();
+      });
+    if (restored) {
+      this.refresh();
+      this.saveState();
+    }
 
     // Потеря сети останавливает polling, возврат — перезагружает список и продолжает опрос.
     effect(() => {
@@ -171,6 +214,17 @@ export class AdminJobsPage {
   protected refresh(): void {
     this.clearPoll();
     this.fetchJobs();
+  }
+
+  private savedSnapshot(): ViewStateSnapshot | null {
+    return this.locator.snapshot(this.filters());
+  }
+
+  private saveState(): void {
+    if (!this.locator.enabled) {
+      return;
+    }
+    this.locator.save(this.filters());
   }
 
   protected syncDraft(): void {
@@ -299,6 +353,8 @@ export class AdminJobsPage {
           this.jobs.set(items);
           this.loading.set(false);
           this.error.set(false);
+          this.locator.markReady();
+          this.locator.finishScrollRestore();
 
           if (items.some((job) => job.kind === 'library.import' && job.status === 'running')) {
             this.loadImportProgress();
@@ -312,6 +368,7 @@ export class AdminJobsPage {
         error: () => {
           this.loading.set(false);
           this.error.set(true);
+          this.locator.finishScrollRestore();
         }
       });
   }

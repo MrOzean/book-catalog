@@ -24,6 +24,8 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadDoc, DownloadManager } from '@app/services/books/download-manager.service';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { parseCatalogQuery } from '../../catalog-query';
+import { CatalogFeedCache } from '../../catalog-feed-cache';
 import { CatalogPage } from './catalog';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -393,6 +395,495 @@ describe('CatalogPage cursor pagination', () => {
     expect(items.map((item) => item.id)).toEqual(['pub-2']);
 
     http.expectNone((r) => r.url.startsWith('/api/'));
+    http.verify();
+  });
+
+  it('restores the saved query and filters when opened without URL params', async () => {
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { q: 'лем', genre: ['sf_action', 'fantasy'], page: '2' },
+          queryKey: JSON.stringify({
+            q: 'лем',
+            libraryIds: [],
+            formats: [],
+            availability: '',
+            languages: [],
+            authors: [],
+            series: [],
+            genres: ['sf_action', 'fantasy'],
+            keywords: [],
+            isbns: [],
+            yearMin: 0,
+            yearMax: 0,
+            ratingMin: 0,
+            sort: 'relevance',
+            order: 'desc',
+            page: 0,
+            hideDuplicates: false,
+            hideRead: false
+          }),
+          scrollY: 320
+        }
+      })
+    );
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    expect(navigate).toHaveBeenCalledWith([], {
+      relativeTo: expect.anything(),
+      queryParams: { q: 'лем', genre: ['sf_action', 'fantasy'], page: '2' },
+      replaceUrl: true
+    });
+    const request = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(request.request.url).toContain('query=%D0%BB%D0%B5%D0%BC');
+    expect(request.request.url).toContain('genre=sf_action');
+    expect(request.request.url).toContain('genre=fantasy');
+    expect(request.request.url).toContain('page=2');
+    request.flush({ items: [], page: 2, pageSize: 24, hasMore: false });
+    await tick();
+
+    http.verify();
+  });
+
+  it('saves query, filters, page and scroll position into the user view state', async () => {
+    params$.next(convertToParamMap({ q: 'лем', format: 'fb2', page: '2' }));
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+    const search = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    search.flush({ items: [], page: 2, pageSize: 24, hasMore: false });
+    await tick();
+
+    const raw = localStorage.getItem('bookcatalog.viewState.guest');
+    expect(raw).toBeTruthy();
+    const saved = JSON.parse(raw as string).catalog;
+    expect(saved.query).toEqual({ q: 'лем', format: ['fb2'], page: '2' });
+    expect(typeof saved.scrollY).toBe('number');
+    expect(typeof saved.queryKey).toBe('string');
+
+    http.verify();
+  });
+
+  it('restores loaded infinite feed portions before restoring the scroll position', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { genre: 'fantasy' },
+          scrollY: 1200,
+          infiniteItems: 120
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    const first = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(first.request.url).toContain('genre=fantasy');
+    expect(first.request.url).toContain('page=1');
+    expect(first.request.url).toContain('pageSize=100');
+    const firstItems = Array.from({ length: 100 }, (_, index) => ({ id: `p${index + 1}` }));
+    first.flush({ items: firstItems, page: 1, pageSize: 100, hasMore: true, nextCursor: 'cursor-100' });
+    await tick();
+
+    const queryKey = JSON.stringify({
+      ...parseCatalogQuery(convertToParamMap({ genre: 'fantasy' })),
+      page: 0
+    });
+    expect(TestBed.inject(CatalogFeedCache).getFeed(queryKey)?.items.length).toBe(100);
+
+    const second = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(second.request.url).toContain('cursor=cursor-100');
+    expect(second.request.url).toContain('pageSize=20');
+    const secondItems = Array.from({ length: 20 }, (_, index) => ({ id: `p${index + 101}` }));
+    second.flush({ items: secondItems, page: 2, pageSize: 20, hasMore: true, nextCursor: 'cursor-120' });
+    await tick();
+
+    // Пока восстановление не применено, загруженные порции не должны затирать scrollY нулём.
+    const savedAfterLoad = JSON.parse(localStorage.getItem('bookcatalog.viewState.guest') as string).catalog;
+    expect(savedAfterLoad.scrollY).toBe(1200);
+    expect(savedAfterLoad.infiniteItems).toBe(120);
+
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.length).toBe(120);
+    expect(items[0].id).toBe('p1');
+    expect(items[119].id).toBe('p120');
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 1200);
+
+    http.verify();
+  });
+
+  it('supports legacy infinitePages snapshots when restoring the feed', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { genre: 'fantasy' },
+          scrollY: 300,
+          infinitePages: 2
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    const request = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(request.request.url).toContain('pageSize=48');
+    request.flush({
+      items: Array.from({ length: 48 }, (_, index) => ({ id: `p${index + 1}` })),
+      page: 1,
+      pageSize: 48,
+      hasMore: false
+    });
+    await tick();
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 300);
+
+    http.verify();
+  });
+
+  it('restores scroll position inside a saved page without overwriting it with zero', async () => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { q: 'лем', page: '2' },
+          scrollY: 1200
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    const pageRequest = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(pageRequest.request.url).toContain('page=2');
+    pageRequest.flush({ items: [{ id: 'p1' }], page: 2, pageSize: 24, hasMore: false });
+
+    const savedAfterLoad = JSON.parse(localStorage.getItem('bookcatalog.viewState.guest') as string).catalog;
+    expect(savedAfterLoad.scrollY).toBe(1200);
+
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 1200);
+
+    http.verify();
+  });
+
+  it('restores scroll by the first visible card anchor when it is present', async () => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset['publicationId'] === 'p2' ? 80 : 0;
+      return {
+        top,
+        bottom: top + 220,
+        left: 0,
+        right: 160,
+        width: 160,
+        height: 220,
+        x: 0,
+        y: top,
+        toJSON: () => ({})
+      } as DOMRect;
+    });
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { genre: 'fantasy' },
+          scrollY: 1200,
+          anchorId: 'p2',
+          anchorOffset: -40
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    const pageRequest = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    pageRequest.flush({ items: [{ id: 'p2' }], page: 1, pageSize: 24, hasMore: false });
+    fixture.detectChanges();
+    await tick();
+    await tick();
+
+    // Карточка на абсолютной высоте 80px, сохранённый top = -40px → target = 120px.
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 120);
+
+    http.verify();
+  });
+
+  it('restores an infinite feed from memory without search requests', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const queryKey = JSON.stringify({
+      ...parseCatalogQuery(convertToParamMap({ genre: 'fantasy' })),
+      page: 0
+    });
+    TestBed.inject(CatalogFeedCache).appendFeedChunk(queryKey, {
+      requestedSize: 100,
+      items: [{ id: 'p1' }, { id: 'p2' }] as never,
+      hasMore: false,
+      nextCursor: ''
+    });
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { genre: 'fantasy' },
+          scrollY: 500,
+          infiniteItems: 2
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/publications'));
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.map((item) => item.id)).toEqual(['p1', 'p2']);
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 500);
+
+    http.verify();
+  });
+
+  it('continues a partially cached infinite feed from its saved cursor with a large page', async () => {
+    localStorage.setItem('bookcatalog.catalog.infiniteScroll', 'true');
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const queryKey = JSON.stringify({
+      ...parseCatalogQuery(convertToParamMap({ genre: 'fantasy' })),
+      page: 0
+    });
+    const cachedItems = Array.from({ length: 24 }, (_, index) => ({ id: `p${index + 1}` }));
+    TestBed.inject(CatalogFeedCache).appendFeedChunk(queryKey, {
+      requestedSize: 24,
+      items: cachedItems as never,
+      hasMore: true,
+      nextCursor: 'cursor-24'
+    });
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { genre: 'fantasy' },
+          scrollY: 900,
+          infiniteItems: 70
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    const continuation = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(continuation.request.url).toContain('cursor=cursor-24');
+    expect(continuation.request.url).toContain('pageSize=46');
+    continuation.flush({
+      items: Array.from({ length: 46 }, (_, index) => ({ id: `p${index + 25}` })),
+      page: 2,
+      pageSize: 46,
+      hasMore: true,
+      nextCursor: 'cursor-70'
+    });
+    await tick();
+
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.length).toBe(70);
+    expect(items[69].id).toBe('p70');
+    expect(TestBed.inject(CatalogFeedCache).getFeed(queryKey)?.items.length).toBe(70);
+    const saved = JSON.parse(localStorage.getItem('bookcatalog.viewState.guest') as string).catalog;
+    expect(saved.scrollY).toBe(900);
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 900);
+
+    http.verify();
+  });
+
+  it('restores a cached paginated page without a search request', async () => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const query = parseCatalogQuery(convertToParamMap({ q: 'лем', page: '2' }));
+    const queryKey = JSON.stringify({ ...query, page: 0 });
+    TestBed.inject(CatalogFeedCache).putPage(queryKey, 2, {
+      items: [{ id: 'p2' }] as never,
+      page: 2,
+      pageSize: 24,
+      hasMore: false
+    });
+    localStorage.setItem(
+      'bookcatalog.viewState.guest',
+      JSON.stringify({
+        catalog: {
+          query: { q: 'лем', page: '2' },
+          scrollY: 1200
+        }
+      })
+    );
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    const fixture = TestBed.createComponent(CatalogPage);
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    flushGenreDictionary(http);
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
+      .flush({ items: [] });
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=genres'))
+      .flush({ items: [] });
+    flushInitialSuggestions(http);
+    await tick();
+
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/publications'));
+    const items = (
+      fixture.componentInstance as unknown as { items: () => Array<{ id: string }> }
+    ).items();
+    expect(items.map((item) => item.id)).toEqual(['p2']);
+    await tick();
+    await tick();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 1200);
+
     http.verify();
   });
 });

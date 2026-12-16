@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -20,6 +20,8 @@ import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService } from '@app/services/navigation/view-state.service';
+import { ScrollViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -64,9 +66,11 @@ export class AdminLibrariesPage {
   private readonly message = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
   private readonly network = inject(NetworkStatus);
+  private readonly viewState = inject(ViewStateService);
   protected readonly launcher = inject(JobLauncher);
 
   protected readonly online = this.network.online;
+  private readonly scrollLocator: ScrollViewStateLocator;
 
   protected readonly libraries = signal<catalog_Library[]>([]);
   protected readonly loading = signal(true);
@@ -82,6 +86,12 @@ export class AdminLibrariesPage {
   protected form: LibraryForm = emptyLibraryForm();
 
   constructor() {
+    this.scrollLocator = new ScrollViewStateLocator(this.viewState, 'admin.libraries');
+    const cleanupScroll = this.scrollLocator.track();
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.scrollLocator.cancelScrollRestore();
+    });
     // Загружаем при старте и при возврате сети; без сети бэк не дёргаем.
     effect(() => {
       if (this.online()) {
@@ -103,10 +113,12 @@ export class AdminLibrariesPage {
       next: (response) => {
         this.libraries.set(response.items ?? []);
         this.loading.set(false);
+        this.scrollLocator.finishScrollRestore();
       },
       error: () => {
         this.error.set(true);
         this.loading.set(false);
+        this.scrollLocator.finishScrollRestore();
       }
     });
   }

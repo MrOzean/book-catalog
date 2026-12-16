@@ -10,14 +10,35 @@
         <a routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
           {{ 'nav.home' | transloco }}
         </a>
-        <a routerLink="/catalog" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }">
+        <a
+          routerLink="/catalog"
+          routerLinkActive="is-active"
+          [routerLinkActiveOptions]="{ exact: true }"
+          (click)="onMenuNavigate('/catalog')"
+        >
           {{ 'nav.catalog' | transloco }}
         </a>
-        <a routerLink="/catalog/authors" routerLinkActive="is-active">{{ 'nav.authors' | transloco }}</a>
-        <a routerLink="/catalog/series" routerLinkActive="is-active">{{ 'nav.series' | transloco }}</a>
-        <a routerLink="/reading" routerLinkActive="is-active">{{ 'nav.reading' | transloco }}</a>
+        <a
+          routerLink="/catalog/authors"
+          routerLinkActive="is-active"
+          (click)="onMenuNavigate('/catalog/authors')"
+        >{{ 'nav.authors' | transloco }}</a>
+        <a
+          routerLink="/catalog/series"
+          routerLinkActive="is-active"
+          (click)="onMenuNavigate('/catalog/series')"
+        >{{ 'nav.series' | transloco }}</a>
+        <a
+          routerLink="/reading"
+          routerLinkActive="is-active"
+          (click)="onMenuNavigate('/reading')"
+        >{{ 'nav.reading' | transloco }}</a>
         @if (authStore.isAdmin()) {
-          <a routerLink="/admin" routerLinkActive="is-active">{{ 'nav.admin' | transloco }}</a>
+          <a
+            routerLink="/admin"
+            routerLinkActive="is-active"
+            (click)="onMenuNavigate('/admin')"
+          >{{ 'nav.admin' | transloco }}</a>
         }
       </nav>
     }

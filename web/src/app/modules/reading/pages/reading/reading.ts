@@ -2,6 +2,7 @@ import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
   effect,
@@ -13,7 +14,6 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { map } from 'rxjs/operators';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
@@ -33,6 +33,8 @@ import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
+import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService, ShelfStatus } from '@app/services/reading/reading.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
@@ -60,6 +62,20 @@ export function parseReadingQuery(params: ParamMap): { tab: ReadingTab; page: nu
     tab: tab && READING_TABS.includes(tab) ? tab : 'reading',
     page: Number.isInteger(page) && page > 0 ? page : 1
   };
+}
+
+export function readingQueryToParams(query: {
+  tab: ReadingTab;
+  page: number;
+}): Record<string, string> {
+  const params: Record<string, string> = {};
+  if (query.tab !== 'reading') {
+    params['tab'] = query.tab;
+  }
+  if (query.page > 1) {
+    params['page'] = String(query.page);
+  }
+  return params;
 }
 
 function shelfRow(item: httpserver_ReadingStatusShelfItem): ReadingRow | null {
@@ -131,6 +147,7 @@ export class ReadingPage {
   private readonly downloads = inject(DownloadManager);
   private readonly sync = inject(SyncGateway);
   private readonly authStore = inject(AuthStore);
+  private readonly viewState = inject(ViewStateService);
 
   protected readonly tabs = READING_TABS;
   protected readonly pageSize = PAGE_SIZE;
@@ -164,19 +181,55 @@ export class ReadingPage {
   private availabilitySeq = 0;
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
+  /** Восстановление сохранённого состояния страницы (query/прокрутка/порции ленты). */
+  private readonly locator: ViewStateLocator<{ tab: ReadingTab; page: number }>;
+  private restorePagesTarget = 0;
+  private restoreQueryKey = '';
+  private loadedPages = 1;
+
   constructor() {
     void this.downloads.ready();
 
-    this.route.queryParamMap
-      .pipe(
-        map((params) => parseReadingQuery(params)),
-        takeUntilDestroyed()
-      )
-      .subscribe(({ tab, page }) => {
-        this.tab.set(tab);
-        this.page.set(page);
-        this.load();
-      });
+    this.locator = new ViewStateLocator<{ tab: ReadingTab; page: number }>(
+      this.viewState,
+      this.route,
+      this.router,
+      {
+        key: 'reading',
+        parse: parseReadingQuery,
+        toParams: readingQueryToParams,
+        keyOf: (query) => this.viewStateKey(query.tab, query.page)
+      }
+    );
+    const restored = this.locator.restoredQuery;
+    if (restored) {
+      this.tab.set(restored.tab);
+      this.page.set(restored.page);
+    }
+    if (this.locator.restoreKey) {
+      this.restoreQueryKey = this.locator.restoreKey;
+      if (this.infinite()) {
+        this.restorePagesTarget = Math.max(
+          1,
+          Number(this.locator.extra('infinitePages')) || 1
+        );
+      }
+    }
+
+    this.locator
+      .query$()
+      .pipe(takeUntilDestroyed())
+      .subscribe((query) => this.applyQueryState(query.tab, query.page));
+    if (restored) {
+      this.applyQueryState(restored.tab, restored.page);
+    }
+
+    const cleanupScroll = this.viewState.trackScroll('reading', () => this.savedSnapshot());
+    inject(DestroyRef).onDestroy(() => {
+      cleanupScroll();
+      this.saveState();
+      this.locator.cancelScrollRestore();
+    });
 
     // При возврате сети обновляем онлайн-вкладку свежими данными сервера.
     effect(() => {
@@ -248,6 +301,55 @@ export class ReadingPage {
     });
   }
 
+  private viewStateKey(tab: ReadingTab, page: number): string {
+    return `${tab}:${page}`;
+  }
+
+  private applyQueryState(tab: ReadingTab, page: number): void {
+    const key = this.viewStateKey(tab, page);
+    if (key !== this.restoreQueryKey) {
+      this.locator.cancelScrollRestore();
+      this.restorePagesTarget = 0;
+      this.restoreQueryKey = '';
+      this.loadedPages = 1;
+    }
+    this.tab.set(tab);
+    this.page.set(page);
+    this.load();
+    this.saveState();
+  }
+
+  private snapshotExtras(tab: ReadingTab, page: number, existing: ViewStateSnapshot | null): Record<string, unknown> {
+    const key = this.viewStateKey(tab, page);
+    const same = existing?.['queryKey'] === key;
+    const infinitePages =
+      this.infinite() && tab !== 'downloads'
+        ? this.locator.ready
+          ? Math.max(this.loadedPages, this.restorePagesTarget || 1)
+          : same
+            ? existing?.['infinitePages']
+            : undefined
+        : undefined;
+    return { infinitePages };
+  }
+
+  private savedSnapshot(): ViewStateSnapshot | null {
+    const tab = this.tab();
+    const page = this.page();
+    return this.locator.snapshot({ tab, page }, (existing) =>
+      this.snapshotExtras(tab, page, existing)
+    );
+  }
+
+  private saveState(): void {
+    if (!this.locator.enabled) {
+      return;
+    }
+    const tab = this.tab();
+    const page = this.page();
+    this.locator.save({ tab, page }, (existing) => this.snapshotExtras(tab, page, existing));
+  }
+
   protected selectTab(index: number): void {
     const tab = this.tabs[index] ?? 'reading';
     if (tab !== this.tab()) {
@@ -267,10 +369,14 @@ export class ReadingPage {
     this.moreError.set(false);
     this.error.set(false);
     this.nextCursor = '';
+    this.loadedPages = 1;
     if (this.tab() === 'downloads') {
       this.loading.set(false);
       this.pageRows.set([]);
       this.accumulated.set([]);
+      this.locator.markReady();
+      this.restorePagesTarget = 0;
+      this.locator.finishScrollRestore();
       return;
     }
     if (!this.online()) {
@@ -325,16 +431,43 @@ export class ReadingPage {
       if (cursor) {
         this.accumulated.update((items) => [...items, ...rows]);
         this.loadingMore.set(false);
+        this.loadedPages += 1;
       } else {
         this.pageRows.set(rows);
         this.accumulated.set(rows);
         this.total.set(response.total ?? 0);
         this.loading.set(false);
+        this.loadedPages = 1;
         // Кэшируем первую страницу полки для живого офлайн-режима.
         void this.cache.save(this.userId(), tab, rows);
       }
       this.nextCursor = response.nextCursor ?? '';
       this.hasMoreSignal.set(response.hasMore ?? false);
+      this.locator.markReady();
+      if (this.infinite() && this.restorePagesTarget > 1) {
+        if (
+          this.loadedPages < this.restorePagesTarget &&
+          (response.hasMore ?? false) &&
+          this.nextCursor
+        ) {
+          if (cursor) {
+            this.loadMore();
+            return;
+          }
+        } else {
+          this.restorePagesTarget = 0;
+          this.restoreQueryKey = '';
+          this.locator.finishScrollRestore();
+        }
+      } else if (!cursor) {
+        this.restorePagesTarget = 0;
+        this.restoreQueryKey = '';
+        this.locator.finishScrollRestore();
+      }
+      this.saveState();
+      if (!cursor && this.infinite() && this.restorePagesTarget > 1) {
+        this.loadMore();
+      }
     };
 
     this.activeRequest =
@@ -360,6 +493,10 @@ export class ReadingPage {
     this.hasMoreSignal.set(false);
     this.fromCache.set(true);
     this.error.set(false);
+    this.locator.markReady();
+    this.restorePagesTarget = 0;
+    this.locator.finishScrollRestore();
+    this.saveState();
   }
 
   protected readLink(row: ReadingRow): { commands: string[]; queryParams: Record<string, string> } | null {
