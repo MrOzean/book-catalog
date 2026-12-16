@@ -1,0 +1,188 @@
+<section class="genre-aliases">
+  <bc-data-table
+    titleKey="admin.genres.aliases.title"
+    [headingLevel]="1"
+    emptyKey="admin.genres.aliases.empty"
+    [items]="items()"
+    [loading]="loading()"
+    [error]="error()"
+    [trackBy]="byId"
+    [page]="page()"
+    [pageSize]="pageSize"
+    [total]="total()"
+    (pageChange)="changePage($event)"
+    (retry)="load()"
+  >
+    <div dataTableActions>
+      <button nz-button nzType="default" type="button" [disabled]="!online() || loading()" (click)="load()">
+        <span nz-icon nzType="reload"></span>
+        {{ 'common.refresh' | transloco }}
+      </button>
+      <button nz-button nzType="primary" type="button" [disabled]="!online()" (click)="openCreate()">
+        <span nz-icon nzType="plus"></span>
+        {{ 'admin.genres.aliases.add' | transloco }}
+      </button>
+
+      <bc-filter-drawer
+        [activeCount]="chips().length"
+        [chips]="chips()"
+        (chipRemove)="removeFilter($event)"
+        (opened)="syncDraft()"
+        (apply)="applyFilters()"
+        (reset)="resetFilters()"
+      >
+        <bc-input [label]="'admin.genres.aliases.search' | transloco">
+          <input nz-input [(ngModel)]="draft.search" placeholder=" " autocomplete="off" />
+        </bc-input>
+
+        <bc-genre-picker
+          [label]="'admin.genres.fieldGenre' | transloco"
+          [genreId]="draft.genreId"
+          (genreIdChange)="draft.genreId = $event"
+        />
+
+        <bc-select [label]="'admin.genres.aliases.colOrigin' | transloco">
+          <nz-select
+            [(ngModel)]="draft.origin"
+            nzBlock
+            nzAllowClear
+            [attr.aria-label]="'admin.genres.aliases.colOrigin' | transloco"
+          >
+            @for (origin of origins; track origin) {
+              <nz-option
+                [nzValue]="origin"
+                [nzLabel]="origin ? ('admin.genres.origin.' + origin | transloco) : ('admin.genres.aliases.any' | transloco)"
+              />
+            }
+          </nz-select>
+        </bc-select>
+
+        <bc-select [label]="'admin.genres.aliases.colEnabled' | transloco">
+          <nz-select
+            [(ngModel)]="draft.enabled"
+            nzBlock
+            nzAllowClear
+            [attr.aria-label]="'admin.genres.aliases.colEnabled' | transloco"
+          >
+            @for (enabled of enabledOptions; track enabled) {
+              <nz-option
+                [nzValue]="enabled"
+                [nzLabel]="
+                  enabled === ''
+                    ? ('admin.genres.aliases.any' | transloco)
+                    : enabled === 'true'
+                      ? ('admin.genres.aliases.enabledOn' | transloco)
+                      : ('admin.genres.aliases.enabledOff' | transloco)
+                "
+              />
+            }
+          </nz-select>
+        </bc-select>
+      </bc-filter-drawer>
+    </div>
+
+    <ng-template #head>
+      <tr>
+        <th>{{ 'admin.genres.aliases.colAlias' | transloco }}</th>
+        <th>{{ 'admin.genres.aliases.colGenre' | transloco }}</th>
+        <th>{{ 'admin.genres.aliases.colOrigin' | transloco }}</th>
+        <th>{{ 'admin.genres.aliases.colEnabled' | transloco }}</th>
+        <th>{{ 'admin.genres.aliases.colActions' | transloco }}</th>
+      </tr>
+    </ng-template>
+
+    <ng-template #row let-alias>
+      <td>
+        <div class="genre-aliases__alias">{{ alias.alias }}</div>
+        <div class="genre-aliases__norm">{{ alias.aliasNorm }}</div>
+      </td>
+      <td>{{ store.genreLabel(alias.genreId) }}</td>
+      <td>
+        <nz-tag [nzColor]="alias.origin === 'builtin' ? 'default' : 'blue'">
+          {{ 'admin.genres.origin.' + (alias.origin || 'builtin') | transloco }}
+        </nz-tag>
+      </td>
+      <td>
+        <nz-switch
+          [ngModel]="alias.enabled ?? false"
+          [nzDisabled]="!online() || isBusy('toggle:' + alias.id)"
+          [attr.aria-label]="'admin.genres.aliases.colEnabled' | transloco"
+          (ngModelChange)="toggleEnabled(alias, $event)"
+        />
+      </td>
+      <td>
+        <div class="genre-aliases__actions">
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            type="button"
+            [disabled]="!online() || isBusy('delete:' + alias.id)"
+            (click)="openEdit(alias)"
+          >
+            <span nz-icon nzType="edit"></span>
+            {{ 'common.edit' | transloco }}
+          </button>
+          <button
+            nz-button
+            nzType="default"
+            nzSize="small"
+            nzDanger
+            type="button"
+            [nzLoading]="isBusy('delete:' + alias.id)"
+            [disabled]="!online()"
+            nz-popconfirm
+            [nzPopconfirmTitle]="confirmKey(alias) | transloco : { alias: alias.alias ?? '' }"
+            (nzOnConfirm)="remove(alias)"
+          >
+            <span nz-icon [nzType]="alias.origin === 'builtin' ? 'stop' : 'delete'"></span>
+            {{ (alias.origin === 'builtin' ? 'admin.genres.aliases.disable' : 'common.delete') | transloco }}
+          </button>
+        </div>
+      </td>
+    </ng-template>
+  </bc-data-table>
+</section>
+
+<nz-drawer
+  [nzVisible]="drawerOpen()"
+  [nzTitle]="(editingId() ? 'admin.genres.aliases.editTitle' : 'admin.genres.aliases.createTitle') | transloco"
+  [nzFooter]="drawerFooterTpl"
+  [nzWidth]="420"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeDrawer()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="genre-aliases__form">
+      @if (saveError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="saveError()" />
+      }
+      <bc-input [label]="'admin.genres.aliases.colAlias' | transloco" [required]="true">
+        <input nz-input [(ngModel)]="form.alias" maxlength="300" required placeholder=" " autocomplete="off" />
+      </bc-input>
+      <bc-genre-picker
+        [label]="'admin.genres.fieldGenre' | transloco"
+        [genreId]="form.genreId"
+        (genreIdChange)="form.genreId = $event"
+      />
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #drawerFooterTpl>
+  <div class="genre-aliases__footer">
+    <button nz-button nzType="default" type="button" [disabled]="saving()" (click)="closeDrawer()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="saving()"
+      [disabled]="!canSave()"
+      (click)="save()"
+    >
+      {{ 'common.save' | transloco }}
+    </button>
+  </div>
+</ng-template>

@@ -49,9 +49,6 @@ func populateCatalogResolver(ids, aliases map[string]string, catalog Catalog) {
 	for _, group := range catalog.Groups {
 		for _, genre := range group.Genres {
 			ids[Normalize(genre.ID)] = genre.ID
-			if genre.Code != "" {
-				ids[Normalize(genre.Code)] = genre.ID
-			}
 		}
 	}
 	for _, group := range catalog.Groups {

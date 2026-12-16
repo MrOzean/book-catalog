@@ -9,9 +9,10 @@ import {
   signal,
   viewChild
 } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 
 import { LanguageService } from '@app/services/i18n/language.service';
+import { readerBackTarget } from '../../readable-formats';
 import { ReaderAnnotationSession } from '../../reader-annotation-session';
 import { themePalette } from '../../reader-theme';
 import { bookStyles } from '../../viewers/foliate/book-styles';
@@ -60,6 +61,7 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
 })
 export class ReaderPage {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly session = inject(ReaderSession);
   protected readonly annotations = inject(ReaderAnnotationSession);
@@ -156,9 +158,11 @@ export class ReaderPage {
     });
   }
 
-  protected backLink(): string[] {
-    const publicationId = this.route.snapshot.queryParamMap.get('publication');
-    return publicationId ? ['/catalog', publicationId] : ['/catalog'];
+  protected backLink(): string | string[] | UrlTree {
+    const params = this.route.snapshot.queryParamMap;
+    const target = readerBackTarget(params.get('returnTo'), params.get('publication'));
+    // Строку с query парсим в UrlTree: RouterLink-строка закодировал бы «?».
+    return typeof target === 'string' ? this.router.parseUrl(target) : target;
   }
 
   protected retry(): void {

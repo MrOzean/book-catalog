@@ -3,6 +3,15 @@
     <a routerLink="libraries" routerLinkActive="is-active">{{ 'admin.nav.libraries' | transloco }}</a>
     <a routerLink="jobs" routerLinkActive="is-active">{{ 'admin.nav.jobs' | transloco }}</a>
     <a routerLink="users" routerLinkActive="is-active">{{ 'admin.nav.users' | transloco }}</a>
+    <a
+      routerLink="genres"
+      routerLinkActive="is-active"
+      [routerLinkActiveOptions]="{ exact: true }"
+    >
+      {{ 'admin.nav.genreCatalog' | transloco }}
+    </a>
+    <a routerLink="genres/raw" routerLinkActive="is-active">{{ 'admin.nav.genreRaw' | transloco }}</a>
+    <a routerLink="genres/aliases" routerLinkActive="is-active">{{ 'admin.nav.genreAliases' | transloco }}</a>
   </nav>
 
   @if (!online()) {

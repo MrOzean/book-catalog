@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { RouterLink, UrlTree } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
@@ -22,7 +22,7 @@ export class ReaderHeader {
   readonly footerMode = input<ReaderHeaderFooterMode>('full');
   readonly title = input('');
   readonly progress = input(0);
-  readonly backLink = input<string | unknown[]>('/catalog');
+  readonly backLink = input<string | readonly unknown[] | UrlTree>('/catalog');
   readonly canGoBack = input(false);
   readonly canGoForward = input(false);
   readonly annotationsEnabled = input(false);

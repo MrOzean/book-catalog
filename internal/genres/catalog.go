@@ -24,7 +24,6 @@ type Catalog struct {
 // Group — группа жанров. Только навигация: публикациям группы не назначаются.
 type Group struct {
 	ID     string            `json:"id"`
-	Code   string            `json:"code"`
 	Order  int               `json:"order"`
 	Names  map[string]string `json:"names"`
 	Genres []Genre           `json:"genres"`
@@ -33,7 +32,6 @@ type Group struct {
 // Genre — листовой жанр справочника.
 type Genre struct {
 	ID      string            `json:"id"`
-	Code    string            `json:"code"`
 	Order   int               `json:"order"`
 	Names   map[string]string `json:"names"`
 	Aliases []string          `json:"aliases,omitempty"`

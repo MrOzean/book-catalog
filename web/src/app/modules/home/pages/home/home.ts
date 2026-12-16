@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
@@ -53,6 +53,7 @@ const CONTINUE_PAGE_SIZE = 12;
   styleUrl: './home.scss'
 })
 export class HomePage {
+  private readonly router = inject(Router);
   private readonly librariesService = inject(LibrariesService);
   private readonly searchService = inject(SearchService);
   private readonly reading = inject(ReadingStateService);
@@ -158,7 +159,8 @@ export class HomePage {
     return readerLink(
       row.progressFileId ?? row.publication.file?.id,
       row.progressFormat ?? row.publication.file?.format,
-      row.publication.id
+      row.publication.id,
+      this.router.url
     );
   }
 

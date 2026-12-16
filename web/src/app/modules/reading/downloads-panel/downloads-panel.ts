@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
@@ -40,6 +40,7 @@ function normalize(value: string): string {
   styleUrl: './downloads-panel.scss'
 })
 export class DownloadsPanel {
+  private readonly router = inject(Router);
   private readonly downloads = inject(DownloadManager);
   private readonly network = inject(NetworkStatus);
 
@@ -66,7 +67,7 @@ export class DownloadsPanel {
   }
 
   protected readLinkOf(item: DownloadDoc): { commands: string[]; queryParams: Record<string, string> } | null {
-    return readerLink(item.fileId, item.format, item.publicationId);
+    return readerLink(item.fileId, item.format, item.publicationId, this.router.url);
   }
 
   protected percentOf(item: DownloadDoc): number {

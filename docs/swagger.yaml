@@ -544,6 +544,34 @@ definitions:
       title:
         type: string
     type: object
+  genres.AdminCatalog:
+    properties:
+      groups:
+        items:
+          $ref: '#/definitions/genres.AdminGroup'
+        type: array
+      languages:
+        items:
+          type: string
+        type: array
+    type: object
+  genres.AdminGroup:
+    properties:
+      genres:
+        items:
+          $ref: '#/definitions/genres.GenreRecord'
+        type: array
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+      origin:
+        type: string
+    type: object
   genres.Alias:
     properties:
       alias:
@@ -580,10 +608,19 @@ definitions:
     type: object
   genres.CreateGenreInput:
     properties:
-      code:
-        type: string
       groupId:
         type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+    type: object
+  genres.CreateGroupInput:
+    properties:
       id:
         type: string
       names:
@@ -606,8 +643,6 @@ definitions:
     type: object
   genres.DictionaryGenre:
     properties:
-      code:
-        type: string
       id:
         type: string
       names:
@@ -617,8 +652,6 @@ definitions:
     type: object
   genres.DictionaryGroup:
     properties:
-      code:
-        type: string
       genres:
         items:
           $ref: '#/definitions/genres.DictionaryGenre'
@@ -632,10 +665,21 @@ definitions:
     type: object
   genres.GenreRecord:
     properties:
-      code:
-        type: string
       groupId:
         type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+      origin:
+        type: string
+    type: object
+  genres.GroupRecord:
+    properties:
       id:
         type: string
       names:
@@ -685,6 +729,25 @@ definitions:
         type: object
       order:
         type: integer
+      removeNames:
+        items:
+          type: string
+        type: array
+    type: object
+  genres.UpdateGroupInput:
+    properties:
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+      removeNames:
+        items:
+          type: string
+        type: array
     type: object
   httpserver.AdminUnlinkOIDCRequest:
     properties:
@@ -764,6 +827,11 @@ definitions:
         $ref: '#/definitions/users.Role'
     type: object
   httpserver.DeleteGenreAliasRequest:
+    properties:
+      id:
+        type: string
+    type: object
+  httpserver.DeleteGenreGroupRequest:
     properties:
       id:
         type: string
@@ -1690,6 +1758,14 @@ paths:
         in: query
         name: search
         type: string
+      - description: 'Происхождение: builtin или custom'
+        in: query
+        name: origin
+        type: string
+      - description: Фильтр по включённости
+        in: query
+        name: enabled
+        type: boolean
       - description: Страница (с 1)
         in: query
         name: page
@@ -1705,6 +1781,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/genres.AliasPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -1835,6 +1915,120 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Удалить жанр
+      tags:
+      - genres
+  /api/v1/genres/groups:
+    patch:
+      consumes:
+      - application/json
+      description: Обновляет порядок и локализованные названия группы жанров.
+      parameters:
+      - description: Изменения группы
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/genres.UpdateGroupInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.GroupRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Изменить группу жанров
+      tags:
+      - genres
+    post:
+      consumes:
+      - application/json
+      description: Создаёт пользовательскую группу (навигация) с локализованными названиями.
+      parameters:
+      - description: Группа
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/genres.CreateGroupInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.GroupRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать группу жанров
+      tags:
+      - genres
+  /api/v1/genres/groups/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет пользовательскую группу жанров (встроенные и непустые удалить
+        нельзя).
+      parameters:
+      - description: ID группы
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteGenreGroupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить группу жанров
+      tags:
+      - genres
+  /api/v1/genres/manage:
+    get:
+      description: Группы и жанры с order/origin/names для управления справочником
+        в админке.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.AdminCatalog'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Админский справочник жанров
       tags:
       - genres
   /api/v1/genres/raw:

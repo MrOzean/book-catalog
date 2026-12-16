@@ -214,6 +214,18 @@ describe('ReaderPage', () => {
     expect(title?.textContent).toContain('Война и мир');
   });
 
+  it('returns to the page the reader was opened from', async () => {
+    const fixture = await setup({
+      format: 'fb2',
+      publication: 'pub-1',
+      returnTo: '/reading?tab=history'
+    });
+    await openBook(fixture);
+
+    const back: HTMLAnchorElement | null = fixture.nativeElement.querySelector('a.reader__back');
+    expect(back?.getAttribute('href')).toBe('/reading?tab=history');
+  });
+
   it('uploads multiple custom fonts and applies weight/italic styles to the engine', async () => {
     const fixture = await setup();
     await openBook(fixture);

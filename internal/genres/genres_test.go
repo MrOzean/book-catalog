@@ -319,7 +319,7 @@ func TestSeedPreservesEditedBuiltinAlias(t *testing.T) {
 func TestCustomGenreCRUDAndUniqueAlias(t *testing.T) {
 	env := setupGenresTest(t)
 	record, err := env.service.CreateGenre(env.ctx, genres.CreateGenreInput{
-		ID: "webnovel", Code: "webnovel", GroupID: "group:prose", Order: 999,
+		ID: "webnovel", GroupID: "group:prose", Order: 999,
 		Names: map[string]string{"ru": "Веб-роман", "en": "Web novel"},
 	})
 	if err != nil {
@@ -327,6 +327,15 @@ func TestCustomGenreCRUDAndUniqueAlias(t *testing.T) {
 	}
 	if record.Origin != "custom" || record.Names["ru"] != "Веб-роман" {
 		t.Errorf("CreateGenre() = %+v", record)
+	}
+	record, err = env.service.UpdateGenre(env.ctx, genres.UpdateGenreInput{
+		ID: "webnovel", RemoveNames: []string{"en"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateGenre(remove en) error = %v", err)
+	}
+	if _, exists := record.Names["en"]; exists {
+		t.Errorf("UpdateGenre(remove en) left en name: %+v", record)
 	}
 	if _, ok := env.service.Resolve("Веб-роман"); ok {
 		t.Error("custom genre name must not become an alias automatically")
@@ -351,6 +360,133 @@ func TestCustomGenreCRUDAndUniqueAlias(t *testing.T) {
 		t.Error("builtin genre deletion unexpectedly succeeded")
 	}
 	_ = alias
+}
+
+func TestGroupCRUDAndAdminCatalog(t *testing.T) {
+	env := setupGenresTest(t)
+	group, err := env.service.CreateGroup(env.ctx, genres.CreateGroupInput{
+		ID: "group:web", Order: 999,
+		Names: map[string]string{"ru": "Сеть", "en": "Web"},
+	})
+	if err != nil {
+		t.Fatalf("CreateGroup() error = %v", err)
+	}
+	if group.Origin != "custom" || group.Names["ru"] != "Сеть" {
+		t.Errorf("CreateGroup() = %+v", group)
+	}
+	if _, err := env.service.CreateGroup(env.ctx, genres.CreateGroupInput{
+		ID: "group:web", Names: map[string]string{"ru": "Дубль"},
+	}); err == nil {
+		t.Error("duplicate group creation unexpectedly succeeded")
+	}
+	order := 1
+	updated, err := env.service.UpdateGroup(env.ctx, genres.UpdateGroupInput{
+		ID: "group:web", Order: &order, Names: map[string]string{"ru": "Паутина"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateGroup() error = %v", err)
+	}
+	if updated.Order != 1 || updated.Names["ru"] != "Паутина" {
+		t.Errorf("UpdateGroup() = %+v", updated)
+	}
+	updated, err = env.service.UpdateGroup(env.ctx, genres.UpdateGroupInput{
+		ID: "group:web", RemoveNames: []string{"en"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateGroup(remove en) error = %v", err)
+	}
+	if _, exists := updated.Names["en"]; exists {
+		t.Errorf("UpdateGroup(remove en) left en name: %+v", updated)
+	}
+	if _, err := env.service.UpdateGroup(env.ctx, genres.UpdateGroupInput{
+		ID: "group:web", RemoveNames: []string{"ru"},
+	}); err == nil {
+		t.Error("removing last group name unexpectedly succeeded")
+	}
+	if _, err := env.service.CreateGenre(env.ctx, genres.CreateGenreInput{
+		ID: "web_lit", GroupID: "group:web", Names: map[string]string{"ru": "Веб-литература"},
+	}); err != nil {
+		t.Fatalf("CreateGenre() in custom group error = %v", err)
+	}
+	if err := env.service.DeleteGroup(env.ctx, "group:web"); err == nil {
+		t.Error("deleting non-empty group unexpectedly succeeded")
+	}
+	if _, err := env.service.DeleteGenre(env.ctx, "web_lit"); err != nil {
+		t.Fatalf("DeleteGenre() error = %v", err)
+	}
+	if err := env.service.DeleteGroup(env.ctx, "group:web"); err != nil {
+		t.Fatalf("DeleteGroup() error = %v", err)
+	}
+	if err := env.service.DeleteGroup(env.ctx, "group:prose"); err == nil {
+		t.Error("deleting builtin group unexpectedly succeeded")
+	}
+	catalog, err := env.service.GetAdminCatalog(env.ctx)
+	if err != nil {
+		t.Fatalf("GetAdminCatalog() error = %v", err)
+	}
+	if len(catalog.Groups) != 24 {
+		t.Fatalf("admin catalog groups = %d, want 24", len(catalog.Groups))
+	}
+}
+
+func TestAssignRawGenresValidatesAllBeforeMutation(t *testing.T) {
+	env := setupGenresTest(t)
+	env.importPublication(t, "a.fb2", []string{"Фанфик имени меня"})
+	rawPage, err := env.service.ListRawGenres(env.ctx, genres.RawGenreQuery{})
+	if err != nil || len(rawPage.Items) != 1 {
+		t.Fatalf("ListRawGenres() = %+v, %v", rawPage, err)
+	}
+	if _, _, err := env.service.AssignRawGenres(env.ctx, []int64{rawPage.Items[0].ID, 99999}, "prose"); err == nil {
+		t.Fatal("AssignRawGenres() with missing raw unexpectedly succeeded")
+	}
+	aliases, err := env.service.ListAliases(env.ctx, genres.AliasQuery{Search: "фанфик имени меня"})
+	if err != nil {
+		t.Fatalf("ListAliases() error = %v", err)
+	}
+	if aliases.Total != 0 {
+		t.Errorf("partial assignment happened: %+v", aliases)
+	}
+	count, _, err := env.service.AssignRawGenres(env.ctx, []int64{rawPage.Items[0].ID}, "prose")
+	if err != nil || count != 1 {
+		t.Fatalf("AssignRawGenres() = %d, %v", count, err)
+	}
+}
+
+func TestSeedPreservesEditedBuiltinNamesAndOrder(t *testing.T) {
+	env := setupGenresTest(t)
+	order := 77
+	updated, err := env.service.UpdateGenre(env.ctx, genres.UpdateGenreInput{
+		ID: "sf_action", Order: &order, Names: map[string]string{"ru": "Правленый жанр"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateGenre() error = %v", err)
+	}
+	if updated.Names["ru"] != "Правленый жанр" {
+		t.Fatalf("UpdateGenre() = %+v", updated)
+	}
+	groupOrder := 88
+	if _, err := env.service.UpdateGroup(env.ctx, genres.UpdateGroupInput{
+		ID: "group:prose", Order: &groupOrder, Names: map[string]string{"ru": "Правленая группа"},
+	}); err != nil {
+		t.Fatalf("UpdateGroup() error = %v", err)
+	}
+	if err := genres.Seed(env.ctx, env.genresDB); err != nil {
+		t.Fatalf("re-Seed() error = %v", err)
+	}
+	catalog, err := env.service.GetAdminCatalog(env.ctx)
+	if err != nil {
+		t.Fatalf("GetAdminCatalog() error = %v", err)
+	}
+	for _, group := range catalog.Groups {
+		if group.ID == "group:prose" && (group.Names["ru"] != "Правленая группа" || group.Order != 88) {
+			t.Errorf("edited group reset after reseed: %+v", group)
+		}
+		for _, genre := range group.Genres {
+			if genre.ID == "sf_action" && (genre.Names["ru"] != "Правленый жанр" || genre.Order != 77) {
+				t.Errorf("edited genre reset after reseed: %+v", genre)
+			}
+		}
+	}
 }
 
 func encodeUUIDForTest(id uuid.UUID) []byte {

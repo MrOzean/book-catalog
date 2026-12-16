@@ -366,7 +366,8 @@ export class ReadingPage {
     return readerLink(
       row.progressFileId ?? row.publication.file?.id,
       row.progressFormat ?? row.publication.file?.format,
-      row.publication.id
+      row.publication.id,
+      this.router.url
     );
   }
 

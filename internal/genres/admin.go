@@ -27,6 +27,8 @@ type Alias struct {
 type AliasQuery struct {
 	GenreID  string
 	Search   string
+	Origin   string
+	Enabled  *bool
 	Page     int
 	PageSize int
 }
@@ -76,7 +78,6 @@ type RawGenrePage struct {
 // CreateGenreInput — создание пользовательского жанра.
 type CreateGenreInput struct {
 	ID      string            `json:"id"`
-	Code    string            `json:"code"`
 	GroupID string            `json:"groupId"`
 	Order   int               `json:"order"`
 	Names   map[string]string `json:"names"`
@@ -84,20 +85,330 @@ type CreateGenreInput struct {
 
 // UpdateGenreInput — обновление жанра/названий.
 type UpdateGenreInput struct {
-	ID      string            `json:"id"`
-	GroupID *string           `json:"groupId,omitempty"`
-	Order   *int              `json:"order,omitempty"`
-	Names   map[string]string `json:"names,omitempty"`
+	ID          string            `json:"id"`
+	GroupID     *string           `json:"groupId,omitempty"`
+	Order       *int              `json:"order,omitempty"`
+	Names       map[string]string `json:"names,omitempty"`
+	RemoveNames []string          `json:"removeNames,omitempty"`
 }
 
 // GenreRecord — запись жанра для админского API.
 type GenreRecord struct {
 	ID      string            `json:"id"`
-	Code    string            `json:"code"`
 	GroupID string            `json:"groupId"`
 	Order   int               `json:"order"`
 	Origin  string            `json:"origin"`
 	Names   map[string]string `json:"names"`
+}
+
+// AdminGroup — группа справочника для админского каталога.
+type AdminGroup struct {
+	ID     string            `json:"id"`
+	Order  int               `json:"order"`
+	Origin string            `json:"origin"`
+	Names  map[string]string `json:"names"`
+	Genres []GenreRecord     `json:"genres"`
+}
+
+// AdminCatalog — админский справочник жанров: группы и жанры с порядком,
+// происхождением и всеми локализованными названиями.
+type AdminCatalog struct {
+	Languages []string     `json:"languages"`
+	Groups    []AdminGroup `json:"groups"`
+}
+
+// GetAdminCatalog возвращает полный справочник для админского UI.
+func (service *Service) GetAdminCatalog(ctx context.Context) (AdminCatalog, error) {
+	names := make(map[string]map[string]string) // entity_type + "\x00" + id -> lang -> name
+	rows, err := service.db.Reader().QueryContext(ctx, `SELECT entity_type, entity_id, lang, name FROM genre_names`)
+	if err != nil {
+		return AdminCatalog{}, fmt.Errorf("query genre names: %w", err)
+	}
+	for rows.Next() {
+		var entityType, entityID, lang, name string
+		if err := rows.Scan(&entityType, &entityID, &lang, &name); err != nil {
+			_ = rows.Close()
+			return AdminCatalog{}, fmt.Errorf("scan genre name: %w", err)
+		}
+		key := entityType + "\x00" + entityID
+		if names[key] == nil {
+			names[key] = make(map[string]string)
+		}
+		names[key][lang] = name
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return AdminCatalog{}, fmt.Errorf("iterate genre names: %w", err)
+	}
+	_ = rows.Close()
+
+	groupRows, err := service.db.Reader().QueryContext(ctx, `
+		SELECT id, sort_order, origin FROM genre_groups ORDER BY sort_order, id
+	`)
+	if err != nil {
+		return AdminCatalog{}, fmt.Errorf("query genre groups: %w", err)
+	}
+	groups := make([]AdminGroup, 0)
+	groupIndex := make(map[string]int)
+	for groupRows.Next() {
+		var group AdminGroup
+		if err := groupRows.Scan(&group.ID, &group.Order, &group.Origin); err != nil {
+			_ = groupRows.Close()
+			return AdminCatalog{}, fmt.Errorf("scan genre group: %w", err)
+		}
+		if group.Names = names["group\x00"+group.ID]; group.Names == nil {
+			group.Names = map[string]string{}
+		}
+		group.Genres = make([]GenreRecord, 0)
+		groupIndex[group.ID] = len(groups)
+		groups = append(groups, group)
+	}
+	if err := groupRows.Err(); err != nil {
+		_ = groupRows.Close()
+		return AdminCatalog{}, fmt.Errorf("iterate genre groups: %w", err)
+	}
+	_ = groupRows.Close()
+
+	genreRows, err := service.db.Reader().QueryContext(ctx, `
+		SELECT id, group_id, sort_order, origin FROM genres ORDER BY group_id, sort_order, id
+	`)
+	if err != nil {
+		return AdminCatalog{}, fmt.Errorf("query genres: %w", err)
+	}
+	for genreRows.Next() {
+		var genre GenreRecord
+		if err := genreRows.Scan(&genre.ID, &genre.GroupID, &genre.Order, &genre.Origin); err != nil {
+			_ = genreRows.Close()
+			return AdminCatalog{}, fmt.Errorf("scan genre: %w", err)
+		}
+		index, ok := groupIndex[genre.GroupID]
+		if !ok {
+			continue
+		}
+		genre.Names = names["genre\x00"+genre.ID]
+		if genre.Names == nil {
+			genre.Names = map[string]string{}
+		}
+		groups[index].Genres = append(groups[index].Genres, genre)
+	}
+	if err := genreRows.Err(); err != nil {
+		_ = genreRows.Close()
+		return AdminCatalog{}, fmt.Errorf("iterate genres: %w", err)
+	}
+	_ = genreRows.Close()
+	return AdminCatalog{Languages: service.orderedLanguages(), Groups: groups}, nil
+}
+
+// GroupRecord — запись группы жанров для админского API.
+type GroupRecord struct {
+	ID     string            `json:"id"`
+	Order  int               `json:"order"`
+	Origin string            `json:"origin"`
+	Names  map[string]string `json:"names"`
+}
+
+// CreateGroupInput — создание пользовательской группы жанров.
+type CreateGroupInput struct {
+	ID    string            `json:"id"`
+	Order int               `json:"order"`
+	Names map[string]string `json:"names"`
+}
+
+// UpdateGroupInput — обновление порядка и названий группы.
+type UpdateGroupInput struct {
+	ID          string            `json:"id"`
+	Order       *int              `json:"order,omitempty"`
+	Names       map[string]string `json:"names,omitempty"`
+	RemoveNames []string          `json:"removeNames,omitempty"`
+}
+
+// CreateGroup создаёт пользовательскую группу жанров (навигация).
+func (service *Service) CreateGroup(ctx context.Context, input CreateGroupInput) (GroupRecord, error) {
+	input.ID = strings.TrimSpace(input.ID)
+	if input.ID == "" {
+		return GroupRecord{}, fmt.Errorf("%w: id is required", ErrValidation)
+	}
+	if len(input.Names) == 0 {
+		return GroupRecord{}, fmt.Errorf("%w: at least one localized name is required", ErrValidation)
+	}
+	if err := service.ensureGroupIDFree(ctx, input.ID); err != nil {
+		return GroupRecord{}, err
+	}
+	for lang, name := range input.Names {
+		if err := validateName(lang, name); err != nil {
+			return GroupRecord{}, err
+		}
+	}
+	now := formatTime(time.Now().UTC())
+	tx, err := service.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return GroupRecord{}, fmt.Errorf("begin create genre group: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO genre_groups (id, sort_order, origin, created_at, updated_at)
+		VALUES (?, ?, 'custom', ?, ?)
+	`, input.ID, input.Order, now, now); err != nil {
+		return GroupRecord{}, fmt.Errorf("insert genre group: %w", err)
+	}
+	for lang, name := range input.Names {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO genre_names (entity_type, entity_id, lang, name)
+			VALUES ('group', ?, ?, ?)
+			ON CONFLICT (entity_type, entity_id, lang) DO UPDATE SET name = excluded.name
+		`, input.ID, lang, strings.TrimSpace(name)); err != nil {
+			return GroupRecord{}, fmt.Errorf("insert genre group name: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return GroupRecord{}, fmt.Errorf("commit create genre group: %w", err)
+	}
+	if err := service.ReloadCache(ctx); err != nil {
+		return GroupRecord{}, err
+	}
+	return service.getGroupRecord(ctx, input.ID)
+}
+
+func (service *Service) ensureGroupIDFree(ctx context.Context, id string) error {
+	var existing string
+	err := service.db.Reader().QueryRowContext(ctx,
+		`SELECT id FROM genre_groups WHERE id = ?`, id,
+	).Scan(&existing)
+	if err == nil {
+		return fmt.Errorf("%w: genre group %q already exists", ErrConflict, id)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check genre group uniqueness: %w", err)
+	}
+	return nil
+}
+
+// UpdateGroup обновляет порядок и локализованные названия группы.
+func (service *Service) UpdateGroup(ctx context.Context, input UpdateGroupInput) (GroupRecord, error) {
+	input.ID = strings.TrimSpace(input.ID)
+	current, err := service.getGroupRecord(ctx, input.ID)
+	if err != nil {
+		return GroupRecord{}, err
+	}
+	if input.Order != nil {
+		current.Order = *input.Order
+	}
+	for lang, name := range input.Names {
+		if err := validateName(lang, name); err != nil {
+			return GroupRecord{}, err
+		}
+	}
+	removed := removableLanguages(input.Names, input.RemoveNames)
+	if err := ensureNamesRemain(remainingNames(current.Names, input.Names, removed)); err != nil {
+		return GroupRecord{}, err
+	}
+	now := formatTime(time.Now().UTC())
+	tx, err := service.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return GroupRecord{}, fmt.Errorf("begin update genre group: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE genre_groups SET sort_order = ?, updated_at = ? WHERE id = ?
+	`, current.Order, now, input.ID); err != nil {
+		return GroupRecord{}, fmt.Errorf("update genre group: %w", err)
+	}
+	for lang := range removed {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM genre_names WHERE entity_type = 'group' AND entity_id = ? AND lang = ?
+		`, input.ID, lang); err != nil {
+			return GroupRecord{}, fmt.Errorf("delete genre group name: %w", err)
+		}
+	}
+	for lang, name := range input.Names {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO genre_names (entity_type, entity_id, lang, name)
+			VALUES ('group', ?, ?, ?)
+			ON CONFLICT (entity_type, entity_id, lang) DO UPDATE SET name = excluded.name
+		`, input.ID, lang, strings.TrimSpace(name)); err != nil {
+			return GroupRecord{}, fmt.Errorf("update genre group name: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return GroupRecord{}, fmt.Errorf("commit update genre group: %w", err)
+	}
+	if err := service.ReloadCache(ctx); err != nil {
+		return GroupRecord{}, err
+	}
+	return service.getGroupRecord(ctx, input.ID)
+}
+
+// DeleteGroup удаляет пользовательскую группу, только если в ней нет жанров.
+func (service *Service) DeleteGroup(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	record, err := service.getGroupRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if record.Origin != "custom" {
+		return fmt.Errorf("%w: builtin genre group cannot be deleted", ErrValidation)
+	}
+	var count int
+	if err := service.db.Reader().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM genres WHERE group_id = ?`, id,
+	).Scan(&count); err != nil {
+		return fmt.Errorf("count genres in group: %w", err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: genre group is not empty (%d genres)", ErrConflict, count)
+	}
+	tx, err := service.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete genre group: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM genre_names WHERE entity_type = 'group' AND entity_id = ?
+	`, id); err != nil {
+		return fmt.Errorf("delete genre group names: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM genre_groups WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("delete genre group: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete genre group: %w", err)
+	}
+	if err := service.ReloadCache(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (service *Service) getGroupRecord(ctx context.Context, id string) (GroupRecord, error) {
+	var record GroupRecord
+	err := service.db.Reader().QueryRowContext(ctx, `
+		SELECT id, sort_order, origin FROM genre_groups WHERE id = ?
+	`, id).Scan(&record.ID, &record.Order, &record.Origin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GroupRecord{}, fmt.Errorf("%w: genre group %q", ErrNotFound, id)
+	}
+	if err != nil {
+		return GroupRecord{}, fmt.Errorf("get genre group: %w", err)
+	}
+	record.Names = make(map[string]string)
+	rows, err := service.db.Reader().QueryContext(ctx, `
+		SELECT lang, name FROM genre_names WHERE entity_type = 'group' AND entity_id = ?
+	`, id)
+	if err != nil {
+		return GroupRecord{}, fmt.Errorf("query genre group names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lang, name string
+		if err := rows.Scan(&lang, &name); err != nil {
+			return GroupRecord{}, fmt.Errorf("scan genre group name: %w", err)
+		}
+		record.Names[lang] = name
+	}
+	if err := rows.Err(); err != nil {
+		return GroupRecord{}, fmt.Errorf("iterate genre group names: %w", err)
+	}
+	return record, nil
 }
 
 // ListAliases возвращает страницу алиасов с фильтрами.
@@ -121,6 +432,21 @@ func (service *Service) ListAliases(ctx context.Context, query AliasQuery) (Alia
 	if search := Normalize(query.Search); search != "" {
 		where.WriteString(` AND alias_norm LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+escapeLike(search)+"%")
+	}
+	if origin := strings.TrimSpace(query.Origin); origin != "" {
+		if origin != "builtin" && origin != "custom" {
+			return AliasPage{}, fmt.Errorf("%w: origin must be builtin or custom", ErrValidation)
+		}
+		where.WriteString(" AND origin = ?")
+		args = append(args, origin)
+	}
+	if query.Enabled != nil {
+		where.WriteString(" AND enabled = ?")
+		if *query.Enabled {
+			args = append(args, 1)
+		} else {
+			args = append(args, 0)
+		}
 	}
 	var total int
 	if err := service.db.Reader().QueryRowContext(ctx,
@@ -438,6 +764,36 @@ func (service *Service) AssignRawGenre(ctx context.Context, rawID int64, genreID
 	return updated, append(affected, raw.Norm), nil
 }
 
+// AssignRawGenres назначает несколько сырых значений на один жанр.
+// Сначала проверяет жанр и существование всех сырых значений, чтобы не
+// применять назначение частично при ошибке валидации.
+func (service *Service) AssignRawGenres(ctx context.Context, rawIDs []int64, genreID string) (int, []string, error) {
+	if len(rawIDs) == 0 || len(rawIDs) > 100 {
+		return 0, nil, fmt.Errorf("%w: rawIds must contain from 1 to 100 items", ErrValidation)
+	}
+	genreID = strings.TrimSpace(genreID)
+	if genreID == "" {
+		return 0, nil, fmt.Errorf("%w: genreId is required", ErrValidation)
+	}
+	if err := service.ensureGenreExists(ctx, genreID); err != nil {
+		return 0, nil, err
+	}
+	for _, rawID := range rawIDs {
+		if _, err := service.GetRawGenre(ctx, rawID); err != nil {
+			return 0, nil, err
+		}
+	}
+	norms := make([]string, 0, len(rawIDs))
+	for _, rawID := range rawIDs {
+		_, affected, err := service.AssignRawGenre(ctx, rawID, genreID)
+		if err != nil {
+			return 0, nil, err
+		}
+		norms = append(norms, affected...)
+	}
+	return len(rawIDs), norms, nil
+}
+
 // GetRawGenre возвращает сырое значение по ID.
 func (service *Service) GetRawGenre(ctx context.Context, id int64) (RawGenre, error) {
 	if service.catalogDB == nil {
@@ -463,13 +819,9 @@ func (service *Service) GetRawGenre(ctx context.Context, id int64) (RawGenre, er
 // CreateGenre создаёт пользовательский листовой жанр.
 func (service *Service) CreateGenre(ctx context.Context, input CreateGenreInput) (GenreRecord, error) {
 	input.ID = strings.TrimSpace(input.ID)
-	input.Code = strings.TrimSpace(input.Code)
 	input.GroupID = strings.TrimSpace(input.GroupID)
 	if input.ID == "" {
 		return GenreRecord{}, fmt.Errorf("%w: id is required", ErrValidation)
-	}
-	if input.Code == "" {
-		input.Code = input.ID
 	}
 	if input.GroupID == "" {
 		return GenreRecord{}, fmt.Errorf("%w: groupId is required", ErrValidation)
@@ -485,7 +837,7 @@ func (service *Service) CreateGenre(ctx context.Context, input CreateGenreInput)
 	if err != nil {
 		return GenreRecord{}, fmt.Errorf("check genre group: %w", err)
 	}
-	if err := service.ensureGenreIDFree(ctx, input.ID, input.Code); err != nil {
+	if err := service.ensureGenreIDFree(ctx, input.ID); err != nil {
 		return GenreRecord{}, err
 	}
 	for lang, name := range input.Names {
@@ -500,9 +852,9 @@ func (service *Service) CreateGenre(ctx context.Context, input CreateGenreInput)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO genres (id, group_id, code, sort_order, origin, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'custom', ?, ?)
-	`, input.ID, input.GroupID, input.Code, input.Order, now, now); err != nil {
+		INSERT INTO genres (id, group_id, sort_order, origin, created_at, updated_at)
+		VALUES (?, ?, ?, 'custom', ?, ?)
+	`, input.ID, input.GroupID, input.Order, now, now); err != nil {
 		return GenreRecord{}, fmt.Errorf("insert genre: %w", err)
 	}
 	for lang, name := range input.Names {
@@ -523,13 +875,13 @@ func (service *Service) CreateGenre(ctx context.Context, input CreateGenreInput)
 	return service.getGenreRecord(ctx, input.ID)
 }
 
-func (service *Service) ensureGenreIDFree(ctx context.Context, id, code string) error {
+func (service *Service) ensureGenreIDFree(ctx context.Context, id string) error {
 	var existing string
 	err := service.db.Reader().QueryRowContext(ctx,
-		`SELECT id FROM genres WHERE id = ? OR code = ? LIMIT 1`, id, code,
+		`SELECT id FROM genres WHERE id = ?`, id,
 	).Scan(&existing)
 	if err == nil {
-		return fmt.Errorf("%w: genre id/code %q already exists (id %s)", ErrConflict, id, existing)
+		return fmt.Errorf("%w: genre %q already exists", ErrConflict, id)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("check genre uniqueness: %w", err)
@@ -564,6 +916,10 @@ func (service *Service) UpdateGenre(ctx context.Context, input UpdateGenreInput)
 			return GenreRecord{}, err
 		}
 	}
+	removed := removableLanguages(input.Names, input.RemoveNames)
+	if err := ensureNamesRemain(remainingNames(current.Names, input.Names, removed)); err != nil {
+		return GenreRecord{}, err
+	}
 	now := formatTime(time.Now().UTC())
 	tx, err := service.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
@@ -574,6 +930,13 @@ func (service *Service) UpdateGenre(ctx context.Context, input UpdateGenreInput)
 		UPDATE genres SET group_id = ?, sort_order = ?, updated_at = ? WHERE id = ?
 	`, current.GroupID, current.Order, now, input.ID); err != nil {
 		return GenreRecord{}, fmt.Errorf("update genre: %w", err)
+	}
+	for lang := range removed {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM genre_names WHERE entity_type = 'genre' AND entity_id = ? AND lang = ?
+		`, input.ID, lang); err != nil {
+			return GenreRecord{}, fmt.Errorf("delete genre name: %w", err)
+		}
 	}
 	for lang, name := range input.Names {
 		if _, err := tx.ExecContext(ctx, `
@@ -625,8 +988,21 @@ func (service *Service) DeleteGenre(ctx context.Context, id string) ([]string, e
 		return nil, fmt.Errorf("iterate genre aliases before delete: %w", err)
 	}
 	_ = rows.Close()
-	if _, err := service.db.Writer().ExecContext(ctx, `DELETE FROM genres WHERE id = ?`, id); err != nil {
+	tx, err := service.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin delete genre: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM genre_names WHERE entity_type = 'genre' AND entity_id = ?
+	`, id); err != nil {
+		return nil, fmt.Errorf("delete genre names: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM genres WHERE id = ?`, id); err != nil {
 		return nil, fmt.Errorf("delete genre: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit delete genre: %w", err)
 	}
 	if err := service.ReloadCache(ctx); err != nil {
 		return nil, err
@@ -637,8 +1013,8 @@ func (service *Service) DeleteGenre(ctx context.Context, id string) ([]string, e
 func (service *Service) getGenreRecord(ctx context.Context, id string) (GenreRecord, error) {
 	var record GenreRecord
 	err := service.db.Reader().QueryRowContext(ctx, `
-		SELECT id, code, group_id, sort_order, origin FROM genres WHERE id = ?
-	`, id).Scan(&record.ID, &record.Code, &record.GroupID, &record.Order, &record.Origin)
+		SELECT id, group_id, sort_order, origin FROM genres WHERE id = ?
+	`, id).Scan(&record.ID, &record.GroupID, &record.Order, &record.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GenreRecord{}, fmt.Errorf("%w: genre %q", ErrNotFound, id)
 	}
@@ -664,6 +1040,43 @@ func (service *Service) getGenreRecord(ctx context.Context, id string) (GenreRec
 		return GenreRecord{}, fmt.Errorf("iterate genre names: %w", err)
 	}
 	return record, nil
+}
+
+// removableLanguages возвращает языки, которые нужно удалить: перечисленные
+// в removeNames и не переданные заново в names.
+func removableLanguages(names map[string]string, removeNames []string) map[string]struct{} {
+	removed := make(map[string]struct{}, len(removeNames))
+	for _, lang := range removeNames {
+		lang = strings.TrimSpace(lang)
+		if lang == "" {
+			continue
+		}
+		if _, overwritten := names[lang]; overwritten {
+			continue
+		}
+		removed[lang] = struct{}{}
+	}
+	return removed
+}
+
+func remainingNames(current, updates map[string]string, removed map[string]struct{}) map[string]string {
+	result := make(map[string]string, len(current)+len(updates))
+	for lang, name := range current {
+		if _, drop := removed[lang]; !drop {
+			result[lang] = name
+		}
+	}
+	for lang, name := range updates {
+		result[lang] = name
+	}
+	return result
+}
+
+func ensureNamesRemain(names map[string]string) error {
+	if len(names) == 0 {
+		return fmt.Errorf("%w: at least one localized name is required", ErrValidation)
+	}
+	return nil
 }
 
 func escapeLike(value string) string {

@@ -12,7 +12,6 @@ import { findGenre, genreTreeNodes, GenreTreeGroup } from './genre-tree';
 
 interface BackendGenre {
   id?: string;
-  code?: string;
   names?: Record<string, string>;
 }
 
@@ -125,12 +124,13 @@ function localizeGroups(dictionary: BackendDictionary | null, language: string):
   return dictionary.groups
     .filter((group): group is BackendGroup => Boolean(group))
     .map((group) => {
-      const groupCode = group.code || group.id || '';
+      const groupId = group.id || '';
+      const groupCode = groupId.startsWith('group:') ? groupId.slice(6) : groupId;
       return {
         code: groupCode,
         name: localized(group.names, groupCode),
         genres: (group.genres ?? []).map((genre) => {
-          const code = genre.code || genre.id || '';
+          const code = genre.id || '';
           return { code, name: localized(genre.names, code) };
         })
       };

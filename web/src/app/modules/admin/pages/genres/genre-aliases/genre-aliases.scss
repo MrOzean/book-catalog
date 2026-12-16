@@ -1,0 +1,30 @@
+:host {
+  display: block;
+}
+
+.genre-aliases__alias {
+  font-weight: 500;
+}
+
+.genre-aliases__norm {
+  color: var(--color-muted);
+  font-size: 0.82rem;
+}
+
+.genre-aliases__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.genre-aliases__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.genre-aliases__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

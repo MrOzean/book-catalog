@@ -283,9 +283,13 @@ func (s *Server) routes() {
 
 	if s.deps.Genres != nil {
 		s.mux.HandleFunc("GET /api/v1/genres", s.requireAuth(s.handleGetGenres))
+		s.mux.HandleFunc("GET /api/v1/genres/manage", s.requireAdmin(s.handleGetAdminGenres))
 		s.mux.HandleFunc("POST /api/v1/genres", s.requireAdmin(s.handleCreateGenre))
 		s.mux.HandleFunc("PATCH /api/v1/genres", s.requireAdmin(s.handleUpdateGenre))
 		s.mux.HandleFunc("POST /api/v1/genres/delete", s.requireAdmin(s.handleDeleteGenre))
+		s.mux.HandleFunc("POST /api/v1/genres/groups", s.requireAdmin(s.handleCreateGenreGroup))
+		s.mux.HandleFunc("PATCH /api/v1/genres/groups", s.requireAdmin(s.handleUpdateGenreGroup))
+		s.mux.HandleFunc("POST /api/v1/genres/groups/delete", s.requireAdmin(s.handleDeleteGenreGroup))
 		s.mux.HandleFunc("GET /api/v1/genres/aliases", s.requireAdmin(s.handleListGenreAliases))
 		s.mux.HandleFunc("POST /api/v1/genres/aliases", s.requireAdmin(s.handleCreateGenreAlias))
 		s.mux.HandleFunc("PATCH /api/v1/genres/aliases", s.requireAdmin(s.handleUpdateGenreAlias))

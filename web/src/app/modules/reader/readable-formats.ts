@@ -19,6 +19,38 @@ export function isReadableFormat(format?: string | null): boolean {
 }
 
 /**
+ * URL возврата из читалки: только внутренний путь, не ведущий обратно в
+ * читалку. Главная уводит в «Моё чтение», остальные страницы сохраняются
+ * вместе с query (вкладка/страница полок, фильтры каталога).
+ */
+export function readerReturnTo(url: string | null | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return null;
+  }
+  const path = trimmed.split(/[?#]/, 1)[0] || '/';
+  if (path === '/read' || path.startsWith('/read/')) {
+    return null;
+  }
+  return path === '/' ? '/reading' : trimmed;
+}
+
+/** Куда ведёт кнопка «Назад» читалки: источник открытия, иначе карточка/каталог. */
+export function readerBackTarget(
+  returnTo: string | null | undefined,
+  publicationId: string | null | undefined,
+): string | string[] {
+  const target = readerReturnTo(returnTo);
+  if (target) {
+    return target;
+  }
+  return publicationId ? ['/catalog', publicationId] : ['/catalog'];
+}
+
+/**
  * Ссылка на читалку для файла; null — формат не читается в браузере.
  * Единая точка построения /read-ссылок (главная, полки, история).
  */
@@ -26,13 +58,22 @@ export function readerLink(
   fileId: string | undefined,
   format: string | undefined,
   publicationId: string | undefined,
+  currentUrl?: string | null,
 ): { commands: string[]; queryParams: Record<string, string> } | null {
   const source = fileId && format ? resolveBookSource(fileId, format) : null;
   if (!source || !publicationId) {
     return null;
   }
+  const queryParams: Record<string, string> = {
+    format: source.sourceFormat,
+    publication: publicationId,
+  };
+  const returnTo = readerReturnTo(currentUrl);
+  if (returnTo) {
+    queryParams['returnTo'] = returnTo;
+  }
   return {
     commands: ['/read', source.fileId],
-    queryParams: { format: source.sourceFormat, publication: publicationId },
+    queryParams,
   };
 }

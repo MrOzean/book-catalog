@@ -1,0 +1,30 @@
+:host {
+  display: block;
+}
+
+.raw-genres__check {
+  width: 44px;
+}
+
+.raw-genres__norm {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.raw-genres__form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.raw-genres__hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.raw-genres__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -391,6 +391,18 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Происхождение: builtin или custom",
+                        "name": "origin",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Фильтр по включённости",
+                        "name": "enabled",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Страница (с 1)",
                         "name": "page",
@@ -408,6 +420,12 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/genres.AliasPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     },
                     "500": {
@@ -598,6 +616,177 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/genres/groups": {
+            "post": {
+                "description": "Создаёт пользовательскую группу (навигация) с локализованными названиями.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "genres"
+                ],
+                "summary": "Создать группу жанров",
+                "parameters": [
+                    {
+                        "description": "Группа",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/genres.CreateGroupInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/genres.GroupRecord"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "description": "Обновляет порядок и локализованные названия группы жанров.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "genres"
+                ],
+                "summary": "Изменить группу жанров",
+                "parameters": [
+                    {
+                        "description": "Изменения группы",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/genres.UpdateGroupInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/genres.GroupRecord"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/genres/groups/delete": {
+            "post": {
+                "description": "Удаляет пользовательскую группу жанров (встроенные и непустые удалить нельзя).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "genres"
+                ],
+                "summary": "Удалить группу жанров",
+                "parameters": [
+                    {
+                        "description": "ID группы",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteGenreGroupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/genres/manage": {
+            "get": {
+                "description": "Группы и жанры с order/origin/names для управления справочником в админке.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "genres"
+                ],
+                "summary": "Админский справочник жанров",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/genres.AdminCatalog"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -4838,6 +5027,49 @@ const docTemplate = `{
                 }
             }
         },
+        "genres.AdminCatalog": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/genres.AdminGroup"
+                    }
+                },
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "genres.AdminGroup": {
+            "type": "object",
+            "properties": {
+                "genres": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/genres.GenreRecord"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "names": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "order": {
+                    "type": "integer"
+                },
+                "origin": {
+                    "type": "string"
+                }
+            }
+        },
         "genres.Alias": {
             "type": "object",
             "properties": {
@@ -4893,12 +5125,26 @@ const docTemplate = `{
         "genres.CreateGenreInput": {
             "type": "object",
             "properties": {
-                "code": {
-                    "type": "string"
-                },
                 "groupId": {
                     "type": "string"
                 },
+                "id": {
+                    "type": "string"
+                },
+                "names": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "order": {
+                    "type": "integer"
+                }
+            }
+        },
+        "genres.CreateGroupInput": {
+            "type": "object",
+            "properties": {
                 "id": {
                     "type": "string"
                 },
@@ -4933,9 +5179,6 @@ const docTemplate = `{
         "genres.DictionaryGenre": {
             "type": "object",
             "properties": {
-                "code": {
-                    "type": "string"
-                },
                 "id": {
                     "type": "string"
                 },
@@ -4950,9 +5193,6 @@ const docTemplate = `{
         "genres.DictionaryGroup": {
             "type": "object",
             "properties": {
-                "code": {
-                    "type": "string"
-                },
                 "genres": {
                     "type": "array",
                     "items": {
@@ -4973,12 +5213,29 @@ const docTemplate = `{
         "genres.GenreRecord": {
             "type": "object",
             "properties": {
-                "code": {
-                    "type": "string"
-                },
                 "groupId": {
                     "type": "string"
                 },
+                "id": {
+                    "type": "string"
+                },
+                "names": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "order": {
+                    "type": "integer"
+                },
+                "origin": {
+                    "type": "string"
+                }
+            }
+        },
+        "genres.GroupRecord": {
+            "type": "object",
+            "properties": {
                 "id": {
                     "type": "string"
                 },
@@ -5053,6 +5310,35 @@ const docTemplate = `{
                 },
                 "order": {
                     "type": "integer"
+                },
+                "removeNames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "genres.UpdateGroupInput": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "names": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "order": {
+                    "type": "integer"
+                },
+                "removeNames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -5175,6 +5461,14 @@ const docTemplate = `{
             }
         },
         "httpserver.DeleteGenreAliasRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.DeleteGenreGroupRequest": {
             "type": "object",
             "properties": {
                 "id": {

@@ -336,7 +336,7 @@ modules/                     — смысловые блоки = lazy chunks
   home/    home.routes.ts + pages/home/          — главная-дашборд: свежие поступления
            каталога (search API, sort=createdAt:desc) + компактные карточки библиотек
   admin/   admin.routes.ts + admin-layout/ (локальная навигация, провайдер JobLauncher)
-           + pages/libraries/ + pages/library/ + pages/jobs/ + pages/users/
+           + pages/libraries/ + pages/library/ + pages/jobs/ + pages/users/ + pages/genres/
            job-launcher.ts — общий запуск фоновых задач (защита от повторного клика,
            success/409/error-сообщения); провайдер в AdminLayout, состояние общее
            для всех страниц админки
@@ -367,6 +367,18 @@ modules/                     — смысловые блоки = lazy chunks
            nz-popconfirm; свои роль/удаление заблокированы в UI (backend тоже
            защищает: self-delete 400, последний admin 409); серверный текст
            ошибки показывается как есть
+           /admin/genres — управление справочником жанров плоскими пунктами админ-меню
+           (без вложенных вкладок): `genres` — «Справочник жанров» (группы/жанры с
+           order/origin, CRUD кастомных групп и жанров, локализованные названия,
+           общий genre-picker, ремап всех жанров), `genres/raw` — «Сырые значения»
+           (серверные фильтры search/libraryId, выбор пачкой до 100, назначение на
+           жанр), `genres/aliases` — «Алиасы» (фильтры search/genreId/origin/enabled,
+           создание/правка, switch enabled, удаление пользовательских/отключение
+           встроенных). Общее состояние — GenresAdminStore в providers каркаса
+           AdminGenresPage (`GET /api/v1/genres/manage`); после правок справочника
+           вызывается GenreDictionary.refresh(), чтобы каталог видел новые названия
+           без перезагрузки.
+           В /admin/jobs добавлен вид `genres.remap`.
            Роут /admin защищён adminGuard, пункт меню виден по authStore.isAdmin()
   reader/  reader.routes.ts + pages/reader/ — читалка (/read/:fileId?format=&publication=).
            Подробные границы, инварианты и чек-лист новых форматов — в

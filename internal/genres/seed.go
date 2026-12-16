@@ -13,9 +13,9 @@ import (
 
 // Seed заполняет genres.sqlite встроенным каталогом: группы, листовые жанры,
 // локализованные названия и стартовые алиасы (явно перечисленные в JSON).
-// Идемпотентно и безопасно для админских правок: существующие алиасы не
-// перезаписываются и не включаются повторно, пользовательские записи не
-// затрагиваются.
+// Идемпотентно и безопасно для админских правок: существующие группы,
+// жанры, названия и алиасы не перезаписываются и не включаются повторно,
+// пользовательские записи не затрагиваются.
 func Seed(ctx context.Context, db *sqlite.DB) error {
 	catalog, err := BuiltinCatalog()
 	if err != nil {
@@ -30,13 +30,10 @@ func Seed(ctx context.Context, db *sqlite.DB) error {
 
 	for _, group := range catalog.Groups {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO genre_groups (id, code, sort_order, origin, created_at, updated_at)
-			VALUES (?, ?, ?, 'builtin', ?, ?)
-			ON CONFLICT (id) DO UPDATE SET
-				code = excluded.code,
-				sort_order = excluded.sort_order,
-				updated_at = excluded.updated_at
-		`, group.ID, group.Code, group.Order, now, now); err != nil {
+			INSERT INTO genre_groups (id, sort_order, origin, created_at, updated_at)
+			VALUES (?, ?, 'builtin', ?, ?)
+			ON CONFLICT (id) DO NOTHING
+		`, group.ID, group.Order, now, now); err != nil {
 			return fmt.Errorf("seed genre group %s: %w", group.ID, err)
 		}
 		for lang, name := range group.Names {
@@ -46,14 +43,10 @@ func Seed(ctx context.Context, db *sqlite.DB) error {
 		}
 		for _, genre := range group.Genres {
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO genres (id, group_id, code, sort_order, origin, created_at, updated_at)
-				VALUES (?, ?, ?, ?, 'builtin', ?, ?)
-				ON CONFLICT (id) DO UPDATE SET
-					group_id = excluded.group_id,
-					code = excluded.code,
-					sort_order = excluded.sort_order,
-					updated_at = excluded.updated_at
-			`, genre.ID, group.ID, genre.Code, genre.Order, now, now); err != nil {
+				INSERT INTO genres (id, group_id, sort_order, origin, created_at, updated_at)
+				VALUES (?, ?, ?, 'builtin', ?, ?)
+				ON CONFLICT (id) DO NOTHING
+			`, genre.ID, group.ID, genre.Order, now, now); err != nil {
 				return fmt.Errorf("seed genre %s: %w", genre.ID, err)
 			}
 			for lang, name := range genre.Names {
@@ -103,7 +96,7 @@ func upsertName(ctx context.Context, tx *sql.Tx, entityType, entityID, lang, nam
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO genre_names (entity_type, entity_id, lang, name)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT (entity_type, entity_id, lang) DO UPDATE SET name = excluded.name
+		ON CONFLICT (entity_type, entity_id, lang) DO NOTHING
 	`, entityType, entityID, lang, name); err != nil {
 		return fmt.Errorf("seed name %s/%s/%s: %w", entityType, entityID, lang, err)
 	}

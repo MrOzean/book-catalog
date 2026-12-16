@@ -32,6 +32,112 @@ func (s *Server) handleGetGenres(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dictionary)
 }
 
+// handleGetAdminGenres возвращает полный админский справочник: группы и
+// жанры с порядком, происхождением и локализованными названиями.
+//
+//	@Summary		Админский справочник жанров
+//	@Description	Группы и жанры с order/origin/names для управления справочником в админке.
+//	@Tags			genres
+//	@Produce		json
+//	@Success		200	{object}	genres.AdminCatalog
+//	@Failure		500	{object}	ErrorResponse
+//	@Router			/api/v1/genres/manage [get]
+func (s *Server) handleGetAdminGenres(w http.ResponseWriter, r *http.Request) {
+	catalog, err := s.deps.Genres.GetAdminCatalog(r.Context())
+	if err != nil {
+		s.writeGenreError(w, err, "get admin genres")
+		return
+	}
+	writeJSON(w, http.StatusOK, catalog)
+}
+
+// handleCreateGenreGroup создаёт пользовательскую группу жанров.
+//
+//	@Summary		Создать группу жанров
+//	@Description	Создаёт пользовательскую группу (навигация) с локализованными названиями.
+//	@Tags			genres
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		genres.CreateGroupInput	true	"Группа"
+//	@Success		200		{object}	genres.GroupRecord
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/genres/groups [post]
+func (s *Server) handleCreateGenreGroup(w http.ResponseWriter, r *http.Request) {
+	var request genres.CreateGroupInput
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	record, err := s.deps.Genres.CreateGroup(r.Context(), request)
+	if err != nil {
+		s.writeGenreError(w, err, "create genre group")
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+// handleUpdateGenreGroup изменяет порядок и названия группы.
+//
+//	@Summary		Изменить группу жанров
+//	@Description	Обновляет порядок и локализованные названия группы жанров.
+//	@Tags			genres
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		genres.UpdateGroupInput	true	"Изменения группы"
+//	@Success		200		{object}	genres.GroupRecord
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Router			/api/v1/genres/groups [patch]
+func (s *Server) handleUpdateGenreGroup(w http.ResponseWriter, r *http.Request) {
+	var request genres.UpdateGroupInput
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	record, err := s.deps.Genres.UpdateGroup(r.Context(), request)
+	if err != nil {
+		s.writeGenreError(w, err, "update genre group")
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+// DeleteGenreGroupRequest — удаление пользовательской группы.
+type DeleteGenreGroupRequest struct {
+	ID string `json:"id"`
+}
+
+// handleDeleteGenreGroup удаляет пустую пользовательскую группу.
+//
+//	@Summary		Удалить группу жанров
+//	@Description	Удаляет пользовательскую группу жанров (встроенные и непустые удалить нельзя).
+//	@Tags			genres
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		DeleteGenreGroupRequest	true	"ID группы"
+//	@Success		200		{object}	map[string]bool
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		404		{object}	ErrorResponse
+//	@Failure		409		{object}	ErrorResponse
+//	@Router			/api/v1/genres/groups/delete [post]
+func (s *Server) handleDeleteGenreGroup(w http.ResponseWriter, r *http.Request) {
+	var request DeleteGenreGroupRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if strings.TrimSpace(request.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id is required"})
+		return
+	}
+	if err := s.deps.Genres.DeleteGroup(r.Context(), request.ID); err != nil {
+		s.writeGenreError(w, err, "delete genre group")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
 // CreateGenreAliasRequest — создание алиаса жанра.
 type CreateGenreAliasRequest struct {
 	Alias   string `json:"alias"`
@@ -53,9 +159,12 @@ type GenreAliasResponse struct {
 //	@Produce		json
 //	@Param			genreId	query		string	false	"Фильтр по ID жанра"
 //	@Param			search	query		string	false	"Поиск по нормализованному алиасу"
+//	@Param			origin	query		string	false	"Происхождение: builtin или custom"
+//	@Param			enabled	query		bool	false	"Фильтр по включённости"
 //	@Param			page	query		int		false	"Страница (с 1)"
 //	@Param			pageSize	query	int		false	"Размер страницы"
 //	@Success		200	{object}	genres.AliasPage
+//	@Failure		400	{object}	ErrorResponse
 //	@Failure		500	{object}	ErrorResponse
 //	@Router			/api/v1/genres/aliases [get]
 func (s *Server) handleListGenreAliases(w http.ResponseWriter, r *http.Request) {
@@ -63,12 +172,22 @@ func (s *Server) handleListGenreAliases(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	result, err := s.deps.Genres.ListAliases(r.Context(), genres.AliasQuery{
+	query := genres.AliasQuery{
 		GenreID:  r.URL.Query().Get("genreId"),
 		Search:   r.URL.Query().Get("search"),
+		Origin:   strings.TrimSpace(r.URL.Query().Get("origin")),
 		Page:     page,
 		PageSize: pageSize,
-	})
+	}
+	if rawEnabled := strings.TrimSpace(r.URL.Query().Get("enabled")); rawEnabled != "" {
+		enabled, err := strconv.ParseBool(rawEnabled)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enabled must be a boolean"})
+			return
+		}
+		query.Enabled = &enabled
+	}
+	result, err := s.deps.Genres.ListAliases(r.Context(), query)
 	if err != nil {
 		s.writeGenreError(w, err, "list genre aliases")
 		return
@@ -265,22 +384,13 @@ func (s *Server) handleAssignRawGenre(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rawIds must contain from 1 to 100 items"})
 		return
 	}
-	genreID := strings.TrimSpace(request.GenreID)
-	if genreID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "genreId is required"})
+	assigned, norms, err := s.deps.Genres.AssignRawGenres(r.Context(), request.RawIDs, request.GenreID)
+	if err != nil {
+		s.writeGenreError(w, err, "assign raw genre")
 		return
 	}
-	norms := make([]string, 0, len(request.RawIDs))
-	for _, rawID := range request.RawIDs {
-		_, affected, err := s.deps.Genres.AssignRawGenre(r.Context(), rawID, genreID)
-		if err != nil {
-			s.writeGenreError(w, err, "assign raw genre")
-			return
-		}
-		norms = append(norms, affected...)
-	}
 	jobID := s.queueGenreRemap(r.Context(), norms, false)
-	writeJSON(w, http.StatusOK, AssignRawGenreResponse{Assigned: len(request.RawIDs), JobID: jobID})
+	writeJSON(w, http.StatusOK, AssignRawGenreResponse{Assigned: assigned, JobID: jobID})
 }
 
 // RemapGenresRequest — запуск пересчёта жанров (опционально только для

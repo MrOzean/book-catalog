@@ -30,7 +30,7 @@ type Service struct {
 	logger    *slog.Logger
 
 	mu        sync.RWMutex
-	ids       map[string]string // Normalize(id|code) -> id
+	ids       map[string]string // Normalize(id) -> id
 	aliases   map[string]string // Normalize(alias) -> genre id
 	languages []string
 
@@ -67,20 +67,17 @@ func (service *Service) ReloadCache(ctx context.Context) error {
 	aliases := make(map[string]string)
 	languages := make([]string, 0)
 
-	rows, err := service.db.Reader().QueryContext(ctx, `SELECT id, code FROM genres`)
+	rows, err := service.db.Reader().QueryContext(ctx, `SELECT id FROM genres`)
 	if err != nil {
 		return fmt.Errorf("load genre ids: %w", err)
 	}
 	for rows.Next() {
-		var id, code string
-		if err := rows.Scan(&id, &code); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan genre id: %w", err)
 		}
 		ids[Normalize(id)] = id
-		if code != "" {
-			ids[Normalize(code)] = id
-		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -165,7 +162,6 @@ type Dictionary struct {
 // DictionaryGroup — группа справочника с локализованными названиями.
 type DictionaryGroup struct {
 	ID     string            `json:"id"`
-	Code   string            `json:"code"`
 	Names  map[string]string `json:"names"`
 	Genres []DictionaryGenre `json:"genres"`
 }
@@ -173,7 +169,6 @@ type DictionaryGroup struct {
 // DictionaryGenre — листовой жанр с локализованными названиями.
 type DictionaryGenre struct {
 	ID    string            `json:"id"`
-	Code  string            `json:"code"`
 	Names map[string]string `json:"names"`
 }
 
@@ -204,7 +199,7 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 	_ = rows.Close()
 
 	groupRows, err := service.db.Reader().QueryContext(ctx, `
-		SELECT id, code FROM genre_groups ORDER BY sort_order, id
+		SELECT id FROM genre_groups ORDER BY sort_order, id
 	`)
 	if err != nil {
 		return Dictionary{}, fmt.Errorf("query genre groups: %w", err)
@@ -212,15 +207,14 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 	groups := make([]DictionaryGroup, 0)
 	groupIndex := make(map[string]int)
 	for groupRows.Next() {
-		var id, code string
-		if err := groupRows.Scan(&id, &code); err != nil {
+		var id string
+		if err := groupRows.Scan(&id); err != nil {
 			_ = groupRows.Close()
 			return Dictionary{}, fmt.Errorf("scan genre group: %w", err)
 		}
 		groupIndex[id] = len(groups)
 		groups = append(groups, DictionaryGroup{
 			ID:     id,
-			Code:   code,
 			Names:  names["group\x00"+id],
 			Genres: make([]DictionaryGenre, 0),
 		})
@@ -232,14 +226,14 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 	_ = groupRows.Close()
 
 	genreRows, err := service.db.Reader().QueryContext(ctx, `
-		SELECT id, code, group_id FROM genres ORDER BY group_id, sort_order, id
+		SELECT id, group_id FROM genres ORDER BY group_id, sort_order, id
 	`)
 	if err != nil {
 		return Dictionary{}, fmt.Errorf("query genres: %w", err)
 	}
 	for genreRows.Next() {
-		var id, code, groupID string
-		if err := genreRows.Scan(&id, &code, &groupID); err != nil {
+		var id, groupID string
+		if err := genreRows.Scan(&id, &groupID); err != nil {
 			_ = genreRows.Close()
 			return Dictionary{}, fmt.Errorf("scan genre: %w", err)
 		}
@@ -249,7 +243,6 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 		}
 		groups[index].Genres = append(groups[index].Genres, DictionaryGenre{
 			ID:    id,
-			Code:  code,
 			Names: names["genre\x00"+id],
 		})
 	}
@@ -259,6 +252,12 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 	}
 	_ = genreRows.Close()
 
+	return Dictionary{Languages: service.orderedLanguages(), Groups: groups}, nil
+}
+
+// orderedLanguages возвращает языки справочника: сначала языки встроенного
+// каталога, затем остальные (например, добавленные администратором).
+func (service *Service) orderedLanguages() []string {
 	service.mu.RLock()
 	languages := append([]string(nil), service.languages...)
 	service.mu.RUnlock()
@@ -272,7 +271,7 @@ func (service *Service) GetDictionary(ctx context.Context) (Dictionary, error) {
 		}
 		languages = append(ordered, languages...)
 	}
-	return Dictionary{Languages: languages, Groups: groups}, nil
+	return languages
 }
 
 func formatTime(value time.Time) string {

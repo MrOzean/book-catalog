@@ -45,7 +45,8 @@ const KINDS: jobs_Kind[] = [
   'library.cleanup',
   'library.refresh_availability',
   'library.enrich',
-  'search.reindex'
+  'search.reindex',
+  'genres.remap'
 ];
 
 /** Применённые фильтры журнала задач; живут в query-параметрах URL. */

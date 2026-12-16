@@ -168,6 +168,107 @@ func aliasesBuiltinID(t *testing.T, server *Server) string {
 	return page.Items[0].ID
 }
 
+func TestGenresAdminCatalogGroupsAndAliasFilters(t *testing.T) {
+	server := newGenresTestServer(t)
+
+	response := performGenreRequest(t, server, http.MethodGet, "/api/v1/genres/manage", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/genres/manage = %d: %s", response.Code, response.Body.String())
+	}
+	var catalog genres.AdminCatalog
+	if err := json.Unmarshal(response.Body.Bytes(), &catalog); err != nil {
+		t.Fatalf("decode admin catalog: %v", err)
+	}
+	if len(catalog.Groups) != 24 || len(catalog.Languages) < 2 {
+		t.Fatalf("admin catalog = %d groups, %d languages", len(catalog.Groups), len(catalog.Languages))
+	}
+	first := catalog.Groups[0]
+	if first.Origin != "builtin" || first.Names["ru"] == "" || len(first.Genres) == 0 || first.Genres[0].Origin != "builtin" {
+		t.Errorf("first admin group = %+v", first)
+	}
+
+	// Группа: создание, изменение, запрет удаления непустой и встроенной.
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/groups", map[string]any{
+		"id": "group:test", "order": 999,
+		"names": map[string]string{"ru": "Тестовая группа", "en": "Test group"},
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("POST groups = %d: %s", response.Code, response.Body.String())
+	}
+	var group genres.GroupRecord
+	if err := json.Unmarshal(response.Body.Bytes(), &group); err != nil {
+		t.Fatalf("decode created group: %v", err)
+	}
+	if group.ID != "group:test" || group.Origin != "custom" {
+		t.Fatalf("created group = %+v", group)
+	}
+	response = performGenreRequest(t, server, http.MethodPatch, "/api/v1/genres/groups", map[string]any{
+		"id": "group:test", "order": 5, "names": map[string]string{"ru": "Новая группа"},
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("PATCH groups = %d: %s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &group); err != nil {
+		t.Fatalf("decode group: %v", err)
+	}
+	if group.Order != 5 || group.Names["ru"] != "Новая группа" || group.Names["en"] != "Test group" {
+		t.Errorf("updated group = %+v", group)
+	}
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres", map[string]any{
+		"id": "test_genre", "groupId": "group:test", "names": map[string]string{"ru": "Тестовый жанр"},
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("POST genre in custom group = %d: %s", response.Code, response.Body.String())
+	}
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/groups/delete", map[string]string{"id": "group:test"})
+	if response.Code != http.StatusConflict {
+		t.Errorf("delete non-empty group status = %d, want 409", response.Code)
+	}
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/delete", map[string]string{"id": "test_genre"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete genre = %d: %s", response.Code, response.Body.String())
+	}
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/groups/delete", map[string]string{"id": "group:test"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete empty group = %d: %s", response.Code, response.Body.String())
+	}
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/groups/delete", map[string]string{"id": "group:prose"})
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("delete builtin group status = %d, want 400", response.Code)
+	}
+
+	// Фильтры алиасов по origin/enabled.
+	builtinID := aliasesBuiltinID(t, server)
+	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres/aliases/delete", map[string]string{"id": builtinID})
+	if response.Code != http.StatusOK {
+		t.Fatalf("disable builtin alias = %d: %s", response.Code, response.Body.String())
+	}
+	response = performGenreRequest(t, server, http.MethodGet, "/api/v1/genres/aliases?origin=builtin&enabled=false", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET aliases filtered = %d: %s", response.Code, response.Body.String())
+	}
+	var disabled genres.AliasPage
+	if err := json.Unmarshal(response.Body.Bytes(), &disabled); err != nil {
+		t.Fatalf("decode filtered aliases: %v", err)
+	}
+	if disabled.Total == 0 {
+		t.Error("expected at least one disabled builtin alias")
+	}
+	for _, alias := range disabled.Items {
+		if alias.Origin != "builtin" || alias.Enabled {
+			t.Errorf("unexpected alias in filtered page: %+v", alias)
+		}
+	}
+	response = performGenreRequest(t, server, http.MethodGet, "/api/v1/genres/aliases?origin=unknown", nil)
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("invalid origin status = %d, want 400", response.Code)
+	}
+	response = performGenreRequest(t, server, http.MethodGet, "/api/v1/genres/aliases?enabled=maybe", nil)
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("invalid enabled status = %d, want 400", response.Code)
+	}
+}
+
 func TestGenresRawAndCustomGenreAPI(t *testing.T) {
 	server := newGenresTestServer(t)
 
@@ -181,7 +282,7 @@ func TestGenresRawAndCustomGenreAPI(t *testing.T) {
 
 	// Пользовательский жанр: создание, изменение названий, удаление.
 	response = performGenreRequest(t, server, http.MethodPost, "/api/v1/genres", map[string]any{
-		"id": "webnovel", "code": "webnovel", "groupId": "group:prose", "order": 999,
+		"id": "webnovel", "groupId": "group:prose", "order": 999,
 		"names": map[string]string{"ru": "Веб-роман", "en": "Web novel"},
 	})
 	if response.Code != http.StatusOK {

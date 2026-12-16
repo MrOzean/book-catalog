@@ -1,0 +1,138 @@
+<section class="raw-genres">
+  <bc-data-table
+    titleKey="admin.genres.raw.title"
+    [headingLevel]="1"
+    emptyKey="admin.genres.raw.empty"
+    [items]="items()"
+    [loading]="loading()"
+    [error]="error()"
+    [trackBy]="byId"
+    [page]="page()"
+    [pageSize]="pageSize"
+    [total]="total()"
+    (pageChange)="changePage($event)"
+    (retry)="load()"
+  >
+    <div dataTableActions>
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        [disabled]="!online() || loading()"
+        (click)="load()"
+      >
+        <span nz-icon nzType="reload"></span>
+        {{ 'common.refresh' | transloco }}
+      </button>
+
+      <button
+        nz-button
+        nzType="primary"
+        type="button"
+        [disabled]="!online() || selected().size === 0"
+        (click)="openAssign()"
+      >
+        <span nz-icon nzType="link"></span>
+        {{ 'admin.genres.raw.assignSelected' | transloco : { count: selected().size } }}
+      </button>
+
+      <bc-filter-drawer
+        [activeCount]="chips().length"
+        [chips]="chips()"
+        (chipRemove)="removeFilter($event)"
+        (opened)="syncDraft()"
+        (apply)="applyFilters()"
+        (reset)="resetFilters()"
+      >
+        <bc-input [label]="'admin.genres.raw.search' | transloco">
+          <input nz-input [(ngModel)]="draft.search" placeholder=" " autocomplete="off" />
+        </bc-input>
+        <bc-select [label]="'admin.genres.raw.colLibrary' | transloco">
+          <nz-select
+            [(ngModel)]="draft.libraryId"
+            nzBlock
+            nzAllowClear
+            nzShowSearch
+            [attr.aria-label]="'admin.genres.raw.colLibrary' | transloco"
+          >
+            @for (library of libraries(); track library.id) {
+              <nz-option [nzValue]="library.id" [nzLabel]="library.name || library.id || ''" />
+            }
+          </nz-select>
+        </bc-select>
+      </bc-filter-drawer>
+    </div>
+
+    <ng-template #head>
+      <tr>
+        <th class="raw-genres__check">
+          <label
+            nz-checkbox
+            [ngModel]="allSelected()"
+            (ngModelChange)="toggleAll($event)"
+            [nzDisabled]="items().length === 0"
+            [attr.aria-label]="'admin.genres.raw.selectAll' | transloco"
+          ></label>
+        </th>
+        <th>{{ 'admin.genres.raw.colDisplay' | transloco }}</th>
+        <th>{{ 'admin.genres.raw.colNorm' | transloco }}</th>
+        <th>{{ 'admin.genres.raw.colPublications' | transloco }}</th>
+      </tr>
+    </ng-template>
+
+    <ng-template #row let-item>
+      <td class="raw-genres__check">
+        <label
+          nz-checkbox
+          [ngModel]="isSelected(item.id)"
+          (ngModelChange)="toggleItem(item.id, $event)"
+          [attr.aria-label]="item.display ?? ''"
+        ></label>
+      </td>
+      <td>{{ item.display }}</td>
+      <td class="raw-genres__norm">{{ item.norm }}</td>
+      <td>{{ item.publications ?? 0 }}</td>
+    </ng-template>
+  </bc-data-table>
+</section>
+
+<nz-drawer
+  [nzVisible]="assignOpen()"
+  [nzTitle]="'admin.genres.raw.assignTitle' | transloco : { count: selected().size }"
+  [nzFooter]="assignFooterTpl"
+  [nzWidth]="420"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeAssign()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="raw-genres__form">
+      @if (assignError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="assignError()" />
+      }
+      <p class="raw-genres__hint">{{ 'admin.genres.raw.assignHint' | transloco }}</p>
+      <bc-genre-picker
+        [label]="'admin.genres.fieldGenre' | transloco"
+        [genreId]="assignGenreId()"
+        (genreIdChange)="assignGenreId.set($event)"
+      />
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #assignFooterTpl>
+  <div class="raw-genres__footer">
+    <button nz-button nzType="default" type="button" [disabled]="assigning()" (click)="closeAssign()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="assigning()"
+      [disabled]="!canAssign()"
+      (click)="assign()"
+    >
+      {{ 'admin.genres.raw.assign' | transloco }}
+    </button>
+  </div>
+</ng-template>

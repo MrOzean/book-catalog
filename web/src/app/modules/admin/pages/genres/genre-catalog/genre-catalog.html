@@ -1,0 +1,369 @@
+<section class="genre-catalog">
+  <h1 class="genre-catalog__title">{{ 'admin.genres.title' | transloco }}</h1>
+
+  <div class="genre-catalog__toolbar">
+    <div class="genre-catalog__search">
+      <span nz-icon nzType="search" aria-hidden="true"></span>
+      <input
+        nz-input
+        type="search"
+        [ngModel]="query()"
+        (ngModelChange)="query.set($event)"
+        [placeholder]="'admin.genres.searchPlaceholder' | transloco"
+        [attr.aria-label]="'admin.genres.searchPlaceholder' | transloco"
+      />
+    </div>
+    <div class="genre-catalog__actions">
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        [disabled]="!online() || store.loading()"
+        (click)="store.reload()"
+      >
+        <span nz-icon nzType="reload"></span>
+        {{ 'common.refresh' | transloco }}
+      </button>
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        [disabled]="!online() || remapping()"
+        nz-popconfirm
+        [nzPopconfirmTitle]="'admin.genres.remapConfirm' | transloco"
+        (nzOnConfirm)="remapAll()"
+      >
+        <span nz-icon nzType="sync"></span>
+        {{ 'admin.genres.remap' | transloco }}
+      </button>
+      <button nz-button nzType="default" type="button" [disabled]="!online()" (click)="openCreateGroup()">
+        <span nz-icon nzType="plus"></span>
+        {{ 'admin.genres.addGroup' | transloco }}
+      </button>
+      <button nz-button nzType="primary" type="button" [disabled]="!online()" (click)="openCreateGenre()">
+        <span nz-icon nzType="plus"></span>
+        {{ 'admin.genres.addGenre' | transloco }}
+      </button>
+    </div>
+  </div>
+
+  <p class="genre-catalog__summary">
+    {{ 'admin.genres.summary' | transloco : { groups: totalGroups(), genres: totalGenres() } }}
+  </p>
+
+  @if (store.error()) {
+    <nz-alert nzType="error" nzShowIcon [nzMessage]="'admin.genres.loadError' | transloco">
+      <button nz-alert-action nz-button nzSize="small" type="button" (click)="store.reload()">
+        {{ 'common.retry' | transloco }}
+      </button>
+    </nz-alert>
+  }
+
+  <nz-spin [nzSpinning]="store.loading()">
+    @if (!store.loading() && !store.error() && filteredGroups().length === 0) {
+      <nz-empty [nzNotFoundContent]="'admin.genres.catalogEmpty' | transloco" />
+    }
+
+    <nz-collapse class="genre-catalog__collapses" nzGhost>
+      @for (group of filteredGroups(); track group.id) {
+        <ng-template #groupHeaderTpl>
+          <div class="genre-catalog__group-title">
+            <h3>{{ groupName(group) }}</h3>
+            <span class="genre-catalog__code">{{ group.id }}</span>
+            <nz-tag>{{ 'admin.genres.order' | transloco }}: {{ group.order ?? 0 }}</nz-tag>
+            <nz-tag [nzColor]="group.origin === 'custom' ? 'blue' : 'default'">
+              {{ 'admin.genres.origin.' + (group.origin || 'builtin') | transloco }}
+            </nz-tag>
+            <nz-tag>{{ 'admin.genres.genresCount' | transloco : { count: (group.genres ?? []).length } }}</nz-tag>
+          </div>
+        </ng-template>
+
+        <ng-template #groupExtraTpl>
+          <div class="genre-catalog__group-actions" (click)="$event.stopPropagation()">
+            <button
+              nz-button
+              nzType="default"
+              nzSize="small"
+              type="button"
+              [disabled]="!online() || isBusy('group:' + group.id)"
+              (click)="openCreateGenre(group.id)"
+            >
+              <span nz-icon nzType="plus"></span>
+              {{ 'admin.genres.addGenre' | transloco }}
+            </button>
+            <button
+              nz-button
+              nzType="default"
+              nzSize="small"
+              type="button"
+              [disabled]="!online() || isBusy('group:' + group.id)"
+              (click)="openEditGroup(group)"
+            >
+              <span nz-icon nzType="edit"></span>
+              {{ 'common.edit' | transloco }}
+            </button>
+            @if (group.origin === 'custom') {
+              <button
+                nz-button
+                nzType="default"
+                nzSize="small"
+                nzDanger
+                type="button"
+                [nzLoading]="isBusy('group:' + group.id)"
+                [disabled]="!online()"
+                nz-popconfirm
+                [nzPopconfirmTitle]="'admin.genres.groupDeleteConfirm' | transloco : { name: groupName(group) }"
+                (nzOnConfirm)="deleteGroup(group)"
+              >
+                <span nz-icon nzType="delete"></span>
+                {{ 'common.delete' | transloco }}
+              </button>
+            }
+          </div>
+        </ng-template>
+
+        <nz-collapse-panel
+          [nzActive]="isGroupExpanded(group)"
+          [nzHeader]="groupHeaderTpl"
+          [nzExtra]="groupExtraTpl"
+          (nzActiveChange)="onGroupActiveChange(group, $event)"
+        >
+          @if (isGroupExpanded(group)) {
+            @if ((group.genres ?? []).length === 0) {
+              <p class="genre-catalog__empty-group">{{ 'admin.genres.groupEmpty' | transloco }}</p>
+            } @else {
+              <ul class="genre-catalog__genres">
+                @for (genre of group.genres ?? []; track genre.id) {
+                  <li class="genre-catalog__genre">
+                    <div class="genre-catalog__genre-info">
+                      <span class="genre-catalog__genre-name">{{ genreName(genre) }}</span>
+                      <span class="genre-catalog__code">{{ genre.id }}</span>
+                      <span class="genre-catalog__order">{{ genre.order ?? 0 }}</span>
+                      <nz-tag [nzColor]="genre.origin === 'custom' ? 'blue' : 'default'">
+                        {{ 'admin.genres.origin.' + (genre.origin || 'builtin') | transloco }}
+                      </nz-tag>
+                    </div>
+                    <div class="genre-catalog__genre-actions">
+                      <button
+                        nz-button
+                        nzType="default"
+                        nzSize="small"
+                        type="button"
+                        [disabled]="!online() || isBusy('genre:' + genre.id)"
+                        (click)="openEditGenre(group, genre)"
+                      >
+                        <span nz-icon nzType="edit"></span>
+                        {{ 'common.edit' | transloco }}
+                      </button>
+                      @if (genre.origin === 'custom') {
+                        <button
+                          nz-button
+                          nzType="default"
+                          nzSize="small"
+                          nzDanger
+                          type="button"
+                          [nzLoading]="isBusy('genre:' + genre.id)"
+                          [disabled]="!online()"
+                          nz-popconfirm
+                          [nzPopconfirmTitle]="'admin.genres.genreDeleteConfirm' | transloco : { name: genreName(genre) }"
+                          (nzOnConfirm)="deleteGenre(genre)"
+                        >
+                          <span nz-icon nzType="delete"></span>
+                          {{ 'common.delete' | transloco }}
+                        </button>
+                      }
+                    </div>
+                  </li>
+                }
+              </ul>
+            }
+          }
+        </nz-collapse-panel>
+      }
+    </nz-collapse>
+  </nz-spin>
+</section>
+
+<nz-drawer
+  [nzVisible]="groupDrawerOpen()"
+  [nzTitle]="(editingGroupId() ? 'admin.genres.editGroup' : 'admin.genres.newGroup') | transloco"
+  [nzFooter]="groupFooterTpl"
+  [nzWidth]="460"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeGroupDrawer()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="genre-catalog__form">
+      @if (groupError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="groupError()" />
+      }
+
+      <bc-input [label]="'admin.genres.groupIdLabel' | transloco" [required]="true">
+        <input
+          nz-input
+          [(ngModel)]="groupForm.id"
+          [disabled]="editingGroupId() !== null"
+          maxlength="128"
+          required
+          placeholder=" "
+          autocomplete="off"
+        />
+      </bc-input>
+
+      <bc-input [label]="'admin.genres.fieldOrder' | transloco">
+        <input nz-input type="number" [(ngModel)]="groupForm.order" placeholder=" " />
+      </bc-input>
+
+      <div class="genre-catalog__names">
+        <span class="genre-catalog__names-label">{{ 'admin.genres.namesLabel' | transloco }}</span>
+        @for (row of groupForm.names; track $index) {
+          <div class="genre-catalog__name-row">
+            <input
+              nz-input
+              class="genre-catalog__name-lang"
+              [(ngModel)]="row.lang"
+              maxlength="35"
+              placeholder="ru"
+              [attr.aria-label]="'admin.genres.fieldLang' | transloco"
+            />
+            <input
+              nz-input
+              [(ngModel)]="row.value"
+              maxlength="300"
+              [placeholder]="'admin.genres.fieldName' | transloco"
+              [attr.aria-label]="'admin.genres.fieldName' | transloco"
+            />
+            <button
+              nz-button
+              nzType="text"
+              nzDanger
+              type="button"
+              [attr.aria-label]="'common.delete' | transloco"
+              (click)="removeGroupNameRow($index)"
+            >
+              <span nz-icon nzType="delete"></span>
+            </button>
+          </div>
+        }
+        <button nz-button nzType="dashed" type="button" (click)="addGroupNameRow()">
+          <span nz-icon nzType="plus"></span>
+          {{ 'admin.genres.addLanguage' | transloco }}
+        </button>
+      </div>
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #groupFooterTpl>
+  <div class="genre-catalog__footer">
+    <button nz-button nzType="default" type="button" [disabled]="groupSaving()" (click)="closeGroupDrawer()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="groupSaving()"
+      [disabled]="!online() || !canSaveGroup()"
+      (click)="saveGroup()"
+    >
+      {{ 'common.save' | transloco }}
+    </button>
+  </div>
+</ng-template>
+
+<nz-drawer
+  [nzVisible]="genreDrawerOpen()"
+  [nzTitle]="(editingGenreId() ? 'admin.genres.editGenre' : 'admin.genres.newGenre') | transloco"
+  [nzFooter]="genreFooterTpl"
+  [nzWidth]="460"
+  [nzMaskClosable]="false"
+  (nzOnClose)="closeGenreDrawer()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="genre-catalog__form">
+      @if (genreError()) {
+        <nz-alert nzType="error" nzShowIcon [nzMessage]="genreError()" />
+      }
+
+      <bc-input [label]="'admin.genres.genreIdLabel' | transloco" [required]="true">
+        <input
+          nz-input
+          [(ngModel)]="genreForm.id"
+          [disabled]="editingGenreId() !== null"
+          maxlength="128"
+          required
+          placeholder=" "
+          autocomplete="off"
+        />
+      </bc-input>
+
+      <bc-select [label]="'admin.genres.fieldGroup' | transloco" [required]="true">
+        <nz-select [(ngModel)]="genreForm.groupId" nzBlock [attr.aria-label]="'admin.genres.fieldGroup' | transloco">
+          @for (option of store.groupOptions(); track option.id) {
+            <nz-option [nzValue]="option.id" [nzLabel]="option.label" />
+          }
+        </nz-select>
+      </bc-select>
+
+      <bc-input [label]="'admin.genres.fieldOrder' | transloco">
+        <input nz-input type="number" [(ngModel)]="genreForm.order" placeholder=" " />
+      </bc-input>
+
+      <div class="genre-catalog__names">
+        <span class="genre-catalog__names-label">{{ 'admin.genres.namesLabel' | transloco }}</span>
+        @for (row of genreForm.names; track $index) {
+          <div class="genre-catalog__name-row">
+            <input
+              nz-input
+              class="genre-catalog__name-lang"
+              [(ngModel)]="row.lang"
+              maxlength="35"
+              placeholder="ru"
+              [attr.aria-label]="'admin.genres.fieldLang' | transloco"
+            />
+            <input
+              nz-input
+              [(ngModel)]="row.value"
+              maxlength="300"
+              [placeholder]="'admin.genres.fieldName' | transloco"
+              [attr.aria-label]="'admin.genres.fieldName' | transloco"
+            />
+            <button
+              nz-button
+              nzType="text"
+              nzDanger
+              type="button"
+              [attr.aria-label]="'common.delete' | transloco"
+              (click)="removeGenreNameRow($index)"
+            >
+              <span nz-icon nzType="delete"></span>
+            </button>
+          </div>
+        }
+        <button nz-button nzType="dashed" type="button" (click)="addGenreNameRow()">
+          <span nz-icon nzType="plus"></span>
+          {{ 'admin.genres.addLanguage' | transloco }}
+        </button>
+      </div>
+    </div>
+  </ng-container>
+</nz-drawer>
+
+<ng-template #genreFooterTpl>
+  <div class="genre-catalog__footer">
+    <button nz-button nzType="default" type="button" [disabled]="genreSaving()" (click)="closeGenreDrawer()">
+      {{ 'common.cancel' | transloco }}
+    </button>
+    <button
+      nz-button
+      nzType="primary"
+      type="button"
+      [nzLoading]="genreSaving()"
+      [disabled]="!online() || !canSaveGenre()"
+      (click)="saveGenre()"
+    >
+      {{ 'common.save' | transloco }}
+    </button>
+  </div>
+</ng-template>

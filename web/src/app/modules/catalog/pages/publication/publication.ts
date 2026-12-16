@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { of } from 'rxjs';
 import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
@@ -55,6 +55,7 @@ import { readerLink } from '@app/modules/reader/readable-formats';
 })
 export class PublicationPage {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly publicationsService = inject(PublicationsService);
   private readonly genreDictionary = inject(GenreDictionary);
   private readonly reading = inject(ReadingStateService);
@@ -126,7 +127,7 @@ export class PublicationPage {
     if (file?.availability === 'missing') {
       return null;
     }
-    return readerLink(file?.id, file?.format, publication?.id);
+    return readerLink(file?.id, file?.format, publication?.id, this.router.url);
   });
 
   /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */
