@@ -7,6 +7,7 @@ import type {
   ReaderCapabilities,
   ReaderLocation,
   ReaderOpenCallbacks,
+  ReaderSearchEngine,
   ReaderSectionInfo,
   ReaderTextAnnotationEngine
 } from './reader-contract';
@@ -31,7 +32,8 @@ const NO_CAPABILITIES: ReaderCapabilities = {
   seek: false,
   typography: false,
   textAnnotations: false,
-  footnotes: false
+  footnotes: false,
+  search: false
 };
 
 /** Координатор открытой книги: source → viewer → restore, навигация и lifecycle. */
@@ -78,6 +80,16 @@ export class ReaderSession {
 
   get textAnnotations(): ReaderTextAnnotationEngine | undefined {
     return this.viewer?.textAnnotations;
+  }
+
+  get search(): ReaderSearchEngine | undefined {
+    return this.viewer?.search;
+  }
+
+  /** Индекс текущего раздела книги (для области поиска «текущая глава»). */
+  currentSectionIndex(): number | null {
+    const locator = this.currentLocator();
+    return locator ? this.viewer?.textAnnotations?.sectionIndexOf(locator) ?? null : null;
   }
 
   async open(host: HTMLElement, request: ReaderOpenRequest, callbacks: ReaderOpenCallbacks): Promise<void> {

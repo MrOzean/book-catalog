@@ -16,6 +16,9 @@
 
   .ant-btn {
     color: inherit;
+    // В шапке до пяти иконочных действий: стандартные 15px padding'и
+    // съедают заголовок и вылезают за узкий телефон.
+    padding-inline: 8px;
 
     &:not(:disabled):hover {
       color: var(--reader-chrome-accent, var(--color-accent));
@@ -77,9 +80,23 @@
   color: var(--reader-chrome-accent, var(--color-accent)) !important;
 }
 
-// На узких экранах подпись кнопки «назад» прячем, остаётся иконка.
+// На узких экранах подпись кнопки «назад» прячем, остаётся иконка,
+// а шапка уплотняется под пять действий.
 @media (max-width: 576px) {
   .reader__back-text {
     display: none;
+  }
+
+  .reader__bar {
+    gap: 4px;
+    padding-inline: 6px;
+
+    .ant-btn {
+      padding-inline: 6px;
+    }
+  }
+
+  .reader__actions {
+    gap: 0;
   }
 }

@@ -11,4 +11,8 @@ export class Overlayer {
         rects: DOMRect[],
         options?: { color?: string; width?: number; writingMode?: string }
     ): SVGGElement
+    static outline(
+        rects: DOMRect[],
+        options?: { color?: string; width?: number; radius?: number }
+    ): SVGGElement
 }

@@ -24,6 +24,7 @@ import type {
 } from '../../reader-contract';
 import { ReaderPrefsService } from '../../reader-prefs';
 import { ReaderProgressService } from '../../reader-progress';
+import { ReaderSearchSession } from '../../reader-search-session';
 import { ReaderSession } from '../../reader-session';
 import { ReaderSourceService } from '../../reader-source';
 import { ReaderViewerRegistry } from '../../reader-viewer.registry';
@@ -34,6 +35,7 @@ import { ReaderAnnotationOverlay } from '../../components/annotation-overlay/ann
 import { ReaderFootnoteSheet } from '../../components/reader-footnote-sheet/reader-footnote-sheet';
 import { ReaderFooter } from '../../components/reader-footer/reader-footer';
 import { ReaderHeader } from '../../components/reader-header/reader-header';
+import { ReaderSearchDrawer } from '../../components/reader-search-drawer/reader-search-drawer';
 import { ReaderSettingsDrawer } from '../../components/reader-settings-drawer/reader-settings-drawer';
 import { ReaderStateOverlay } from '../../components/reader-state-overlay/reader-state-overlay';
 import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-drawer';
@@ -42,7 +44,14 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-reader',
-  providers: [ReaderSession, ReaderSourceService, ReaderViewerRegistry, ReaderProgressService, ReaderAnnotationSession],
+  providers: [
+    ReaderSession,
+    ReaderSourceService,
+    ReaderViewerRegistry,
+    ReaderProgressService,
+    ReaderAnnotationSession,
+    ReaderSearchSession
+  ],
   imports: [
     NgStyle,
     ReaderHeader,
@@ -51,6 +60,7 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
     ReaderSettingsDrawer,
     ReaderStateOverlay,
     ReaderAnnotationsDrawer,
+    ReaderSearchDrawer,
     ReaderAnnotationOverlay,
     ReaderAnnotationNoteDialog,
     ReaderFootnoteSheet
@@ -65,6 +75,7 @@ export class ReaderPage {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly session = inject(ReaderSession);
   protected readonly annotations = inject(ReaderAnnotationSession);
+  protected readonly search = inject(ReaderSearchSession);
   protected readonly prefsService = inject(ReaderPrefsService);
   protected readonly languageService = inject(LanguageService);
 
@@ -142,6 +153,11 @@ export class ReaderPage {
       topInset: () => this.topInset(),
       goTo: (locator) => this.session.goToLocator(locator)
     });
+    this.search.init({
+      engine: () => this.session.search,
+      currentSectionIndex: () => this.session.currentSectionIndex(),
+      goTo: (locator) => this.session.goToLocator(locator)
+    });
 
     effect(() => {
       this.session.capabilities();
@@ -167,6 +183,7 @@ export class ReaderPage {
 
   protected retry(): void {
     this.closeFootnote();
+    this.search.clear();
     void this.session.retry(this.openCallbacks()).then(() => {
       if (this.session.state() === 'ready') {
         void this.annotations.load();
@@ -188,6 +205,26 @@ export class ReaderPage {
     }
   }
 
+  protected openSearch(): void {
+    if (this.session.state() !== 'ready' || !this.session.capabilities().search) {
+      return;
+    }
+    this.tocOpen.set(false);
+    this.settingsOpen.set(false);
+    this.annotations.open.set(false);
+    this.search.openSearch();
+  }
+
+  private isSearchShortcut(event: KeyboardEvent): boolean {
+    return (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      // code — чтобы Ctrl+F работал и в русской раскладке, где key === 'а'.
+      (event.code === 'KeyF' || event.key.toLowerCase() === 'f')
+    );
+  }
+
   protected closeFootnote(): void {
     const note = this.footnote();
     if (note) {
@@ -206,6 +243,13 @@ export class ReaderPage {
     if (this.annotations.noteDraft()) {
       return;
     }
+    if (this.isSearchShortcut(event)) {
+      if (this.session.state() === 'ready' && this.session.capabilities().search) {
+        event.preventDefault();
+        this.openSearch();
+      }
+      return;
+    }
     if (this.annotations.selection() || this.annotations.peek()) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -220,10 +264,37 @@ export class ReaderPage {
       }
       return;
     }
+    if (this.search.open()) {
+      // Ввод и Enter в поле обрабатывает сам дровер; Esc и прочие клавиши
+      // не должны листать книгу под открытым поиском.
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.search.clear();
+      }
+      return;
+    }
     if (this.tocOpen() || this.settingsOpen() || this.annotations.open()) {
       return;
     }
+    if (event.key === 'Escape' && this.search.hasActiveSearch()) {
+      event.preventDefault();
+      this.search.clear();
+      return;
+    }
     const target = event.target as HTMLElement | null;
+    const interactive =
+      target && typeof target.closest === 'function'
+        ? target.closest('input, textarea, select, button, a, [contenteditable="true"]')
+        : null;
+    if (event.key === 'Enter' && this.search.hasActiveSearch() && !interactive) {
+      event.preventDefault();
+      if (event.shiftKey) {
+        this.search.prev();
+      } else {
+        this.search.next();
+      }
+      return;
+    }
     if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) {
       return;
     }

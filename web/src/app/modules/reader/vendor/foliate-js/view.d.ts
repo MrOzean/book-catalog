@@ -141,6 +141,8 @@ export class View extends HTMLElement {
     getCFI(index: number, range?: Range | null): string
     /** Разрешает href/CFI/fraction в индекс секции (и якорь). */
     resolveNavigation(target: string | number | { fraction: number }): { index: number } | undefined
+    /** Разрешает CFI в индекс секции и функцию-якорь диапазона/узла в документе. */
+    resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | Node } | undefined
 }
 
 export class ResponseError extends Error {}

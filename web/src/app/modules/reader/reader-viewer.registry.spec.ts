@@ -15,7 +15,7 @@ describe('ReaderViewerRegistry', () => {
     const second = await registry.create('epub');
 
     expect(first).not.toBe(second);
-    expect(first.capabilities).toMatchObject({ typography: true, textAnnotations: true, footnotes: true });
+    expect(first.capabilities).toMatchObject({ typography: true, textAnnotations: true, footnotes: true, search: true });
     expect(first.textAnnotations).toBeDefined();
     first.destroy();
     second.destroy();

@@ -11,6 +11,7 @@ import {
   LeftOutline,
   MenuOutline,
   RightOutline,
+  SearchOutline,
   SettingOutline,
   UpOutline
 } from '@ant-design/icons-angular/icons';
@@ -31,10 +32,12 @@ import { ReaderHeader, ReaderHeaderFooterMode, ReaderHeaderMode } from './reader
       [canGoForward]="true"
       [annotationsEnabled]="true"
       [bookmarked]="true"
+      [searchAvailable]="true"
       [tocAvailable]="true"
       [headerPeek]="headerPeek()"
       (historyBack)="events.push('historyBack')"
       (historyForward)="events.push('historyForward')"
+      (search)="events.push('search')"
       (bookmark)="events.push('bookmark')"
       (annotations)="events.push('annotations')"
       (toc)="events.push('toc')"
@@ -71,6 +74,7 @@ describe('ReaderHeader', () => {
           LeftOutline,
           MenuOutline,
           RightOutline,
+          SearchOutline,
           SettingOutline,
           UpOutline
         ])
@@ -96,6 +100,7 @@ describe('ReaderHeader', () => {
     expect(fixture.componentInstance.events).toEqual([
       'historyBack',
       'historyForward',
+      'search',
       'bookmark',
       'annotations',
       'toc',

@@ -400,6 +400,29 @@
       "full": "Слайдер",
       "bar": "Полоса",
       "off": "Скрыт"
+    },
+    "search": {
+      "title": "Поиск по книге",
+      "open": "Поиск по книге",
+      "inputAria": "Текст для поиска",
+      "placeholder": "Найти в книге",
+      "clear": "Очистить",
+      "scopeAria": "Область поиска",
+      "scopeBook": "Вся книга",
+      "scopeSection": "Текущая глава",
+      "regex": "Регулярное выражение",
+      "matchCase": "Учитывать регистр",
+      "matchWholeWords": "Только целые слова",
+      "matchDiacritics": "Учитывать диакритику",
+      "searching": "Поиск…",
+      "progress": "Проверено глав: {{scanned}} из {{total}}",
+      "found": "Найдено: {{count}}",
+      "empty": "Ничего не найдено.",
+      "section": "Раздел {{index}}",
+      "error": {
+        "invalid-regex": "Некорректное регулярное выражение",
+        "search-failed": "Не удалось выполнить поиск."
+      }
     }
   },
   "admin": {

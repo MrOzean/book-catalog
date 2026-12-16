@@ -39,6 +39,11 @@ describe('FoliateViewer', () => {
       fractionOfCFI: vi.fn(async () => 0.5),
       addAnnotation: vi.fn(),
       removeAnnotation: vi.fn(),
+      search: vi.fn(async function* () {
+        yield { type: 'done' as const };
+      }),
+      setActiveSearchMatch: vi.fn(),
+      clearSearchHighlights: vi.fn(),
       destroy: vi.fn()
     } as unknown as FoliateEngine;
     const viewer = new FoliateViewer(engine);
@@ -84,6 +89,29 @@ describe('FoliateViewer', () => {
       kind: 'highlight',
       color: '#ffcc00'
     });
+
+    expect(viewer.capabilities.search).toBe(true);
+    const search = viewer.search;
+    expect(search).toBeDefined();
+    const request = {
+      query: 'мир',
+      mode: 'text' as const,
+      scope: 'book' as const,
+      matchCase: false,
+      matchWholeWords: false,
+      matchDiacritics: false
+    };
+    const signal = new AbortController().signal;
+    const events = [];
+    for await (const event of search!.search(request, signal)) {
+      events.push(event);
+    }
+    expect(events).toEqual([{ type: 'done' }]);
+    expect(engine.search).toHaveBeenCalledWith(request, signal);
+    search!.setActiveMatch(toLocator('/6/2!/4'));
+    expect(engine.setActiveSearchMatch).toHaveBeenCalledWith(toLocator('/6/2!/4'));
+    search!.clearHighlights();
+    expect(engine.clearSearchHighlights).toHaveBeenCalled();
   });
 
   it('preserves page locator for the shared session but ignores it in Foliate init', async () => {

@@ -18,6 +18,7 @@ import {
   MinusOutline,
   PlusOutline,
   RightOutline,
+  SearchOutline,
   SettingOutline,
   WarningFill
 } from '@ant-design/icons-angular/icons';
@@ -33,6 +34,7 @@ import { ReaderPositionService } from '@app/services/reading/reader-position';
 import { ReaderAnnotationSession } from '../../reader-annotation-session';
 import { bookStyles } from '../../viewers/foliate/book-styles';
 import { ReaderProgressService } from '../../reader-progress';
+import { ReaderSearchSession } from '../../reader-search-session';
 import { ReaderSession } from '../../reader-session';
 import { ReaderSourceService } from '../../reader-source';
 import { ReaderViewerRegistry } from '../../reader-viewer.registry';
@@ -56,6 +58,12 @@ interface TextAnnotationsMock {
   removeAnnotation: ReturnType<typeof vi.fn>;
 }
 
+interface SearchMock {
+  search: ReturnType<typeof vi.fn>;
+  setActiveMatch: ReturnType<typeof vi.fn>;
+  clearHighlights: ReturnType<typeof vi.fn>;
+}
+
 interface EngineMock {
   capabilities: {
     history: boolean;
@@ -63,8 +71,10 @@ interface EngineMock {
     typography: boolean;
     textAnnotations: boolean;
     footnotes: boolean;
+    search: boolean;
   };
   textAnnotations: TextAnnotationsMock;
+  search: SearchMock;
   open: ReturnType<typeof vi.fn>;
   init: ReturnType<typeof vi.fn>;
   setPreferences: ReturnType<typeof vi.fn>;
@@ -83,7 +93,7 @@ interface EngineMock {
 
 function createEngineMock(): EngineMock {
   return {
-    capabilities: { history: true, seek: true, typography: true, textAnnotations: true, footnotes: true },
+    capabilities: { history: true, seek: true, typography: true, textAnnotations: true, footnotes: true, search: true },
     textAnnotations: {
       sectionIndexOf: vi.fn(() => null),
       sectionMetas: vi.fn(() => []),
@@ -92,6 +102,13 @@ function createEngineMock(): EngineMock {
       locatorForRange: vi.fn(() => null),
       addAnnotation: vi.fn(),
       removeAnnotation: vi.fn()
+    },
+    search: {
+      search: vi.fn(async function* () {
+        yield { type: 'done' as const };
+      }),
+      setActiveMatch: vi.fn(),
+      clearHighlights: vi.fn()
     },
     open: vi.fn(async () => ({
       title: 'Война и мир',
@@ -155,6 +172,7 @@ describe('ReaderPage', () => {
           MinusOutline,
           PlusOutline,
           RightOutline,
+          SearchOutline,
           SettingOutline,
           WarningFill
         ]),
@@ -176,7 +194,8 @@ describe('ReaderPage', () => {
             ReaderSourceService,
             { provide: ReaderViewerRegistry, useValue: { create: vi.fn(async () => engine) } },
             ReaderProgressService,
-            ReaderAnnotationSession
+            ReaderAnnotationSession,
+            ReaderSearchSession
           ]
         }
       })
@@ -315,6 +334,69 @@ describe('ReaderPage', () => {
     expect(engine.next).toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
     expect(engine.prev).toHaveBeenCalled();
+  });
+
+  it('opens in-book search with Ctrl+F, shows results, navigates and clears on Escape', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const first = {
+      locator: toLocator('/6/0!/4/1'),
+      sectionIndex: 0,
+      fraction: 0.37,
+      excerpt: { pre: 'Первый ', match: 'мир', post: ' и ещё' }
+    };
+    const second = {
+      locator: toLocator('/6/1!/4/2'),
+      sectionIndex: 1,
+      fraction: 0.82,
+      excerpt: { pre: '', match: 'мир', post: '' }
+    };
+    engine.search.search.mockImplementation(async function* () {
+      yield { type: 'matches' as const, sectionIndex: 0, label: 'Глава 1', items: [first] };
+      yield { type: 'matches' as const, sectionIndex: 1, label: 'Глава 2', items: [second] };
+      yield { type: 'progress' as const, scanned: 2, total: 2 };
+      yield { type: 'done' as const };
+    });
+
+    const shortcut = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(shortcut);
+    expect(shortcut.defaultPrevented).toBe(true);
+    fixture.detectChanges();
+    await settle();
+
+    const search = fixture.debugElement.injector.get(ReaderSearchSession);
+    expect(search.open()).toBe(true);
+    expect(search.focusTick()).toBe(1);
+
+    search.setQuery('мир');
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    await settle();
+    fixture.detectChanges();
+    expect(search.total()).toBe(2);
+    expect(engine.search.search).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'мир', mode: 'text', locale: expect.any(String) }),
+      expect.any(AbortSignal)
+    );
+    await settle();
+    const items = document.querySelectorAll<HTMLButtonElement>('.search__item');
+    expect(items.length).toBe(2);
+
+    items[0].click();
+    fixture.detectChanges();
+    await settle();
+    expect(engine.search.setActiveMatch).toHaveBeenCalledWith(first.locator);
+    expect(engine.goToLocator).toHaveBeenCalledWith(first.locator);
+    expect(search.open()).toBe(false);
+    expect(search.total()).toBe(2);
+    expect(search.activeKey()).toBe(JSON.stringify(first.locator));
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(engine.goToLocator).toHaveBeenLastCalledWith(second.locator);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(search.total()).toBe(0);
+    expect(search.activeKey()).toBeNull();
+    expect(engine.search.clearHighlights).toHaveBeenCalled();
   });
 
   it('seeks by fraction and navigates by TOC', async () => {

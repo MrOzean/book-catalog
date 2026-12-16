@@ -36,6 +36,17 @@
     <span class="reader__bar-progress">{{ progress() }}%</span>
   }
   <div class="reader__actions">
+    @if (searchAvailable()) {
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        [attr.aria-label]="'reader.search.open' | transloco"
+        (click)="search.emit()"
+      >
+        <span nz-icon nzType="search"></span>
+      </button>
+    }
     @if (annotationsEnabled()) {
       <button
         nz-button

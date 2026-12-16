@@ -12,6 +12,7 @@ import type {
   ReaderFootnoteView,
   ReaderLocation,
   ReaderOpenCallbacks,
+  ReaderSearchEngine,
   ReaderSource,
   ReaderTocItem,
   ReaderTextAnnotationEngine,
@@ -39,7 +40,14 @@ export class FoliateViewer implements ReaderViewer {
     seek: true,
     typography: true,
     textAnnotations: true,
-    footnotes: true
+    footnotes: true,
+    search: true
+  };
+
+  readonly search: ReaderSearchEngine = {
+    search: (request, signal) => this.engine.search(request, signal),
+    setActiveMatch: (locator) => this.engine.setActiveSearchMatch(locator),
+    clearHighlights: () => this.engine.clearSearchHighlights()
   };
 
   readonly textAnnotations: ReaderTextAnnotationEngine = {

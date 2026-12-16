@@ -1,0 +1,128 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="360"
+  [nzTitle]="'reader.search.title' | transloco"
+  (nzOnClose)="close.emit()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="search">
+      <div class="search__field">
+        <span nz-icon nzType="search" class="search__icon"></span>
+        <input
+          #searchInput
+          nz-input
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          [attr.aria-label]="'reader.search.inputAria' | transloco"
+          [placeholder]="'reader.search.placeholder' | transloco"
+          [ngModel]="query()"
+          (ngModelChange)="onQueryChange($event)"
+          (keydown)="onInputKeydown($event)"
+        />
+        @if (query()) {
+          <button
+            nz-button
+            nzType="text"
+            nzSize="small"
+            type="button"
+            class="search__clear"
+            [attr.aria-label]="'reader.search.clear' | transloco"
+            (click)="clearQuery()"
+          >
+            <span nz-icon nzType="close-circle" nzTheme="fill"></span>
+          </button>
+        }
+      </div>
+
+      <bc-radio-group
+        size="small"
+        [ariaLabel]="'reader.search.scopeAria' | transloco"
+        [options]="[
+          { value: 'book', label: 'reader.search.scopeBook' | transloco },
+          { value: 'section', label: 'reader.search.scopeSection' | transloco }
+        ]"
+        [ngModel]="settings().scope"
+        (ngModelChange)="settingsChange.emit({ scope: $event })"
+      />
+
+      <div class="search__options">
+        <label nz-checkbox [ngModel]="settings().mode === 'regex'" (ngModelChange)="setMode($event)">
+          {{ 'reader.search.regex' | transloco }}
+        </label>
+        <label nz-checkbox
+          [ngModel]="settings().matchCase"
+          (ngModelChange)="settingsChange.emit({ matchCase: $event })"
+        >
+          {{ 'reader.search.matchCase' | transloco }}
+        </label>
+        <label nz-checkbox
+          [ngModel]="settings().matchWholeWords"
+          [nzDisabled]="settings().mode === 'regex'"
+          (ngModelChange)="settingsChange.emit({ matchWholeWords: $event })"
+        >
+          {{ 'reader.search.matchWholeWords' | transloco }}
+        </label>
+        <label nz-checkbox
+          [ngModel]="settings().matchDiacritics"
+          [nzDisabled]="settings().mode === 'regex'"
+          (ngModelChange)="settingsChange.emit({ matchDiacritics: $event })"
+        >
+          {{ 'reader.search.matchDiacritics' | transloco }}
+        </label>
+      </div>
+
+      @if (error()) {
+        <p class="search__error" role="alert">{{ 'reader.search.error.' + error() | transloco }}</p>
+      } @else if (status() === 'searching') {
+        <div class="search__status" role="status">
+          @if (progress().total > 0) {
+            <div class="search__bar"><span [style.width.%]="progressPercent()"></span></div>
+            <span class="search__hint">
+              {{ 'reader.search.progress' | transloco: progress() }}
+            </span>
+          } @else {
+            <span class="search__hint">{{ 'reader.search.searching' | transloco }}</span>
+          }
+          @if (total() > 0) {
+            <span class="search__count">{{ 'reader.search.found' | transloco: { count: total() } }}</span>
+          }
+        </div>
+      } @else if (status() === 'done') {
+        <p class="search__count">{{ 'reader.search.found' | transloco: { count: total() } }}</p>
+      } @else if (status() === 'empty') {
+        <p class="search__empty">{{ 'reader.search.empty' | transloco }}</p>
+      }
+
+      @if (groups().length) {
+        <div class="search__results">
+          @for (group of groups(); track group.key) {
+            <section class="search__group">
+              <h3 class="search__group-title" [attr.title]="group.label || null">
+                {{ group.label || ('reader.search.section' | transloco: { index: group.sectionIndex + 1 }) }}
+              </h3>
+              <ul class="search__list">
+                @for (item of group.items; track matchKey(item)) {
+                  <li>
+                    <button
+                      nz-button
+                      nzType="text"
+                      type="button"
+                      class="search__item"
+                      [class.search__item--active]="isActive(item)"
+                      (click)="goTo.emit(item)"
+                    >
+                      <span class="search__snippet">{{ item.excerpt.pre }}<mark>{{ item.excerpt.match }}</mark>{{ item.excerpt.post }}</span>
+                      <span class="search__position">{{ percent(item) }}%</span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        </div>
+      }
+    </div>
+  </ng-container>
+</nz-drawer>

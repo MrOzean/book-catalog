@@ -1,9 +1,19 @@
 import { Injectable } from '@angular/core';
 
 import type { ReaderFlow } from '../../reader-prefs';
-import type { ReaderSectionInfo } from '../../reader-contract';
+import type {
+  ReaderLocator
+} from '@app/services/reading/reader-locator';
+import { cfiFromLocator, toLocator } from '@app/services/reading/reader-locator';
+import type {
+  ReaderSearchEvent,
+  ReaderSearchMatch,
+  ReaderSearchRequest,
+  ReaderSectionInfo
+} from '../../reader-contract';
 import { DEFAULT_HIGHLIGHT_COLOR } from '../../annotation-types';
 import { cfiSectionFraction } from './cfi-progress';
+import { createDocumentMatcher } from './foliate-search';
 import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
 import type {
   Book,
@@ -14,6 +24,36 @@ import type {
   TocItem,
   View
 } from '../../vendor/foliate-js/view';
+
+/**
+ * Ключ поисковой подсветки в overlayer'е. Начинается с апстримного
+ * SEARCH_PREFIX ('foliate-search:'), поэтому view.js не эмитит по нему
+ * show-annotation и клик не открывает попап пользовательской аннотации.
+ */
+const SEARCH_OVERLAY_PREFIX = 'foliate-search:';
+
+interface SearchOverlayerApi {
+  add(
+    key: string,
+    range: Range,
+    draw: (rects: DOMRect[], options?: Record<string, unknown>) => SVGElement,
+    options?: Record<string, unknown>
+  ): void;
+  remove(key: string): void;
+}
+
+interface SearchRendererEntry {
+  index: number;
+  doc: Document;
+  overlayer?: SearchOverlayerApi;
+}
+
+type SearchOverlayKind = 'match' | 'current';
+
+interface SearchTextIndex {
+  offsets: Map<Node, number>;
+  total: number;
+}
 
 export type RelocateHandler = (location: Location) => void;
 
@@ -84,6 +124,10 @@ export class FoliateEngine {
   private sectionsCache: ReaderSectionInfo[] | null = null;
   /** Разобранные документы секций для расчёта точной доли аннотации внутри главы. */
   private readonly sectionDocs = new Map<number, Document>();
+  /** Поисковые подсветки по разделам: CFI совпадений в порядке книги. */
+  private readonly searchCfiBySection = new Map<number, string[]>();
+  private activeSearchCfi: string | null = null;
+  private activeSearchSection: number | null = null;
 
   /**
    * Создаёт <foliate-view> внутри host и открывает файл. После возврата
@@ -118,10 +162,15 @@ export class FoliateEngine {
       draw(Overlayer.highlight, { color: own.color || DEFAULT_HIGHLIGHT_COLOR });
     });
     // Секция дорендерилась — перерисовываем аннотации (пагинатор держит
-    // одну секцию, при листании overlayer пересоздаётся).
-    view.addEventListener('create-overlay', () => {
+    // одну секцию, при листании overlayer пересоздаётся) и поисковые
+    // подсветки, накопленные для этой секции.
+    view.addEventListener('create-overlay', (event) => {
       for (const annotation of this.annotations) {
         void view.addAnnotation({ ...annotation });
+      }
+      const detail = (event as CustomEvent<{ index?: number }>).detail;
+      if (typeof detail?.index === 'number') {
+        this.scheduleSearchSectionRender(detail.index);
       }
     });
     if (callbacks.onAnnotationHit) {
@@ -388,10 +437,284 @@ export class FoliateEngine {
     void this.view?.deleteAnnotation({ value });
   }
 
+  /**
+   * Поиск по книге: отдаёт прогресс по разделам и совпадения каждой главы
+   * с локаторами. Отмена проверяется между разделами и между совпадениями.
+   */
+  async *search(request: ReaderSearchRequest, signal: AbortSignal): AsyncGenerator<ReaderSearchEvent> {
+    const view = this.view;
+    const sections = view?.book?.sections ?? [];
+    if (!view || !sections.length) {
+      yield { type: 'done' };
+      return;
+    }
+    this.clearSearchHighlights();
+    let matcher: ReturnType<typeof createDocumentMatcher>;
+    try {
+      matcher = createDocumentMatcher(request, request.locale);
+    } catch (error) {
+      throw error instanceof Error ? error : new Error('search-failed');
+    }
+    const labels = new Map(this.sectionMetas().map((meta) => [meta.index, meta.label]));
+    const indices = request.sectionIndex != null
+      ? [request.sectionIndex].filter((index) => index >= 0 && index < sections.length)
+      : sections.map((_, index) => index);
+    const searchable = indices.filter((index) => typeof sections[index]?.createDocument === 'function');
+    const total = searchable.length;
+    const { sizes, totalSize } = this.sectionWeights();
+    const weightBefore: number[] = [];
+    let weightAcc = 0;
+    for (let index = 0; index < sections.length; index += 1) {
+      weightBefore[index] = weightAcc;
+      weightAcc += sizes[index];
+    }
+    let scanned = 0;
+    for (const index of searchable) {
+      if (signal.aborted) {
+        return;
+      }
+      const section = sections[index];
+      const createDocument = section?.createDocument;
+      if (!createDocument) {
+        scanned += 1;
+        yield { type: 'progress', scanned, total };
+        continue;
+      }
+      let doc: Document;
+      try {
+        doc = await createDocument.call(section);
+      } catch {
+        scanned += 1;
+        yield { type: 'progress', scanned, total };
+        continue;
+      }
+      if (signal.aborted) {
+        return;
+      }
+      const items: ReaderSearchMatch[] = [];
+      let textIndex: SearchTextIndex | null = null;
+      for (const match of matcher(doc, signal)) {
+        if (signal.aborted) {
+          return;
+        }
+        let cfi: string;
+        try {
+          cfi = view.getCFI(index, match.range);
+        } catch {
+          continue;
+        }
+        if (!textIndex) {
+          textIndex = this.buildTextIndex(doc);
+        }
+        const within = this.withinSectionFraction(doc, match.range, cfi, textIndex);
+        const fraction = Math.min(
+          1,
+          Math.max(0, (weightBefore[index] + within * sizes[index]) / totalSize)
+        );
+        items.push({ locator: toLocator(cfi), sectionIndex: index, fraction, excerpt: match.excerpt });
+      }
+      scanned += 1;
+      if (items.length) {
+        const cfis = items
+          .map((item) => cfiFromLocator(item.locator))
+          .filter((cfi): cfi is string => !!cfi);
+        this.searchCfiBySection.set(index, cfis);
+        this.renderSearchSection(index);
+        yield {
+          type: 'matches',
+          sectionIndex: index,
+          label: labels.get(index) ?? '',
+          items
+        };
+      }
+      yield { type: 'progress', scanned, total };
+    }
+    yield { type: 'done' };
+  }
+
+  /** Делает совпадение текущим (контрастная подсветка), остальные остаются мягкими. */
+  setActiveSearchMatch(locator: ReaderLocator | null): void {
+    const cfi = locator ? cfiFromLocator(locator) : null;
+    if (cfi === this.activeSearchCfi) {
+      return;
+    }
+    const previousCfi = this.activeSearchCfi;
+    const previousSection = this.activeSearchSection;
+    if (previousCfi && previousSection !== null && this.isSearchMatch(previousSection, previousCfi)) {
+      this.removeSearchOverlay(previousSection, previousCfi);
+      this.addSearchOverlay(previousSection, previousCfi, 'match');
+    } else if (previousCfi) {
+      this.removeSearchOverlay(previousSection, previousCfi);
+    }
+    this.activeSearchCfi = cfi;
+    this.activeSearchSection = cfi ? this.searchSectionOf(cfi) : null;
+    if (cfi && this.activeSearchSection !== null) {
+      this.removeSearchOverlay(this.activeSearchSection, cfi);
+      this.addSearchOverlay(this.activeSearchSection, cfi, 'current');
+    }
+  }
+
+  /** Снимает поисковые подсветки со всех отрисованных секций и очищает реестр. */
+  clearSearchHighlights(): void {
+    const view = this.view;
+    if (view) {
+      for (const [index, cfis] of this.searchCfiBySection) {
+        const entry = this.searchOverlayerEntry(index);
+        if (!entry) {
+          continue;
+        }
+        for (const cfi of cfis) {
+          entry.overlayer?.remove(this.searchOverlayKey(cfi));
+        }
+      }
+      if (this.activeSearchCfi) {
+        this.removeSearchOverlay(this.activeSearchSection, this.activeSearchCfi);
+      }
+    }
+    this.searchCfiBySection.clear();
+    this.activeSearchCfi = null;
+    this.activeSearchSection = null;
+  }
+
+  /** Смещения текстовых узлов документа раздела (один проход на главу). */
+  private buildTextIndex(doc: Document): SearchTextIndex {
+    const offsets = new Map<Node, number>();
+    let total = 0;
+    const root = doc.documentElement;
+    if (root) {
+      const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        offsets.set(node, total);
+        total += node.nodeValue?.length ?? 0;
+      }
+    }
+    return { offsets, total };
+  }
+
+  /** Доля текста раздела до начала диапазона (та же шкала, что у fractionOfCFI). */
+  private withinSectionFraction(
+    doc: Document,
+    range: Range,
+    cfi: string,
+    textIndex: SearchTextIndex
+  ): number {
+    const start = range.startContainer;
+    const nodeOffset = textIndex.offsets.get(start);
+    if (nodeOffset !== undefined && textIndex.total > 0) {
+      return Math.min(1, Math.max(0, (nodeOffset + range.startOffset) / textIndex.total));
+    }
+    return cfiSectionFraction(doc, cfi) ?? 0;
+  }
+
+  private searchOverlayKey(cfi: string): string {
+    return `${SEARCH_OVERLAY_PREFIX}${cfi}`;
+  }
+
+  private searchSectionOf(cfi: string): number | null {
+    try {
+      const index = this.view?.resolveNavigation(cfi)?.index;
+      return typeof index === 'number' ? index : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private isSearchMatch(sectionIndex: number, cfi: string): boolean {
+    return this.searchCfiBySection.get(sectionIndex)?.includes(cfi) ?? false;
+  }
+
+  private searchOverlayerEntry(index: number): SearchRendererEntry | null {
+    const renderer = this.view?.renderer as unknown as
+      | { getContents?: () => SearchRendererEntry[] }
+      | undefined;
+    const entry = renderer?.getContents?.().find((item) => item.index === index && item.overlayer);
+    return entry ?? null;
+  }
+
+  private removeSearchOverlay(sectionIndex: number | null, cfi: string): void {
+    if (sectionIndex === null) {
+      return;
+    }
+    this.searchOverlayerEntry(sectionIndex)?.overlayer?.remove(this.searchOverlayKey(cfi));
+  }
+
+  private addSearchOverlay(sectionIndex: number, cfi: string, kind: SearchOverlayKind): void {
+    const view = this.view;
+    const entry = this.searchOverlayerEntry(sectionIndex);
+    if (!view || !entry?.overlayer) {
+      return;
+    }
+    try {
+      const resolved = view.resolveCFI(cfi);
+      if (!resolved) {
+        return;
+      }
+      const range = resolved.anchor(entry.doc) as Range;
+      // Range принадлежит iframe-документу (другой realm), поэтому проверяем
+      // по наличию API, а не через instanceof Range.
+      if (!range || typeof range.getClientRects !== 'function') {
+        return;
+      }
+      entry.overlayer.add(this.searchOverlayKey(cfi), range, this.searchHighlightDraw(kind));
+    } catch {
+      // Битый CFI одной подсветки не должен ломать остальные.
+    }
+  }
+
+  /**
+   * Событие create-overlay приходит ДО attach overlayer'а в рендерер
+   * (view.js отдаёт overlayer пагинатору только после возврата из
+   * обработчика), поэтому подсветки этой секции дорисовываем микрозадачей.
+   */
+  private scheduleSearchSectionRender(index: number): void {
+    const view = this.view;
+    queueMicrotask(() => {
+      if (this.view === view) {
+        this.renderSearchSection(index);
+      }
+    });
+  }
+
+  private renderSearchSection(index: number): void {
+    if (!this.searchCfiBySection.has(index)) {
+      return;
+    }
+    const entry = this.searchOverlayerEntry(index);
+    if (!entry?.overlayer) {
+      return;
+    }
+    const cfis = this.searchCfiBySection.get(index) ?? [];
+    for (const cfi of cfis) {
+      entry.overlayer.remove(this.searchOverlayKey(cfi));
+      this.addSearchOverlay(index, cfi, cfi === this.activeSearchCfi ? 'current' : 'match');
+    }
+  }
+
+  private searchHighlightDraw(kind: SearchOverlayKind): (rects: DOMRect[]) => SVGElement {
+    const style = kind === 'current'
+      ? { color: '#ff8f00', opacity: '0.55' }
+      : { color: '#ffc107', opacity: '0.32' };
+    return (rects: DOMRect[]): SVGElement => {
+      const fill = Overlayer.highlight(rects, { color: style.color });
+      fill.style.opacity = style.opacity;
+      if (kind !== 'current') {
+        return fill;
+      }
+      // Текущее совпадение дополнительно обводим — отличается и на тёмной теме.
+      const outline = Overlayer.outline(rects, { color: style.color, width: 2, radius: 2 });
+      const wrap = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      wrap.append(fill, outline);
+      return wrap;
+    };
+  }
+
   destroy(): void {
     this.annotations = [];
     this.sectionsCache = null;
     this.sectionDocs.clear();
+    this.searchCfiBySection.clear();
+    this.activeSearchCfi = null;
+    this.activeSearchSection = null;
     this.view?.close();
     this.view?.remove();
     this.view = null;

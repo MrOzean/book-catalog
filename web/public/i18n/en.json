@@ -400,6 +400,29 @@
       "full": "Slider",
       "bar": "Bar",
       "off": "Hidden"
+    },
+    "search": {
+      "title": "Search in book",
+      "open": "Search in book",
+      "inputAria": "Search text",
+      "placeholder": "Find in book",
+      "clear": "Clear",
+      "scopeAria": "Search scope",
+      "scopeBook": "Whole book",
+      "scopeSection": "Current chapter",
+      "regex": "Regular expression",
+      "matchCase": "Match case",
+      "matchWholeWords": "Whole words only",
+      "matchDiacritics": "Match diacritics",
+      "searching": "Searching…",
+      "progress": "Chapters scanned: {{scanned}} of {{total}}",
+      "found": "Found: {{count}}",
+      "empty": "Nothing found.",
+      "section": "Section {{index}}",
+      "error": {
+        "invalid-regex": "Invalid regular expression",
+        "search-failed": "Search failed."
+      }
     }
   },
   "admin": {

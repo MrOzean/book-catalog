@@ -9,10 +9,12 @@
     [canGoForward]="session.canGoForward()"
     [annotationsEnabled]="annotations.annotationsEnabled()"
     [bookmarked]="annotations.bookmarked()"
+    [searchAvailable]="session.capabilities().search"
     [tocAvailable]="session.toc().length > 0"
     [headerPeek]="headerPeek()"
     (historyBack)="session.historyBack()"
     (historyForward)="session.historyForward()"
+    (search)="openSearch()"
     (bookmark)="annotations.toggleBookmark()"
     (annotations)="annotations.open.set(true)"
     (toc)="tocOpen.set(true)"
@@ -71,6 +73,25 @@
     [currentHref]="session.currentTocHref()"
     (openChange)="tocOpen.set($event)"
     (goTo)="goToTocItem($event)"
+  />
+
+  <bc-reader-search-drawer
+    [open]="search.open()"
+    [focusTick]="search.focusTick()"
+    [query]="search.query()"
+    [settings]="search.settings()"
+    [status]="search.status()"
+    [error]="search.error()"
+    [groups]="search.groups()"
+    [total]="search.total()"
+    [progress]="search.progress()"
+    [activeKey]="search.activeKey()"
+    (queryChange)="search.setQuery($event)"
+    (settingsChange)="search.updateSettings($event)"
+    (goTo)="search.selectMatch($event)"
+    (next)="search.next()"
+    (prev)="search.prev()"
+    (close)="search.clear()"
   />
 
   <bc-reader-annotations-drawer

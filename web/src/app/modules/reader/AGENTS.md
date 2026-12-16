@@ -11,8 +11,9 @@
 - `reader-contract.ts` — узкий `ReaderViewer`, нормализованные manifest/location/TOC и capability-интерфейсы. Не импортировать сюда типы vendor/конкретного viewer.
 - `reader-viewer.registry.ts` — создаёт viewer на одно открытие через dynamic import. Не делать viewer root singleton.
 - `reader-annotation-session.ts` — личные аннотации, popup state и связь с `ReaderTextAnnotationEngine`.
+- `reader-search-session.ts` — состояние поиска по книге: debounce ввода, отмена устаревших запусков, результаты по главам, переходы по совпадениям, снятие подсветок. Не знает о формате и CFI.
 - `reader-prefs.ts` — per-device настройки читалки. `reader-theme.ts` — общие палитры, chrome-цвета и шрифтовые стеки/`@font-face` для shell и превью. `annotation-types.ts` и `popup-layout.ts` не зависят от движка.
-- `components/` — standalone OnPush-компоненты со своими HTML/SCSS/spec. `viewers/` — форматные реализации и их feature-контроллеры.
+- `components/` — standalone OnPush-компоненты со своими HTML/SCSS/spec (`reader-search-drawer` — поиск по книге). `viewers/` — форматные реализации и их feature-контроллеры.
 - `services/reading/reader-position.ts`, `reader-annotations.ts`, `reader-locator.ts` — общие local-first stores и типы, используемые также SyncGateway. `services/books/` владеет файловым источником, а не viewer'ами.
 
 Направление зависимостей:
@@ -67,6 +68,17 @@ viewer → собственные адаптеры; viewer ↛ другой view
 - Аннотации: гостю UI недоступен; bookmarks/highlights/notes пишутся мгновенно в общий `ReaderAnnotationsStore`, синхронизация фоновая. Удаление синхронизированной записи — tombstone, неотправленной — удаление из кэша/outbox. Входящий pull обновляет открытую книгу через `onDidApply`.
 - Выделение: `selectionchange` debounce, Range→локатор через capability, excerpt ≤500 символов. Popup — floating с клампингом по измеренным размерам или нижний лист. `mousedown` на popup гасится, чтобы не схлопнуть выделение. Клик по highlight открывает peek; guard `peekOpenedAt` не даёт открывшему клику сразу закрыть его.
 - Закладка ставится на текущий локатор с excerpt из главы/названия; повторное нажатие снимает по точному совпадению. Дописывание текста к highlight переводит его в note. Drawer группирует по разделам в порядке книги либо по дате; переход закрывает drawer.
+
+## Поиск по книге
+
+- Клиентский (capability `search` у `ReaderViewer`, `ReaderSearchEngine` в `reader-contract.ts`): работает офлайн и для гостей, серверного API/индекса сейчас нет. Запрос/результаты сериализуемы (`ReaderLocator`, номер раздела, `fraction` — доля книги до совпадения, сниппет) — задел под будущий серверный провайдер. В результатах дровера — сниппет (до 3 строк, совпадение в сниппете обрезается до 200 символов) и процент позиции.
+- Заголовок главы в списке результатов (`h3.search__group-title`) — обязательно одна строка с `text-overflow: ellipsis` и полным названием в `title`: названия из оглавления бывают огромными и без ограничения занимают полдровера.
+- Чекбоксы опций в дровере — вертикальная колонка с выровненным левым краем: у соседних `.ant-checkbox-wrapper` гасится zorro-шный `margin-left` (иначе «лесенка»).
+- `viewers/foliate/foliate-search.ts` использует вендоренные `text-walker.js`/`search.js` (не редактируя их); regex-режим — собственный матчер по тем же текстовым узлам. Ветка `matchDiacritics` в апстримном `simpleSearch` падает на совпадении в конце текста — закрывается сентинелом в конце склеенной строки.
+- CFI и conversion в `ReaderLocator` — только в адаптере foliate. Область «Текущая глава» получает `sectionIndex` из `ReaderSession.currentSectionIndex()` на момент запуска поиска. Доля совпадения считается по весам разделов и смещению текстового узла (индекс строится один раз на главу), как у `fractionOfCFI`.
+- Подсветка поиска живёт в `FoliateEngine` отдельно от пользовательских аннотаций: ключ в overlayer'е начинается с апстримного `foliate-search:`, поэтому view.js не эмитит по нему `show-annotation` (клик не открывает попап). Все совпадения — мягкая заливка, текущее — контрастнее с обводкой. Перерисовка на `create-overlay`; `clearSearchHighlights` снимает всё.
+- `ReaderSearchSession`: debounce 250 мс, отмена предыдущего запуска через `AbortController` + generation (`runId`), постепенное накопление групп, `next`/`prev` по кругу, `selectMatch` закрывает дровер, но оставляет поиск активным (подсветка сохраняется); `clear()` (крестик, подложка, Esc) сбрасывает запрос, результаты и подсветки. Состояние не персистится и не синхронизируется.
+- Клавиатура: `Ctrl/Cmd+F` открывает поиск (закрывая конкурирующие дроверы), `Enter`/`Shift+Enter` в поле и при активном поиске вне интерактивных элементов — следующее/предыдущее, `Esc` — очистка. При открытом дровере стрелки/пробел не листают книгу.
 
 ## UI и бюджеты
 

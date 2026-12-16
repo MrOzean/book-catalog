@@ -1,0 +1,157 @@
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.search__field {
+  position: relative;
+  display: flex;
+  align-items: center;
+
+  input {
+    padding-left: 30px;
+    padding-right: 32px;
+  }
+}
+
+.search__icon {
+  position: absolute;
+  left: 10px;
+  z-index: 1;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.search__clear {
+  position: absolute;
+  right: 2px;
+  z-index: 1;
+}
+
+.search__options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+
+  // У NG-ZORRO соседние чекбоксы получают margin-left: 8px (расчёт на
+  // горизонтальный ряд) — в колонке они уезжают «лесенкой». Гасим это
+  // с большей специфичностью, чем у глобального правила zorro.
+  .ant-checkbox-wrapper,
+  .ant-checkbox-wrapper + .ant-checkbox-wrapper {
+    margin-left: 0;
+  }
+}
+
+.search__status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search__bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-code);
+
+  span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+    transition: width 0.15s ease;
+  }
+}
+
+.search__hint,
+.search__count,
+.search__empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.search__error {
+  margin: 0;
+  color: var(--color-required);
+  font-size: 0.85rem;
+}
+
+.search__results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.search__group-title {
+  margin: 4px 0;
+  padding: 0 4px;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  // Название главы из оглавления может быть сколь угодно длинным:
+  // одна строка с многоточием и полным текстом в title, чтобы шапка
+  // группы не занимала полдровера.
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.search__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-card);
+  text-align: left;
+  white-space: normal;
+  line-height: 1.4;
+  color: var(--color-text);
+
+  &:hover,
+  &:focus-visible {
+    background: var(--color-code);
+  }
+
+  &--active {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  }
+}
+
+.search__snippet {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+
+  mark {
+    padding: 0 1px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    color: inherit;
+  }
+}
+
+.search__position {
+  flex: none;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}

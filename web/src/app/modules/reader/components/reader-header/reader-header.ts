@@ -27,11 +27,13 @@ export class ReaderHeader {
   readonly canGoForward = input(false);
   readonly annotationsEnabled = input(false);
   readonly bookmarked = input(false);
+  readonly searchAvailable = input(false);
   readonly tocAvailable = input(false);
   readonly headerPeek = input(false);
 
   readonly historyBack = output<void>();
   readonly historyForward = output<void>();
+  readonly search = output<void>();
   readonly bookmark = output<void>();
   readonly annotations = output<void>();
   readonly toc = output<void>();

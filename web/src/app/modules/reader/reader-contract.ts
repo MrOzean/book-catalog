@@ -8,6 +8,7 @@ export interface ReaderCapabilities {
   typography: boolean;
   textAnnotations: boolean;
   footnotes: boolean;
+  search: boolean;
 }
 
 /** Пункт оглавления. href — непрозрачная цель навигации конкретного движка. */
@@ -107,10 +108,87 @@ export interface ReaderTextAnnotationEngine {
   removeAnnotation(locator: ReaderLocator): void;
 }
 
+export type ReaderSearchMode = 'text' | 'regex';
+export type ReaderSearchScope = 'book' | 'section';
+
+/** Настройки поиска, общие для UI и движка (сериализуемы для будущего API). */
+export interface ReaderSearchSettings {
+  mode: ReaderSearchMode;
+  scope: ReaderSearchScope;
+  matchCase: boolean;
+  matchWholeWords: boolean;
+  matchDiacritics: boolean;
+}
+
+/** Запрос поиска по открытой книге. sectionIndex задаёт область «текущая глава». */
+export interface ReaderSearchRequest extends ReaderSearchSettings {
+  query: string;
+  sectionIndex?: number | null;
+  locale?: string;
+}
+
+/** Контекст совпадения: фрагменты до/совпадение/после (пробелы схлопнуты). */
+export interface ReaderSearchExcerpt {
+  pre: string;
+  match: string;
+  post: string;
+}
+
+/** Найденное совпадение: локатор, прогресс книги и сниппет для списка. */
+export interface ReaderSearchMatch {
+  locator: ReaderLocator;
+  sectionIndex: number;
+  /** Доля книги до начала совпадения (0..1) — в UI показывается процентом. */
+  fraction: number;
+  excerpt: ReaderSearchExcerpt;
+}
+
+export interface ReaderSearchMatchesEvent {
+  type: 'matches';
+  sectionIndex: number;
+  label: string;
+  items: ReaderSearchMatch[];
+}
+
+export interface ReaderSearchProgressEvent {
+  type: 'progress';
+  scanned: number;
+  total: number;
+}
+
+export type ReaderSearchEvent =
+  | ReaderSearchMatchesEvent
+  | ReaderSearchProgressEvent
+  | { type: 'done' };
+
+export type ReaderSearchErrorCode = 'invalid-regex' | 'search-failed';
+
+/** Ошибка поиска с машинным кодом для локализации в UI. */
+export class ReaderSearchError extends Error {
+  constructor(readonly code: ReaderSearchErrorCode) {
+    super(code);
+    this.name = 'ReaderSearchError';
+  }
+}
+
+/**
+ * Capability поиска по книге. Сейчас реализуется клиентским адаптером
+ * foliate; сериализуемые запрос/результаты позволяют позже подставить
+ * серверный провайдер (см. ARCHITECTURE.md §16.5).
+ */
+export interface ReaderSearchEngine {
+  search(request: ReaderSearchRequest, signal: AbortSignal): AsyncIterable<ReaderSearchEvent>;
+  /** Подсветить одно совпадение как текущее (null — снять выделение текущего). */
+  setActiveMatch(locator: ReaderLocator | null): void;
+  /** Снять все поисковые подсветки с текста книги. */
+  clearHighlights(): void;
+}
+
 /** Узкий общий контракт viewer'а. Специфика форматов — в capability-интерфейсах. */
 export interface ReaderViewer {
   readonly capabilities: ReaderCapabilities;
   readonly textAnnotations?: ReaderTextAnnotationEngine;
+  readonly search?: ReaderSearchEngine;
 
   open(
     host: HTMLElement,

@@ -43,5 +43,6 @@ tar -xzf foliate-js.tar.gz
 # обновить коммит в этом файле, прогнать npx ng test --watch=false и npm run build
 ```
 
-`view.d.ts` — наша декларация типов (апстрим типов не поставляет); при обновлении
-сверить сигнатуры с `view.js`.
+`view.d.ts`, `search.d.ts`, `text-walker.d.ts`, `overlayer.d.ts` — наши декларации
+типов (апстрим типов не поставляет); при обновлении сверить сигнатуры с
+`view.js`, `search.js`, `text-walker.js`, `overlayer.js`.
