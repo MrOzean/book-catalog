@@ -63,10 +63,10 @@ func TestBackupAndRestoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup() error = %v", err)
 	}
-	if manifest.Version != 1 || len(manifest.Files) != 2 {
+	if manifest.Version != 1 || len(manifest.Files) != 3 {
 		t.Errorf("manifest = %+v", manifest)
 	}
-	for _, name := range []string{"catalog.sqlite", "users.sqlite", "backup.json"} {
+	for _, name := range []string{"catalog.sqlite", "users.sqlite", "genres.sqlite", "backup.json"} {
 		if _, err := os.Stat(filepath.Join(backupDir, name)); err != nil {
 			t.Errorf("backup file %s is missing: %v", name, err)
 		}

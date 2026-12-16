@@ -61,6 +61,18 @@ describe('genreTreeNodes', () => {
 
     expect(nodes).toEqual([]);
   });
+
+  it('shows raw unknown genre values in a separate non-selectable group', () => {
+    const nodes = genreTreeNodes(GROUPS, new Set(['sf_space', 'Фанфик имени меня', 'sf_action']), 'Прочие жанры');
+
+    expect(nodes).toHaveLength(2);
+    expect(nodes[1]).toEqual({
+      title: 'Прочие жанры',
+      key: 'group:raw',
+      selectable: false,
+      children: [{ title: 'Фанфик имени меня', key: 'Фанфик имени меня', isLeaf: true }]
+    });
+  });
 });
 
 describe('findGenre', () => {

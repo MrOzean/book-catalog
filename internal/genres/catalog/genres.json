@@ -1,0 +1,3935 @@
+{
+  "version": 1,
+  "languages": [
+    "ru",
+    "en"
+  ],
+  "groups": [
+    {
+      "id": "group:business",
+      "code": "business",
+      "order": 0,
+      "names": {
+        "ru": "Деловая литература",
+        "en": "Business & Economics"
+      },
+      "genres": [
+        {
+          "id": "economics_ref",
+          "code": "economics_ref",
+          "order": 0,
+          "names": {
+            "ru": "Деловая литература",
+            "en": "Business literature"
+          },
+          "aliases": [
+            "Деловая литература",
+            "Business literature",
+            "sci_business",
+            "management",
+            "small_business",
+            "real_estate",
+            "paper_work"
+          ]
+        },
+        {
+          "id": "popular_business",
+          "code": "popular_business",
+          "order": 1,
+          "names": {
+            "ru": "Карьера, кадры",
+            "en": "Careers, HR"
+          },
+          "aliases": [
+            "Карьера, кадры",
+            "Careers, HR",
+            "job_hunting"
+          ]
+        },
+        {
+          "id": "org_behavior",
+          "code": "org_behavior",
+          "order": 2,
+          "names": {
+            "ru": "Маркетинг, PR",
+            "en": "Marketing, PR"
+          },
+          "aliases": [
+            "Маркетинг, PR",
+            "Marketing, PR",
+            "marketing"
+          ]
+        },
+        {
+          "id": "banking",
+          "code": "banking",
+          "order": 3,
+          "names": {
+            "ru": "Финансы",
+            "en": "Finance"
+          },
+          "aliases": [
+            "Финансы",
+            "Finance",
+            "personal_finance",
+            "stock"
+          ]
+        },
+        {
+          "id": "economics",
+          "code": "economics",
+          "order": 4,
+          "names": {
+            "ru": "Экономика",
+            "en": "Economics"
+          },
+          "aliases": [
+            "Экономика",
+            "Economics",
+            "accounting",
+            "industries",
+            "trade"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:detective",
+      "code": "detective",
+      "order": 1,
+      "names": {
+        "ru": "Детективы и триллеры",
+        "en": "Mystery & Thrillers"
+      },
+      "genres": [
+        {
+          "id": "det_artifact",
+          "code": "det_artifact",
+          "order": 0,
+          "names": {
+            "ru": "Артефакт-детективы",
+            "en": "Artifact mysteries"
+          },
+          "aliases": [
+            "Артефакт-детективы",
+            "Artifact mysteries"
+          ]
+        },
+        {
+          "id": "det_action",
+          "code": "det_action",
+          "order": 1,
+          "names": {
+            "ru": "Боевик",
+            "en": "Action"
+          },
+          "aliases": [
+            "Боевик",
+            "Action"
+          ]
+        },
+        {
+          "id": "det_lady",
+          "code": "det_lady",
+          "order": 2,
+          "names": {
+            "ru": "Дамский детективный роман",
+            "en": "Cozy mystery"
+          },
+          "aliases": [
+            "Дамский детективный роман",
+            "Cozy mystery",
+            "det_cozy"
+          ]
+        },
+        {
+          "id": "detective",
+          "code": "detective",
+          "order": 3,
+          "names": {
+            "ru": "Детективы",
+            "en": "Mystery"
+          },
+          "aliases": [
+            "Детективы",
+            "Mystery",
+            "det_all"
+          ]
+        },
+        {
+          "id": "det_other",
+          "code": "det_other",
+          "order": 4,
+          "names": {
+            "ru": "Детективы и триллеры: прочее",
+            "en": "Mystery & thrillers: other"
+          },
+          "aliases": [
+            "Детективы и триллеры: прочее",
+            "Mystery & thrillers: other"
+          ]
+        },
+        {
+          "id": "det_irony",
+          "code": "det_irony",
+          "order": 5,
+          "names": {
+            "ru": "Иронический детектив",
+            "en": "Humorous mystery"
+          },
+          "aliases": [
+            "Иронический детектив",
+            "Humorous mystery"
+          ]
+        },
+        {
+          "id": "det_history",
+          "code": "det_history",
+          "order": 6,
+          "names": {
+            "ru": "Исторический детектив",
+            "en": "Historical mystery"
+          },
+          "aliases": [
+            "Исторический детектив",
+            "Historical mystery"
+          ]
+        },
+        {
+          "id": "det_classic",
+          "code": "det_classic",
+          "order": 7,
+          "names": {
+            "ru": "Классический детектив",
+            "en": "Classic mystery"
+          },
+          "aliases": [
+            "Классический детектив",
+            "Classic mystery"
+          ]
+        },
+        {
+          "id": "det_crime",
+          "code": "det_crime",
+          "order": 8,
+          "names": {
+            "ru": "Криминальный детектив",
+            "en": "Crime"
+          },
+          "aliases": [
+            "Криминальный детектив",
+            "Crime"
+          ]
+        },
+        {
+          "id": "det_hard",
+          "code": "det_hard",
+          "order": 9,
+          "names": {
+            "ru": "Крутой детектив",
+            "en": "Hard-boiled"
+          },
+          "aliases": [
+            "Крутой детектив",
+            "Hard-boiled"
+          ]
+        },
+        {
+          "id": "det_political",
+          "code": "det_political",
+          "order": 10,
+          "names": {
+            "ru": "Политический детектив",
+            "en": "Political mystery"
+          },
+          "aliases": [
+            "Политический детектив",
+            "Political mystery"
+          ]
+        },
+        {
+          "id": "det_police",
+          "code": "det_police",
+          "order": 11,
+          "names": {
+            "ru": "Полицейский детектив",
+            "en": "Police procedural"
+          },
+          "aliases": [
+            "Полицейский детектив",
+            "Police procedural"
+          ]
+        },
+        {
+          "id": "det_maniac",
+          "code": "det_maniac",
+          "order": 12,
+          "names": {
+            "ru": "Про маньяков",
+            "en": "Serial killers"
+          },
+          "aliases": [
+            "Про маньяков",
+            "Serial killers"
+          ]
+        },
+        {
+          "id": "det_su",
+          "code": "det_su",
+          "order": 13,
+          "names": {
+            "ru": "Советский детектив",
+            "en": "Soviet mystery"
+          },
+          "aliases": [
+            "Советский детектив",
+            "Soviet mystery"
+          ]
+        },
+        {
+          "id": "thriller",
+          "code": "thriller",
+          "order": 14,
+          "names": {
+            "ru": "Триллер",
+            "en": "Thriller"
+          },
+          "aliases": [
+            "Триллер",
+            "Thriller",
+            "thriller_medical",
+            "thriller_psychology",
+            "thriller_legal",
+            "thriller_techno",
+            "thriller_mystery"
+          ]
+        },
+        {
+          "id": "det_espionage",
+          "code": "det_espionage",
+          "order": 15,
+          "names": {
+            "ru": "Шпионский детектив",
+            "en": "Spy fiction"
+          },
+          "aliases": [
+            "Шпионский детектив",
+            "Spy fiction"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:children_misc",
+      "code": "children_misc",
+      "order": 2,
+      "names": {
+        "ru": "Детская литература: прочее",
+        "en": "Children's: other"
+      },
+      "genres": [
+        {
+          "id": "children",
+          "code": "children",
+          "order": 0,
+          "names": {
+            "ru": "Детская литература: прочее",
+            "en": "Children's literature: other"
+          },
+          "aliases": [
+            "Детская литература: прочее",
+            "Children's literature: other",
+            "child_all",
+            "diafilm"
+          ]
+        },
+        {
+          "id": "child_education",
+          "code": "child_education",
+          "order": 1,
+          "names": {
+            "ru": "Детская образовательная литература",
+            "en": "Children's educational"
+          },
+          "aliases": [
+            "Детская образовательная литература",
+            "Children's educational"
+          ]
+        },
+        {
+          "id": "prose_game",
+          "code": "prose_game",
+          "order": 2,
+          "names": {
+            "ru": "Детский досуг",
+            "en": "Children's activities"
+          },
+          "aliases": [
+            "Детский досуг",
+            "Children's activities"
+          ]
+        },
+        {
+          "id": "child_folklore",
+          "code": "child_folklore",
+          "order": 3,
+          "names": {
+            "ru": "Детский фольклор",
+            "en": "Children's folklore"
+          },
+          "aliases": [
+            "Детский фольклор",
+            "Children's folklore"
+          ]
+        },
+        {
+          "id": "foreign_children",
+          "code": "foreign_children",
+          "order": 4,
+          "names": {
+            "ru": "Зарубежная литература для детей",
+            "en": "Foreign children's literature"
+          },
+          "aliases": [
+            "Зарубежная литература для детей",
+            "Foreign children's literature"
+          ]
+        },
+        {
+          "id": "child_classical",
+          "code": "child_classical",
+          "order": 5,
+          "names": {
+            "ru": "Классическая детская литература",
+            "en": "Classic children's literature"
+          },
+          "aliases": [
+            "Классическая детская литература",
+            "Classic children's literature"
+          ]
+        },
+        {
+          "id": "child_psychology",
+          "code": "child_psychology",
+          "order": 6,
+          "names": {
+            "ru": "Психология для подростков",
+            "en": "Psychology for teens"
+          },
+          "aliases": [
+            "Психология для подростков",
+            "Psychology for teens"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:children_tales",
+      "code": "children_tales",
+      "order": 3,
+      "names": {
+        "ru": "Детская литература: сказки",
+        "en": "Children's: fairy tales"
+      },
+      "genres": [
+        {
+          "id": "child_tale",
+          "code": "child_tale",
+          "order": 0,
+          "names": {
+            "ru": "Литературные и народные сказки: прочее",
+            "en": "Literary & folk tales: other"
+          },
+          "aliases": [
+            "Литературные и народные сказки: прочее",
+            "Literary & folk tales: other"
+          ]
+        },
+        {
+          "id": "folk_tale",
+          "code": "folk_tale",
+          "order": 1,
+          "names": {
+            "ru": "Народные сказки",
+            "en": "Folk tales"
+          },
+          "aliases": [
+            "Народные сказки",
+            "Folk tales"
+          ]
+        },
+        {
+          "id": "child_tale_rus",
+          "code": "child_tale_rus",
+          "order": 2,
+          "names": {
+            "ru": "Русские сказки",
+            "en": "Russian tales"
+          },
+          "aliases": [
+            "Русские сказки",
+            "Russian tales"
+          ]
+        },
+        {
+          "id": "child_tale_foreign_writers",
+          "code": "child_tale_foreign_writers",
+          "order": 3,
+          "names": {
+            "ru": "Сказки зарубежных писателей",
+            "en": "Tales by foreign writers"
+          },
+          "aliases": [
+            "Сказки зарубежных писателей",
+            "Tales by foreign writers"
+          ]
+        },
+        {
+          "id": "child_tale_russian_writers",
+          "code": "child_tale_russian_writers",
+          "order": 4,
+          "names": {
+            "ru": "Сказки отечественных писателей",
+            "en": "Tales by Russian writers"
+          },
+          "aliases": [
+            "Сказки отечественных писателей",
+            "Tales by Russian writers"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:children_fiction",
+      "code": "children_fiction",
+      "order": 4,
+      "names": {
+        "ru": "Детская художественная литература",
+        "en": "Children's fiction"
+      },
+      "genres": [
+        {
+          "id": "child_prose_history",
+          "code": "child_prose_history",
+          "order": 0,
+          "names": {
+            "ru": "Детская проза: военная и историческая",
+            "en": "Children's fiction: war & historical"
+          },
+          "aliases": [
+            "Детская проза: военная и историческая",
+            "Children's fiction: war & historical"
+          ]
+        },
+        {
+          "id": "child_adv_animal",
+          "code": "child_adv_animal",
+          "order": 1,
+          "names": {
+            "ru": "Детская проза: о животных и природе",
+            "en": "Children's fiction: animals & nature"
+          },
+          "aliases": [
+            "Детская проза: о животных и природе",
+            "Children's fiction: animals & nature"
+          ]
+        },
+        {
+          "id": "child_adv",
+          "code": "child_adv",
+          "order": 2,
+          "names": {
+            "ru": "Детская проза: приключения",
+            "en": "Children's fiction: adventure"
+          },
+          "aliases": [
+            "Детская проза: приключения",
+            "Children's fiction: adventure"
+          ]
+        },
+        {
+          "id": "child_prose",
+          "code": "child_prose",
+          "order": 3,
+          "names": {
+            "ru": "Детская проза: прочее",
+            "en": "Children's fiction: other"
+          },
+          "aliases": [
+            "Детская проза: прочее",
+            "Children's fiction: other",
+            "ya"
+          ]
+        },
+        {
+          "id": "child_prose_romantic",
+          "code": "child_prose_romantic",
+          "order": 4,
+          "names": {
+            "ru": "Детская проза: романтическая",
+            "en": "Children's fiction: romance"
+          },
+          "aliases": [
+            "Детская проза: романтическая",
+            "Children's fiction: romance"
+          ]
+        },
+        {
+          "id": "child_prose_humor",
+          "code": "child_prose_humor",
+          "order": 5,
+          "names": {
+            "ru": "Детская проза: юмористическая, о школе",
+            "en": "Children's fiction: humorous, school"
+          },
+          "aliases": [
+            "Детская проза: юмористическая, о школе",
+            "Children's fiction: humorous, school"
+          ]
+        },
+        {
+          "id": "child_sf_space",
+          "code": "child_sf_space",
+          "order": 6,
+          "names": {
+            "ru": "Детская фантастика: космос, пришельцы",
+            "en": "Children's SF: space, aliens"
+          },
+          "aliases": [
+            "Детская фантастика: космос, пришельцы",
+            "Children's SF: space, aliens"
+          ]
+        },
+        {
+          "id": "child_sf",
+          "code": "child_sf",
+          "order": 7,
+          "names": {
+            "ru": "Детская фантастика: прочее",
+            "en": "Children's SF: other"
+          },
+          "aliases": [
+            "Детская фантастика: прочее",
+            "Children's SF: other"
+          ]
+        },
+        {
+          "id": "child_sf_hronoopera",
+          "code": "child_sf_hronoopera",
+          "order": 8,
+          "names": {
+            "ru": "Детская фантастика: темпоральная, попаданцы",
+            "en": "Children's SF: time travel"
+          },
+          "aliases": [
+            "Детская фантастика: темпоральная, попаданцы",
+            "Children's SF: time travel"
+          ]
+        },
+        {
+          "id": "child_sf_horror",
+          "code": "child_sf_horror",
+          "order": 9,
+          "names": {
+            "ru": "Детская фантастика: ужасы и мистика",
+            "en": "Children's SF: horror & mystery"
+          },
+          "aliases": [
+            "Детская фантастика: ужасы и мистика",
+            "Children's SF: horror & mystery"
+          ]
+        },
+        {
+          "id": "child_sf_fantasy",
+          "code": "child_sf_fantasy",
+          "order": 10,
+          "names": {
+            "ru": "Детская фантастика: фэнтези",
+            "en": "Children's fantasy"
+          },
+          "aliases": [
+            "Детская фантастика: фэнтези",
+            "Children's fantasy"
+          ]
+        },
+        {
+          "id": "child_det_children_detectives",
+          "code": "child_det_children_detectives",
+          "order": 11,
+          "names": {
+            "ru": "Детские детективы: дети-сыщики",
+            "en": "Children's mysteries: kid detectives"
+          },
+          "aliases": [
+            "Детские детективы: дети-сыщики",
+            "Children's mysteries: kid detectives"
+          ]
+        },
+        {
+          "id": "child_det_animal_detectives",
+          "code": "child_det_animal_detectives",
+          "order": 12,
+          "names": {
+            "ru": "Детские детективы: животные-сыщики",
+            "en": "Children's mysteries: animal detectives"
+          },
+          "aliases": [
+            "Детские детективы: животные-сыщики",
+            "Children's mysteries: animal detectives"
+          ]
+        },
+        {
+          "id": "child_det_other",
+          "code": "child_det_other",
+          "order": 13,
+          "names": {
+            "ru": "Детские детективы: прочее",
+            "en": "Children's mysteries: other"
+          },
+          "aliases": [
+            "Детские детективы: прочее",
+            "Children's mysteries: other"
+          ]
+        },
+        {
+          "id": "child_det",
+          "code": "child_det",
+          "order": 14,
+          "names": {
+            "ru": "Детские остросюжетные: прочее",
+            "en": "Children's suspense: other"
+          },
+          "aliases": [
+            "Детские остросюжетные: прочее",
+            "Children's suspense: other"
+          ]
+        },
+        {
+          "id": "child_dramaturgy",
+          "code": "child_dramaturgy",
+          "order": 15,
+          "names": {
+            "ru": "Драматургия для детей и подростков",
+            "en": "Drama for children & teens"
+          },
+          "aliases": [
+            "Драматургия для детей и подростков",
+            "Drama for children & teens"
+          ]
+        },
+        {
+          "id": "child_verse",
+          "code": "child_verse",
+          "order": 16,
+          "names": {
+            "ru": "Стихи для детей и подростков",
+            "en": "Poetry for children & teens"
+          },
+          "aliases": [
+            "Стихи для детей и подростков",
+            "Poetry for children & teens"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:nonfiction",
+      "code": "nonfiction",
+      "order": 5,
+      "names": {
+        "ru": "Документальная литература",
+        "en": "Nonfiction"
+      },
+      "genres": [
+        {
+          "id": "auto_biography",
+          "code": "auto_biography",
+          "order": 0,
+          "names": {
+            "ru": "Автобиографии",
+            "en": "Autobiographies"
+          },
+          "aliases": [
+            "Автобиографии",
+            "Autobiographies"
+          ]
+        },
+        {
+          "id": "nonf_biography_celebrities",
+          "code": "nonf_biography_celebrities",
+          "order": 1,
+          "names": {
+            "ru": "Биографии: звёзды кино, театра, балета",
+            "en": "Biographies: movie, theatre, ballet stars"
+          },
+          "aliases": [
+            "Биографии: звёзды кино, театра, балета",
+            "Biographies: movie, theatre, ballet stars"
+          ]
+        },
+        {
+          "id": "nonf_biography_historical",
+          "code": "nonf_biography_historical",
+          "order": 2,
+          "names": {
+            "ru": "Биографии: исторические персоны",
+            "en": "Biographies: historical figures"
+          },
+          "aliases": [
+            "Биографии: исторические персоны",
+            "Biographies: historical figures"
+          ]
+        },
+        {
+          "id": "about_musicians",
+          "code": "about_musicians",
+          "order": 3,
+          "names": {
+            "ru": "Биографии: музыканты, композиторы, художники",
+            "en": "Biographies: musicians, composers, artists"
+          },
+          "aliases": [
+            "Биографии: музыканты, композиторы, художники",
+            "Biographies: musicians, composers, artists"
+          ]
+        },
+        {
+          "id": "nonf_biography_writers",
+          "code": "nonf_biography_writers",
+          "order": 4,
+          "names": {
+            "ru": "Биографии: писатели, поэты, драматурги",
+            "en": "Biographies: writers, poets, playwrights"
+          },
+          "aliases": [
+            "Биографии: писатели, поэты, драматурги",
+            "Biographies: writers, poets, playwrights"
+          ]
+        },
+        {
+          "id": "nonf_biography",
+          "code": "nonf_biography",
+          "order": 5,
+          "names": {
+            "ru": "Биографии и мемуары: прочее",
+            "en": "Biographies & memoirs: other"
+          },
+          "aliases": [
+            "Биографии и мемуары: прочее",
+            "Biographies & memoirs: other",
+            "Биографии и мемуары"
+          ]
+        },
+        {
+          "id": "nonf_military",
+          "code": "nonf_military",
+          "order": 6,
+          "names": {
+            "ru": "Военная документалистика и аналитика",
+            "en": "Military nonfiction & analysis"
+          },
+          "aliases": [
+            "Военная документалистика и аналитика",
+            "Military nonfiction & analysis",
+            "military",
+            "military_all"
+          ]
+        },
+        {
+          "id": "military_special",
+          "code": "military_special",
+          "order": 7,
+          "names": {
+            "ru": "Военное дело",
+            "en": "Military science"
+          },
+          "aliases": [
+            "Военное дело",
+            "Military science"
+          ]
+        },
+        {
+          "id": "nonf_biography_military_figures",
+          "code": "nonf_biography_military_figures",
+          "order": 8,
+          "names": {
+            "ru": "Военные биографии и мемуары",
+            "en": "Military biographies & memoirs"
+          },
+          "aliases": [
+            "Военные биографии и мемуары",
+            "Military biographies & memoirs"
+          ]
+        },
+        {
+          "id": "travel_notes",
+          "code": "travel_notes",
+          "order": 9,
+          "names": {
+            "ru": "География, путевые заметки",
+            "en": "Geography, travel notes"
+          },
+          "aliases": [
+            "География, путевые заметки",
+            "Geography, travel notes"
+          ]
+        },
+        {
+          "id": "nonfiction",
+          "code": "nonfiction",
+          "order": 10,
+          "names": {
+            "ru": "Документальная литература",
+            "en": "Nonfiction"
+          },
+          "aliases": [
+            "Документальная литература",
+            "Nonfiction",
+            "nonf_all"
+          ]
+        },
+        {
+          "id": "nonf_publicism",
+          "code": "nonf_publicism",
+          "order": 11,
+          "names": {
+            "ru": "Публицистика",
+            "en": "Journalism, publicism"
+          },
+          "aliases": [
+            "Публицистика",
+            "Journalism, publicism"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:home",
+      "code": "home",
+      "order": 6,
+      "names": {
+        "ru": "Дом и семья",
+        "en": "Home & Family"
+      },
+      "genres": [
+        {
+          "id": "auto_regulations",
+          "code": "auto_regulations",
+          "order": 0,
+          "names": {
+            "ru": "Автомобили и ПДД",
+            "en": "Cars & traffic rules"
+          },
+          "aliases": [
+            "Автомобили и ПДД",
+            "Cars & traffic rules"
+          ]
+        },
+        {
+          "id": "home_sport",
+          "code": "home_sport",
+          "order": 1,
+          "names": {
+            "ru": "Боевые искусства, спорт",
+            "en": "Martial arts, sports"
+          },
+          "aliases": [
+            "Боевые искусства, спорт",
+            "Martial arts, sports",
+            "military_arts"
+          ]
+        },
+        {
+          "id": "home_pets",
+          "code": "home_pets",
+          "order": 2,
+          "names": {
+            "ru": "Домашние животные",
+            "en": "Pets"
+          },
+          "aliases": [
+            "Домашние животные",
+            "Pets"
+          ]
+        },
+        {
+          "id": "home",
+          "code": "home",
+          "order": 3,
+          "names": {
+            "ru": "Домоводство",
+            "en": "Housekeeping"
+          },
+          "aliases": [
+            "Домоводство",
+            "Housekeeping",
+            "home_all"
+          ]
+        },
+        {
+          "id": "home_health",
+          "code": "home_health",
+          "order": 4,
+          "names": {
+            "ru": "Здоровье",
+            "en": "Health"
+          },
+          "aliases": [
+            "Здоровье",
+            "Health"
+          ]
+        },
+        {
+          "id": "home_collecting",
+          "code": "home_collecting",
+          "order": 5,
+          "names": {
+            "ru": "Коллекционирование",
+            "en": "Collecting"
+          },
+          "aliases": [
+            "Коллекционирование",
+            "Collecting"
+          ]
+        },
+        {
+          "id": "home_cooking",
+          "code": "home_cooking",
+          "order": 6,
+          "names": {
+            "ru": "Кулинария",
+            "en": "Cooking"
+          },
+          "aliases": [
+            "Кулинария",
+            "Cooking"
+          ]
+        },
+        {
+          "id": "sci_pedagogy",
+          "code": "sci_pedagogy",
+          "order": 7,
+          "names": {
+            "ru": "Педагогика, воспитание детей",
+            "en": "Pedagogy, parenting"
+          },
+          "aliases": [
+            "Педагогика, воспитание детей",
+            "Pedagogy, parenting"
+          ]
+        },
+        {
+          "id": "sci_psychology_popular",
+          "code": "sci_psychology_popular",
+          "order": 8,
+          "names": {
+            "ru": "Популярная психология",
+            "en": "Popular psychology"
+          },
+          "aliases": [
+            "Популярная психология",
+            "Popular psychology"
+          ]
+        },
+        {
+          "id": "home_entertain",
+          "code": "home_entertain",
+          "order": 9,
+          "names": {
+            "ru": "Развлечения",
+            "en": "Entertainment"
+          },
+          "aliases": [
+            "Развлечения",
+            "Entertainment"
+          ]
+        },
+        {
+          "id": "home_garden",
+          "code": "home_garden",
+          "order": 10,
+          "names": {
+            "ru": "Сад и огород",
+            "en": "Gardening"
+          },
+          "aliases": [
+            "Сад и огород",
+            "Gardening"
+          ]
+        },
+        {
+          "id": "home_diy",
+          "code": "home_diy",
+          "order": 11,
+          "names": {
+            "ru": "Сделай сам",
+            "en": "DIY"
+          },
+          "aliases": [
+            "Сделай сам",
+            "DIY"
+          ]
+        },
+        {
+          "id": "family",
+          "code": "family",
+          "order": 12,
+          "names": {
+            "ru": "Семейные отношения",
+            "en": "Family relationships"
+          },
+          "aliases": [
+            "Семейные отношения",
+            "Family relationships"
+          ]
+        },
+        {
+          "id": "home_sex",
+          "code": "home_sex",
+          "order": 13,
+          "names": {
+            "ru": "Семейные отношения, секс",
+            "en": "Relationships, sex"
+          },
+          "aliases": [
+            "Семейные отношения, секс",
+            "Relationships, sex",
+            "psy_sex_and_family"
+          ]
+        },
+        {
+          "id": "home_crafts",
+          "code": "home_crafts",
+          "order": 14,
+          "names": {
+            "ru": "Хобби и ремёсла",
+            "en": "Hobbies & crafts"
+          },
+          "aliases": [
+            "Хобби и ремёсла",
+            "Hobbies & crafts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:drama",
+      "code": "drama",
+      "order": 7,
+      "names": {
+        "ru": "Драматургия",
+        "en": "Drama"
+      },
+      "genres": [
+        {
+          "id": "drama_antique",
+          "code": "drama_antique",
+          "order": 0,
+          "names": {
+            "ru": "Античная драма",
+            "en": "Ancient drama"
+          },
+          "aliases": [
+            "Античная драма",
+            "Ancient drama"
+          ]
+        },
+        {
+          "id": "drama",
+          "code": "drama",
+          "order": 1,
+          "names": {
+            "ru": "Драма",
+            "en": "Drama"
+          },
+          "aliases": [
+            "Драма",
+            "Drama"
+          ]
+        },
+        {
+          "id": "dramaturgy",
+          "code": "dramaturgy",
+          "order": 2,
+          "names": {
+            "ru": "Драматургия",
+            "en": "Plays"
+          },
+          "aliases": [
+            "Драматургия",
+            "Plays",
+            "dramaturgy_all"
+          ]
+        },
+        {
+          "id": "comedy",
+          "code": "comedy",
+          "order": 3,
+          "names": {
+            "ru": "Комедия",
+            "en": "Comedy"
+          },
+          "aliases": [
+            "Комедия",
+            "Comedy"
+          ]
+        },
+        {
+          "id": "vaudeville",
+          "code": "vaudeville",
+          "order": 4,
+          "names": {
+            "ru": "Мистерия, буффонада, водевиль",
+            "en": "Mystery play, buffoonery, vaudeville"
+          },
+          "aliases": [
+            "Мистерия, буффонада, водевиль",
+            "Mystery play, buffoonery, vaudeville"
+          ]
+        },
+        {
+          "id": "screenplays",
+          "code": "screenplays",
+          "order": 5,
+          "names": {
+            "ru": "Сценарий",
+            "en": "Screenplays"
+          },
+          "aliases": [
+            "Сценарий",
+            "Screenplays",
+            "scenarios"
+          ]
+        },
+        {
+          "id": "tragedy",
+          "code": "tragedy",
+          "order": 6,
+          "names": {
+            "ru": "Трагедия",
+            "en": "Tragedy"
+          },
+          "aliases": [
+            "Трагедия",
+            "Tragedy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:art",
+      "code": "art",
+      "order": 8,
+      "names": {
+        "ru": "Искусство, дизайн",
+        "en": "Art & Design"
+      },
+      "genres": [
+        {
+          "id": "painting",
+          "code": "painting",
+          "order": 0,
+          "names": {
+            "ru": "Живопись, альбомы, иллюстрированные каталоги",
+            "en": "Painting, albums, illustrated catalogs"
+          },
+          "aliases": [
+            "Живопись, альбомы, иллюстрированные каталоги",
+            "Painting, albums, illustrated catalogs"
+          ]
+        },
+        {
+          "id": "design",
+          "code": "design",
+          "order": 1,
+          "names": {
+            "ru": "Искусство и дизайн",
+            "en": "Art & design"
+          },
+          "aliases": [
+            "Искусство и дизайн",
+            "Art & design",
+            "visual_arts"
+          ]
+        },
+        {
+          "id": "art_criticism",
+          "code": "art_criticism",
+          "order": 2,
+          "names": {
+            "ru": "Искусствоведение",
+            "en": "Art history & criticism"
+          },
+          "aliases": [
+            "Искусствоведение",
+            "Art history & criticism"
+          ]
+        },
+        {
+          "id": "cine",
+          "code": "cine",
+          "order": 3,
+          "names": {
+            "ru": "Кино",
+            "en": "Cinema"
+          },
+          "aliases": [
+            "Кино",
+            "Cinema"
+          ]
+        },
+        {
+          "id": "nonf_criticism",
+          "code": "nonf_criticism",
+          "order": 4,
+          "names": {
+            "ru": "Критика",
+            "en": "Criticism"
+          },
+          "aliases": [
+            "Критика",
+            "Criticism",
+            "sf_writing"
+          ]
+        },
+        {
+          "id": "sci_culture",
+          "code": "sci_culture",
+          "order": 5,
+          "names": {
+            "ru": "Культурология",
+            "en": "Cultural studies"
+          },
+          "aliases": [
+            "Культурология",
+            "Cultural studies",
+            "culture_all"
+          ]
+        },
+        {
+          "id": "art_world_culture",
+          "code": "art_world_culture",
+          "order": 6,
+          "names": {
+            "ru": "Мировая художественная культура",
+            "en": "World artistic culture"
+          },
+          "aliases": [
+            "Мировая художественная культура",
+            "World artistic culture"
+          ]
+        },
+        {
+          "id": "music",
+          "code": "music",
+          "order": 7,
+          "names": {
+            "ru": "Музыка",
+            "en": "Music"
+          },
+          "aliases": [
+            "Музыка",
+            "Music"
+          ]
+        },
+        {
+          "id": "notes",
+          "code": "notes",
+          "order": 8,
+          "names": {
+            "ru": "Партитуры",
+            "en": "Sheet music"
+          },
+          "aliases": [
+            "Партитуры",
+            "Sheet music"
+          ]
+        },
+        {
+          "id": "architecture_book",
+          "code": "architecture_book",
+          "order": 9,
+          "names": {
+            "ru": "Скульптура и архитектура",
+            "en": "Sculpture & architecture"
+          },
+          "aliases": [
+            "Скульптура и архитектура",
+            "Sculpture & architecture"
+          ]
+        },
+        {
+          "id": "theatre",
+          "code": "theatre",
+          "order": 10,
+          "names": {
+            "ru": "Театр",
+            "en": "Theatre"
+          },
+          "aliases": [
+            "Театр",
+            "Theatre"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:computers",
+      "code": "computers",
+      "order": 9,
+      "names": {
+        "ru": "Компьютеры и Интернет",
+        "en": "Computers & Internet"
+      },
+      "genres": [
+        {
+          "id": "computers",
+          "code": "computers",
+          "order": 0,
+          "names": {
+            "ru": "Компьютерная, околокомпьютерная литература",
+            "en": "Computer literature"
+          },
+          "aliases": [
+            "Компьютерная, околокомпьютерная литература",
+            "Computer literature",
+            "comp_all"
+          ]
+        },
+        {
+          "id": "comp_hard",
+          "code": "comp_hard",
+          "order": 1,
+          "names": {
+            "ru": "Компьютерное «железо», цифровая обработка сигналов",
+            "en": "Computer hardware, DSP"
+          },
+          "aliases": [
+            "Компьютерное «железо», цифровая обработка сигналов",
+            "Computer hardware, DSP"
+          ]
+        },
+        {
+          "id": "comp_www",
+          "code": "comp_www",
+          "order": 2,
+          "names": {
+            "ru": "ОС и сети, интернет",
+            "en": "OS, networks, internet"
+          },
+          "aliases": [
+            "ОС и сети, интернет",
+            "OS, networks, internet",
+            "comp_osnet"
+          ]
+        },
+        {
+          "id": "comp_db",
+          "code": "comp_db",
+          "order": 3,
+          "names": {
+            "ru": "Программирование, программы, базы данных",
+            "en": "Programming, software, databases"
+          },
+          "aliases": [
+            "Программирование, программы, базы данных",
+            "Programming, software, databases",
+            "comp_programming",
+            "comp_soft"
+          ]
+        },
+        {
+          "id": "tbg_computers",
+          "code": "tbg_computers",
+          "order": 4,
+          "names": {
+            "ru": "Учебные пособия, самоучители",
+            "en": "Tutorials, self-study"
+          },
+          "aliases": [
+            "Учебные пособия, самоучители",
+            "Tutorials, self-study"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:romance",
+      "code": "romance",
+      "order": 10,
+      "names": {
+        "ru": "Любовные романы",
+        "en": "Romance"
+      },
+      "genres": [
+        {
+          "id": "love_history",
+          "code": "love_history",
+          "order": 0,
+          "names": {
+            "ru": "Исторические любовные романы",
+            "en": "Historical romance"
+          },
+          "aliases": [
+            "Исторические любовные романы",
+            "Historical romance"
+          ]
+        },
+        {
+          "id": "love_short",
+          "code": "love_short",
+          "order": 1,
+          "names": {
+            "ru": "Короткие любовные романы",
+            "en": "Short romance"
+          },
+          "aliases": [
+            "Короткие любовные романы",
+            "Short romance"
+          ]
+        },
+        {
+          "id": "love_sf",
+          "code": "love_sf",
+          "order": 2,
+          "names": {
+            "ru": "Любовное фэнтези, любовно-фантастические романы",
+            "en": "Fantasy romance, sci-fi romance"
+          },
+          "aliases": [
+            "Любовное фэнтези, любовно-фантастические романы",
+            "Fantasy romance, sci-fi romance"
+          ]
+        },
+        {
+          "id": "love",
+          "code": "love",
+          "order": 3,
+          "names": {
+            "ru": "Любовные романы",
+            "en": "Romance"
+          },
+          "aliases": [
+            "Любовные романы",
+            "Romance",
+            "love_all",
+            "prose_sentimental"
+          ]
+        },
+        {
+          "id": "love_detective",
+          "code": "love_detective",
+          "order": 4,
+          "names": {
+            "ru": "Остросюжетные любовные романы",
+            "en": "Romantic suspense"
+          },
+          "aliases": [
+            "Остросюжетные любовные романы",
+            "Romantic suspense"
+          ]
+        },
+        {
+          "id": "love_hard",
+          "code": "love_hard",
+          "order": 5,
+          "names": {
+            "ru": "Порно",
+            "en": "Porn"
+          },
+          "aliases": [
+            "Порно",
+            "Porn"
+          ]
+        },
+        {
+          "id": "love_contemporary",
+          "code": "love_contemporary",
+          "order": 6,
+          "names": {
+            "ru": "Современные любовные романы",
+            "en": "Contemporary romance"
+          },
+          "aliases": [
+            "Современные любовные романы",
+            "Contemporary romance"
+          ]
+        },
+        {
+          "id": "love_erotica",
+          "code": "love_erotica",
+          "order": 7,
+          "names": {
+            "ru": "Эротическая литература",
+            "en": "Erotica"
+          },
+          "aliases": [
+            "Эротическая литература",
+            "Erotica"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:science",
+      "code": "science",
+      "order": 11,
+      "names": {
+        "ru": "Наука, Образование",
+        "en": "Science & Education"
+      },
+      "genres": [
+        {
+          "id": "sci_medicine_alternative",
+          "code": "sci_medicine_alternative",
+          "order": 0,
+          "names": {
+            "ru": "Альтернативная медицина",
+            "en": "Alternative medicine"
+          },
+          "aliases": [
+            "Альтернативная медицина",
+            "Alternative medicine"
+          ]
+        },
+        {
+          "id": "sci_theories",
+          "code": "sci_theories",
+          "order": 1,
+          "names": {
+            "ru": "Альтернативные науки и научные теории",
+            "en": "Alternative science & theories"
+          },
+          "aliases": [
+            "Альтернативные науки и научные теории",
+            "Alternative science & theories"
+          ]
+        },
+        {
+          "id": "sci_cosmos",
+          "code": "sci_cosmos",
+          "order": 2,
+          "names": {
+            "ru": "Астрономия и космос",
+            "en": "Astronomy & space"
+          },
+          "aliases": [
+            "Астрономия и космос",
+            "Astronomy & space"
+          ]
+        },
+        {
+          "id": "sci_biology",
+          "code": "sci_biology",
+          "order": 3,
+          "names": {
+            "ru": "Биология, биофизика, биохимия",
+            "en": "Biology, biophysics, biochemistry"
+          },
+          "aliases": [
+            "Биология, биофизика, биохимия",
+            "Biology, biophysics, biochemistry",
+            "sci_biochem",
+            "sci_biophys"
+          ]
+        },
+        {
+          "id": "sci_botany",
+          "code": "sci_botany",
+          "order": 4,
+          "names": {
+            "ru": "Ботаника",
+            "en": "Botany"
+          },
+          "aliases": [
+            "Ботаника",
+            "Botany"
+          ]
+        },
+        {
+          "id": "sci_veterinary",
+          "code": "sci_veterinary",
+          "order": 5,
+          "names": {
+            "ru": "Ветеринария",
+            "en": "Veterinary medicine"
+          },
+          "aliases": [
+            "Ветеринария",
+            "Veterinary medicine"
+          ]
+        },
+        {
+          "id": "military_history",
+          "code": "military_history",
+          "order": 6,
+          "names": {
+            "ru": "Военная история",
+            "en": "Military history"
+          },
+          "aliases": [
+            "Военная история",
+            "Military history"
+          ]
+        },
+        {
+          "id": "sci_oriental",
+          "code": "sci_oriental",
+          "order": 7,
+          "names": {
+            "ru": "Востоковедение",
+            "en": "Oriental studies"
+          },
+          "aliases": [
+            "Востоковедение",
+            "Oriental studies"
+          ]
+        },
+        {
+          "id": "sci_geo",
+          "code": "sci_geo",
+          "order": 8,
+          "names": {
+            "ru": "Геология и география",
+            "en": "Geology & geography"
+          },
+          "aliases": [
+            "Геология и география",
+            "Geology & geography"
+          ]
+        },
+        {
+          "id": "sci_state",
+          "code": "sci_state",
+          "order": 9,
+          "names": {
+            "ru": "Государство и право",
+            "en": "Government & law"
+          },
+          "aliases": [
+            "Государство и право",
+            "Government & law"
+          ]
+        },
+        {
+          "id": "sci_zoo",
+          "code": "sci_zoo",
+          "order": 10,
+          "names": {
+            "ru": "Зоология",
+            "en": "Zoology"
+          },
+          "aliases": [
+            "Зоология",
+            "Zoology"
+          ]
+        },
+        {
+          "id": "sci_history",
+          "code": "sci_history",
+          "order": 11,
+          "names": {
+            "ru": "История",
+            "en": "History"
+          },
+          "aliases": [
+            "История",
+            "History"
+          ]
+        },
+        {
+          "id": "sci_philology",
+          "code": "sci_philology",
+          "order": 12,
+          "names": {
+            "ru": "Литературоведение",
+            "en": "Literary studies"
+          },
+          "aliases": [
+            "Литературоведение",
+            "Literary studies"
+          ]
+        },
+        {
+          "id": "sci_math",
+          "code": "sci_math",
+          "order": 13,
+          "names": {
+            "ru": "Математика",
+            "en": "Mathematics"
+          },
+          "aliases": [
+            "Математика",
+            "Mathematics"
+          ]
+        },
+        {
+          "id": "sci_medicine",
+          "code": "sci_medicine",
+          "order": 14,
+          "names": {
+            "ru": "Медицина",
+            "en": "Medicine"
+          },
+          "aliases": [
+            "Медицина",
+            "Medicine"
+          ]
+        },
+        {
+          "id": "science",
+          "code": "science",
+          "order": 15,
+          "names": {
+            "ru": "Научная литература",
+            "en": "Science"
+          },
+          "aliases": [
+            "Научная литература",
+            "Science",
+            "sci_all"
+          ]
+        },
+        {
+          "id": "sci_popular",
+          "code": "sci_popular",
+          "order": 16,
+          "names": {
+            "ru": "Образовательная, прикладная, научно-популярная",
+            "en": "Educational, applied, popular science"
+          },
+          "aliases": [
+            "Образовательная, прикладная, научно-популярная",
+            "Educational, applied, popular science"
+          ]
+        },
+        {
+          "id": "sci_social_studies",
+          "code": "sci_social_studies",
+          "order": 17,
+          "names": {
+            "ru": "Обществознание, социология",
+            "en": "Social studies, sociology"
+          },
+          "aliases": [
+            "Обществознание, социология",
+            "Social studies, sociology"
+          ]
+        },
+        {
+          "id": "sci_politics",
+          "code": "sci_politics",
+          "order": 18,
+          "names": {
+            "ru": "Политика",
+            "en": "Politics"
+          },
+          "aliases": [
+            "Политика",
+            "Politics"
+          ]
+        },
+        {
+          "id": "sci_psychology",
+          "code": "sci_psychology",
+          "order": 19,
+          "names": {
+            "ru": "Психология и психотерапия",
+            "en": "Psychology & psychotherapy"
+          },
+          "aliases": [
+            "Психология и психотерапия",
+            "Psychology & psychotherapy",
+            "psy_theraphy",
+            "psy_childs"
+          ]
+        },
+        {
+          "id": "sci_phys",
+          "code": "sci_phys",
+          "order": 20,
+          "names": {
+            "ru": "Физика",
+            "en": "Physics"
+          },
+          "aliases": [
+            "Физика",
+            "Physics"
+          ]
+        },
+        {
+          "id": "sci_philosophy",
+          "code": "sci_philosophy",
+          "order": 21,
+          "names": {
+            "ru": "Философия",
+            "en": "Philosophy"
+          },
+          "aliases": [
+            "Философия",
+            "Philosophy"
+          ]
+        },
+        {
+          "id": "sci_chem",
+          "code": "sci_chem",
+          "order": 22,
+          "names": {
+            "ru": "Химия",
+            "en": "Chemistry"
+          },
+          "aliases": [
+            "Химия",
+            "Chemistry",
+            "sci_physchem",
+            "sci_orgchem",
+            "sci_anachem"
+          ]
+        },
+        {
+          "id": "sci_ecology",
+          "code": "sci_ecology",
+          "order": 23,
+          "names": {
+            "ru": "Экология",
+            "en": "Ecology"
+          },
+          "aliases": [
+            "Экология",
+            "Ecology"
+          ]
+        },
+        {
+          "id": "sci_economy",
+          "code": "sci_economy",
+          "order": 24,
+          "names": {
+            "ru": "Экономика (научная)",
+            "en": "Economics (academic)"
+          },
+          "aliases": [
+            "Экономика (научная)",
+            "Economics (academic)",
+            "global_economy"
+          ]
+        },
+        {
+          "id": "sci_juris",
+          "code": "sci_juris",
+          "order": 25,
+          "names": {
+            "ru": "Юриспруденция",
+            "en": "Jurisprudence, law"
+          },
+          "aliases": [
+            "Юриспруденция",
+            "Jurisprudence, law"
+          ]
+        },
+        {
+          "id": "sci_linguistic",
+          "code": "sci_linguistic",
+          "order": 26,
+          "names": {
+            "ru": "Языкознание, иностранные языки",
+            "en": "Linguistics, foreign languages"
+          },
+          "aliases": [
+            "Языкознание, иностранные языки",
+            "Linguistics, foreign languages",
+            "foreign_language"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:poetry",
+      "code": "poetry",
+      "order": 12,
+      "names": {
+        "ru": "Поэзия",
+        "en": "Poetry"
+      },
+      "genres": [
+        {
+          "id": "palindromes",
+          "code": "palindromes",
+          "order": 0,
+          "names": {
+            "ru": "Визуальная и экспериментальная поэзия, верлибры",
+            "en": "Visual & experimental poetry, palindromes"
+          },
+          "aliases": [
+            "Визуальная и экспериментальная поэзия, верлибры",
+            "Visual & experimental poetry, palindromes",
+            "experimental_poetry",
+            "vers_libre",
+            "visual_poetry"
+          ]
+        },
+        {
+          "id": "poetry_for_classical",
+          "code": "poetry_for_classical",
+          "order": 1,
+          "names": {
+            "ru": "Классическая зарубежная поэзия",
+            "en": "Classic foreign poetry"
+          },
+          "aliases": [
+            "Классическая зарубежная поэзия",
+            "Classic foreign poetry"
+          ]
+        },
+        {
+          "id": "poetry_classical",
+          "code": "poetry_classical",
+          "order": 2,
+          "names": {
+            "ru": "Классическая поэзия",
+            "en": "Classic poetry"
+          },
+          "aliases": [
+            "Классическая поэзия",
+            "Classic poetry"
+          ]
+        },
+        {
+          "id": "poetry_rus_classical",
+          "code": "poetry_rus_classical",
+          "order": 3,
+          "names": {
+            "ru": "Классическая русская поэзия",
+            "en": "Classic Russian poetry"
+          },
+          "aliases": [
+            "Классическая русская поэзия",
+            "Classic Russian poetry"
+          ]
+        },
+        {
+          "id": "lyrics",
+          "code": "lyrics",
+          "order": 4,
+          "names": {
+            "ru": "Лирика",
+            "en": "Lyrics"
+          },
+          "aliases": [
+            "Лирика",
+            "Lyrics"
+          ]
+        },
+        {
+          "id": "song_poetry",
+          "code": "song_poetry",
+          "order": 5,
+          "names": {
+            "ru": "Песенная поэзия",
+            "en": "Song poetry"
+          },
+          "aliases": [
+            "Песенная поэзия",
+            "Song poetry"
+          ]
+        },
+        {
+          "id": "poetry",
+          "code": "poetry",
+          "order": 6,
+          "names": {
+            "ru": "Поэзия",
+            "en": "Poetry"
+          },
+          "aliases": [
+            "Поэзия",
+            "Poetry",
+            "in_verse",
+            "poetry_all"
+          ]
+        },
+        {
+          "id": "poetry_east",
+          "code": "poetry_east",
+          "order": 7,
+          "names": {
+            "ru": "Поэзия Востока",
+            "en": "Eastern poetry"
+          },
+          "aliases": [
+            "Поэзия Востока",
+            "Eastern poetry"
+          ]
+        },
+        {
+          "id": "poem",
+          "code": "poem",
+          "order": 8,
+          "names": {
+            "ru": "Поэма, эпическая поэзия",
+            "en": "Poem, epic poetry"
+          },
+          "aliases": [
+            "Поэма, эпическая поэзия",
+            "Poem, epic poetry",
+            "epic_poetry"
+          ]
+        },
+        {
+          "id": "poetry_for_modern",
+          "code": "poetry_for_modern",
+          "order": 9,
+          "names": {
+            "ru": "Современная зарубежная поэзия",
+            "en": "Modern foreign poetry"
+          },
+          "aliases": [
+            "Современная зарубежная поэзия",
+            "Modern foreign poetry"
+          ]
+        },
+        {
+          "id": "poetry_modern",
+          "code": "poetry_modern",
+          "order": 10,
+          "names": {
+            "ru": "Современная поэзия",
+            "en": "Modern poetry"
+          },
+          "aliases": [
+            "Современная поэзия",
+            "Modern poetry"
+          ]
+        },
+        {
+          "id": "poetry_rus_modern",
+          "code": "poetry_rus_modern",
+          "order": 11,
+          "names": {
+            "ru": "Современная русская поэзия",
+            "en": "Modern Russian poetry"
+          },
+          "aliases": [
+            "Современная русская поэзия",
+            "Modern Russian poetry"
+          ]
+        },
+        {
+          "id": "humor_verse",
+          "code": "humor_verse",
+          "order": 12,
+          "names": {
+            "ru": "Юмористические стихи, басни",
+            "en": "Humorous verse, fables"
+          },
+          "aliases": [
+            "Юмористические стихи, басни",
+            "Humorous verse, fables",
+            "fable"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:adventure",
+      "code": "adventure",
+      "order": 13,
+      "names": {
+        "ru": "Приключения",
+        "en": "Adventure"
+      },
+      "genres": [
+        {
+          "id": "adv_story",
+          "code": "adv_story",
+          "order": 0,
+          "names": {
+            "ru": "Авантюрный роман",
+            "en": "Adventure novel"
+          },
+          "aliases": [
+            "Авантюрный роман",
+            "Adventure novel"
+          ]
+        },
+        {
+          "id": "adv_indian",
+          "code": "adv_indian",
+          "order": 1,
+          "names": {
+            "ru": "Вестерн, про индейцев",
+            "en": "Western, Native Americans"
+          },
+          "aliases": [
+            "Вестерн, про индейцев",
+            "Western, Native Americans",
+            "adv_western"
+          ]
+        },
+        {
+          "id": "adv_history",
+          "code": "adv_history",
+          "order": 2,
+          "names": {
+            "ru": "Исторические приключения",
+            "en": "Historical adventure"
+          },
+          "aliases": [
+            "Исторические приключения",
+            "Historical adventure"
+          ]
+        },
+        {
+          "id": "adv_maritime",
+          "code": "adv_maritime",
+          "order": 3,
+          "names": {
+            "ru": "Морские приключения",
+            "en": "Maritime adventure"
+          },
+          "aliases": [
+            "Морские приключения",
+            "Maritime adventure"
+          ]
+        },
+        {
+          "id": "adventure",
+          "code": "adventure",
+          "order": 4,
+          "names": {
+            "ru": "Приключения",
+            "en": "Adventure"
+          },
+          "aliases": [
+            "Приключения",
+            "Adventure",
+            "adv_all"
+          ]
+        },
+        {
+          "id": "adv_modern",
+          "code": "adv_modern",
+          "order": 5,
+          "names": {
+            "ru": "Приключения в современном мире",
+            "en": "Modern adventure"
+          },
+          "aliases": [
+            "Приключения в современном мире",
+            "Modern adventure"
+          ]
+        },
+        {
+          "id": "adv_animal",
+          "code": "adv_animal",
+          "order": 6,
+          "names": {
+            "ru": "Природа и животные",
+            "en": "Nature & animals"
+          },
+          "aliases": [
+            "Природа и животные",
+            "Nature & animals"
+          ]
+        },
+        {
+          "id": "adv_geo",
+          "code": "adv_geo",
+          "order": 7,
+          "names": {
+            "ru": "Путешествия и география",
+            "en": "Travel & geography"
+          },
+          "aliases": [
+            "Путешествия и география",
+            "Travel & geography"
+          ]
+        },
+        {
+          "id": "tale_chivalry",
+          "code": "tale_chivalry",
+          "order": 8,
+          "names": {
+            "ru": "Рыцарский роман",
+            "en": "Chivalric romance"
+          },
+          "aliases": [
+            "Рыцарский роман",
+            "Chivalric romance"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:prose",
+      "code": "prose",
+      "order": 14,
+      "names": {
+        "ru": "Проза",
+        "en": "Prose"
+      },
+      "genres": [
+        {
+          "id": "aphorisms",
+          "code": "aphorisms",
+          "order": 0,
+          "names": {
+            "ru": "Афоризмы, цитаты",
+            "en": "Aphorisms, quotes"
+          },
+          "aliases": [
+            "Афоризмы, цитаты",
+            "Aphorisms, quotes"
+          ]
+        },
+        {
+          "id": "gothic_novel",
+          "code": "gothic_novel",
+          "order": 1,
+          "names": {
+            "ru": "Готический роман",
+            "en": "Gothic novel"
+          },
+          "aliases": [
+            "Готический роман",
+            "Gothic novel"
+          ]
+        },
+        {
+          "id": "foreign_prose",
+          "code": "foreign_prose",
+          "order": 2,
+          "names": {
+            "ru": "Зарубежная классическая проза",
+            "en": "Foreign classic prose"
+          },
+          "aliases": [
+            "Зарубежная классическая проза",
+            "Foreign classic prose"
+          ]
+        },
+        {
+          "id": "prose_history",
+          "code": "prose_history",
+          "order": 3,
+          "names": {
+            "ru": "Историческая проза",
+            "en": "Historical fiction"
+          },
+          "aliases": [
+            "Историческая проза",
+            "Historical fiction"
+          ]
+        },
+        {
+          "id": "prose_classic",
+          "code": "prose_classic",
+          "order": 4,
+          "names": {
+            "ru": "Классическая проза",
+            "en": "Classic prose"
+          },
+          "aliases": [
+            "Классическая проза",
+            "Classic prose"
+          ]
+        },
+        {
+          "id": "literature_18",
+          "code": "literature_18",
+          "order": 5,
+          "names": {
+            "ru": "Классическая проза XVII–XVIII веков",
+            "en": "Classic prose of the 17th–18th centuries"
+          },
+          "aliases": [
+            "Классическая проза XVII–XVIII веков",
+            "Classic prose of the 17th–18th centuries"
+          ]
+        },
+        {
+          "id": "literature_19",
+          "code": "literature_19",
+          "order": 6,
+          "names": {
+            "ru": "Классическая проза XIX века",
+            "en": "Classic prose of the 19th century"
+          },
+          "aliases": [
+            "Классическая проза XIX века",
+            "Classic prose of the 19th century"
+          ]
+        },
+        {
+          "id": "literature_20",
+          "code": "literature_20",
+          "order": 7,
+          "names": {
+            "ru": "Классическая проза XX века",
+            "en": "Classic prose of the 20th century"
+          },
+          "aliases": [
+            "Классическая проза XX века",
+            "Classic prose of the 20th century"
+          ]
+        },
+        {
+          "id": "prose_counter",
+          "code": "prose_counter",
+          "order": 8,
+          "names": {
+            "ru": "Контркультура",
+            "en": "Counterculture"
+          },
+          "aliases": [
+            "Контркультура",
+            "Counterculture"
+          ]
+        },
+        {
+          "id": "prose_magic",
+          "code": "prose_magic",
+          "order": 9,
+          "names": {
+            "ru": "Магический реализм",
+            "en": "Magic realism"
+          },
+          "aliases": [
+            "Магический реализм",
+            "Magic realism"
+          ]
+        },
+        {
+          "id": "story",
+          "code": "story",
+          "order": 10,
+          "names": {
+            "ru": "Малые литературные формы прозы",
+            "en": "Short forms: stories, essays, novellas"
+          },
+          "aliases": [
+            "Малые литературные формы прозы",
+            "Short forms: stories, essays, novellas",
+            "short_story"
+          ]
+        },
+        {
+          "id": "prose",
+          "code": "prose",
+          "order": 11,
+          "names": {
+            "ru": "Проза",
+            "en": "Prose"
+          },
+          "aliases": [
+            "Проза",
+            "Prose",
+            "prose_all"
+          ]
+        },
+        {
+          "id": "prose_military",
+          "code": "prose_military",
+          "order": 12,
+          "names": {
+            "ru": "Проза о войне",
+            "en": "War prose"
+          },
+          "aliases": [
+            "Проза о войне",
+            "War prose"
+          ]
+        },
+        {
+          "id": "great_story",
+          "code": "great_story",
+          "order": 13,
+          "names": {
+            "ru": "Роман, повесть",
+            "en": "Novel, novella"
+          },
+          "aliases": [
+            "Роман, повесть",
+            "Novel, novella",
+            "roman",
+            "sagas",
+            "prose_epic",
+            "novel"
+          ]
+        },
+        {
+          "id": "prose_rus_classic",
+          "code": "prose_rus_classic",
+          "order": 14,
+          "names": {
+            "ru": "Русская классическая проза",
+            "en": "Russian classic prose"
+          },
+          "aliases": [
+            "Русская классическая проза",
+            "Russian classic prose"
+          ]
+        },
+        {
+          "id": "prose_su_classics",
+          "code": "prose_su_classics",
+          "order": 15,
+          "names": {
+            "ru": "Советская классическая проза",
+            "en": "Soviet classic prose"
+          },
+          "aliases": [
+            "Советская классическая проза",
+            "Soviet classic prose"
+          ]
+        },
+        {
+          "id": "prose_contemporary",
+          "code": "prose_contemporary",
+          "order": 16,
+          "names": {
+            "ru": "Современная русская и зарубежная проза",
+            "en": "Contemporary Russian & foreign prose"
+          },
+          "aliases": [
+            "Современная русская и зарубежная проза",
+            "Contemporary Russian & foreign prose"
+          ]
+        },
+        {
+          "id": "foreign_antique",
+          "code": "foreign_antique",
+          "order": 17,
+          "names": {
+            "ru": "Средневековая классическая проза",
+            "en": "Medieval classic prose"
+          },
+          "aliases": [
+            "Средневековая классическая проза",
+            "Medieval classic prose"
+          ]
+        },
+        {
+          "id": "prose_abs",
+          "code": "prose_abs",
+          "order": 18,
+          "names": {
+            "ru": "Фантасмагория, абсурдистская проза",
+            "en": "Phantasmagoria, absurdist prose"
+          },
+          "aliases": [
+            "Фантасмагория, абсурдистская проза",
+            "Phantasmagoria, absurdist prose"
+          ]
+        },
+        {
+          "id": "prose_neformatny",
+          "code": "prose_neformatny",
+          "order": 19,
+          "names": {
+            "ru": "Экспериментальная, неформатная проза",
+            "en": "Experimental prose"
+          },
+          "aliases": [
+            "Экспериментальная, неформатная проза",
+            "Experimental prose",
+            "dissident",
+            "essay",
+            "extravaganza"
+          ]
+        },
+        {
+          "id": "epistolary_fiction",
+          "code": "epistolary_fiction",
+          "order": 20,
+          "names": {
+            "ru": "Эпистолярная проза",
+            "en": "Epistolary fiction"
+          },
+          "aliases": [
+            "Эпистолярная проза",
+            "Epistolary fiction"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:other",
+      "code": "other",
+      "order": 15,
+      "names": {
+        "ru": "Прочее",
+        "en": "Other"
+      },
+      "genres": [
+        {
+          "id": "periodic",
+          "code": "periodic",
+          "order": 0,
+          "names": {
+            "ru": "Журналы, газеты",
+            "en": "Magazines, newspapers"
+          },
+          "aliases": [
+            "Журналы, газеты",
+            "Magazines, newspapers"
+          ]
+        },
+        {
+          "id": "comics",
+          "code": "comics",
+          "order": 1,
+          "names": {
+            "ru": "Комиксы",
+            "en": "Comics"
+          },
+          "aliases": [
+            "Комиксы",
+            "Comics"
+          ]
+        },
+        {
+          "id": "fan_translation",
+          "code": "fan_translation",
+          "order": 2,
+          "names": {
+            "ru": "Любительский перевод",
+            "en": "Fan translation"
+          },
+          "aliases": [
+            "Любительский перевод",
+            "Fan translation"
+          ]
+        },
+        {
+          "id": "computer_translation",
+          "code": "computer_translation",
+          "order": 3,
+          "names": {
+            "ru": "Машинный перевод",
+            "en": "Machine translation"
+          },
+          "aliases": [
+            "Машинный перевод",
+            "Machine translation"
+          ]
+        },
+        {
+          "id": "unfinished",
+          "code": "unfinished",
+          "order": 4,
+          "names": {
+            "ru": "Незавершённое",
+            "en": "Unfinished"
+          },
+          "aliases": [
+            "Незавершённое",
+            "Unfinished"
+          ]
+        },
+        {
+          "id": "other",
+          "code": "other",
+          "order": 5,
+          "names": {
+            "ru": "Неотсортированное",
+            "en": "Unsorted"
+          },
+          "aliases": [
+            "Неотсортированное",
+            "Unsorted",
+            "other_all"
+          ]
+        },
+        {
+          "id": "network_literature",
+          "code": "network_literature",
+          "order": 6,
+          "names": {
+            "ru": "Самиздат, сетевая литература",
+            "en": "Samizdat, network literature"
+          },
+          "aliases": [
+            "Самиздат, сетевая литература",
+            "Samizdat, network literature"
+          ]
+        },
+        {
+          "id": "llm_art",
+          "code": "llm_art",
+          "order": 7,
+          "names": {
+            "ru": "Творчество нейросети",
+            "en": "AI-generated fiction"
+          },
+          "aliases": [
+            "Творчество нейросети",
+            "AI-generated fiction"
+          ]
+        },
+        {
+          "id": "fanfiction",
+          "code": "fanfiction",
+          "order": 8,
+          "names": {
+            "ru": "Фанфик",
+            "en": "Fan fiction"
+          },
+          "aliases": [
+            "Фанфик",
+            "Fan fiction"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:religion",
+      "code": "religion",
+      "order": 16,
+      "names": {
+        "ru": "Религия, духовность, эзотерика",
+        "en": "Religion & Esoterics"
+      },
+      "genres": [
+        {
+          "id": "astrology",
+          "code": "astrology",
+          "order": 0,
+          "names": {
+            "ru": "Астрология и хиромантия",
+            "en": "Astrology & palmistry"
+          },
+          "aliases": [
+            "Астрология и хиромантия",
+            "Astrology & palmistry",
+            "palmistry"
+          ]
+        },
+        {
+          "id": "religion_budda",
+          "code": "religion_budda",
+          "order": 1,
+          "names": {
+            "ru": "Буддизм",
+            "en": "Buddhism"
+          },
+          "aliases": [
+            "Буддизм",
+            "Buddhism"
+          ]
+        },
+        {
+          "id": "religion_hinduism",
+          "code": "religion_hinduism",
+          "order": 2,
+          "names": {
+            "ru": "Индуизм",
+            "en": "Hinduism"
+          },
+          "aliases": [
+            "Индуизм",
+            "Hinduism"
+          ]
+        },
+        {
+          "id": "religion_islam",
+          "code": "religion_islam",
+          "order": 3,
+          "names": {
+            "ru": "Ислам",
+            "en": "Islam"
+          },
+          "aliases": [
+            "Ислам",
+            "Islam"
+          ]
+        },
+        {
+          "id": "religion_judaism",
+          "code": "religion_judaism",
+          "order": 4,
+          "names": {
+            "ru": "Иудаизм",
+            "en": "Judaism"
+          },
+          "aliases": [
+            "Иудаизм",
+            "Judaism"
+          ]
+        },
+        {
+          "id": "religion_catholicism",
+          "code": "religion_catholicism",
+          "order": 5,
+          "names": {
+            "ru": "Католицизм",
+            "en": "Catholicism"
+          },
+          "aliases": [
+            "Католицизм",
+            "Catholicism"
+          ]
+        },
+        {
+          "id": "religion_orthodoxy",
+          "code": "religion_orthodoxy",
+          "order": 6,
+          "names": {
+            "ru": "Православие",
+            "en": "Orthodoxy"
+          },
+          "aliases": [
+            "Православие",
+            "Orthodoxy"
+          ]
+        },
+        {
+          "id": "religion_protestantism",
+          "code": "religion_protestantism",
+          "order": 7,
+          "names": {
+            "ru": "Протестантизм",
+            "en": "Protestantism"
+          },
+          "aliases": [
+            "Протестантизм",
+            "Protestantism"
+          ]
+        },
+        {
+          "id": "sci_religion",
+          "code": "sci_religion",
+          "order": 8,
+          "names": {
+            "ru": "Религиоведение",
+            "en": "Religious studies"
+          },
+          "aliases": [
+            "Религиоведение",
+            "Religious studies"
+          ]
+        },
+        {
+          "id": "religion",
+          "code": "religion",
+          "order": 9,
+          "names": {
+            "ru": "Религия, религиозная литература",
+            "en": "Religion"
+          },
+          "aliases": [
+            "Религия, религиозная литература",
+            "Religion",
+            "religion_rel",
+            "religion_all"
+          ]
+        },
+        {
+          "id": "religion_self",
+          "code": "religion_self",
+          "order": 10,
+          "names": {
+            "ru": "Самосовершенствование",
+            "en": "Self-improvement"
+          },
+          "aliases": [
+            "Самосовершенствование",
+            "Self-improvement"
+          ]
+        },
+        {
+          "id": "religion_christianity",
+          "code": "religion_christianity",
+          "order": 11,
+          "names": {
+            "ru": "Христианство",
+            "en": "Christianity"
+          },
+          "aliases": [
+            "Христианство",
+            "Christianity"
+          ]
+        },
+        {
+          "id": "religion_esoterics",
+          "code": "religion_esoterics",
+          "order": 12,
+          "names": {
+            "ru": "Эзотерика",
+            "en": "Esoterics"
+          },
+          "aliases": [
+            "Эзотерика",
+            "Esoterics"
+          ]
+        },
+        {
+          "id": "religion_paganism",
+          "code": "religion_paganism",
+          "order": 13,
+          "names": {
+            "ru": "Язычество",
+            "en": "Paganism"
+          },
+          "aliases": [
+            "Язычество",
+            "Paganism"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:reference",
+      "code": "reference",
+      "order": 17,
+      "names": {
+        "ru": "Справочная литература",
+        "en": "Reference"
+      },
+      "genres": [
+        {
+          "id": "geo_guides",
+          "code": "geo_guides",
+          "order": 0,
+          "names": {
+            "ru": "Путеводители, карты, атласы",
+            "en": "Guidebooks, maps, atlases"
+          },
+          "aliases": [
+            "Путеводители, карты, атласы",
+            "Guidebooks, maps, atlases"
+          ]
+        },
+        {
+          "id": "ref_guide",
+          "code": "ref_guide",
+          "order": 1,
+          "names": {
+            "ru": "Руководства",
+            "en": "Guides & manuals"
+          },
+          "aliases": [
+            "Руководства",
+            "Guides & manuals"
+          ]
+        },
+        {
+          "id": "ref_dict",
+          "code": "ref_dict",
+          "order": 2,
+          "names": {
+            "ru": "Словари",
+            "en": "Dictionaries"
+          },
+          "aliases": [
+            "Словари",
+            "Dictionaries"
+          ]
+        },
+        {
+          "id": "reference",
+          "code": "reference",
+          "order": 3,
+          "names": {
+            "ru": "Справочная литература",
+            "en": "Reference literature"
+          },
+          "aliases": [
+            "Справочная литература",
+            "Reference literature",
+            "ref_all"
+          ]
+        },
+        {
+          "id": "ref_ref",
+          "code": "ref_ref",
+          "order": 4,
+          "names": {
+            "ru": "Справочники",
+            "en": "Reference books"
+          },
+          "aliases": [
+            "Справочники",
+            "Reference books"
+          ]
+        },
+        {
+          "id": "ref_encyc",
+          "code": "ref_encyc",
+          "order": 5,
+          "names": {
+            "ru": "Энциклопедии",
+            "en": "Encyclopedias"
+          },
+          "aliases": [
+            "Энциклопедии",
+            "Encyclopedias"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:antique",
+      "code": "antique",
+      "order": 18,
+      "names": {
+        "ru": "Старинная литература",
+        "en": "Antique & Classics"
+      },
+      "genres": [
+        {
+          "id": "antique",
+          "code": "antique",
+          "order": 0,
+          "names": {
+            "ru": "Старинная литература",
+            "en": "Antique literature"
+          },
+          "aliases": [
+            "Старинная литература",
+            "Antique literature",
+            "antique_all"
+          ]
+        },
+        {
+          "id": "antique_ant",
+          "code": "antique_ant",
+          "order": 1,
+          "names": {
+            "ru": "Античная литература",
+            "en": "Ancient literature"
+          },
+          "aliases": [
+            "Античная литература",
+            "Ancient literature"
+          ]
+        },
+        {
+          "id": "antique_east",
+          "code": "antique_east",
+          "order": 2,
+          "names": {
+            "ru": "Древневосточная литература",
+            "en": "Ancient Eastern literature"
+          },
+          "aliases": [
+            "Древневосточная литература",
+            "Ancient Eastern literature"
+          ]
+        },
+        {
+          "id": "antique_russian",
+          "code": "antique_russian",
+          "order": 3,
+          "names": {
+            "ru": "Древнерусская литература",
+            "en": "Old Russian literature"
+          },
+          "aliases": [
+            "Древнерусская литература",
+            "Old Russian literature"
+          ]
+        },
+        {
+          "id": "antique_european",
+          "code": "antique_european",
+          "order": 4,
+          "names": {
+            "ru": "Европейская старинная литература",
+            "en": "Early European literature"
+          },
+          "aliases": [
+            "Европейская старинная литература",
+            "Early European literature"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:tech",
+      "code": "tech",
+      "order": 19,
+      "names": {
+        "ru": "Техника",
+        "en": "Technology"
+      },
+      "genres": [
+        {
+          "id": "auto_business",
+          "code": "auto_business",
+          "order": 0,
+          "names": {
+            "ru": "Автодело",
+            "en": "Automotive"
+          },
+          "aliases": [
+            "Автодело",
+            "Automotive"
+          ]
+        },
+        {
+          "id": "military_weapon",
+          "code": "military_weapon",
+          "order": 1,
+          "names": {
+            "ru": "Военная техника и вооружение",
+            "en": "Military equipment & weapons"
+          },
+          "aliases": [
+            "Военная техника и вооружение",
+            "Military equipment & weapons"
+          ]
+        },
+        {
+          "id": "equ_history",
+          "code": "equ_history",
+          "order": 2,
+          "names": {
+            "ru": "История техники",
+            "en": "History of technology"
+          },
+          "aliases": [
+            "История техники",
+            "History of technology"
+          ]
+        },
+        {
+          "id": "sci_metal",
+          "code": "sci_metal",
+          "order": 3,
+          "names": {
+            "ru": "Металлургия",
+            "en": "Metallurgy"
+          },
+          "aliases": [
+            "Металлургия",
+            "Metallurgy"
+          ]
+        },
+        {
+          "id": "sci_radio",
+          "code": "sci_radio",
+          "order": 4,
+          "names": {
+            "ru": "Радиоэлектроника",
+            "en": "Radio electronics"
+          },
+          "aliases": [
+            "Радиоэлектроника",
+            "Radio electronics"
+          ]
+        },
+        {
+          "id": "sci_build",
+          "code": "sci_build",
+          "order": 5,
+          "names": {
+            "ru": "Строительство и сопромат",
+            "en": "Construction & structural mechanics"
+          },
+          "aliases": [
+            "Строительство и сопромат",
+            "Construction & structural mechanics"
+          ]
+        },
+        {
+          "id": "sci_tech",
+          "code": "sci_tech",
+          "order": 6,
+          "names": {
+            "ru": "Технические науки",
+            "en": "Engineering & technology"
+          },
+          "aliases": [
+            "Технические науки",
+            "Engineering & technology",
+            "tech_all"
+          ]
+        },
+        {
+          "id": "sci_transport",
+          "code": "sci_transport",
+          "order": 7,
+          "names": {
+            "ru": "Транспорт и авиация",
+            "en": "Transport & aviation"
+          },
+          "aliases": [
+            "Транспорт и авиация",
+            "Transport & aviation"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:textbooks",
+      "code": "textbooks",
+      "order": 20,
+      "names": {
+        "ru": "Учебники и пособия",
+        "en": "Textbooks & Study guides"
+      },
+      "genres": [
+        {
+          "id": "sci_textbook",
+          "code": "sci_textbook",
+          "order": 0,
+          "names": {
+            "ru": "Учебники и пособия",
+            "en": "Textbooks & study guides"
+          },
+          "aliases": [
+            "Учебники и пособия",
+            "Textbooks & study guides",
+            "sci_crib",
+            "sci_abstract"
+          ]
+        },
+        {
+          "id": "tbg_higher",
+          "code": "tbg_higher",
+          "order": 1,
+          "names": {
+            "ru": "Учебники ВУЗов",
+            "en": "University textbooks"
+          },
+          "aliases": [
+            "Учебники ВУЗов",
+            "University textbooks"
+          ]
+        },
+        {
+          "id": "tbg_secondary",
+          "code": "tbg_secondary",
+          "order": 2,
+          "names": {
+            "ru": "Учебники среднего и специального образования",
+            "en": "Secondary & vocational textbooks"
+          },
+          "aliases": [
+            "Учебники среднего и специального образования",
+            "Secondary & vocational textbooks"
+          ]
+        },
+        {
+          "id": "tbg_school",
+          "code": "tbg_school",
+          "order": 3,
+          "names": {
+            "ru": "Школьные учебники и пособия",
+            "en": "School textbooks"
+          },
+          "aliases": [
+            "Школьные учебники и пособия",
+            "School textbooks"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:sf",
+      "code": "sf",
+      "order": 21,
+      "names": {
+        "ru": "Фантастика",
+        "en": "Science Fiction & Fantasy"
+      },
+      "genres": [
+        {
+          "id": "asian_fantasy",
+          "code": "asian_fantasy",
+          "order": 0,
+          "names": {
+            "ru": "Азиатское фэнтези (уся, сянься, культивация)",
+            "en": "Asian fantasy (wuxia, xianxia, cultivation)"
+          },
+          "aliases": [
+            "Азиатское фэнтези (уся, сянься, культивация)",
+            "Asian fantasy (wuxia, xianxia, cultivation)"
+          ]
+        },
+        {
+          "id": "sf_history",
+          "code": "sf_history",
+          "order": 1,
+          "names": {
+            "ru": "Альтернативная история",
+            "en": "Alternate history"
+          },
+          "aliases": [
+            "Альтернативная история",
+            "Alternate history",
+            "fantasy_alt_hist"
+          ]
+        },
+        {
+          "id": "dystopian",
+          "code": "dystopian",
+          "order": 2,
+          "names": {
+            "ru": "Антиутопия",
+            "en": "Dystopia"
+          },
+          "aliases": [
+            "Антиутопия",
+            "Dystopia"
+          ]
+        },
+        {
+          "id": "sf_action",
+          "code": "sf_action",
+          "order": 3,
+          "names": {
+            "ru": "Боевая фантастика и фэнтези",
+            "en": "Action SF & fantasy"
+          },
+          "aliases": [
+            "Боевая фантастика и фэнтези",
+            "Action SF & fantasy"
+          ]
+        },
+        {
+          "id": "boyar_anime",
+          "code": "boyar_anime",
+          "order": 4,
+          "names": {
+            "ru": "Бояръ-аниме",
+            "en": "Boyar anime"
+          },
+          "aliases": [
+            "Бояръ-аниме",
+            "Boyar anime"
+          ]
+        },
+        {
+          "id": "everyday_fantasy",
+          "code": "everyday_fantasy",
+          "order": 5,
+          "names": {
+            "ru": "Бытовое фэнтези",
+            "en": "Everyday fantasy"
+          },
+          "aliases": [
+            "Бытовое фэнтези",
+            "Everyday fantasy"
+          ]
+        },
+        {
+          "id": "sf_heroic",
+          "code": "sf_heroic",
+          "order": 6,
+          "names": {
+            "ru": "Героическая фантастика и фэнтези",
+            "en": "Heroic SF & fantasy"
+          },
+          "aliases": [
+            "Героическая фантастика и фэнтези",
+            "Heroic SF & fantasy"
+          ]
+        },
+        {
+          "id": "sf_fantasy_city",
+          "code": "sf_fantasy_city",
+          "order": 7,
+          "names": {
+            "ru": "Городское фэнтези",
+            "en": "Urban fantasy"
+          },
+          "aliases": [
+            "Городское фэнтези",
+            "Urban fantasy"
+          ]
+        },
+        {
+          "id": "sf_detective",
+          "code": "sf_detective",
+          "order": 8,
+          "names": {
+            "ru": "Детективная фантастика",
+            "en": "SF mystery"
+          },
+          "aliases": [
+            "Детективная фантастика",
+            "SF mystery"
+          ]
+        },
+        {
+          "id": "dorama",
+          "code": "dorama",
+          "order": 9,
+          "names": {
+            "ru": "Дорама",
+            "en": "Dorama"
+          },
+          "aliases": [
+            "Дорама",
+            "Dorama"
+          ]
+        },
+        {
+          "id": "foreign_sf",
+          "code": "foreign_sf",
+          "order": 10,
+          "names": {
+            "ru": "Зарубежная фантастика и фэнтези",
+            "en": "Foreign SF & fantasy"
+          },
+          "aliases": [
+            "Зарубежная фантастика и фэнтези",
+            "Foreign SF & fantasy"
+          ]
+        },
+        {
+          "id": "historical_fantasy",
+          "code": "historical_fantasy",
+          "order": 11,
+          "names": {
+            "ru": "Историческое фэнтези",
+            "en": "Historical fantasy"
+          },
+          "aliases": [
+            "Историческое фэнтези",
+            "Historical fantasy"
+          ]
+        },
+        {
+          "id": "sf_cyberpunk",
+          "code": "sf_cyberpunk",
+          "order": 12,
+          "names": {
+            "ru": "Киберпанк",
+            "en": "Cyberpunk"
+          },
+          "aliases": [
+            "Киберпанк",
+            "Cyberpunk"
+          ]
+        },
+        {
+          "id": "sf_space",
+          "code": "sf_space",
+          "order": 13,
+          "names": {
+            "ru": "Космическая фантастика",
+            "en": "Space opera"
+          },
+          "aliases": [
+            "Космическая фантастика",
+            "Space opera",
+            "sf_space_opera"
+          ]
+        },
+        {
+          "id": "sf_litrpg",
+          "code": "sf_litrpg",
+          "order": 14,
+          "names": {
+            "ru": "ЛитРПГ",
+            "en": "LitRPG"
+          },
+          "aliases": [
+            "ЛитРПГ",
+            "LitRPG"
+          ]
+        },
+        {
+          "id": "magic_school",
+          "code": "magic_school",
+          "order": 15,
+          "names": {
+            "ru": "Магическая академия",
+            "en": "Magic academy"
+          },
+          "aliases": [
+            "Магическая академия",
+            "Magic academy"
+          ]
+        },
+        {
+          "id": "sf_mystic",
+          "code": "sf_mystic",
+          "order": 16,
+          "names": {
+            "ru": "Мистика",
+            "en": "Mystic fiction"
+          },
+          "aliases": [
+            "Мистика",
+            "Mystic fiction"
+          ]
+        },
+        {
+          "id": "fairy_fantasy",
+          "code": "fairy_fantasy",
+          "order": 17,
+          "names": {
+            "ru": "Мифологическое фэнтези",
+            "en": "Mythological fantasy"
+          },
+          "aliases": [
+            "Мифологическое фэнтези",
+            "Mythological fantasy"
+          ]
+        },
+        {
+          "id": "sf",
+          "code": "sf",
+          "order": 18,
+          "names": {
+            "ru": "Научная фантастика",
+            "en": "Science fiction"
+          },
+          "aliases": [
+            "Научная фантастика",
+            "Science fiction"
+          ]
+        },
+        {
+          "id": "nsf",
+          "code": "nsf",
+          "order": 19,
+          "names": {
+            "ru": "Ненаучная фантастика",
+            "en": "Unscientific fiction"
+          },
+          "aliases": [
+            "Ненаучная фантастика",
+            "Unscientific fiction"
+          ]
+        },
+        {
+          "id": "popadancy",
+          "code": "popadancy",
+          "order": 20,
+          "names": {
+            "ru": "Попаданцы",
+            "en": "Dimension travelers"
+          },
+          "aliases": [
+            "Попаданцы",
+            "Dimension travelers",
+            "popadanec"
+          ]
+        },
+        {
+          "id": "sf_postapocalyptic",
+          "code": "sf_postapocalyptic",
+          "order": 21,
+          "names": {
+            "ru": "Постапокалипсис",
+            "en": "Post-apocalyptic"
+          },
+          "aliases": [
+            "Постапокалипсис",
+            "Post-apocalyptic"
+          ]
+        },
+        {
+          "id": "adventure_fantasy",
+          "code": "adventure_fantasy",
+          "order": 22,
+          "names": {
+            "ru": "Приключенческое фэнтези",
+            "en": "Adventure fantasy"
+          },
+          "aliases": [
+            "Приключенческое фэнтези",
+            "Adventure fantasy"
+          ]
+        },
+        {
+          "id": "sf_industrial_magic",
+          "code": "sf_industrial_magic",
+          "order": 23,
+          "names": {
+            "ru": "Производственная магия",
+            "en": "Industrial magic"
+          },
+          "aliases": [
+            "Производственная магия",
+            "Industrial magic"
+          ]
+        },
+        {
+          "id": "sf_realrpg",
+          "code": "sf_realrpg",
+          "order": 24,
+          "names": {
+            "ru": "РеалРПГ",
+            "en": "RealRPG"
+          },
+          "aliases": [
+            "РеалРПГ",
+            "RealRPG"
+          ]
+        },
+        {
+          "id": "russian_fantasy",
+          "code": "russian_fantasy",
+          "order": 25,
+          "names": {
+            "ru": "Российское фэнтези",
+            "en": "Russian fantasy"
+          },
+          "aliases": [
+            "Российское фэнтези",
+            "Russian fantasy"
+          ]
+        },
+        {
+          "id": "slavic_fantasy",
+          "code": "slavic_fantasy",
+          "order": 26,
+          "names": {
+            "ru": "Славянское фэнтези",
+            "en": "Slavic fantasy"
+          },
+          "aliases": [
+            "Славянское фэнтези",
+            "Slavic fantasy"
+          ]
+        },
+        {
+          "id": "sf_su",
+          "code": "sf_su",
+          "order": 27,
+          "names": {
+            "ru": "Советская фантастика",
+            "en": "Soviet SF"
+          },
+          "aliases": [
+            "Советская фантастика",
+            "Soviet SF"
+          ]
+        },
+        {
+          "id": "modern_tale",
+          "code": "modern_tale",
+          "order": 28,
+          "names": {
+            "ru": "Современная сказка",
+            "en": "Modern fairy tale"
+          },
+          "aliases": [
+            "Современная сказка",
+            "Modern fairy tale"
+          ]
+        },
+        {
+          "id": "sf_social",
+          "code": "sf_social",
+          "order": 29,
+          "names": {
+            "ru": "Социально-психологическая фантастика",
+            "en": "Social & psychological SF"
+          },
+          "aliases": [
+            "Социально-психологическая фантастика",
+            "Social & psychological SF"
+          ]
+        },
+        {
+          "id": "sf_stimpank",
+          "code": "sf_stimpank",
+          "order": 30,
+          "names": {
+            "ru": "Стимпанк",
+            "en": "Steampunk"
+          },
+          "aliases": [
+            "Стимпанк",
+            "Steampunk"
+          ]
+        },
+        {
+          "id": "dark_fantasy",
+          "code": "dark_fantasy",
+          "order": 31,
+          "names": {
+            "ru": "Тёмное фэнтези",
+            "en": "Dark fantasy"
+          },
+          "aliases": [
+            "Тёмное фэнтези",
+            "Dark fantasy"
+          ]
+        },
+        {
+          "id": "sf_technofantasy",
+          "code": "sf_technofantasy",
+          "order": 32,
+          "names": {
+            "ru": "Технофэнтези",
+            "en": "Technofantasy"
+          },
+          "aliases": [
+            "Технофэнтези",
+            "Technofantasy"
+          ]
+        },
+        {
+          "id": "sf_horror",
+          "code": "sf_horror",
+          "order": 33,
+          "names": {
+            "ru": "Ужасы",
+            "en": "Horror"
+          },
+          "aliases": [
+            "Ужасы",
+            "Horror"
+          ]
+        },
+        {
+          "id": "utopia",
+          "code": "utopia",
+          "order": 34,
+          "names": {
+            "ru": "Утопия",
+            "en": "Utopia"
+          },
+          "aliases": [
+            "Утопия",
+            "Utopia"
+          ]
+        },
+        {
+          "id": "sf_etc",
+          "code": "sf_etc",
+          "order": 35,
+          "names": {
+            "ru": "Фантастика",
+            "en": "Science fiction (general)"
+          },
+          "aliases": [
+            "Фантастика",
+            "Science fiction (general)",
+            "sf_all"
+          ]
+        },
+        {
+          "id": "fantasy_det",
+          "code": "fantasy_det",
+          "order": 36,
+          "names": {
+            "ru": "Фантастический детектив",
+            "en": "Fantasy detective"
+          },
+          "aliases": [
+            "Фантастический детектив",
+            "Fantasy detective"
+          ]
+        },
+        {
+          "id": "sf_fantasy",
+          "code": "sf_fantasy",
+          "order": 37,
+          "names": {
+            "ru": "Фэнтези",
+            "en": "Fantasy"
+          },
+          "aliases": [
+            "Фэнтези",
+            "Fantasy"
+          ]
+        },
+        {
+          "id": "hronoopera",
+          "code": "hronoopera",
+          "order": 38,
+          "names": {
+            "ru": "Хроноопера",
+            "en": "Chrono-opera"
+          },
+          "aliases": [
+            "Хроноопера",
+            "Chrono-opera"
+          ]
+        },
+        {
+          "id": "sf_epic",
+          "code": "sf_epic",
+          "order": 39,
+          "names": {
+            "ru": "Эпическая фантастика и фэнтези",
+            "en": "Epic SF & fantasy"
+          },
+          "aliases": [
+            "Эпическая фантастика и фэнтези",
+            "Epic SF & fantasy"
+          ]
+        },
+        {
+          "id": "sf_humor",
+          "code": "sf_humor",
+          "order": 40,
+          "names": {
+            "ru": "Юмористическая фантастика и фэнтези",
+            "en": "Humorous SF & fantasy"
+          },
+          "aliases": [
+            "Юмористическая фантастика и фэнтези",
+            "Humorous SF & fantasy",
+            "humor_fantasy",
+            "sf_fantasy_irony",
+            "sf_irony"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:folklore",
+      "code": "folklore",
+      "order": 22,
+      "names": {
+        "ru": "Фольклор",
+        "en": "Folklore"
+      },
+      "genres": [
+        {
+          "id": "epic",
+          "code": "epic",
+          "order": 0,
+          "names": {
+            "ru": "Былины, эпопея",
+            "en": "Bylinas, epic"
+          },
+          "aliases": [
+            "Былины, эпопея",
+            "Bylinas, epic"
+          ]
+        },
+        {
+          "id": "antique_myths",
+          "code": "antique_myths",
+          "order": 1,
+          "names": {
+            "ru": "Мифы. Легенды. Эпос",
+            "en": "Myths. Legends. Epics"
+          },
+          "aliases": [
+            "Мифы. Легенды. Эпос",
+            "Myths. Legends. Epics"
+          ]
+        },
+        {
+          "id": "folk_songs",
+          "code": "folk_songs",
+          "order": 2,
+          "names": {
+            "ru": "Народные песни",
+            "en": "Folk songs"
+          },
+          "aliases": [
+            "Народные песни",
+            "Folk songs"
+          ]
+        },
+        {
+          "id": "proverbs",
+          "code": "proverbs",
+          "order": 3,
+          "names": {
+            "ru": "Пословицы, поговорки",
+            "en": "Proverbs & sayings"
+          },
+          "aliases": [
+            "Пословицы, поговорки",
+            "Proverbs & sayings"
+          ]
+        },
+        {
+          "id": "folklore",
+          "code": "folklore",
+          "order": 4,
+          "names": {
+            "ru": "Фольклор, загадки",
+            "en": "Folklore, riddles"
+          },
+          "aliases": [
+            "Фольклор, загадки",
+            "Folklore, riddles",
+            "folklore_all",
+            "riddles"
+          ]
+        },
+        {
+          "id": "limerick",
+          "code": "limerick",
+          "order": 5,
+          "names": {
+            "ru": "Частушки, прибаутки, потешки",
+            "en": "Rhymes, ditties"
+          },
+          "aliases": [
+            "Частушки, прибаутки, потешки",
+            "Rhymes, ditties"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "group:humor",
+      "code": "humor",
+      "order": 23,
+      "names": {
+        "ru": "Юмор",
+        "en": "Humor"
+      },
+      "genres": [
+        {
+          "id": "humor_anecdote",
+          "code": "humor_anecdote",
+          "order": 0,
+          "names": {
+            "ru": "Анекдоты",
+            "en": "Jokes & anecdotes"
+          },
+          "aliases": [
+            "Анекдоты",
+            "Jokes & anecdotes"
+          ]
+        },
+        {
+          "id": "humor_satire",
+          "code": "humor_satire",
+          "order": 1,
+          "names": {
+            "ru": "Сатира",
+            "en": "Satire"
+          },
+          "aliases": [
+            "Сатира",
+            "Satire"
+          ]
+        },
+        {
+          "id": "humor",
+          "code": "humor",
+          "order": 2,
+          "names": {
+            "ru": "Юмор",
+            "en": "Humor"
+          },
+          "aliases": [
+            "Юмор",
+            "Humor",
+            "humor_all"
+          ]
+        },
+        {
+          "id": "humor_prose",
+          "code": "humor_prose",
+          "order": 3,
+          "names": {
+            "ru": "Юмористическая проза",
+            "en": "Humorous prose"
+          },
+          "aliases": [
+            "Юмористическая проза",
+            "Humorous prose"
+          ]
+        }
+      ]
+    }
+  ]
+}

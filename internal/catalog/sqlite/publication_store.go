@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/genres"
 	"bookcatalog/internal/storage/sqlite"
 )
 
@@ -36,6 +37,11 @@ type PublicationStore struct {
 	// от упавшего процесса, в реестре отсутствуют — их recovery и чинит.
 	importsMu     sync.Mutex
 	activeImports map[uuid.UUID]struct{}
+
+	// genreResolver сопоставляет сырые значения жанров с каноническими ID.
+	// По умолчанию — встроенный справочник без БД; рабочий сервер задаёт
+	// сервис genres поверх genres.sqlite.
+	genreResolver catalog.GenreResolver
 }
 
 // defaultImportChunkSize — размер чанка импорта по умолчанию.
@@ -49,6 +55,14 @@ func NewPublicationStore(db *sqlite.DB) *PublicationStore {
 		now:           time.Now,
 		chunkSize:     defaultImportChunkSize,
 		activeImports: make(map[uuid.UUID]struct{}),
+		genreResolver: genres.NewBuiltinResolver(),
+	}
+}
+
+// SetGenreResolver задаёт резолвер жанров (обычно genres.Service).
+func (store *PublicationStore) SetGenreResolver(resolver catalog.GenreResolver) {
+	if resolver != nil {
+		store.genreResolver = resolver
 	}
 }
 
@@ -197,13 +211,22 @@ func (store *PublicationStore) LibraryStats(
 		// Жанры ограничены топ-100, чтобы не раздувать ответ при большом
 		// числе уникальных значений.
 		rows, err := store.db.Reader().QueryContext(ctx, `
-			SELECT g.value, COUNT(*)
-			FROM publications p, json_each(p.genres) g
-			WHERE p.library_id = ? AND p.deleted = 0
-			GROUP BY g.value
+			SELECT name, COUNT(*) FROM (
+				SELECT pg.genre_id AS name
+				FROM publication_genres pg
+				JOIN publications p ON p.id = pg.publication_id
+				WHERE p.library_id = ? AND p.deleted = 0
+				UNION ALL
+				SELECT rg.display AS name
+				FROM publication_raw_genres prg
+				JOIN raw_genres rg ON rg.id = prg.raw_id
+				JOIN publications p ON p.id = prg.publication_id
+				WHERE p.library_id = ? AND p.deleted = 0
+			)
+			GROUP BY name
 			ORDER BY COUNT(*) DESC
 			LIMIT 100
-		`, encodedID)
+		`, encodedID, encodedID)
 		if err != nil {
 			return err
 		}
@@ -596,6 +619,7 @@ func (store *PublicationStore) BeginImport(ctx context.Context, libraryID uuid.U
 // importStatements — подготовленные выражения массовой записи чанка
 // импорта. Привязаны к транзакции и пересоздаются на каждый чанк.
 type importStatements struct {
+	tx                    *sql.Tx
 	insertPublication     *sql.Stmt
 	insertMediaFile       *sql.Stmt
 	setAvailableFormat    *sql.Stmt
@@ -742,6 +766,7 @@ func prepareImportStatements(ctx context.Context, tx *sql.Tx) (*importStatements
 	}
 
 	return &importStatements{
+		tx:                    tx,
 		insertPublication:     insertPublication,
 		insertMediaFile:       insertMediaFile,
 		setAvailableFormat:    setAvailableFormat,
@@ -897,7 +922,10 @@ func (session *publicationImportSession) writePublication(
 	if publication.Year != 0 {
 		yearValue = publication.Year
 	}
-	genresJSON, keywordsJSON, err := encodeStringLists(publication.Genres, publication.Keywords)
+	// Легаси-JSON-колонка genres больше не хранит данные: жанры пишутся в
+	// денормализованные таблицы связей (ReplacePublicationGenreInputs).
+	// Колонка остаётся пустым массивом до окончательного удаления схемы.
+	genresJSON, keywordsJSON, err := encodeStringLists([]string{}, publication.Keywords)
 	if err != nil {
 		return err
 	}
@@ -948,6 +976,16 @@ func (session *publicationImportSession) writePublication(
 
 	if err := session.replaceAuthors(ctx, statements, publication); err != nil {
 		return err
+	}
+	if err := genres.ReplacePublicationGenreInputs(
+		ctx,
+		statements.tx,
+		encodeUUID(publication.ID),
+		session.store.genreResolver,
+		"import",
+		publication.Genres,
+	); err != nil {
+		return fmt.Errorf("replace publication genres: %w", err)
 	}
 
 	if publication.File != nil {
@@ -1623,14 +1661,21 @@ func (store *PublicationStore) ListPublications(
 		}
 	}
 	if len(query.Genres) != 0 {
-		genreCondition := "EXISTS (SELECT 1 FROM json_each(p.genres) WHERE lower(value) IN (%s))"
+		// Канонические жанры и сырые значения живут в отдельных таблицах
+		// связей; фильтр проверяет обе по индексам.
+		genreCondition := func(placeholders string) string {
+			return `(EXISTS (SELECT 1 FROM publication_genres pg WHERE pg.publication_id = p.id AND pg.genre_id IN (` + placeholders + `))
+				OR EXISTS (SELECT 1 FROM publication_raw_genres prg JOIN raw_genres rg ON rg.id = prg.raw_id
+					WHERE prg.publication_id = p.id AND rg.norm IN (` + placeholders + `)))`
+		}
 		if query.GenreOperation == catalog.FilterOperationAnd {
 			for _, genre := range query.Genres {
-				where.WriteString(" AND " + fmt.Sprintf(genreCondition, "?"))
-				args = append(args, genre)
+				where.WriteString(" AND " + genreCondition("?"))
+				args = append(args, genre, genre)
 			}
 		} else {
-			where.WriteString(" AND " + fmt.Sprintf(genreCondition, sqlPlaceholders(len(query.Genres))))
+			where.WriteString(" AND " + genreCondition(sqlPlaceholders(len(query.Genres))))
+			args = appendStringArgs(args, query.Genres)
 			args = appendStringArgs(args, query.Genres)
 		}
 	}
@@ -1711,7 +1756,7 @@ func (store *PublicationStore) ListPublications(
 			p.id, p.library_id, p.generation_id,
 			p.source_item_key, p.title, p.sort_title, p.annotation,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
-			p.genres, p.keywords, p.created_at, p.updated_at,
+			p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.archive_path,
 			f.inner_path, f.insno, f.container_kind, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
@@ -1750,6 +1795,9 @@ func (store *PublicationStore) ListPublications(
 		return catalog.PublicationPage{}, fmt.Errorf("iterate publications: %w", err)
 	}
 	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
+		return catalog.PublicationPage{}, err
+	}
+	if err := store.loadPublicationGenres(ctx, publications); err != nil {
 		return catalog.PublicationPage{}, err
 	}
 
@@ -2153,7 +2201,7 @@ func (store *PublicationStore) ListPublicationsByIDs(
 			p.id, p.library_id, p.generation_id,
 			p.source_item_key, p.title, p.sort_title, p.annotation,
 			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
-			p.genres, p.keywords, p.created_at, p.updated_at,
+			p.keywords, p.created_at, p.updated_at,
 			f.id, f.source_item_key, f.relative_path, f.archive_path,
 			f.inner_path, f.insno, f.container_kind, f.format,
 			f.size, f.mtime, f.availability, f.created_at, f.updated_at
@@ -2180,6 +2228,9 @@ func (store *PublicationStore) ListPublicationsByIDs(
 		return nil, fmt.Errorf("iterate publications by IDs: %w", err)
 	}
 	if err := store.loadPublicationAuthors(ctx, publications); err != nil {
+		return nil, err
+	}
+	if err := store.loadPublicationGenres(ctx, publications); err != nil {
 		return nil, err
 	}
 	return publications, nil
@@ -2569,6 +2620,89 @@ func (store *PublicationStore) loadPublicationAuthors(
 	return nil
 }
 
+// loadPublicationGenres подставляет жанры страницы публикаций из
+// денормализованных таблиц: сначала канонические ID, затем нераспознанные
+// сырые значения (для отображения/поиска/фильтра как есть).
+func (store *PublicationStore) loadPublicationGenres(
+	ctx context.Context,
+	publications []catalog.Publication,
+) error {
+	if len(publications) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(publications)), ",")
+	args := make([]any, 0, len(publications))
+	publicationIndex := make(map[uuid.UUID]int, len(publications))
+	for index, publication := range publications {
+		args = append(args, encodeUUID(publication.ID))
+		publicationIndex[publication.ID] = index
+	}
+	for index := range publications {
+		publications[index].Genres = []string{}
+	}
+
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT publication_id, genre_id
+		FROM publication_genres
+		WHERE publication_id IN (`+placeholders+`)
+		ORDER BY publication_id, genre_id
+	`, args...)
+	if err != nil {
+		return fmt.Errorf("query publication genres: %w", err)
+	}
+	for rows.Next() {
+		var publicationID []byte
+		var genreID string
+		if err := rows.Scan(&publicationID, &genreID); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan publication genre: %w", err)
+		}
+		id, err := decodeUUID(publicationID)
+		if err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("decode genre publication ID: %w", err)
+		}
+		if index, ok := publicationIndex[id]; ok {
+			publications[index].Genres = append(publications[index].Genres, genreID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate publication genres: %w", err)
+	}
+	_ = rows.Close()
+
+	rows, err = store.db.Reader().QueryContext(ctx, `
+		SELECT prg.publication_id, rg.display
+		FROM publication_raw_genres prg
+		JOIN raw_genres rg ON rg.id = prg.raw_id
+		WHERE prg.publication_id IN (`+placeholders+`)
+		ORDER BY prg.publication_id, rg.display, rg.id
+	`, args...)
+	if err != nil {
+		return fmt.Errorf("query publication raw genres: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var publicationID []byte
+		var display string
+		if err := rows.Scan(&publicationID, &display); err != nil {
+			return fmt.Errorf("scan publication raw genre: %w", err)
+		}
+		id, err := decodeUUID(publicationID)
+		if err != nil {
+			return fmt.Errorf("decode raw genre publication ID: %w", err)
+		}
+		if index, ok := publicationIndex[id]; ok {
+			publications[index].Genres = append(publications[index].Genres, display)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate publication raw genres: %w", err)
+	}
+	return nil
+}
+
 // publicationCursor — сериализованная позиция постраничной выборки для
 // бесконечного скролла: сортировка, фильтры и ключ последней записи.
 type publicationCursor struct {
@@ -2741,7 +2875,6 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		isbn          string
 		seriesName    string
 		seriesNumber  string
-		genresJSON    string
 		keywordsJSON  string
 		createdAt     string
 		updatedAt     string
@@ -2775,7 +2908,6 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 		&isbn,
 		&seriesName,
 		&seriesNumber,
-		&genresJSON,
 		&keywordsJSON,
 		&createdAt,
 		&updatedAt,
@@ -2819,10 +2951,6 @@ func scanPublication(scanner interface{ Scan(dest ...any) error }) (catalog.Publ
 	publication.ISBN = isbn
 	publication.SeriesName = seriesName
 	publication.SeriesNumber = seriesNumber
-	publication.Genres, err = decodeStringListJSON(genresJSON)
-	if err != nil {
-		return catalog.Publication{}, fmt.Errorf("decode publication genres: %w", err)
-	}
 	publication.Keywords, err = decodeStringListJSON(keywordsJSON)
 	if err != nil {
 		return catalog.Publication{}, fmt.Errorf("decode publication keywords: %w", err)

@@ -5,7 +5,11 @@ import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+
 import { PublicationCard } from './publication-card';
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
 const TEST_LANGS = {
   ru: {
@@ -14,10 +18,7 @@ const TEST_LANGS = {
       noTitle: 'Без названия',
       missing: 'нет файла',
       seriesNumber: '№{{number}}'
-    },
-    genreTree: [
-      { code: 'sf', name: 'Научная фантастика', genres: [{ code: 'sf_action', name: 'Боевая фантастика' }] }
-    ]
+    }
   }
 };
 
@@ -40,6 +41,20 @@ describe('PublicationCard', () => {
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()]
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
+    TestBed.inject(GenreDictionary);
+    await tick();
+    http.expectOne('/api/v1/genres').flush({
+      languages: ['ru'],
+      groups: [
+        {
+          id: 'group:sf',
+          code: 'sf',
+          names: { ru: 'Фантастика' },
+          genres: [{ id: 'sf_action', code: 'sf_action', names: { ru: 'Боевая фантастика' } }]
+        }
+      ]
+    });
+    await tick();
   });
 
   afterEach(() => {

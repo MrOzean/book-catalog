@@ -544,6 +544,148 @@ definitions:
       title:
         type: string
     type: object
+  genres.Alias:
+    properties:
+      alias:
+        type: string
+      aliasNorm:
+        type: string
+      createdAt:
+        type: string
+      enabled:
+        type: boolean
+      genreId:
+        type: string
+      id:
+        type: string
+      origin:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  genres.AliasPage:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/genres.Alias'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  genres.CreateGenreInput:
+    properties:
+      code:
+        type: string
+      groupId:
+        type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+    type: object
+  genres.Dictionary:
+    properties:
+      groups:
+        items:
+          $ref: '#/definitions/genres.DictionaryGroup'
+        type: array
+      languages:
+        items:
+          type: string
+        type: array
+    type: object
+  genres.DictionaryGenre:
+    properties:
+      code:
+        type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
+  genres.DictionaryGroup:
+    properties:
+      code:
+        type: string
+      genres:
+        items:
+          $ref: '#/definitions/genres.DictionaryGenre'
+        type: array
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+    type: object
+  genres.GenreRecord:
+    properties:
+      code:
+        type: string
+      groupId:
+        type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+      origin:
+        type: string
+    type: object
+  genres.RawGenre:
+    properties:
+      display:
+        type: string
+      id:
+        type: integer
+      norm:
+        type: string
+      publications:
+        type: integer
+    type: object
+  genres.RawGenrePage:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/genres.RawGenre'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
+  genres.UpdateGenreInput:
+    properties:
+      groupId:
+        type: string
+      id:
+        type: string
+      names:
+        additionalProperties:
+          type: string
+        type: object
+      order:
+        type: integer
+    type: object
   httpserver.AdminUnlinkOIDCRequest:
     properties:
       issuer:
@@ -551,6 +693,22 @@ definitions:
       subject:
         type: string
       userId:
+        type: string
+    type: object
+  httpserver.AssignRawGenreRequest:
+    properties:
+      genreId:
+        type: string
+      rawIds:
+        items:
+          type: integer
+        type: array
+    type: object
+  httpserver.AssignRawGenreResponse:
+    properties:
+      assigned:
+        type: integer
+      jobId:
         type: string
     type: object
   httpserver.AuthMethodsResponse:
@@ -565,6 +723,13 @@ definitions:
       currentPassword:
         type: string
       newPassword:
+        type: string
+    type: object
+  httpserver.CreateGenreAliasRequest:
+    properties:
+      alias:
+        type: string
+      genreId:
         type: string
     type: object
   httpserver.CreateReadingAnnotationRequest:
@@ -598,6 +763,16 @@ definitions:
       role:
         $ref: '#/definitions/users.Role'
     type: object
+  httpserver.DeleteGenreAliasRequest:
+    properties:
+      id:
+        type: string
+    type: object
+  httpserver.DeleteGenreRequest:
+    properties:
+      id:
+        type: string
+    type: object
   httpserver.DeleteReadingAnnotationRequest:
     properties:
       annotationId:
@@ -621,6 +796,25 @@ definitions:
   httpserver.ErrorResponse:
     properties:
       error:
+        type: string
+    type: object
+  httpserver.GenreAliasResponse:
+    properties:
+      alias:
+        $ref: '#/definitions/genres.Alias'
+      jobId:
+        type: string
+    type: object
+  httpserver.GenreDeletedResponse:
+    properties:
+      deleted:
+        type: boolean
+      jobId:
+        type: string
+    type: object
+  httpserver.GenreJobResponse:
+    properties:
+      jobId:
         type: string
     type: object
   httpserver.HealthResponse:
@@ -815,6 +1009,13 @@ definitions:
       userId:
         type: string
     type: object
+  httpserver.RemapGenresRequest:
+    properties:
+      values:
+        items:
+          type: string
+        type: array
+    type: object
   httpserver.SetUserPasswordRequest:
     properties:
       password:
@@ -834,6 +1035,17 @@ definitions:
       issuer:
         type: string
       subject:
+        type: string
+    type: object
+  httpserver.UpdateGenreAliasRequest:
+    properties:
+      alias:
+        type: string
+      enabled:
+        type: boolean
+      genreId:
+        type: string
+      id:
         type: string
     type: object
   httpserver.UpdateProfileRequest:
@@ -896,6 +1108,7 @@ definitions:
     - library.refresh_availability
     - library.enrich
     - search.reindex
+    - genres.remap
     type: string
     x-enum-varnames:
     - KindLibraryImport
@@ -904,6 +1117,7 @@ definitions:
     - KindLibraryRefreshAvailability
     - KindLibraryEnrich
     - KindSearchReindex
+    - KindGenresRemap
   jobs.Progress:
     properties:
       bytes:
@@ -1388,6 +1602,340 @@ paths:
       summary: Вход через OIDC
       tags:
       - auth
+  /api/v1/genres:
+    get:
+      description: Возвращает группы (только навигация) и листовые жанры с локализованными
+        названиями и алиасами по умолчанию.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.Dictionary'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Справочник жанров
+      tags:
+      - genres
+    patch:
+      consumes:
+      - application/json
+      description: Обновляет группу/порядок и локализованные названия жанра.
+      parameters:
+      - description: Изменения жанра
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/genres.UpdateGenreInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.GenreRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Изменить жанр
+      tags:
+      - genres
+    post:
+      consumes:
+      - application/json
+      description: Создаёт пользовательский листовой жанр с локализованными названиями.
+      parameters:
+      - description: Жанр
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/genres.CreateGenreInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.GenreRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать жанр
+      tags:
+      - genres
+  /api/v1/genres/aliases:
+    get:
+      description: Админский список алиасов с фильтрами по жанру и подстроке.
+      parameters:
+      - description: Фильтр по ID жанра
+        in: query
+        name: genreId
+        type: string
+      - description: Поиск по нормализованному алиасу
+        in: query
+        name: search
+        type: string
+      - description: Страница (с 1)
+        in: query
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.AliasPage'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Список алиасов жанров
+      tags:
+      - genres
+    patch:
+      consumes:
+      - application/json
+      description: Меняет значение, жанр или включённость алиаса и ставит пересчёт
+        затронутых публикаций.
+      parameters:
+      - description: Поля алиаса
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.UpdateGenreAliasRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GenreAliasResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Изменить алиас жанра
+      tags:
+      - genres
+    post:
+      consumes:
+      - application/json
+      description: Добавляет сопоставление сырого значения с каноническим жанром и
+        ставит фоновый пересчёт затронутых публикаций.
+      parameters:
+      - description: Алиас и ID жанра
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.CreateGenreAliasRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GenreAliasResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать алиас жанра
+      tags:
+      - genres
+  /api/v1/genres/aliases/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет пользовательский алиас или отключает встроенный и ставит
+        пересчёт публикаций.
+      parameters:
+      - description: ID алиаса
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteGenreAliasRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GenreJobResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить алиас жанра
+      tags:
+      - genres
+  /api/v1/genres/delete:
+    post:
+      consumes:
+      - application/json
+      description: Удаляет пользовательский жанр (встроенные жанры удалить нельзя).
+      parameters:
+      - description: ID жанра
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteGenreRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GenreDeletedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Удалить жанр
+      tags:
+      - genres
+  /api/v1/genres/raw:
+    get:
+      description: Нераспознанные значения жанров с числом активных публикаций.
+      parameters:
+      - description: Поиск по нормализованному значению
+        in: query
+        name: search
+        type: string
+      - description: Фильтр по UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Страница (с 1)
+        in: query
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/genres.RawGenrePage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Сырые жанры
+      tags:
+      - genres
+  /api/v1/genres/raw/assign:
+    post:
+      consumes:
+      - application/json
+      description: Создаёт алиасы для сырых значений на указанный жанр и ставит фоновый
+        пересчёт.
+      parameters:
+      - description: ID сырых значений и жанр
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.AssignRawGenreRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.AssignRawGenreResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Назначить сырые жанры
+      tags:
+      - genres
+  /api/v1/genres/remap:
+    post:
+      consumes:
+      - application/json
+      description: Пересчитывает канонические/сырые жанры публикаций по исходным значениям
+        и обновляет поисковый индекс.
+      parameters:
+      - description: 'Опционально: значения для точечного пересчёта'
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/httpserver.RemapGenresRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/jobs.Job'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Пересчитать жанры публикаций
+      tags:
+      - genres
   /api/v1/health:
     get:
       description: Проверяет готовность API и доступность SQLite. Используется Angular
@@ -3695,6 +4243,8 @@ tags:
   name: publications
 - description: Полнотекстовый поиск и перестроение поискового индекса.
   name: search
+- description: Справочник жанров, алиасы сопоставления и сырые значения.
+  name: genres
 - description: 'Фоновые задачи долгих операций: статус, список, отмена.'
   name: jobs
 - description: 'Личные данные чтения: прогресс по ReaderLocator, статусы, «Продолжить

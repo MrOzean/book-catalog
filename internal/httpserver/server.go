@@ -24,6 +24,7 @@ import (
 	"bookcatalog/internal/convert"
 	"bookcatalog/internal/covers"
 	"bookcatalog/internal/enrich"
+	"bookcatalog/internal/genres"
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
@@ -139,7 +140,10 @@ type Dependencies struct {
 	// Enricher — задача library.enrich (хэши + аннотации); nil — endpoint
 	// /api/v1/libraries/enrich не регистрируется и после импорта задача
 	// не ставится.
-	Enricher        Enricher
+	Enricher Enricher
+	// Genres — серверный справочник жанров (genres.sqlite); nil — маршруты
+	// /api/v1/genres* не регистрируются.
+	Genres          *genres.Service
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
@@ -275,6 +279,20 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/users/delete", s.requireAdmin(s.handleDeleteUser))
 		s.mux.HandleFunc("POST /api/v1/users/oidc/relink", s.requireAdmin(s.handleRelinkOIDC))
 		s.mux.HandleFunc("POST /api/v1/users/oidc/unlink", s.requireAdmin(s.handleAdminUnlinkOIDC))
+	}
+
+	if s.deps.Genres != nil {
+		s.mux.HandleFunc("GET /api/v1/genres", s.requireAuth(s.handleGetGenres))
+		s.mux.HandleFunc("POST /api/v1/genres", s.requireAdmin(s.handleCreateGenre))
+		s.mux.HandleFunc("PATCH /api/v1/genres", s.requireAdmin(s.handleUpdateGenre))
+		s.mux.HandleFunc("POST /api/v1/genres/delete", s.requireAdmin(s.handleDeleteGenre))
+		s.mux.HandleFunc("GET /api/v1/genres/aliases", s.requireAdmin(s.handleListGenreAliases))
+		s.mux.HandleFunc("POST /api/v1/genres/aliases", s.requireAdmin(s.handleCreateGenreAlias))
+		s.mux.HandleFunc("PATCH /api/v1/genres/aliases", s.requireAdmin(s.handleUpdateGenreAlias))
+		s.mux.HandleFunc("POST /api/v1/genres/aliases/delete", s.requireAdmin(s.handleDeleteGenreAlias))
+		s.mux.HandleFunc("GET /api/v1/genres/raw", s.requireAdmin(s.handleListRawGenres))
+		s.mux.HandleFunc("POST /api/v1/genres/raw/assign", s.requireAdmin(s.handleAssignRawGenre))
+		s.mux.HandleFunc("POST /api/v1/genres/remap", s.requireAdmin(s.handleRemapGenres))
 	}
 
 	if s.deps.Catalog != nil {

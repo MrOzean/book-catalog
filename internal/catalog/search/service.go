@@ -367,6 +367,27 @@ func (service *Service) ReadUsersChanged(ctx context.Context, publicationID uuid
 	}
 }
 
+// PublicationsChanged переиндексирует указанные публикации после изменения
+// жанровых связей (например, фонового пересчёта после правок алиасов) и
+// сбрасывает кэш значений фильтров. Best-effort: ошибки логируются.
+func (service *Service) PublicationsChanged(ctx context.Context, publicationIDs []uuid.UUID) error {
+	if len(publicationIDs) == 0 {
+		return nil
+	}
+	publications, err := service.publications.ListPublicationsByIDs(ctx, publicationIDs)
+	if err != nil {
+		return fmt.Errorf("reload publications after genre remap: %w", err)
+	}
+	readUsers := service.readUsersForPage(ctx, publications)
+	for _, publication := range publications {
+		if err := service.engine.UpdatePublication(publication, readUsers[publication.ID]); err != nil {
+			return fmt.Errorf("update publication %s after genre remap: %w", publication.ID, err)
+		}
+	}
+	service.invalidateFilterCache()
+	return nil
+}
+
 // ListFilterValues возвращает значения фильтра с учётом кэша: попадание —
 // мгновенный ответ, промах — фасетный запрос к Bleve с записью в кэш.
 func (service *Service) ListFilterValues(

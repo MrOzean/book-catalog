@@ -28,6 +28,7 @@ import (
 	"bookcatalog/internal/covers"
 	"bookcatalog/internal/cpulimit"
 	"bookcatalog/internal/enrich"
+	"bookcatalog/internal/genres"
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/jobs"
@@ -73,6 +74,8 @@ func (probe readersReadiness) PingContext(ctx context.Context) error {
 // @tag.description Каталог публикаций, фильтры и пагинация.
 // @tag.name search
 // @tag.description Полнотекстовый поиск и перестроение поискового индекса.
+// @tag.name genres
+// @tag.description Справочник жанров, алиасы сопоставления и сырые значения.
 // @tag.name jobs
 // @tag.description Фоновые задачи долгих операций: статус, список, отмена.
 // @tag.name reading
@@ -252,6 +255,26 @@ func run() error {
 	libraryStore := catalogstore.NewLibraryStore(databases.Catalog)
 	publicationStore := catalogstore.NewPublicationStore(databases.Catalog)
 	publicationStore.SetImportChunkSize(cfg.ImportChunkSize)
+
+	// Справочник жанров: genres.sqlite засевается встроенным каталогом,
+	// резолвер подключается к хранилищу публикаций. Одноразовый бэкфилл
+	// переносит жанры из легаси-JSON publications.genres в связи.
+	if err := genres.Seed(context.Background(), databases.Genres); err != nil {
+		return fmt.Errorf("seed genres: %w", err)
+	}
+	genresService, err := genres.NewService(databases.Genres, databases.Catalog)
+	if err != nil {
+		return fmt.Errorf("init genres service: %w", err)
+	}
+	publicationStore.SetGenreResolver(genresService)
+	backfilledGenres, err := genresService.BackfillCatalog(context.Background(), nil)
+	if err != nil {
+		return fmt.Errorf("backfill genres: %w", err)
+	}
+	if backfilledGenres > 0 {
+		logger.Info("legacy publication genres backfilled", "count", backfilledGenres)
+	}
+
 	searchEngine, err := search.Open(filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	if err != nil {
 		return err
@@ -263,6 +286,14 @@ func run() error {
 	}()
 	logger.Info("search index opened", "path", filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
+	genresService.SetIndexUpdater(searchService.PublicationsChanged)
+	if backfilledGenres > 0 {
+		go func() {
+			if _, err := searchService.Reindex(context.Background(), search.ReindexRequest{}); err != nil {
+				logger.Error("reindex after genre backfill failed", "error", err)
+			}
+		}()
+	}
 	// Фоновый прогрев снимков словарей и кэша значений фильтров, чтобы первый
 	// запрос подсказок UI не платил за перебор словаря Bleve.
 	searchService.WarmFilterCache(uuid.Nil)
@@ -409,6 +440,7 @@ func run() error {
 			ReadingState:         readingStateService,
 			Sync:                 syncService,
 			Enricher:             enrichService,
+			Genres:               genresService,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},
 			SwaggerUI:            httpSwagger.WrapHandler,

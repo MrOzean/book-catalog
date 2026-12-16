@@ -15,21 +15,21 @@ import (
 // Дефолты конфигурации, применяемые, когда соответствующие переменные
 // окружения не заданы или пусты.
 const (
-	defaultHTTPPort              = 8080
-	defaultReadHeaderTimeout     = 5 * time.Second
-	defaultIdleTimeout           = 60 * time.Second
-	defaultShutdownTimeout       = 10 * time.Second
-	defaultMaxDBReaders          = 8
-	defaultMaintenanceInterval   = time.Hour
-	defaultMaintenanceRunTimeout = 5 * time.Minute
-	defaultSessionTTL            = 180 * 24 * time.Hour
-	defaultAPITimeout            = 30 * time.Second
+	defaultHTTPPort                = 8080
+	defaultReadHeaderTimeout       = 5 * time.Second
+	defaultIdleTimeout             = 60 * time.Second
+	defaultShutdownTimeout         = 10 * time.Second
+	defaultMaxDBReaders            = 8
+	defaultMaintenanceInterval     = time.Hour
+	defaultMaintenanceRunTimeout   = 5 * time.Minute
+	defaultSessionTTL              = 180 * 24 * time.Hour
+	defaultAPITimeout              = 30 * time.Second
 	defaultExtractTimeout          = 60 * time.Second
 	defaultExtractMaxParallel      = 2
 	defaultEnrichArchiveWorkers    = 4
 	defaultBackgroundMaxCPUPercent = 25
 	defaultImportChunkSize         = 5000
-	defaultSlowRequestThreshold  = 5 * time.Second
+	defaultSlowRequestThreshold    = 5 * time.Second
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -111,6 +111,10 @@ type Config struct {
 	// переживать длительное offline-чтение: по умолчанию 180 дней.
 	SessionTTL time.Duration
 
+	// DefaultLanguage — язык сервера/OPDS по умолчанию (BOOKCATALOG_DEFAULT_LANGUAGE),
+	// если клиент не передал язык явно, в Accept-Language или в профиле UI.
+	DefaultLanguage string
+
 	// OIDC — вход через внешнего провайдера (Authelia, Keycloak, Authentik,
 	// PocketID). Включён, когда задан Issuer.
 	OIDC OIDCConfig
@@ -139,26 +143,26 @@ func Load() (Config, error) {
 // подставлять фиктивное окружение.
 func load(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		HTTPHost:              valueOrDefault(getenv("BOOKCATALOG_HTTP_HOST"), "127.0.0.1"),
-		HTTPPort:              defaultHTTPPort,
-		LogLevel:              slog.LevelInfo,
-		DataDir:               valueOrDefault(getenv("BOOKCATALOG_DATA_DIR"), "data"),
-		CacheDir:              valueOrDefault(getenv("BOOKCATALOG_CACHE_DIR"), "cache"),
-		MaxDBReaders:          defaultMaxDBReaders,
-		ReadHeaderTimeout:     defaultReadHeaderTimeout,
-		IdleTimeout:           defaultIdleTimeout,
-		ShutdownTimeout:       defaultShutdownTimeout,
-		MaintenanceEnabled:    true,
-		MaintenanceInterval:   defaultMaintenanceInterval,
-		MaintenanceRunTimeout: defaultMaintenanceRunTimeout,
-		APITimeout:            defaultAPITimeout,
-		ExtractTimeout:        defaultExtractTimeout,
+		HTTPHost:                valueOrDefault(getenv("BOOKCATALOG_HTTP_HOST"), "127.0.0.1"),
+		HTTPPort:                defaultHTTPPort,
+		LogLevel:                slog.LevelInfo,
+		DataDir:                 valueOrDefault(getenv("BOOKCATALOG_DATA_DIR"), "data"),
+		CacheDir:                valueOrDefault(getenv("BOOKCATALOG_CACHE_DIR"), "cache"),
+		MaxDBReaders:            defaultMaxDBReaders,
+		ReadHeaderTimeout:       defaultReadHeaderTimeout,
+		IdleTimeout:             defaultIdleTimeout,
+		ShutdownTimeout:         defaultShutdownTimeout,
+		MaintenanceEnabled:      true,
+		MaintenanceInterval:     defaultMaintenanceInterval,
+		MaintenanceRunTimeout:   defaultMaintenanceRunTimeout,
+		APITimeout:              defaultAPITimeout,
+		ExtractTimeout:          defaultExtractTimeout,
 		ExtractMaxParallel:      defaultExtractMaxParallel,
 		EnrichArchiveWorkers:    defaultEnrichArchiveWorkers,
 		BackgroundMaxCPUPercent: defaultBackgroundMaxCPUPercent,
 		ImportChunkSize:         defaultImportChunkSize,
-		SlowRequestThreshold:  defaultSlowRequestThreshold,
-		ReadingSessionGap:     reading.DefaultSessionGap,
+		SlowRequestThreshold:    defaultSlowRequestThreshold,
+		ReadingSessionGap:       reading.DefaultSessionGap,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -273,6 +277,11 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_MAINTENANCE_INTERVAL must be a positive duration")
 		}
 		cfg.MaintenanceInterval = interval
+	}
+
+	cfg.DefaultLanguage = strings.ToLower(strings.TrimSpace(valueOrDefault(getenv("BOOKCATALOG_DEFAULT_LANGUAGE"), "ru")))
+	if cfg.DefaultLanguage == "" {
+		cfg.DefaultLanguage = "ru"
 	}
 
 	cfg.AuthMode = valueOrDefault(getenv("BOOKCATALOG_AUTH_MODE"), "auto")

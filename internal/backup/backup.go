@@ -47,7 +47,7 @@ func Backup(ctx context.Context, databases *storage.Databases, outDir string) (M
 	}
 
 	started := time.Now()
-	databaseFiles := []string{"catalog.sqlite", "users.sqlite"}
+	databaseFiles := []string{"catalog.sqlite", "users.sqlite", "genres.sqlite"}
 
 	targets := make([]string, 0, len(databaseFiles))
 	for _, name := range databaseFiles {
@@ -65,11 +65,14 @@ func Backup(ctx context.Context, databases *storage.Databases, outDir string) (M
 	if err := vacuumInto(ctx, databases.Users, targets[1]); err != nil {
 		return Manifest{}, fmt.Errorf("backup users database: %w", err)
 	}
+	if err := vacuumInto(ctx, databases.Genres, targets[2]); err != nil {
+		return Manifest{}, fmt.Errorf("backup genres database: %w", err)
+	}
 
 	manifest := Manifest{
 		Version:   1,
 		CreatedAt: time.Now().UTC(),
-		Files:     []string{"catalog.sqlite", "users.sqlite"},
+		Files:     []string{"catalog.sqlite", "users.sqlite", "genres.sqlite"},
 	}
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -118,7 +121,7 @@ func Restore(_ context.Context, dataDir, backupDir string) ([]string, error) {
 	if dataDir == "" || backupDir == "" {
 		return nil, errors.New("data directory and backup directory are required")
 	}
-	for _, name := range []string{"catalog.sqlite", "users.sqlite"} {
+	for _, name := range []string{"catalog.sqlite", "users.sqlite", "genres.sqlite"} {
 		if _, err := os.Stat(filepath.Join(backupDir, name)); err != nil {
 			return nil, fmt.Errorf("backup file %s is missing: %w", name, err)
 		}
@@ -130,7 +133,12 @@ func Restore(_ context.Context, dataDir, backupDir string) ([]string, error) {
 	started := time.Now()
 	stamp := time.Now().UTC().Format("20060102-150405")
 	var renamed []string
-	for _, name := range []string{"catalog.sqlite", "users.sqlite", "catalog.sqlite-wal", "catalog.sqlite-shm", "users.sqlite-wal", "users.sqlite-shm"} {
+	for _, name := range []string{
+		"catalog.sqlite", "users.sqlite", "genres.sqlite",
+		"catalog.sqlite-wal", "catalog.sqlite-shm",
+		"users.sqlite-wal", "users.sqlite-shm",
+		"genres.sqlite-wal", "genres.sqlite-shm",
+	} {
 		current := filepath.Join(dataDir, name)
 		if _, err := os.Stat(current); err != nil {
 			continue

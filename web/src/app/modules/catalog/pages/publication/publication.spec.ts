@@ -11,6 +11,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { OpenAPI } from '@app/api/generated';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { PublicationPage } from './publication';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -48,6 +49,10 @@ describe('PublicationPage', () => {
       ]
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
+    TestBed.inject(GenreDictionary);
+    await tick();
+    http.expectOne('/api/v1/genres').flush({ languages: ['ru'], groups: [] });
+    await tick();
   }
 
   function authenticate(): void {

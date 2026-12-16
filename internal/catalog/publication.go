@@ -7,7 +7,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookcatalog/internal/genres"
 )
+
+// GenreResolver сопоставляет сырое значение жанра с каноническим ID.
+type GenreResolver interface {
+	Resolve(value string) (string, bool)
+}
 
 // Лимиты пагинации и поиска публикаций.
 const (
@@ -156,12 +163,12 @@ type Contributor struct {
 // Publication — книга или выпуск комикса. SourceItemKey — стабильный ключ
 // записи в источнике, по нему выполняется upsert при импорте.
 type Publication struct {
-	ID            uuid.UUID     `json:"id"`
-	LibraryID     uuid.UUID     `json:"libraryId"`
-	GenerationID  *uuid.UUID    `json:"generationId,omitempty"`
-	SourceItemKey string        `json:"sourceItemKey"`
-	Title         string        `json:"title"`
-	SortTitle     string        `json:"sortTitle"`
+	ID            uuid.UUID  `json:"id"`
+	LibraryID     uuid.UUID  `json:"libraryId"`
+	GenerationID  *uuid.UUID `json:"generationId,omitempty"`
+	SourceItemKey string     `json:"sourceItemKey"`
+	Title         string     `json:"title"`
+	SortTitle     string     `json:"sortTitle"`
 	// Annotation — аннотация из метаданных файла (FB2 title-info/annotation,
 	// EPUB dc:description), урезанная до разумного объёма при импорте.
 	// У записей INPX-источников аннотации нет.
@@ -170,19 +177,19 @@ type Publication struct {
 	// аннотации (импорт folder-источника или фоновая задача
 	// library.annotations): отличает «аннотации нет» от «ещё не
 	// извлекалась». В JSON не сериализуется.
-	AnnotationChecked bool `json:"-"`
-	Authors       []Contributor `json:"authors,omitempty"`
-	Language      string        `json:"language,omitempty"`
-	Genres        []string      `json:"genres,omitempty"`
-	Keywords      []string      `json:"keywords,omitempty"`
-	Year          int           `json:"year,omitempty"`
-	Rating        int           `json:"rating,omitempty"`
-	ISBN          string        `json:"isbn,omitempty"`
-	SeriesName    string        `json:"seriesName,omitempty"`
-	SeriesNumber  string        `json:"seriesNumber,omitempty"`
-	File          *MediaFile    `json:"file,omitempty"`
-	CreatedAt     time.Time     `json:"createdAt"`
-	UpdatedAt     time.Time     `json:"updatedAt"`
+	AnnotationChecked bool          `json:"-"`
+	Authors           []Contributor `json:"authors,omitempty"`
+	Language          string        `json:"language,omitempty"`
+	Genres            []string      `json:"genres,omitempty"`
+	Keywords          []string      `json:"keywords,omitempty"`
+	Year              int           `json:"year,omitempty"`
+	Rating            int           `json:"rating,omitempty"`
+	ISBN              string        `json:"isbn,omitempty"`
+	SeriesName        string        `json:"seriesName,omitempty"`
+	SeriesNumber      string        `json:"seriesNumber,omitempty"`
+	File              *MediaFile    `json:"file,omitempty"`
+	CreatedAt         time.Time     `json:"createdAt"`
+	UpdatedAt         time.Time     `json:"updatedAt"`
 
 	// LibID — внешний идентификатор записи INPX (поле LIBID). Используется
 	// для адресации внешних обложек <coversPath>/<LIBID>.<ext>; в JSON не
@@ -272,7 +279,7 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	if query.Series, err = normalizeFilterValues("series", query.Series, lowerValue); err != nil {
 		return err
 	}
-	if query.Genres, err = normalizeFilterValues("genre", query.Genres, lowerValue); err != nil {
+	if query.Genres, err = normalizeFilterValues("genre", query.Genres, genres.Normalize); err != nil {
 		return err
 	}
 	if query.Keywords, err = normalizeFilterValues("keyword", query.Keywords, lowerValue); err != nil {

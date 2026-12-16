@@ -28,6 +28,11 @@ import { CatalogPage } from './catalog';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
+/** Справочник жанров грузится один раз при инициализации CatalogPage. */
+function flushGenreDictionary(http: HttpTestingController): void {
+  http.expectOne('/api/v1/genres').flush({ languages: ['ru'], groups: [] });
+}
+
 /** Initial-загрузка топ-подсказок полей автора/серии/ключевого слова. */
 function flushInitialSuggestions(http: HttpTestingController): void {
   for (const field of ['authors', 'series', 'keywords']) {
@@ -104,6 +109,7 @@ describe('CatalogPage cursor pagination', () => {
 
     // Фоновые подстановки фильтров: список библиотек — один раз на старте.
     await tick();
+    flushGenreDictionary(http);
     const libraries = http.expectOne((r) => r.url.startsWith('/api/v1/libraries'));
     libraries.flush({ items: [] });
 
@@ -162,6 +168,7 @@ describe('CatalogPage cursor pagination', () => {
     const http = TestBed.inject(HttpTestingController);
 
     await tick();
+    flushGenreDictionary(http);
     http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
     http
       .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
@@ -203,6 +210,7 @@ describe('CatalogPage cursor pagination', () => {
 
     // Фоновые подстановки фильтров — как в обычном режиме.
     await tick();
+    flushGenreDictionary(http);
     http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
     http
       .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
@@ -264,6 +272,7 @@ describe('CatalogPage cursor pagination', () => {
     const http = TestBed.inject(HttpTestingController);
 
     await tick();
+    flushGenreDictionary(http);
     http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
     http
       .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes('field=languages'))
@@ -346,6 +355,7 @@ describe('CatalogPage cursor pagination', () => {
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
+    flushGenreDictionary(http);
     http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
     http.expectOne((r) => r.url.includes('field=languages')).flush({ items: [] });
     http.expectOne((r) => r.url.includes('field=genres')).flush({ items: [] });

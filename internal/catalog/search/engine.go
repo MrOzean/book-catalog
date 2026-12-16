@@ -31,6 +31,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/genres"
 )
 
 const (
@@ -555,7 +556,7 @@ func documentFromPublication(publication catalog.Publication, readUsers []uuid.U
 		Genres:          publication.Genres,
 		AuthorsRaw:      lowerStrings(authorNames(publication.Authors)),
 		SeriesRaw:       strings.ToLower(publication.SeriesName),
-		GenresRaw:       lowerStrings(publication.Genres),
+		GenresRaw:       normalizedGenres(publication.Genres),
 		KeywordsRaw:     lowerStrings(publication.Keywords),
 		AuthorsDisplay:  authorNames(publication.Authors),
 		SeriesDisplay:   publication.SeriesName,
@@ -697,6 +698,19 @@ func lowerStrings(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.ToLower(strings.TrimSpace(value))
+		if value != "" {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// normalizedGenres нормализует значения жанров тем же ключом, что хранится
+// в publication_genre_inputs/raw_genres и приходит в фильтре запроса.
+func normalizedGenres(values []string) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = genres.Normalize(value)
 		if value != "" {
 			result = append(result, value)
 		}

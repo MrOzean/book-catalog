@@ -48,6 +48,9 @@ const (
 	KindLibraryEnrich Kind = "library.enrich"
 	// KindSearchReindex — перестроение поискового индекса.
 	KindSearchReindex Kind = "search.reindex"
+	// KindGenresRemap — пересчёт связей публикаций с каноническими/сырыми
+	// жанрами после правок алиасов в справочнике.
+	KindGenresRemap Kind = "genres.remap"
 )
 
 // Status — жизненный цикл задачи.
