@@ -571,6 +571,19 @@ export class SyncGateway {
     raw: unknown,
   ): Promise<void> {
     if (isRecord(raw) && raw['deleted'] === true) {
+      // Элемент полки с детерминированным id можно добавить заново: если в
+      // outbox лежит более свежий upsert (HLC позже tombstone), он не
+      // затирается удалением и уедет следующим push.
+      if (entityType === 'shelfItem') {
+        const deleteHlc = payloadHlc(raw);
+        const deleteAt = typeof raw['deletedAt'] === 'string' ? raw['deletedAt'] : undefined;
+        if (
+          (deleteHlc || deleteAt) &&
+          compareEntityClock(fresh.hlc, fresh.updatedAt, deleteHlc, deleteAt) > 0
+        ) {
+          return;
+        }
+      }
       await this.applyServerEntity(userId, entityType, entityId, raw);
       await this.outbox.removeOne({ id: fresh.id });
       this.notifyApplied(userId, entityType, entityId, fresh.operation);
@@ -753,6 +766,21 @@ export class SyncGateway {
       const payload = isRecord(entry.payload) ? entry.payload : undefined;
       if (entry.operation === 'delete') {
         // Удаление сильнее офлайн-правок: убираем локальную копию и pending.
+        // Исключение — элемент полки с детерминированным id: более свежий
+        // локальный upsert (повторное добавление, HLC позже tombstone) не
+        // затирается старым удалением и уедет следующим push.
+        if (
+          entityType === 'shelfItem' &&
+          pending &&
+          compareEntityClock(
+            pending.hlc,
+            pending.updatedAt,
+            payloadHlc(payload),
+            typeof payload?.['deletedAt'] === 'string' ? payload['deletedAt'] : undefined,
+          ) > 0
+        ) {
+          return;
+        }
         if (entityType === 'shelf') {
           await this.removeShelfLocal(entityId);
         } else if (entityType === 'shelfItem') {

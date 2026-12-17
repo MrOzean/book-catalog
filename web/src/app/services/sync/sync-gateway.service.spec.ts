@@ -6,7 +6,7 @@ import { OpenAPI } from '@app/api/generated';
 import type { syncer_Entry } from '@app/api/generated/models/syncer_Entry';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { createLocalCollection, resetLocalCollectionsForTests } from '@app/services/local-db';
-import type { ShelfItemDoc } from '@app/services/reading/shelves.service';
+import type { ShelfDoc, ShelfItemDoc, SmartListDoc } from '@app/services/reading/shelves.service';
 import type { OutboxDoc } from './sync-types';
 import { ReaderPositionService } from '@app/services/reading/reader-position';
 import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
@@ -647,6 +647,264 @@ describe('SyncGateway', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('applies pulled shelf entities and cascades a remote shelf delete locally', async () => {
+    const shelves = createLocalCollection<ShelfDoc>('shelves');
+    const shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
+    const smartLists = createLocalCollection<SmartListDoc>('smartLists');
+    await Promise.all([shelves.ready(), shelfItems.ready(), smartLists.ready()]);
+    const shelfId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    const itemId = 'a7c9d1c8-1381-53de-b778-28ab9b42a8f8';
+    const listId = 'c5f8a8f0-7f3d-4aa2-9a43-6f5f0f6f0f11';
+
+    const cycle = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'shelf',
+            entityId: shelfId,
+            operation: 'upsert',
+            payload: {
+              id: shelfId,
+              name: 'Полка',
+              description: '',
+              version: 1,
+              createdAt: '2026-12-12T10:00:00.000Z',
+              updatedAt: '2026-12-12T10:00:00.000Z',
+              hlc: '00000170000000000000000000:000000000:device-a',
+              deviceId: 'device-a',
+            },
+          },
+          {
+            seq: 2,
+            entityType: 'shelfItem',
+            entityId: itemId,
+            operation: 'upsert',
+            payload: {
+              id: itemId,
+              shelfId,
+              publicationId: 'pub-1',
+              position: '00000001',
+              addedAt: '2026-12-12T10:00:00.000Z',
+              version: 1,
+              updatedAt: '2026-12-12T10:00:00.000Z',
+              hlc: '00000170000000000000000001:000000000:device-a',
+              deviceId: 'device-a',
+            },
+          },
+          {
+            seq: 3,
+            entityType: 'smartList',
+            entityId: listId,
+            operation: 'upsert',
+            payload: {
+              id: listId,
+              name: 'Список',
+              rule: { genre: ['sf'] },
+              version: 1,
+              createdAt: '2026-12-12T10:00:00.000Z',
+              updatedAt: '2026-12-12T10:00:00.000Z',
+              hlc: '00000170000000000000000002:000000000:device-a',
+              deviceId: 'device-a',
+            },
+          },
+        ],
+        nextCursor: 3,
+        hasMore: false,
+      });
+    await cycle;
+
+    expect(await shelves.findOne({ id: shelfId }, { async: true })).toMatchObject({
+      name: 'Полка',
+      dirty: false,
+    });
+    expect(await shelfItems.findOne({ id: itemId }, { async: true })).toMatchObject({
+      shelfId,
+      publicationId: 'pub-1',
+    });
+    expect(await smartLists.findOne({ id: listId }, { async: true })).toMatchObject({
+      name: 'Список',
+      rule: { genre: ['sf'] },
+    });
+
+    const cycle2 = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 4,
+            entityType: 'shelf',
+            entityId: shelfId,
+            operation: 'delete',
+            payload: { id: shelfId, deleted: true },
+          },
+          {
+            seq: 5,
+            entityType: 'smartList',
+            entityId: listId,
+            operation: 'delete',
+            payload: { id: listId, deleted: true },
+          },
+        ],
+        nextCursor: 5,
+        hasMore: false,
+      });
+    await cycle2;
+
+    expect(await shelves.findOne({ id: shelfId }, { async: true })).toBeFalsy();
+    expect(await shelfItems.findOne({ id: itemId }, { async: true })).toBeFalsy();
+    expect(await smartLists.findOne({ id: listId }, { async: true })).toBeFalsy();
+  });
+
+  it('applies pulled settings and does not overwrite a newer dirty local document', async () => {
+    const settings = createLocalCollection<{
+      id: string;
+      data: Record<string, unknown>;
+      dirty: boolean;
+    }>('settings');
+    await settings.ready();
+    await settings.insert({
+      id: USER.id,
+      data: { ui: { language: 'ru' }, _updatedAt: '2026-12-15T10:00:00.000Z' },
+      dirty: true,
+    });
+    const events: unknown[] = [];
+    const unsubscribe = gateway.onDidApply((event) => {
+      if (event.entityType === 'settings') {
+        events.push(event.data);
+      }
+    });
+    try {
+      const cycle = gateway.syncNow();
+      await tick();
+      http
+        .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+        .flush({
+          changes: [
+            {
+              seq: 1,
+              entityType: 'settings',
+              entityId: USER.id,
+              operation: 'upsert',
+              payload: {
+                userId: USER.id,
+                settings: { ui: { language: 'en' }, _updatedAt: '2026-12-12T10:00:00.000Z' },
+                updatedAt: '2026-12-12T10:00:00.000Z',
+              },
+            },
+          ],
+          nextCursor: 1,
+          hasMore: false,
+        });
+      await cycle;
+      expect(events).toHaveLength(0);
+      expect(await settings.findOne({ id: USER.id }, { async: true })).toMatchObject({
+        data: { ui: { language: 'ru' } },
+        dirty: true,
+      });
+
+      // Серверный документ новее — применяется и уведомляет подписчиков.
+      await settings.updateOne(
+        { id: USER.id },
+        { $set: { dirty: false, data: { ui: { language: 'ru' }, _updatedAt: '2026-12-01T10:00:00.000Z' } } },
+      );
+      const cycle2 = gateway.syncNow();
+      await tick();
+      http
+        .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+        .flush({
+          changes: [
+            {
+              seq: 2,
+              entityType: 'settings',
+              entityId: USER.id,
+              operation: 'upsert',
+              payload: {
+                userId: USER.id,
+                settings: { ui: { language: 'en' }, _updatedAt: '2026-12-12T10:00:00.000Z' },
+                updatedAt: '2026-12-12T10:00:00.000Z',
+              },
+            },
+          ],
+          nextCursor: 2,
+          hasMore: false,
+        });
+      await cycle2;
+      expect(events).toHaveLength(1);
+      expect(await settings.findOne({ id: USER.id }, { async: true })).toMatchObject({
+        data: { ui: { language: 'en' } },
+        dirty: false,
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps a newer pending shelfItem re-add when an older tombstone arrives', async () => {
+    const shelfId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    const itemId = 'a7c9d1c8-1381-53de-b778-28ab9b42a8f8';
+    const newerHlc = '00000170000000000000000001:000000000:device-a';
+    const olderHlc = '00000170000000000000000000:000000000:device-a';
+    const shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
+    await shelfItems.ready();
+    await shelfItems.insert({
+      id: itemId,
+      userId: USER.id,
+      shelfId,
+      publicationId: 'pub-1',
+      position: '00000001',
+      addedAt: '2026-12-12T10:00:01.000Z',
+      version: 0,
+      updatedAt: '2026-12-12T10:00:01.000Z',
+      hlc: newerHlc,
+      deviceId: 'device-a',
+      dirty: true,
+    });
+    await gateway.enqueue({
+      entityType: 'shelfItem',
+      entityId: itemId,
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:01.000Z',
+      hlc: newerHlc,
+      data: { shelfId, publicationId: 'pub-1', position: '00000001' },
+    });
+
+    const cycle = gateway.syncNow();
+    await tick();
+    // Ответ без результата операции — pending остаётся в outbox до pull.
+    http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'shelfItem',
+            entityId: itemId,
+            operation: 'delete',
+            payload: {
+              id: itemId,
+              shelfId,
+              deletedAt: '2026-12-12T10:00:00.000Z',
+              hlc: olderHlc,
+            },
+          },
+        ],
+        nextCursor: 1,
+        hasMore: false,
+      });
+    await cycle;
+
+    expect(await shelfItems.findOne({ id: itemId }, { async: true })).toBeTruthy();
+    expect(gateway.pendingCount()).toBe(1);
   });
 
   it('keeps an operation in the outbox when the push response has no result for it', async () => {

@@ -16,8 +16,9 @@ const PAGE_SIZE = 200;
 
 /**
  * Локальный документ аннотации (SignalDB + IndexedDB). Поля version/updatedAt/
- * deviceId/deleted — задел cursor-sync M3: tombstone удаления не стирается до
- * подтверждения сервером, а грязные документы дожимаются при появлении сети.
+ * hlc/deviceId/deleted — контракт синхронизации через SyncGateway/outbox:
+ * tombstone удаления не стирается до подтверждения сервером, а грязные
+ * документы дожимаются после возврата сети.
  */
 export interface ReaderAnnotationDoc {
   /** Серверный UUIDv7 либо локальный UUID до первой синхронизации. */

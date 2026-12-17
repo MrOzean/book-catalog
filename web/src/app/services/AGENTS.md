@@ -11,7 +11,9 @@ services/                    — публичные сервисы прилож�
   local-db.ts                — ЕДИНАЯ локальная БД (SignalDB + @signaldb/indexeddb,
                                база bookcatalog): все object stores объявляются только
                                здесь (settings, readerPrefs, readerPositions,
-                               readerAnnotations, syncOutbox, syncMetadata) — адаптер
+                               readerAnnotations, syncOutbox, syncMetadata, downloads,
+                               readingCache, shelves, shelfItems, smartLists,
+                               smartListCache) — адаптер
                                при открытии удаляет сторы вне schema, а два
                                prepareIndexedDB с разными схемами на одну БД ломают
                                друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
@@ -40,9 +42,10 @@ services/                    — публичные сервисы прилож�
                                может смениться) + класс устройства
                                (formFactor desktop/mobile/tablet, touch). formFactor —
                                для дефолтов и данных; адаптивная вёрстка — на
-                               CSS-медиазапросах. deviceId пишется в документы
-                               readerPrefs/readerPositions — задел sync M3
-                               (серверный ключ настроек станет (userId, deviceId))
+                               CSS-медиазапросах. deviceId — tie-break LWW и
+                               origin-устройство в sync-документах (позиции,
+                               аннотации, полки, статусы), имя — для будущего
+                               экрана «Мои устройства»
   error-handler.ts           — AppErrorHandler: гасит безобидный спам «ResizeObserver
                                loop…» от пагинатора читалки (в dev он летит сотнями
                                через provideBrowserGlobalErrorListeners и топит
@@ -52,14 +55,16 @@ services/                    — публичные сервисы прилож�
 ## settings, i18n, genres, density/theme/version/format/timeout
 
 ```text
-  settings/                  — user-settings.service: персональные настройки (язык ui.language).
-                               Коллекция settings (документ на userId) из общей
-                               локальной БД (local-db.ts), локальные правки мгновенны,
-                               на сервер уезжают через SyncGateway (enqueue settings
-                               upsert + push по SETTINGS_PUSH_DEBOUNCE_MS); конфликт —
-                               last-writer-wins по _updatedAt внутри JSON-документа
-                               (как на клиенте, так и в syncer на сервере), входящие
-                               изменения применяются через applyRemoteSettings из App.
+  settings/                  — user-settings.service: персональные настройки (ui.language,
+                               ui.viewState; тема/плотность/CatalogPrefs/читалка —
+                               per-device и сюда не входят). Коллекция settings
+                               (документ на userId) из общей локальной БД (local-db.ts),
+                               локальные правки мгновенны, на сервер и обратно уезжают
+                               через SyncGateway (сущность settings, outbox/pull/SSE);
+                               конфликт — last-writer-wins по _hlc (fallback _updatedAt)
+                               внутри JSON-документа (как на клиенте, так и в syncer на
+                               сервере), входящие изменения применяются через
+                               applyRemoteSettings из App.
                                Гость и open mode — без персистентности. Грабли SignalDB v2:
                                синхронный findOne вне reactive scope запрещён — читаем
                                findOne({id}, { async: true }); upsert не создаёт документ из
@@ -84,11 +89,13 @@ services/                    — публичные сервисы прилож�
                                ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
                                (LWW-выбор по updatedAt, при равенстве — серверная).
                                Списки (continue/shelf/history) отдают Observable как есть;
-                               page/pageSize-режим API (с total), cursor-режим — для M3.
-                               Здесь же reader-locator (opaque ReaderLocator любого
-                               типа) и local-first stores reader-position/
-                               reader-annotations: они общие для sync и читалки,
-                               поэтому не живут в modules/reader
+                               page/pageSize-режим API (с total), cursor-режим — keyset
+                               для полок/истории. Здесь же reader-locator (opaque
+                               ReaderLocator любого типа) и local-first stores
+                               reader-position/reader-annotations (плюс shelves.service
+                               выше): они общие для sync и читалки/каталога, поэтому
+                               не живут в modules/reader; исходящие правки идут через
+                               outbox SyncGateway (HLC/tombstone/LWW)
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
                                transloco-loader (fetch /i18n/<lang>.json); выбор языка
                                авторизованного пользователя дополнительно сохраняется в профиль

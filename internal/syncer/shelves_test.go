@@ -131,6 +131,72 @@ func TestShelvesAndSmartListsSync(t *testing.T) {
 		t.Fatalf("item after shelf delete status = %q, want conflict", result.Status)
 	}
 
+	// Элемент можно добавить заново после удаления: id детерминирован,
+	// свежий upsert (HLC позже tombstone) применяется, а старый — нет.
+	shelf2ID := uuid.Must(uuid.NewV7())
+	result = pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityShelf,
+		EntityID:    shelf2ID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &deleteAt,
+		Data:        json.RawMessage(`{"name":"Перечитать","description":""}`),
+	})
+	if result.Status != syncer.StatusApplied {
+		t.Fatalf("second shelf create status = %q, want applied; err=%s", result.Status, result.Error)
+	}
+	item2ID := uuid.Must(uuid.NewV7())
+	item2At := deleteAt.Add(time.Second)
+	result = pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityShelfItem,
+		EntityID:    item2ID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &item2At,
+		Data:        json.RawMessage(`{"shelfId":"` + shelf2ID.String() + `","publicationId":"` + pubID.String() + `","position":"00000001"}`),
+	})
+	if result.Status != syncer.StatusApplied {
+		t.Fatalf("shelf item create status = %q, want applied; err=%s", result.Status, result.Error)
+	}
+	removeAt := item2At.Add(time.Second)
+	result = pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityShelfItem,
+		EntityID:    item2ID,
+		Operation:   syncer.OpDelete,
+		UpdatedAt:   &removeAt,
+	})
+	if result.Status != syncer.StatusApplied {
+		t.Fatalf("shelf item delete status = %q, want applied", result.Status)
+	}
+	// Поздний старый upsert (HLC не позже удаления) отклоняется.
+	result = pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityShelfItem,
+		EntityID:    item2ID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &item2At,
+		Data:        json.RawMessage(`{"shelfId":"` + shelf2ID.String() + `","publicationId":"` + pubID.String() + `","position":"00000002"}`),
+	})
+	if result.Status != syncer.StatusConflict {
+		t.Fatalf("stale item after delete status = %q, want conflict", result.Status)
+	}
+	readdAt := removeAt.Add(time.Second)
+	result = pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityShelfItem,
+		EntityID:    item2ID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &readdAt,
+		Data:        json.RawMessage(`{"shelfId":"` + shelf2ID.String() + `","publicationId":"` + pubID.String() + `","position":"00000001"}`),
+	})
+	if result.Status != syncer.StatusApplied {
+		t.Fatalf("re-added item status = %q, want applied; err=%s", result.Status, result.Error)
+	}
+	if items, err := env.reading.ListShelfItems(ctx, env.userID, shelf2ID); err != nil || len(items) != 1 {
+		t.Fatalf("shelf items after re-add = %v, err = %v", items, err)
+	}
+
 	pulled, err := env.service.Pull(ctx, env.userID, 0, 100)
 	if err != nil {
 		t.Fatalf("Pull() error = %v", err)

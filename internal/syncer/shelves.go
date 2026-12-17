@@ -84,10 +84,22 @@ func (service *Service) applyShelfItem(ctx context.Context, userID uuid.UUID, op
 	if data.ShelfID == uuid.Nil || data.PublicationID == uuid.Nil {
 		return OperationResult{OperationID: op.OperationID, Status: StatusRejected, Error: "shelfId and publicationId are required"}, nil
 	}
+	// ID элемента детерминирован (shelfId+publicationId), поэтому повторное
+	// добавление книги после удаления приходит с тем же id. Tombstone сильнее
+	// офлайн-правки, но более свежий upsert (HLC позже удаления) воскрешает
+	// элемент — как у прогресса/статусов.
 	if tombstone, err := service.store.LastTombstone(ctx, userID, EntityShelfItem, op.EntityID); err != nil {
 		return OperationResult{}, err
-	} else if tombstone != nil {
-		return deletedConflictResult(op.OperationID, map[string]any{"id": op.EntityID, "deleted": true})
+	} else if tombstone != nil && !timestamp.After(tombstoneHLC(tombstone)) {
+		// Возвращаем метку tombstone, чтобы клиент не затирал более свежую
+		// локальную ре-добавку, ожидающую push (сравнение по HLC).
+		return deletedConflictResult(op.OperationID, map[string]any{
+			"id":        op.EntityID,
+			"shelfId":   data.ShelfID,
+			"deleted":   true,
+			"hlc":       tombstone.HLC,
+			"deletedAt": tombstone.DeletedAt,
+		})
 	}
 	if tombstone, err := service.store.LastTombstone(ctx, userID, EntityShelf, data.ShelfID); err != nil {
 		return OperationResult{}, err

@@ -25,7 +25,10 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
                                ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
                                (LWW-выбор по updatedAt, при равенстве — серверная).
                                Списки (continue/shelf/history) отдают Observable как есть;
-                               page/pageSize-режим API (с total), cursor-режим — для M3.
+                               page/pageSize-режим API (с total), cursor-режим — keyset
+                               для полок/истории. Локальные позиции, аннотации, полки,
+                               элементы полок и умные списки синхронизируются через
+                               SyncGateway/outbox (HLC, tombstones, baseVersion).
                                Здесь же reader-locator (opaque ReaderLocator любого
                                типа) и local-first stores reader-position/
                                reader-annotations: они общие для sync и читалки,
