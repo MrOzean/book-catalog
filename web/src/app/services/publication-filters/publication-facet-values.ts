@@ -7,19 +7,20 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import { NetworkStatus } from '@app/services/network-status.service';
 
 /**
- * Значения подстановки каталога для выпадающих списков (не автоподсказок):
+ * Значения подстановки для фильтров публикаций (не автоподсказок):
  * маленькие запросы к /search/filters и /libraries, результат кэшируется —
- * списки не меняются между переключениями фильтров.
+ * списки не меняются между переключениями фильтров. Используются и
+ * каталогом, и формой умного списка.
  */
 @Injectable({ providedIn: 'root' })
-export class CatalogFacetValues {
+export class PublicationFacetValues {
   private readonly searchService = inject(SearchService);
   private readonly librariesService = inject(LibrariesService);
   private readonly network = inject(NetworkStatus);
   private readonly cache = new Map<string, Promise<string[]>>();
   private librariesPending?: Promise<catalog_Library[]>;
 
-  /** Библиотеки для фильтра каталога; список стабилен в рамках сессии. */
+  /** Библиотеки для фильтра; список стабилен в рамках сессии. */
   libraries(): Promise<catalog_Library[]> {
     if (!this.network.online()) {
       return Promise.resolve([]);

@@ -47,20 +47,20 @@
         <!-- Чекбоксы-переключатели — одной колонкой. hideRead рисуется здесь
              же, если включён: канонический порядок — hideDuplicates раньше. -->
         <div class="toolbar__toggles">
-          <bc-catalog-filter-control
+          <bc-publication-filter-control
             kind="hideDuplicates"
             placement="toolbar"
-            [query]="query()"
+            [filters]="query()"
             [offline]="offline()"
-            (paramsChange)="paramsChange.emit($event)"
+            (filtersChange)="onFiltersChange($event)"
           />
           @if (quickFilters().includes('hideRead')) {
-            <bc-catalog-filter-control
+            <bc-publication-filter-control
               kind="hideRead"
               placement="toolbar"
-              [query]="query()"
+              [filters]="query()"
               [offline]="offline()"
-              (paramsChange)="paramsChange.emit($event)"
+              (filtersChange)="onFiltersChange($event)"
             />
           }
         </div>
@@ -69,25 +69,25 @@
         <!-- Только когда hideDuplicates выключен, иначе уже отрисован выше. -->
         @if (!quickFilters().includes('hideDuplicates')) {
           <div class="toolbar__toggles">
-            <bc-catalog-filter-control
+            <bc-publication-filter-control
               kind="hideRead"
               placement="toolbar"
-              [query]="query()"
+              [filters]="query()"
               [offline]="offline()"
-              (paramsChange)="paramsChange.emit($event)"
+              (filtersChange)="onFiltersChange($event)"
             />
           </div>
         }
       }
       @default {
-        <bc-catalog-filter-control
+        <bc-publication-filter-control
           class="toolbar__filter"
           [class.toolbar__filter--select]="isSelectFilter(key)"
           [class.toolbar__filter--suggest]="isSuggestFilter(key)"
           [class.toolbar__filter--year]="key === 'year'"
           [kind]="key"
           placement="toolbar"
-          [query]="query()"
+          [filters]="query()"
           [offline]="offline()"
           [libraries]="libraries()"
           [languageOptions]="languageOptions()"
@@ -95,7 +95,7 @@
           [facetLibraryId]="facetLibraryId()"
           [offlineAuthors]="offlineAuthors()"
           [yearRangeMode]="yearRangeMode()"
-          (paramsChange)="paramsChange.emit($event)"
+          (filtersChange)="onFiltersChange($event)"
           (yearRangeModeChange)="yearRangeModeChange.emit($event)"
         />
       }

@@ -25,16 +25,17 @@ import type { NzTreeNodeOptions } from 'ng-zorro-antd/tree';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
+import {
+  LanguageOption,
+  PublicationFilterPatch,
+} from '@app/services/publication-filters/publication-filters';
 import { SmartListsStore } from '@app/services/reading/shelves.service';
 import { ruleFromCatalogQuery } from '@app/services/reading/smart-list-rule';
+import { PublicationFilterControl } from '@app/ui/publication-filters/publication-filter-control/publication-filter-control';
 import { SearchInput } from '@app/ui/search-input/search-input';
 import { Select } from '@app/ui/select/select';
 import { CatalogParamsPatch, CatalogQuery } from '../../catalog-query';
 import { CatalogPrefs, QuickFilterKey } from '../../catalog-prefs';
-import {
-  CatalogFilterControl,
-  CatalogLanguageOption,
-} from '../catalog-filter-control/catalog-filter-control';
 
 const SORT_OPTIONS = [
   { value: 'relevance:desc', labelKey: 'catalog.sort.relevance' },
@@ -60,7 +61,7 @@ const SORT_OPTIONS = [
     NzSelectComponent,
     SearchInput,
     Select,
-    CatalogFilterControl,
+    PublicationFilterControl,
   ],
   templateUrl: './catalog-toolbar.html',
   styleUrl: './catalog-toolbar.scss',
@@ -81,7 +82,7 @@ export class CatalogToolbar {
   readonly activeFilterCount = input(0);
   readonly offline = input(false);
   readonly libraries = input<catalog_Library[]>([]);
-  readonly languageOptions = input<CatalogLanguageOption[]>([]);
+  readonly languageOptions = input<LanguageOption[]>([]);
   readonly genreNodes = input<NzTreeNodeOptions[]>([]);
   readonly facetLibraryId = input('');
   readonly offlineAuthors = input<string[]>([]);
@@ -144,6 +145,11 @@ export class CatalogToolbar {
     if (value !== this.sortValue()) {
       this.onSortChange(value);
     }
+  }
+
+  /** Смена фильтра сбрасывает страницу каталога. */
+  protected onFiltersChange(patch: PublicationFilterPatch): void {
+    this.paramsChange.emit({ ...patch, page: null });
   }
 
   protected openSaveList(): void {

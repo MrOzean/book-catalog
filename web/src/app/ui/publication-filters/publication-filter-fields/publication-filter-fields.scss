@@ -1,0 +1,18 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.filter-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 18px 12px;
+  align-items: start;
+}
+
+@media (max-width: 768px) {
+  .filter-fields {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}

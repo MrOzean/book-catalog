@@ -102,6 +102,14 @@ services/                    — публичные сервисы прилож�
                                transloco-loader (fetch /i18n/<lang>.json); выбор языка
                                авторизованного пользователя дополнительно сохраняется в профиль
                                через user-settings (приоритет над localStorage при входе)
+  publication-filters/       — publication-filters.ts: общая модель PublicationFilters
+                               (фильтры поиска публикаций), PUBLICATION_FILTER_KEYS,
+                               PublicationFilterPatch и applyPublicationFilterPatch
+                               (каталог мержит патч в URL, умные списки — в форму);
+                               publication-facet-values.ts — кэш библиотек/языков/жанров
+                               (/libraries, /search/filters) для контролов каталога и
+                               умных списков; language-names.ts — человеческие названия
+                               языков (Intl.DisplayNames + компактный фолбэк)
   genres/                    — genre-dictionary + genre-tree: справочник жанров с backend
                                (`GET /api/v1/genres`, genres.sqlite поверх канонического JSON,
                                24 группы/275 жанров, названия для всех языков); грузится

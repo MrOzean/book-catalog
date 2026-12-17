@@ -6,7 +6,7 @@
         [nzMaxTagCount]="1"
         nzAllowClear
         [nzDisabled]="offline()"
-        [ngModel]="query().libraryIds"
+        [ngModel]="filters().libraryIds"
         [attr.aria-label]="'catalog.library.aria' | transloco"
         (ngModelChange)="onLibraryChange($event)"
       >
@@ -22,7 +22,7 @@
         nzMode="multiple"
         [nzMaxTagCount]="1"
         nzAllowClear
-        [ngModel]="query().formats"
+        [ngModel]="filters().formats"
         [attr.aria-label]="'catalog.format.aria' | transloco"
         (ngModelChange)="onFormatChange($event)"
       >
@@ -35,7 +35,7 @@
     <bc-select [label]="'filter.availability' | transloco">
       <nz-select
         [nzDisabled]="offline()"
-        [ngModel]="query().availability"
+        [ngModel]="filters().availability"
         [attr.aria-label]="'catalog.availability.aria' | transloco"
         (ngModelChange)="onAvailabilityChange($event)"
       >
@@ -52,7 +52,7 @@
         nzShowSearch
         [nzMaxTagCount]="1"
         nzAllowClear
-        [ngModel]="query().languages"
+        [ngModel]="filters().languages"
         [attr.aria-label]="'filter.language' | transloco"
         (ngModelChange)="onLanguageChange($event)"
       >
@@ -65,7 +65,7 @@
   @case ('author') {
     <bc-suggest-input
       field="authors"
-      [values]="query().authors"
+      [values]="filters().authors"
       [libraryId]="facetLibraryId()"
       [label]="'filter.author' | transloco"
       [localOptions]="offline() ? offlineAuthors() : null"
@@ -75,7 +75,7 @@
   @case ('series') {
     <bc-suggest-input
       field="series"
-      [values]="query().series"
+      [values]="filters().series"
       [libraryId]="facetLibraryId()"
       [label]="'filter.series' | transloco"
       [disabled]="offline()"
@@ -85,7 +85,7 @@
   @case ('genre') {
     <bc-genre-select
       [nodes]="genreNodes()"
-      [values]="query().genres"
+      [values]="filters().genres"
       [label]="'filter.genre' | transloco"
       (valuesChange)="onGenreChange($event)"
     />
@@ -93,7 +93,7 @@
   @case ('keyword') {
     <bc-suggest-input
       field="keywords"
-      [values]="query().keywords"
+      [values]="filters().keywords"
       [libraryId]="facetLibraryId()"
       [label]="'filter.keyword' | transloco"
       [disabled]="offline()"
@@ -103,7 +103,7 @@
   @case ('isbn') {
     <!-- ISBN — tags-ввод без серверных подсказок (фасетки isbn нет). -->
     <bc-suggest-input
-      [values]="query().isbns"
+      [values]="filters().isbns"
       [label]="'filter.isbn' | transloco"
       [disabled]="offline()"
       (valuesChange)="onIsbnChange($event)"
@@ -189,7 +189,7 @@
     <label
       nz-checkbox
       [nzDisabled]="offline()"
-      [ngModel]="query().hideDuplicates"
+      [ngModel]="filters().hideDuplicates"
       (ngModelChange)="onHideDuplicatesChange($event)"
     >
       {{ 'catalog.hideDuplicates' | transloco }}
@@ -199,7 +199,7 @@
     <label
       nz-checkbox
       [nzDisabled]="offline()"
-      [ngModel]="query().hideRead"
+      [ngModel]="filters().hideRead"
       (ngModelChange)="onHideReadChange($event)"
     >
       {{ 'filter.hideRead' | transloco }}
@@ -212,7 +212,7 @@
         [nzMaxTagCount]="1"
         nzAllowClear
         [nzDisabled]="offline()"
-        [ngModel]="query().readingStatuses"
+        [ngModel]="filters().readingStatuses"
         [attr.aria-label]="'filter.readingStatus' | transloco"
         (ngModelChange)="onReadingStatusChange($event)"
       >

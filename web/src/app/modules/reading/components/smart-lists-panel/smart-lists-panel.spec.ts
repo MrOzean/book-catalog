@@ -1,19 +1,28 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
+  CheckOutline,
+  ClearOutline,
   CloseOutline,
+  ColumnWidthOutline,
   DeleteOutline,
+  DownOutline,
   EditOutline,
+  MinusOutline,
   PlusOutline,
   QuestionCircleOutline,
+  SearchOutline,
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
 import { ReadingPrefs } from '../../reading-prefs';
@@ -80,17 +89,35 @@ describe('SmartListsPanel', () => {
       ],
       providers: [
         provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
         provideNzI18n(ru_RU),
         provideNzIcons([
+          CheckOutline,
+          ClearOutline,
           CloseOutline,
+          ColumnWidthOutline,
           DeleteOutline,
+          DownOutline,
           EditOutline,
+          MinusOutline,
           PlusOutline,
           QuestionCircleOutline,
+          SearchOutline,
         ]),
         { provide: SmartListsStore, useValue: store },
         { provide: ReadingStateService, useValue: { enabled: signal(true) } },
-        { provide: GenreDictionary, useValue: { nodes: signal([]) } },
+        {
+          provide: GenreDictionary,
+          useValue: { nodes: signal([]), name: (code: string) => code },
+        },
+        {
+          provide: PublicationFacetValues,
+          useValue: {
+            libraries: vi.fn(async () => []),
+            languages: vi.fn(async () => []),
+          },
+        },
       ],
     });
     TestBed.inject(ReadingPrefs).setInfiniteScroll(false);
@@ -348,6 +375,72 @@ describe('SmartListsPanel', () => {
     expect(element.querySelector('.smart-lists__card--active')?.textContent).toContain('Фантастика');
     expect(element.querySelector('.smart-lists__items')?.textContent).toContain('Солярис');
     expect(store.loadResults).not.toHaveBeenCalled();
+  });
+
+  it('renders the form with bc-input and shared filter controls and builds the full rule', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    fixture.componentInstance['startCreate']();
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelectorAll('.smart-lists__form bc-input')).toHaveLength(2);
+    expect(element.querySelector('.smart-lists__form bc-publication-filter-fields')).not.toBeNull();
+    expect(element.querySelectorAll('.smart-lists__form bc-publication-filter-control')).toHaveLength(14);
+
+    // Подсказки bc-suggest-input (автор/серия/ключевые слова) стартуют сразу.
+    const http = TestBed.inject(HttpTestingController);
+    for (const field of ['authors', 'series', 'keywords']) {
+      http
+        .expectOne(
+          (r) => r.url.includes('/api/v1/search/filters') && r.url.includes(`field=${field}`),
+        )
+        .flush({ items: [] });
+    }
+
+    fixture.componentInstance['onQueryChange']('Солярис');
+    fixture.componentInstance['onFiltersChange']({
+      libraryId: ['lib-1'],
+      format: ['fb2'],
+      availability: 'available',
+      language: ['ru'],
+      author: ['Лем'],
+      series: ['КиБ'],
+      genre: ['sf'],
+      keyword: ['космос'],
+      isbn: ['978-5-17'],
+      yearMin: 1990,
+      yearMax: 2000,
+      ratingMin: 8,
+      hideDuplicates: true,
+      hideRead: true,
+      readingStatus: ['reading'],
+    });
+
+    expect(fixture.componentInstance['buildRule']()).toEqual({
+      query: 'Солярис',
+      libraryId: ['lib-1'],
+      format: ['fb2'],
+      availability: 'available',
+      language: ['ru'],
+      author: ['Лем'],
+      series: ['КиБ'],
+      genre: ['sf'],
+      keyword: ['космос'],
+      isbn: ['978-5-17'],
+      yearMin: 1990,
+      yearMax: 2000,
+      ratingMin: 8,
+      hideDuplicates: true,
+      hideRead: true,
+      readingStatus: ['reading'],
+    });
   });
 
   it('restores smart list results from memory cache without network requests', async () => {

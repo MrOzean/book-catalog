@@ -6,10 +6,13 @@
   catalog/ catalog.routes.ts + components/ + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            components/ — standalone-блоки страницы каталога: catalog-toolbar,
-           catalog-filter-control (один контрол по QuickFilterKey, общий для
-           тулбара и дровера), catalog-filters-drawer, catalog-panel-drawer,
-           catalog-results, genre-select. Каждый блок держит свои HTML/SCSS,
-           поэтому стили страницы не упираются в anyComponentStyle
+           catalog-filters-drawer, catalog-panel-drawer, catalog-results.
+           Контролы фильтров — общие bc-publication-filter-control /
+           bc-publication-filter-fields и bc-genre-select из ui/publication-filters
+           и ui/genre-select; модель — PublicationFilters из
+           services/publication-filters (CatalogQuery расширяет её sort/order/page).
+           Каждый блок держит свои HTML/SCSS, поэтому стили страницы не упираются
+           в anyComponentStyle
            pages/catalog/ — координатор: URL, фасетки, online/offline-выдача,
            курсоры и накопление ленты; catalog-search.ts — чистые параметры
            SearchService и разбор backend-ошибок. Дочерние компоненты
@@ -39,7 +42,7 @@
            кнопка-шестерёнка (дровер настройки панели: вид — компактная
            панель и режим листания чекбоксами; какие фильтры показывать
            на панели). Контролы
-           фильтров — общие bc-catalog-filter-control, рендерятся и на панели,
+           фильтров — общие bc-publication-filter-control, рендерятся и на панели,
            и в дровере «Все фильтры» (группы: основные/метаданные/параметры,
            изменения применяются сразу, состояние — в URL); настройки панели,
            режим ленты, компактный режим и вид списка — CatalogPrefs
@@ -57,7 +60,7 @@
            при равной специфичности выигрывает порядком. На телефоне
            (formFactor mobile) + компактная панель сортировка вместо
            селекта — иконка-кнопка (sortAsButton), выбор — в стандартной
-           nz-modal списком кнопок (активная — primary, onSortPick). Жанр — bc-genre-select (modules/catalog/components/genre-select):
+           nz-modal списком кнопок (активная — primary, onSortPick). Жанр — bc-genre-select (ui/genre-select):
            витрина — nz-tree-select (теги выбранных жанров), но она ИНЕРТНА
            (pointer-events: none на контроле): перехват клика висит на обёртке
            в bubble-фазе, т.е. срабатывает ПОСЛЕ собственных обработчиков
@@ -99,12 +102,12 @@
            полки наполняются чтением сами; главная содержит секцию
            «Продолжить чтение» (/reading/continue, скрыта для гостя и при
            пустом списке, ссылка «Все →» на /reading).
-           Все контролы панели и дровера (общий CatalogFilterControl) — с плавающими
+           Все контролы панели и дровера (общий PublicationFilterControl) — с плавающими
            лейблами: поиск — bc-search-input с label (catalog.searchAria),
            сортировка и селекты — bc-select, автор/серия/ключевые слова/ISBN —
            bc-suggest-input с label, год — bc-number-input; подписи фильтров —
            ключи filter.*, сортировки — catalog.sort.aria.
-           Библиотека (список из /api/v1/libraries, кэш в CatalogFacetValues),
+           Библиотека (список из /api/v1/libraries, кэш в PublicationFacetValues),
            формат и язык — мультиселекты (nzMode="multiple", nzMaxTagCount=1,
            пустой выбор = без фильтра); автор/серия/ключевые слова —
            bc-suggest-input (tags + серверные подсказки), ISBN — тот же
@@ -121,13 +124,13 @@
            GenreDictionary (services/genres, providedIn root) — единая точка
            доступа к дереву: nodesPresent() для фильтра, name() для отображения
            (карточки, страница публикации, чипсы). Дерево обрезается до жанров
-           каталога: CatalogFacetValues фоном кэширует /search/filters
+           каталога: PublicationFacetValues фоном кэширует /search/filters
            (languages limit=100, genres limit=2000 — бэкенд
            MaxFilterValueLimit=2000). Скоуп подсказок/фасеток — facetLibraryId:
            один выбранный libraryId или глобально. Язык — мультиселект
            с поиском: список кодов с фасетки в порядке популярности
            (backend сортирует по числу книг — алфавитно НЕ пересортировывать),
-           человеческие названия через language-names (Intl.DisplayNames +
+           человеческие названия через services/publication-filters/language-names (Intl.DisplayNames +
            компактный фолбэк-карт для редких кодов, локальный словарь языков
            не тащим). Чипсы жанра/языка показывают локализованные названия,
            а не коды

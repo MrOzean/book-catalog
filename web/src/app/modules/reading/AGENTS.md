@@ -65,8 +65,13 @@
     shelves-panel/        — «Мои полки»: CRUD полок, состав, удаление полки/элемента
                             через bc-confirm, массовое удаление чекбоксами, порядок
                             через CDK drag&drop и кнопки вверх/вниз.
-    smart-lists-panel/    — «Мои списки»: CRUD умных списков и формы правила,
-                            удаление/массовое удаление через bc-confirm, выдача
+    smart-lists-panel/    — «Мои списки»: CRUD умных списков и формы правила
+                            (название/запрос — bc-input с плавающими лейблами,
+                            фильтры — общий bc-publication-filter-fields по
+                            PublicationFilters из services/publication-filters:
+                            все фильтры каталога, кроме сортировки; фасетки
+                            библиотек/языков — PublicationFacetValues), удаление/
+                            массовое удаление через bc-confirm, выдача
                             bc-publication-card («Список» 56px или «Сетка»,
                             ReadingPrefs.smartListsView, только профиль), вид
                             ленты из ReadingPrefs.infiniteScroll (пейджер по

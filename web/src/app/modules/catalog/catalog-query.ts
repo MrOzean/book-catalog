@@ -1,60 +1,23 @@
 import { ParamMap } from '@angular/router';
 
+import {
+  DEFAULT_PUBLICATION_FILTERS,
+  PublicationFilterPatch,
+  PublicationFilters,
+} from '@app/services/publication-filters/publication-filters';
+
 /** Состояние каталога, полностью описанное query-параметрами URL (постоянные ссылки). */
-export interface CatalogQuery {
-  q: string;
-  /** Библиотеки фильтра (OR); пустой список — все библиотеки. */
-  libraryIds: string[];
-  /** Форматы файлов (OR): fb2/epub. */
-  formats: string[];
-  availability: '' | 'available' | 'missing';
-  /** Языки (OR). */
-  languages: string[];
-  /** Авторы (OR). */
-  authors: string[];
-  /** Серии (OR). */
-  series: string[];
-  /** Жанры (OR). */
-  genres: string[];
-  /** Ключевые слова (OR). */
-  keywords: string[];
-  /** ISBN (OR). */
-  isbns: string[];
-  /** Диапазон годов издания (включительно), 0 — граница не задана. */
-  yearMin: number;
-  yearMax: number;
-  /** Минимальный рейтинг (0–10), 0 — без фильтра. */
-  ratingMin: number;
+export interface CatalogQuery extends PublicationFilters {
   sort: 'title' | 'createdAt' | 'relevance';
   order: 'asc' | 'desc';
   page: number;
-  hideDuplicates: boolean;
-  /** Скрыть прочитанное текущим пользователем (статус done или fraction ≥ 0.98). */
-  hideRead: boolean;
-  /** Эффективный статус чтения (OR): notstarted/want/reading/done. */
-  readingStatuses: string[];
 }
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
-  q: '',
-  libraryIds: [],
-  formats: [],
-  availability: '',
-  languages: [],
-  authors: [],
-  series: [],
-  genres: [],
-  keywords: [],
-  isbns: [],
-  yearMin: 0,
-  yearMax: 0,
-  ratingMin: 0,
+  ...DEFAULT_PUBLICATION_FILTERS,
   sort: 'title',
   order: 'asc',
   page: 1,
-  hideDuplicates: false,
-  hideRead: false,
-  readingStatuses: [],
 };
 
 /** Повторяемый query-параметр → список непустых значений (API принимает OR-списки). */
@@ -278,7 +241,11 @@ export function activeFilterChips(query: CatalogQuery): FilterChip[] {
 }
 
 /** Patch query-параметров, которым обмениваются компоненты каталога и страница. */
-export type CatalogParamsPatch = Record<string, string | number | boolean | string[] | null>;
+export type CatalogParamsPatch = PublicationFilterPatch & {
+  sort?: string | null;
+  order?: string | null;
+  page?: number | null;
+};
 
 /** Общий сброс фильтров: поиск и сортировка фильтрами не являются. */
 export const RESET_CATALOG_FILTERS_PATCH: CatalogParamsPatch = {

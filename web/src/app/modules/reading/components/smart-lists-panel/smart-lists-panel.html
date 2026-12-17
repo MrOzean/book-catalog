@@ -3,56 +3,45 @@
 } @else {
   <div class="smart-lists">
     @if (formOpen()) {
-      <form class="smart-lists__form" (ngSubmit)="saveForm()">
+      <!-- ngNoForm: контролы фильтров внутри дочерних компонентов используют
+           standalone-ngModel, регистрировать их в родительской NgForm нельзя. -->
+      <form class="smart-lists__form" ngNoForm (submit)="submitForm($event)">
         <h3>
           {{ (editingId() ? 'reading.smartLists.edit' : 'reading.smartLists.create') | transloco }}
         </h3>
-        <input
-          nz-input
-          name="name"
-          [ngModel]="formName"
-          (ngModelChange)="formName = $event"
-          [placeholder]="'reading.smartLists.namePlaceholder' | transloco"
-          [attr.aria-label]="'reading.smartLists.namePlaceholder' | transloco"
-          required
+        <bc-input [label]="'reading.smartLists.namePlaceholder' | transloco" [required]="true">
+          <input
+            nz-input
+            name="name"
+            [ngModel]="formName"
+            (ngModelChange)="formName = $event"
+            placeholder=" "
+            [attr.aria-label]="'reading.smartLists.namePlaceholder' | transloco"
+            required
+          />
+        </bc-input>
+        <bc-input [label]="'reading.smartLists.queryPlaceholder' | transloco">
+          <input
+            nz-input
+            name="query"
+            [ngModel]="formFilters().q"
+            (ngModelChange)="onQueryChange($event)"
+            placeholder=" "
+            [attr.aria-label]="'reading.smartLists.queryPlaceholder' | transloco"
+          />
+        </bc-input>
+        <bc-publication-filter-fields
+          [kinds]="filterKinds"
+          [filters]="formFilters()"
+          placement="form"
+          [libraries]="libraries()"
+          [languageOptions]="languageOptions()"
+          [genreNodes]="genreNodes()"
+          [facetLibraryId]="facetLibraryId()"
+          [yearRangeMode]="formYearRangeMode()"
+          (filtersChange)="onFiltersChange($event)"
+          (yearRangeModeChange)="formYearRangeMode.set($event)"
         />
-        <input
-          nz-input
-          name="query"
-          [ngModel]="formQuery"
-          (ngModelChange)="formQuery = $event"
-          [placeholder]="'reading.smartLists.queryPlaceholder' | transloco"
-          [attr.aria-label]="'reading.smartLists.queryPlaceholder' | transloco"
-        />
-        <bc-suggest-input
-          field="authors"
-          [values]="formAuthors()"
-          [label]="'filter.author' | transloco"
-          (valuesChange)="formAuthors.set($event)"
-        />
-        <bc-genre-select
-          [nodes]="genreNodes()"
-          [values]="formGenres()"
-          [label]="'filter.genre' | transloco"
-          (valuesChange)="formGenres.set($event)"
-        />
-        <bc-select [label]="'filter.readingStatus' | transloco">
-          <nz-select
-            nzMode="multiple"
-            nzAllowClear
-            name="statuses"
-            [ngModel]="formStatuses"
-            (ngModelChange)="formStatuses = $event ?? []"
-          >
-            <nz-option nzValue="notstarted" [nzLabel]="'reading.filterStatus.notstarted' | transloco" />
-            <nz-option nzValue="want" [nzLabel]="'reading.status.want' | transloco" />
-            <nz-option nzValue="reading" [nzLabel]="'reading.status.reading' | transloco" />
-            <nz-option nzValue="done" [nzLabel]="'reading.status.done' | transloco" />
-          </nz-select>
-        </bc-select>
-        <label nz-checkbox name="hideRead" [ngModel]="formHideRead" (ngModelChange)="formHideRead = $event">
-          {{ 'filter.hideRead' | transloco }}
-        </label>
         <div class="smart-lists__form-actions">
           <button nz-button type="button" (click)="cancelForm()">{{ 'common.cancel' | transloco }}</button>
           <button nz-button nzType="primary" type="submit" [disabled]="!formName.trim()">

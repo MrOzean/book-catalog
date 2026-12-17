@@ -26,9 +26,10 @@ import { LanguageService } from '@app/services/i18n/language.service';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
+import { languageName } from '@app/services/publication-filters/language-names';
+import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
-import { CatalogFacetValues } from '../../catalog-facet-values';
 import { CatalogFeedCache } from '../../catalog-feed-cache';
 import {
   OfflineSearchResult,
@@ -52,7 +53,6 @@ import { CatalogFiltersDrawer } from '../../components/catalog-filters-drawer/ca
 import { CatalogPanelDrawer } from '../../components/catalog-panel-drawer/catalog-panel-drawer';
 import { CatalogResults, CatalogError } from '../../components/catalog-results/catalog-results';
 import { CatalogToolbar } from '../../components/catalog-toolbar/catalog-toolbar';
-import { languageName } from '../../language-names';
 import {
   CATALOG_PAGE_SIZE,
   CATALOG_RESTORE_PAGE_SIZE,
@@ -101,7 +101,7 @@ export class CatalogPage {
   private readonly searchService = inject(SearchService);
   private readonly coverLoader = inject(CoverLoader);
   private readonly language = inject(LanguageService);
-  private readonly facetValues = inject(CatalogFacetValues);
+  private readonly facetValues = inject(PublicationFacetValues);
   private readonly genres = inject(GenreDictionary);
   private readonly prefs = inject(CatalogPrefs);
   private readonly message = inject(NzMessageService);

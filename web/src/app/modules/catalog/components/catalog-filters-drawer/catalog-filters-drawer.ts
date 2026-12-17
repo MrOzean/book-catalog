@@ -7,12 +7,13 @@ import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import type { NzTreeNodeOptions } from 'ng-zorro-antd/tree';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import {
+  LanguageOption,
+  PublicationFilterPatch,
+} from '@app/services/publication-filters/publication-filters';
+import { PublicationFilterControl } from '@app/ui/publication-filters/publication-filter-control/publication-filter-control';
 import { CatalogParamsPatch, CatalogQuery, RESET_CATALOG_FILTERS_PATCH } from '../../catalog-query';
 import { QuickFilterKey } from '../../catalog-prefs';
-import {
-  CatalogFilterControl,
-  CatalogLanguageOption,
-} from '../catalog-filter-control/catalog-filter-control';
 
 /** Дровер со всеми фильтрами; изменения применяются сразу через URL. */
 @Component({
@@ -23,7 +24,7 @@ import {
     TranslocoPipe,
     NzButtonComponent,
     NzDrawerModule,
-    CatalogFilterControl,
+    PublicationFilterControl,
   ],
   templateUrl: './catalog-filters-drawer.html',
   styleUrl: './catalog-filters-drawer.scss',
@@ -34,7 +35,7 @@ export class CatalogFiltersDrawer {
   readonly activeFilterCount = input(0);
   readonly offline = input(false);
   readonly libraries = input<catalog_Library[]>([]);
-  readonly languageOptions = input<CatalogLanguageOption[]>([]);
+  readonly languageOptions = input<LanguageOption[]>([]);
   readonly genreNodes = input<NzTreeNodeOptions[]>([]);
   readonly facetLibraryId = input('');
   readonly offlineAuthors = input<string[]>([]);
@@ -64,5 +65,10 @@ export class CatalogFiltersDrawer {
 
   protected resetAllFilters(): void {
     this.paramsChange.emit({ ...RESET_CATALOG_FILTERS_PATCH });
+  }
+
+  /** Смена фильтра сбрасывает страницу каталога. */
+  protected onFiltersChange(patch: PublicationFilterPatch): void {
+    this.paramsChange.emit({ ...patch, page: null });
   }
 }

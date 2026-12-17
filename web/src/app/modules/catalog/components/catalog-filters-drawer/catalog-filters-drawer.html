@@ -49,9 +49,9 @@
 </ng-template>
 
 <ng-template #filterControl let-kind>
-  <bc-catalog-filter-control
+  <bc-publication-filter-control
     [kind]="kind"
-    [query]="query()"
+    [filters]="query()"
     [offline]="offline()"
     [libraries]="libraries()"
     [languageOptions]="languageOptions()"
@@ -59,7 +59,7 @@
     [facetLibraryId]="facetLibraryId()"
     [offlineAuthors]="offlineAuthors()"
     [yearRangeMode]="yearRangeMode()"
-    (paramsChange)="paramsChange.emit($event)"
+    (filtersChange)="onFiltersChange($event)"
     (yearRangeModeChange)="yearRangeModeChange.emit($event)"
   />
 </ng-template>

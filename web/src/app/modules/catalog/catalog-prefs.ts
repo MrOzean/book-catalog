@@ -1,26 +1,15 @@
 import { Injectable, signal } from '@angular/core';
 
 import { detectFormFactor } from '@app/services/device/device.service';
+import {
+  PUBLICATION_FILTER_KEYS,
+  PublicationFilterKey,
+} from '@app/services/publication-filters/publication-filters';
 
 /** Быстрые фильтры панели каталога — настраиваемое подмножество всех фильтров. */
-export const QUICK_FILTER_KEYS = [
-  'library',
-  'format',
-  'availability',
-  'language',
-  'author',
-  'series',
-  'genre',
-  'keyword',
-  'isbn',
-  'year',
-  'rating',
-  'hideDuplicates',
-  'hideRead',
-  'readingStatus'
-] as const;
+export const QUICK_FILTER_KEYS = PUBLICATION_FILTER_KEYS;
 
-export type QuickFilterKey = (typeof QUICK_FILTER_KEYS)[number];
+export type QuickFilterKey = PublicationFilterKey;
 
 /** Фильтры, видимые на панели по умолчанию (до настройки пользователем). */
 const DEFAULT_QUICK_FILTERS: QuickFilterKey[] = ['language', 'availability'];

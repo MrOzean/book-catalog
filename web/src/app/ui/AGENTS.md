@@ -69,6 +69,17 @@ ui/                          — переиспользуемые компоне
                                включает плавающий лейбл (обёртка bc-select, плейсхолдер
                                при этом не задаём — его роль выполняет лейбл)
   filter-chips/              — чипы активных фильтров (nz-tag closeable)
+  genre-select/              — выбор жанров: витрина bc-select (инертная) открывает
+                               модалку с деревом nz-tree (чекбоксы, каскад, поиск,
+                               лимит 20 значений); перенесён из modules/catalog,
+                               общий для фильтров каталога и умных списков
+  publication-filters/       — общие контролы фильтров публикаций:
+                               publication-filter-control (один контрол по
+                               PublicationFilterKey над PublicationFilters, выход —
+                               PublicationFilterPatch в ключах query-параметров, без
+                               Router/URL/каталоговой модели) и
+                               publication-filter-fields (подмножество kinds в
+                               адаптивной сетке для формы/группы фильтров)
   select/                    — селект с плавающим лейблом (Material-style):
                                обёртка над nz-select; лейбл в покое на месте
                                плейсхолдера, при фокусе/выбранном значении

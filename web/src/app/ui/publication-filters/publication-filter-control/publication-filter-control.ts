@@ -10,22 +10,21 @@ import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import type { NzTreeNodeOptions } from 'ng-zorro-antd/tree';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import {
+  LanguageOption,
+  PublicationFilterKey,
+  PublicationFilterPatch,
+  PublicationFilters,
+} from '@app/services/publication-filters/publication-filters';
+import { GenreSelect } from '@app/ui/genre-select/genre-select';
 import { NumberInput } from '@app/ui/number-input/number-input';
 import { Select } from '@app/ui/select/select';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
-import { CatalogParamsPatch, CatalogQuery } from '../../catalog-query';
-import { QuickFilterKey } from '../../catalog-prefs';
-import { GenreSelect } from '../genre-select/genre-select';
 
-export interface CatalogLanguageOption {
-  code: string;
-  label: string;
-}
-
-/** Один фильтр каталога; используется и на тулбаре, и в дровере. */
+/** Один контрол фильтра публикаций; общий для каталога и умных списков. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  selector: 'bc-catalog-filter-control',
+  selector: 'bc-publication-filter-control',
   imports: [
     FormsModule,
     TranslocoPipe,
@@ -40,40 +39,40 @@ export interface CatalogLanguageOption {
     Select,
     SuggestInput,
   ],
-  templateUrl: './catalog-filter-control.html',
-  styleUrl: './catalog-filter-control.scss',
+  templateUrl: './publication-filter-control.html',
+  styleUrl: './publication-filter-control.scss',
   host: {
     '[class.filter-control--toolbar]': 'placement() === "toolbar"',
   },
 })
-export class CatalogFilterControl {
-  readonly kind = input.required<QuickFilterKey>();
-  readonly query = input.required<CatalogQuery>();
-  readonly placement = input<'toolbar' | 'drawer'>('drawer');
+export class PublicationFilterControl {
+  readonly kind = input.required<PublicationFilterKey>();
+  readonly filters = input.required<PublicationFilters>();
+  readonly placement = input<'toolbar' | 'drawer' | 'form'>('drawer');
   readonly offline = input(false);
   readonly libraries = input<catalog_Library[]>([]);
-  readonly languageOptions = input<CatalogLanguageOption[]>([]);
+  readonly languageOptions = input<LanguageOption[]>([]);
   readonly genreNodes = input<NzTreeNodeOptions[]>([]);
   readonly facetLibraryId = input('');
   readonly offlineAuthors = input<string[]>([]);
   readonly yearRangeMode = input(false);
 
-  readonly paramsChange = output<CatalogParamsPatch>();
+  readonly filtersChange = output<PublicationFilterPatch>();
   readonly yearRangeModeChange = output<boolean>();
 
   protected readonly anyRating = '';
-  protected readonly ratingMinValue = computed(() => this.query().ratingMin || this.anyRating);
+  protected readonly ratingMinValue = computed(() => this.filters().ratingMin || this.anyRating);
   protected readonly ratingMinOptions: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  protected readonly yearMinValue = computed(() => this.query().yearMin || null);
-  protected readonly yearMaxValue = computed(() => this.query().yearMax || null);
+  protected readonly yearMinValue = computed(() => this.filters().yearMin || null);
+  protected readonly yearMaxValue = computed(() => this.filters().yearMax || null);
   // Разошедшийся диапазон из старой ссылки в exact-инпут не подставляем.
   protected readonly yearExactValue = computed(() => {
-    const { yearMin, yearMax } = this.query();
+    const { yearMin, yearMax } = this.filters();
     return yearMin > 0 && yearMin === yearMax ? yearMin : null;
   });
 
-  private emit(patch: CatalogParamsPatch): void {
-    this.paramsChange.emit({ ...patch, page: null });
+  private emit(patch: PublicationFilterPatch): void {
+    this.filtersChange.emit(patch);
   }
 
   private updateListParam(key: string, values: string[], current: string[]): void {
@@ -87,11 +86,11 @@ export class CatalogFilterControl {
   }
 
   protected onLibraryChange(values: string[]): void {
-    this.updateListParam('libraryId', values, this.query().libraryIds);
+    this.updateListParam('libraryId', values, this.filters().libraryIds);
   }
 
   protected onFormatChange(values: string[]): void {
-    this.updateListParam('format', values, this.query().formats);
+    this.updateListParam('format', values, this.filters().formats);
   }
 
   protected onAvailabilityChange(value: string): void {
@@ -99,35 +98,35 @@ export class CatalogFilterControl {
   }
 
   protected onAuthorChange(values: string[]): void {
-    this.updateListParam('author', values, this.query().authors);
+    this.updateListParam('author', values, this.filters().authors);
   }
 
   protected onSeriesChange(values: string[]): void {
-    this.updateListParam('series', values, this.query().series);
+    this.updateListParam('series', values, this.filters().series);
   }
 
   protected onLanguageChange(values: string[]): void {
-    this.updateListParam('language', values, this.query().languages);
+    this.updateListParam('language', values, this.filters().languages);
   }
 
   protected onKeywordChange(values: string[]): void {
-    this.updateListParam('keyword', values, this.query().keywords);
+    this.updateListParam('keyword', values, this.filters().keywords);
   }
 
   protected onIsbnChange(values: string[]): void {
-    this.updateListParam('isbn', values, this.query().isbns);
+    this.updateListParam('isbn', values, this.filters().isbns);
   }
 
   protected onGenreChange(values: string[] | null): void {
-    this.updateListParam('genre', values ?? [], this.query().genres);
+    this.updateListParam('genre', values ?? [], this.filters().genres);
   }
 
   // Точный год: обе границы диапазона ставим в одно значение, пустой ввод
   // снимает фильтр целиком.
   protected onExactYearChange(value: number | null): void {
     const year = value ?? 0;
-    const query = this.query();
-    if (year === query.yearMin && year === query.yearMax) {
+    const filters = this.filters();
+    if (year === filters.yearMin && year === filters.yearMax) {
       return;
     }
     this.emit({ yearMin: year > 0 ? year : null, yearMax: year > 0 ? year : null });
@@ -136,11 +135,12 @@ export class CatalogFilterControl {
   // Сдвиг одной границы подтягивает другую: backend отклоняет yearMin > yearMax.
   protected onYearMinChange(value: number | null): void {
     const yearMin = value ?? 0;
-    if (yearMin === this.query().yearMin) {
+    const filters = this.filters();
+    if (yearMin === filters.yearMin) {
       return;
     }
-    const patch: CatalogParamsPatch = { yearMin: yearMin > 0 ? yearMin : null };
-    if (yearMin > 0 && this.query().yearMax > 0 && yearMin > this.query().yearMax) {
+    const patch: PublicationFilterPatch = { yearMin: yearMin > 0 ? yearMin : null };
+    if (yearMin > 0 && filters.yearMax > 0 && yearMin > filters.yearMax) {
       patch['yearMax'] = yearMin;
     }
     this.emit(patch);
@@ -148,11 +148,12 @@ export class CatalogFilterControl {
 
   protected onYearMaxChange(value: number | null): void {
     const yearMax = value ?? 0;
-    if (yearMax === this.query().yearMax) {
+    const filters = this.filters();
+    if (yearMax === filters.yearMax) {
       return;
     }
-    const patch: CatalogParamsPatch = { yearMax: yearMax > 0 ? yearMax : null };
-    if (yearMax > 0 && this.query().yearMin > 0 && yearMax < this.query().yearMin) {
+    const patch: PublicationFilterPatch = { yearMax: yearMax > 0 ? yearMax : null };
+    if (yearMax > 0 && filters.yearMin > 0 && yearMax < filters.yearMin) {
       patch['yearMin'] = yearMax;
     }
     this.emit(patch);
@@ -160,7 +161,7 @@ export class CatalogFilterControl {
 
   protected onRatingMinChange(value: number | ''): void {
     const ratingMin = value === '' ? 0 : value;
-    if (ratingMin !== this.query().ratingMin) {
+    if (ratingMin !== this.filters().ratingMin) {
       this.emit({ ratingMin: ratingMin > 0 ? ratingMin : null });
     }
   }
@@ -174,6 +175,6 @@ export class CatalogFilterControl {
   }
 
   protected onReadingStatusChange(values: string[]): void {
-    this.updateListParam('readingStatus', values ?? [], this.query().readingStatuses);
+    this.updateListParam('readingStatus', values ?? [], this.filters().readingStatuses);
   }
 }

@@ -1,3 +1,8 @@
+import {
+  DEFAULT_PUBLICATION_FILTERS,
+  PublicationFilters,
+} from '@app/services/publication-filters/publication-filters';
+
 /** Динамическое правило умного списка: те же параметры, что у поиска каталога. */
 export interface SmartListRule {
   query?: string;
@@ -72,75 +77,97 @@ export function smartListRuleKey(rule: SmartListRule): string {
   return JSON.stringify(normalizeSmartListRule(rule));
 }
 
-/** Собирает правило умного списка из состояния фильтров каталога. */
-export function ruleFromCatalogQuery(query: {
-  q: string;
-  libraryIds: string[];
-  formats: string[];
-  availability: string;
-  languages: string[];
-  authors: string[];
-  series: string[];
-  genres: string[];
-  keywords: string[];
-  isbns: string[];
-  yearMin: number;
-  yearMax: number;
-  ratingMin: number;
-  sort: string;
-  order: string;
-  hideDuplicates: boolean;
-  hideRead: boolean;
-  readingStatuses: string[];
-}): SmartListRule {
+/** Собирает правило умного списка из общих фильтров публикаций. */
+export function ruleFromPublicationFilters(
+  filters: PublicationFilters,
+  base?: SmartListRule,
+): SmartListRule {
+  // Поля правила, которых нет в форме фильтров (операции/сортировка),
+  // при редактировании сохраняем как были.
+  const preserved: SmartListRule = base
+    ? {
+        ...(base.authorOperation ? { authorOperation: base.authorOperation } : {}),
+        ...(base.seriesOperation ? { seriesOperation: base.seriesOperation } : {}),
+        ...(base.genreOperation ? { genreOperation: base.genreOperation } : {}),
+        ...(base.keywordOperation ? { keywordOperation: base.keywordOperation } : {}),
+        ...(base.sort ? { sort: base.sort } : {}),
+        ...(base.order ? { order: base.order } : {}),
+      }
+    : {};
   return normalizeSmartListRule({
-    ...(query.q ? { query: query.q } : {}),
-    ...(query.libraryIds.length ? { libraryId: query.libraryIds } : {}),
-    ...(query.formats.length ? { format: query.formats } : {}),
-    ...(query.languages.length ? { language: query.languages } : {}),
-    ...(query.authors.length ? { author: query.authors } : {}),
-    ...(query.series.length ? { series: query.series } : {}),
-    ...(query.genres.length ? { genre: query.genres } : {}),
-    ...(query.keywords.length ? { keyword: query.keywords } : {}),
-    ...(query.isbns.length ? { isbn: query.isbns } : {}),
-    ...(query.availability ? { availability: query.availability } : {}),
-    ...(query.yearMin ? { yearMin: query.yearMin } : {}),
-    ...(query.yearMax ? { yearMax: query.yearMax } : {}),
-    ...(query.ratingMin ? { ratingMin: query.ratingMin } : {}),
-    ...(query.hideDuplicates ? { hideDuplicates: true } : {}),
-    ...(query.hideRead ? { hideRead: true } : {}),
-    ...(query.readingStatuses.length ? { readingStatus: query.readingStatuses } : {}),
+    ...preserved,
+    ...(filters.q.trim() ? { query: filters.q.trim() } : {}),
+    ...(filters.libraryIds.length ? { libraryId: filters.libraryIds } : {}),
+    ...(filters.formats.length ? { format: filters.formats } : {}),
+    ...(filters.availability ? { availability: filters.availability } : {}),
+    ...(filters.languages.length ? { language: filters.languages } : {}),
+    ...(filters.authors.length ? { author: filters.authors } : {}),
+    ...(filters.series.length ? { series: filters.series } : {}),
+    ...(filters.genres.length ? { genre: filters.genres } : {}),
+    ...(filters.keywords.length ? { keyword: filters.keywords } : {}),
+    ...(filters.isbns.length ? { isbn: filters.isbns } : {}),
+    ...(filters.yearMin ? { yearMin: filters.yearMin } : {}),
+    ...(filters.yearMax ? { yearMax: filters.yearMax } : {}),
+    ...(filters.ratingMin ? { ratingMin: filters.ratingMin } : {}),
+    ...(filters.hideDuplicates ? { hideDuplicates: true } : {}),
+    ...(filters.hideRead ? { hideRead: true } : {}),
+    ...(filters.readingStatuses.length ? { readingStatus: filters.readingStatuses } : {}),
+  });
+}
+
+/** Собирает правило умного списка из состояния фильтров каталога. */
+export function ruleFromCatalogQuery(
+  query: PublicationFilters & { sort: string; order: string },
+): SmartListRule {
+  return normalizeSmartListRule({
+    ...ruleFromPublicationFilters(query),
     sort: query.sort,
     order: query.order,
   });
+}
+
+/** Обратное преобразование правила в общие фильтры (форма умного списка). */
+export function publicationFiltersFromRule(rule: SmartListRule): PublicationFilters {
+  const normalized = normalizeSmartListRule(rule);
+  const legacyYear = normalized.year ?? 0;
+  const yearMin = normalized.yearMin || (legacyYear > 0 ? legacyYear : 0);
+  const yearMax = normalized.yearMax || (legacyYear > 0 ? legacyYear : 0);
+  const availability =
+    normalized.availability === 'available' || normalized.availability === 'missing'
+      ? normalized.availability
+      : '';
+  return {
+    ...DEFAULT_PUBLICATION_FILTERS,
+    q: normalized.query ?? '',
+    libraryIds: [...(normalized.libraryId ?? [])],
+    formats: [...(normalized.format ?? [])],
+    availability,
+    languages: [...(normalized.language ?? [])],
+    authors: [...(normalized.author ?? [])],
+    series: [...(normalized.series ?? [])],
+    genres: [...(normalized.genre ?? [])],
+    keywords: [...(normalized.keyword ?? [])],
+    isbns: [...(normalized.isbn ?? [])],
+    yearMin,
+    yearMax,
+    ratingMin: normalized.ratingMin ?? 0,
+    hideDuplicates: normalized.hideDuplicates ?? false,
+    hideRead: normalized.hideRead ?? false,
+    readingStatuses: [...(normalized.readingStatus ?? [])],
+  };
 }
 
 /** Обратное преобразование правила в состояние фильтров каталога (редактор списка). */
 export function catalogQueryFromRule(rule: SmartListRule) {
   const normalized = normalizeSmartListRule(rule);
   return {
-    q: normalized.query ?? '',
-    libraryIds: normalized.libraryId ?? [],
-    formats: normalized.format ?? [],
-    availability: (normalized.availability ?? '') as '' | 'available' | 'missing',
-    languages: normalized.language ?? [],
-    authors: normalized.author ?? [],
-    series: normalized.series ?? [],
-    genres: normalized.genre ?? [],
-    keywords: normalized.keyword ?? [],
-    isbns: normalized.isbn ?? [],
-    yearMin: normalized.yearMin ?? 0,
-    yearMax: normalized.yearMax ?? 0,
-    ratingMin: normalized.ratingMin ?? 0,
+    ...publicationFiltersFromRule(rule),
     sort: (normalized.sort ?? (normalized.query ? 'relevance' : 'title')) as
       | 'title'
       | 'createdAt'
       | 'relevance',
     order: (normalized.order ?? (normalized.query ? 'desc' : 'asc')) as 'asc' | 'desc',
     page: 1,
-    hideDuplicates: normalized.hideDuplicates ?? false,
-    hideRead: normalized.hideRead ?? false,
-    readingStatuses: normalized.readingStatus ?? [],
   };
 }
 
@@ -178,13 +205,35 @@ export function ruleSummaryParts(rule: SmartListRule): Array<{ key: string; valu
   const normalized = normalizeSmartListRule(rule);
   const parts: Array<{ key: string; value: string }> = [];
   if (normalized.query) parts.push({ key: 'query', value: normalized.query });
+  if (normalized.libraryId?.length) {
+    parts.push({ key: 'library', value: normalized.libraryId.join(', ') });
+  }
   if (normalized.genre?.length) parts.push({ key: 'genre', value: normalized.genre.join(', ') });
   if (normalized.author?.length) parts.push({ key: 'author', value: normalized.author.join(', ') });
+  if (normalized.series?.length) parts.push({ key: 'series', value: normalized.series.join(', ') });
   if (normalized.readingStatus?.length) {
     parts.push({ key: 'readingStatus', value: normalized.readingStatus.join(', ') });
   }
   if (normalized.format?.length) parts.push({ key: 'format', value: normalized.format.join(', ') });
   if (normalized.language?.length) parts.push({ key: 'language', value: normalized.language.join(', ') });
+  if (normalized.keyword?.length) parts.push({ key: 'keyword', value: normalized.keyword.join(', ') });
+  if (normalized.isbn?.length) parts.push({ key: 'isbn', value: normalized.isbn.join(', ') });
+  if (normalized.availability) {
+    parts.push({ key: 'availability', value: normalized.availability });
+  }
+  const legacyYear = normalized.year ?? 0;
+  const yearMin = normalized.yearMin || (legacyYear > 0 ? legacyYear : 0);
+  const yearMax = normalized.yearMax || (legacyYear > 0 ? legacyYear : 0);
+  if (yearMin > 0 && yearMin === yearMax) {
+    parts.push({ key: 'year', value: String(yearMin) });
+  } else {
+    if (yearMin > 0) parts.push({ key: 'yearMin', value: String(yearMin) });
+    if (yearMax > 0) parts.push({ key: 'yearMax', value: String(yearMax) });
+  }
+  if (normalized.ratingMin) {
+    parts.push({ key: 'ratingMin', value: String(normalized.ratingMin) });
+  }
+  if (normalized.hideDuplicates) parts.push({ key: 'hideDuplicates', value: '' });
   if (normalized.hideRead) parts.push({ key: 'hideRead', value: '' });
   return parts;
 }

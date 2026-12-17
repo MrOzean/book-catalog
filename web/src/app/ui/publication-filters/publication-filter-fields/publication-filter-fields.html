@@ -1,0 +1,18 @@
+<div class="filter-fields">
+  @for (kind of kinds(); track kind) {
+    <bc-publication-filter-control
+      [kind]="kind"
+      [filters]="filters()"
+      [placement]="placement()"
+      [offline]="offline()"
+      [libraries]="libraries()"
+      [languageOptions]="languageOptions()"
+      [genreNodes]="genreNodes()"
+      [facetLibraryId]="facetLibraryId()"
+      [offlineAuthors]="offlineAuthors()"
+      [yearRangeMode]="yearRangeMode()"
+      (filtersChange)="filtersChange.emit($event)"
+      (yearRangeModeChange)="yearRangeModeChange.emit($event)"
+    />
+  }
+</div>

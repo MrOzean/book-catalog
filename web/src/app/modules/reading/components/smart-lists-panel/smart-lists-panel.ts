@@ -14,32 +14,42 @@ import {
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
+import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
-import { GenreSelect } from '@app/modules/catalog/components/genre-select/genre-select';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+import { LanguageService } from '@app/services/i18n/language.service';
+import { languageName } from '@app/services/publication-filters/language-names';
+import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
+import {
+  DEFAULT_PUBLICATION_FILTERS,
+  PUBLICATION_FILTER_KEYS,
+  PublicationFilterPatch,
+  PublicationFilters,
+  applyPublicationFilterPatch,
+} from '@app/services/publication-filters/publication-filters';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
 import {
   SmartListRule,
-  normalizeSmartListRule,
+  publicationFiltersFromRule,
+  ruleFromPublicationFilters,
   ruleSummaryParts,
   ruleToCatalogParams,
 } from '@app/services/reading/smart-list-rule';
 import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Confirm } from '@app/ui/confirm/confirm';
+import { Input } from '@app/ui/input/input';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
-import { Select } from '@app/ui/select/select';
-import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
+import { PublicationFilterFields } from '@app/ui/publication-filters/publication-filter-fields/publication-filter-fields';
 import { ReadingSplit } from '../reading-split/reading-split';
 import { ReadingPrefs } from '../../reading-prefs';
 import { SmartListsFeedCache } from '../../smart-lists-feed-cache';
@@ -57,6 +67,22 @@ interface SmartListResults {
   fromCache: boolean;
 }
 
+/** Пустые фильтры формы: копия дефолта с собственными массивами. */
+function emptyFilters(): PublicationFilters {
+  return {
+    ...DEFAULT_PUBLICATION_FILTERS,
+    libraryIds: [],
+    formats: [],
+    languages: [],
+    authors: [],
+    series: [],
+    genres: [],
+    keywords: [],
+    isbns: [],
+    readingStatuses: [],
+  };
+}
+
 /** Вкладка «Мои списки»: умные списки, их правила, выдача и офлайн-кэш. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -71,16 +97,13 @@ interface SmartListResults {
     NzEmptyComponent,
     NzIconDirective,
     NzInputModule,
-    NzOptionComponent,
-    NzSelectComponent,
     NzSpinComponent,
     AddToShelf,
     Confirm,
-    GenreSelect,
+    Input,
     PublicationCard,
+    PublicationFilterFields,
     ReadingSplit,
-    Select,
-    SuggestInput,
   ],
   templateUrl: './smart-lists-panel.html',
   styleUrl: './smart-lists-panel.scss',
@@ -91,8 +114,15 @@ export class SmartListsPanel {
   private readonly genres = inject(GenreDictionary);
   private readonly prefs = inject(ReadingPrefs);
   private readonly feedCache = inject(SmartListsFeedCache);
+  private readonly facetValues = inject(PublicationFacetValues);
+  private readonly language = inject(LanguageService);
+  private readonly transloco = inject(TranslocoService);
 
   protected readonly genreNodes = this.genres.nodes;
+  protected readonly filterKinds = PUBLICATION_FILTER_KEYS;
+  protected readonly libraries = signal<catalog_Library[]>([]);
+  private readonly languageCodes = signal<string[]>([]);
+  private languageRequest = 0;
   /** Вид выдачи переключается только в профиле, здесь — чтение настройки. */
   protected readonly view = this.prefs.smartListsView;
   /** Вид ленты (пейджер / бесконечная лента) — та же настройка, что у полок. */
@@ -135,11 +165,26 @@ export class SmartListsPanel {
   });
 
   protected formName = '';
-  protected formQuery = '';
-  protected readonly formAuthors = signal<string[]>([]);
-  protected readonly formGenres = signal<string[]>([]);
-  protected formStatuses: string[] = [];
-  protected formHideRead = false;
+  protected readonly formFilters = signal<PublicationFilters>(emptyFilters());
+  protected readonly formYearRangeMode = signal(false);
+  /** Библиотека для скоупа подсказок/фасеток: один выбранный libraryId или глобально. */
+  protected readonly facetLibraryId = computed(() => {
+    const ids = this.formFilters().libraryIds;
+    return ids.length === 1 ? ids[0] : '';
+  });
+  private readonly languageDisplay = computed<Intl.DisplayNames | null>(() => {
+    try {
+      return new Intl.DisplayNames([this.language.current()], { type: 'language' });
+    } catch {
+      return null;
+    }
+  });
+  // Порядок — по популярности из фасетки (backend сортирует по числу книг).
+  protected readonly languageOptions = computed(() => {
+    const names = this.languageDisplay();
+    const locale = this.language.current();
+    return this.languageCodes().map((code) => ({ code, label: languageName(names, code, locale) }));
+  });
 
   private loadGeneration = 0;
   private nextCursor = '';
@@ -156,6 +201,22 @@ export class SmartListsPanel {
       this.listsReady.set(true);
     }
     void this.reload();
+    if (this.enabled()) {
+      void this.facetValues.libraries().then((items) => this.libraries.set(items));
+    }
+    // Фасетка языков для формы: грузим при открытии и при смене одной библиотеки.
+    effect(() => {
+      if (!this.formOpen()) {
+        return;
+      }
+      const libraryId = this.facetLibraryId();
+      const request = ++this.languageRequest;
+      void this.facetValues.languages(libraryId).then((codes) => {
+        if (request === this.languageRequest) {
+          this.languageCodes.set(codes);
+        }
+      });
+    });
     // Явная смена URL (выбор списка/страницы, назад/вперёд) или вида ленты
     // перезагружает выдачу; в бесконечном режиме номер страницы из URL не нужен.
     effect(() => {
@@ -510,62 +571,42 @@ export class SmartListsPanel {
   protected startCreate(): void {
     this.editingId.set('');
     this.formName = '';
-    this.formQuery = '';
-    this.formAuthors.set([]);
-    this.formGenres.set([]);
-    this.formStatuses = [];
-    this.formHideRead = false;
+    this.formFilters.set(emptyFilters());
+    this.formYearRangeMode.set(false);
     this.formOpen.set(true);
   }
 
   protected startEdit(list: SmartListDoc): void {
     this.editingId.set(list.id);
-    const rule = normalizeSmartListRule(list.rule);
+    const filters = publicationFiltersFromRule(list.rule);
     this.formName = list.name;
-    this.formQuery = rule.query ?? '';
-    this.formAuthors.set([...(rule.author ?? [])]);
-    this.formGenres.set([...(rule.genre ?? [])]);
-    this.formStatuses = [...(rule.readingStatus ?? [])];
-    this.formHideRead = rule.hideRead ?? false;
+    this.formFilters.set(filters);
+    // Диапазон включаем, если год не задан одним точным значением.
+    const hasYear = filters.yearMin > 0 || filters.yearMax > 0;
+    const exactYear = filters.yearMin > 0 && filters.yearMin === filters.yearMax;
+    this.formYearRangeMode.set(hasYear && !exactYear);
     this.formOpen.set(true);
+  }
+
+  protected onFiltersChange(patch: PublicationFilterPatch): void {
+    this.formFilters.update((filters) => applyPublicationFilterPatch(filters, patch));
+  }
+
+  protected onQueryChange(value: string): void {
+    this.onFiltersChange({ q: value });
   }
 
   protected cancelForm(): void {
     this.formOpen.set(false);
   }
 
+  protected submitForm(event: Event): void {
+    event.preventDefault();
+    void this.saveForm();
+  }
+
   private buildRule(base?: SmartListRule): SmartListRule {
-    const preserved: SmartListRule = base
-      ? {
-          ...(base.libraryId?.length ? { libraryId: base.libraryId } : {}),
-          ...(base.format?.length ? { format: base.format } : {}),
-          ...(base.language?.length ? { language: base.language } : {}),
-          ...(base.series?.length ? { series: base.series } : {}),
-          ...(base.keyword?.length ? { keyword: base.keyword } : {}),
-          ...(base.isbn?.length ? { isbn: base.isbn } : {}),
-          ...(base.authorOperation ? { authorOperation: base.authorOperation } : {}),
-          ...(base.seriesOperation ? { seriesOperation: base.seriesOperation } : {}),
-          ...(base.genreOperation ? { genreOperation: base.genreOperation } : {}),
-          ...(base.keywordOperation ? { keywordOperation: base.keywordOperation } : {}),
-          ...(base.availability ? { availability: base.availability } : {}),
-          ...(base.year ? { year: base.year } : {}),
-          ...(base.yearMin ? { yearMin: base.yearMin } : {}),
-          ...(base.yearMax ? { yearMax: base.yearMax } : {}),
-          ...(base.rating ? { rating: base.rating } : {}),
-          ...(base.ratingMin ? { ratingMin: base.ratingMin } : {}),
-          ...(base.hideDuplicates ? { hideDuplicates: true } : {}),
-          ...(base.sort ? { sort: base.sort } : {}),
-          ...(base.order ? { order: base.order } : {}),
-        }
-      : {};
-    return normalizeSmartListRule({
-      ...preserved,
-      ...(this.formQuery.trim() ? { query: this.formQuery.trim() } : {}),
-      ...(this.formAuthors().length ? { author: this.formAuthors() } : {}),
-      ...(this.formGenres().length ? { genre: this.formGenres() } : {}),
-      ...(this.formStatuses.length ? { readingStatus: this.formStatuses } : {}),
-      ...(this.formHideRead ? { hideRead: true } : {}),
-    });
+    return ruleFromPublicationFilters(this.formFilters(), base);
   }
 
   protected async saveForm(): Promise<void> {
@@ -649,15 +690,33 @@ export class SmartListsPanel {
   }
 
   protected summaryValue(part: { key: string; value: string }): string {
-    if (part.key === 'readingStatus') {
-      return part.value
-        .split(', ')
-        .map((status) =>
-          status === 'notstarted' ? 'notstarted' : status,
-        )
-        .join(', ');
+    const values = part.value.split(', ');
+    switch (part.key) {
+      case 'readingStatus':
+        return values
+          .map((status) =>
+            this.transloco.translate(
+              status === 'notstarted'
+                ? 'reading.filterStatus.notstarted'
+                : `reading.status.${status}`,
+            ),
+          )
+          .join(', ');
+      case 'availability':
+        return this.transloco.translate(`catalog.availability.${part.value}`);
+      case 'library':
+        return values
+          .map((id) => this.libraries().find((library) => library.id === id)?.name ?? id)
+          .join(', ');
+      case 'genre':
+        return values.map((code) => this.genres.name(code)).join(', ');
+      case 'language':
+        return values
+          .map((code) => languageName(this.languageDisplay(), code, this.language.current()))
+          .join(', ');
+      default:
+        return part.value;
     }
-    return part.value;
   }
 
   protected catalogParams(rule: SmartListRule): Record<string, string | string[]> {
