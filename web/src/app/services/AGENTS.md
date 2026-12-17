@@ -1,0 +1,125 @@
+# AGENTS.md — Services (общие)
+
+Общие сервисы Angular-приложения. Клиентская синхронизация — [sync/AGENTS.md](sync/AGENTS.md), файлы/офлайн/PWA — [books/AGENTS.md](books/AGENTS.md), личное чтение — [reading/AGENTS.md](reading/AGENTS.md).
+
+## auth, local-db
+
+```text
+services/                    — публичные сервисы приложения
+  auth/                      — auth-store (signals), auth.guard, admin.guard (только роль admin),
+                               auth.interceptor (401 → /login)
+  local-db.ts                — ЕДИНАЯ локальная БД (SignalDB + @signaldb/indexeddb,
+                               база bookcatalog): все object stores объявляются только
+                               здесь (settings, readerPrefs, readerPositions,
+                               readerAnnotations, syncOutbox, syncMetadata) — адаптер
+                               при открытии удаляет сторы вне schema, а два
+                               prepareIndexedDB с разными схемами на одну БД ломают
+                               друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
+                               createLocalCollection(name) — разделяемая коллекция
+                               (один экземпляр на стор через реестр) с write-through
+                               в IndexedDB; в тестах (нет indexedDB) — общий кэш
+                               в памяти, между тестами сбрасывается через
+                               resetLocalCollectionsForTests()
+```
+
+## device, error-handler
+
+```text
+  device/                    — device.service: идентичность устройства (стабильный
+                               deviceId в localStorage — нужен синхронно и до БД;
+                               потерял localStorage = новое устройство) + имя
+                               «браузер · ОС» (своя эвристика по UA, iPad-маскарад
+                               под Macintosh разруливается тачем; имена —
+                               локаль-нейтральные бренды, НЕ через i18n: имя
+                               хранится в документах и едет в sync, язык UI
+                               может смениться) + класс устройства
+                               (formFactor desktop/mobile/tablet, touch). formFactor —
+                               для дефолтов и данных; адаптивная вёрстка — на
+                               CSS-медиазапросах. deviceId пишется в документы
+                               readerPrefs/readerPositions — задел sync M3
+                               (серверный ключ настроек станет (userId, deviceId))
+  error-handler.ts           — AppErrorHandler: гасит безобидный спам «ResizeObserver
+                               loop…» от пагинатора читалки (в dev он летит сотнями
+                               через provideBrowserGlobalErrorListeners и топит
+                               реальные ошибки); остальные ошибки — как обычно
+```
+
+## settings, i18n, genres, density/theme/version/format/timeout
+
+```text
+  settings/                  — user-settings.service: персональные настройки (язык ui.language).
+                               Коллекция settings (документ на userId) из общей
+                               локальной БД (local-db.ts), локальные правки мгновенны,
+                               на сервер уезжают через SyncGateway (enqueue settings
+                               upsert + push по SETTINGS_PUSH_DEBOUNCE_MS); конфликт —
+                               last-writer-wins по _updatedAt внутри JSON-документа
+                               (как на клиенте, так и в syncer на сервере), входящие
+                               изменения применяются через applyRemoteSettings из App.
+                               Гость и open mode — без персистентности. Грабли SignalDB v2:
+                               синхронный findOne вне reactive scope запрещён — читаем
+                               findOne({id}, { async: true }); upsert не создаёт документ из
+                               селектора — update + insert с fallback при гонке
+  reading/                   — shelves.service.ts: local-first ShelvesStore и SmartListsStore
+                               (коллекции shelves/shelfItems/smartLists/smartListCache,
+                               LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
+                               в SignalDB + outbox (shelf/shelfItem/smartList),
+                               гидратация карточек полок батчем, выдача умного списка
+                               с сервера + кэш последней выдачи для офлайна;
+                               smart-list-rule.ts — SmartListRule и маппинг фильтров
+                               каталога ↔ правило ↔ query-параметры ссылки.
+                               reading.service (ReadingStateService): фасад личных данных
+                               чтения (M2) поверх сгенерированного ReadingService — серверный
+                               прогресс, статусы, «Продолжить чтение», полки, история,
+                               аннотации (закладки/выделения/заметки файла).
+                               Единая семантика: гость — всё выключено (enabled=false,
+                               только локальные позиции reader-position), open mode —
+                               работает (backend пишет под Nil UUID); сбои сети/404 не
+                               пробрасываются (null/пусто), конфликты позиций решает
+                               серверный LWW. Хелперы локатора: toLocator/cfiFromLocator
+                               ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
+                               (LWW-выбор по updatedAt, при равенстве — серверная).
+                               Списки (continue/shelf/history) отдают Observable как есть;
+                               page/pageSize-режим API (с total), cursor-режим — для M3.
+                               Здесь же reader-locator (opaque ReaderLocator любого
+                               типа) и local-first stores reader-position/
+                               reader-annotations: они общие для sync и читалки,
+                               поэтому не живут в modules/reader
+  i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
+                               transloco-loader (fetch /i18n/<lang>.json); выбор языка
+                               авторизованного пользователя дополнительно сохраняется в профиль
+                               через user-settings (приоритет над localStorage при входе)
+  genres/                    — genre-dictionary + genre-tree: справочник жанров с backend
+                               (`GET /api/v1/genres`, genres.sqlite поверх канонического JSON,
+                               24 группы/275 жанров, названия для всех языков); грузится
+                               один раз при инициализации сервиса, без localStorage и
+                               персистентного кэша, как остальные справочники; при ошибке
+                               названия показываются кодами; реактивен к смене языка UI.
+                               nodes()/nodesPresent()
+                               для дерева фильтра (сырые значения не из справочника —
+                               отдельной группой «Прочие жанры», filter.otherGenres),
+                               name() для отображения кодов названиями, неизвестное сырьё —
+                               как есть (карточки, чипсы, страница публикации). Живёт
+                               в services, т.к. используется и ui/publication-card
+  density.service.ts         — глобальная плотность таблиц (comfortable/compact, localStorage,
+                               data-density на <html>; отступы — токены в styles.scss)
+  theme.service.ts           — тема приложения (white/sepia/dark/black/custom, localStorage):
+                               data-theme + data-theme-scheme (light/dark по яркости фона)
+                               на <html>, у custom — инлайн-токены (см. конвенцию про темы);
+                               ранняя копия логики — инлайн-скрипт index.html (анти-FOUC)
+  version-check.service.ts   — механизм «доступна новая версия UI»: postbuild пишет
+                               version.json со списком хешированных ассетов из index.html
+                               (webui отдаёт его с no-cache), сервис периодически
+                               (VERSION_CHECK_INTERVAL_MS, setTimeout-цепочка) сверяет его
+                               со своими script/link-тегами
+  format.ts                  — formatBytes, coverUrl, downloadUrl
+  timeout.interceptor.ts     — клиентский backstop-таймаут (45 с) для /api/-запросов:
+                               сервер отвечает 503 по своему дедлайну (30 с) раньше,
+                               интерцептор страхует от полностью зависших ответов —
+                               компонент получает TimeoutError и показывает error-состояние
+                               вместо вечного спиннера; не-/api/ URL не ограничивает;
+                               исключения (TIMEOUT_EXEMPT_URLS) повторяют серверные
+                               timeoutExemptPaths: потоковая отдача (файл/обложка/ресурс)
+                               и тяжёлые аналитические выборки (libraries/stats,
+                               libraries/publications) не ограничиваются
+
+```
