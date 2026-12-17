@@ -1,8 +1,8 @@
 <section class="publication">
   <a
     class="publication__back"
-    routerLink="/catalog"
-    [queryParams]="catalogQueryParams"
+    [routerLink]="backLink()"
+    (click)="onBackClick($event)"
   >{{ 'publication.back' | transloco }}</a>
 
   <nz-spin [nzSpinning]="loading()" [nzTip]="'publication.loading' | transloco">

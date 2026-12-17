@@ -11,9 +11,18 @@
   @if (tab() === 'downloads') {
     <bc-downloads-panel />
   } @else if (tab() === 'shelves') {
-    <bc-shelves-panel />
+    <bc-shelves-panel
+      [shelfId]="shelf()"
+      (selectionChange)="onShelfChange($event)"
+      (contentReady)="onPanelReady()"
+    />
   } @else if (tab() === 'smartLists') {
-    <bc-smart-lists-panel />
+    <bc-smart-lists-panel
+      [listId]="list()"
+      [listPage]="page()"
+      (queryChange)="onSmartListChange($event)"
+      (contentReady)="onPanelReady()"
+    />
   } @else if (error()) {
     <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
       <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
@@ -46,7 +55,11 @@
               </bc-cover>
 
               <div class="reading__info">
-                <a class="reading__title" [routerLink]="['/catalog', row.publication.id]">
+                <a
+                  class="reading__title"
+                  [routerLink]="['/catalog', row.publication.id]"
+                  [queryParams]="returnQueryParams()"
+                >
                   {{ row.publication.title || ('publication.noTitle' | transloco) }}
                 </a>
                 @if (authorsLine(row)) {

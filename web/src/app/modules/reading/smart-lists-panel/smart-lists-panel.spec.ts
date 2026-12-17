@@ -79,6 +79,7 @@ describe('SmartListsPanel', () => {
         { provide: GenreDictionary, useValue: { nodes: signal([]) } },
       ],
     });
+    return { store };
   }
 
   it('confirms deletion of a single smart list via bc-confirm', async () => {
@@ -139,6 +140,46 @@ describe('SmartListsPanel', () => {
     expect(fixture.componentInstance['selectedCount']()).toBe(0);
   });
 
+  it('emits URL query changes for selected list and page and restores them from inputs', async () => {
+    const { store } = await setup();
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const changes: Array<{ id: string; page: number; replace: boolean }> = [];
+    fixture.componentInstance.queryChange.subscribe((event) => changes.push(event));
+
+    fixture.componentInstance['openList'](listDoc('list-2', 'История'), 2);
+    expect(changes).toEqual([{ id: 'list-2', page: 2, replace: false }]);
+
+    fixture.componentRef.setInput('listId', 'list-2');
+    fixture.componentRef.setInput('listPage', 2);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(store.loadResults).toHaveBeenCalledWith('list-2', 2, 20);
+    const active = fixture.nativeElement.querySelector('.smart-lists__card--active');
+    expect(active?.textContent).toContain('История');
+  });
+
+  it('clears an unknown list id from the URL', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const changes: Array<{ id: string; page: number; replace: boolean }> = [];
+    fixture.componentInstance.queryChange.subscribe((event) => changes.push(event));
+    fixture.componentRef.setInput('listId', 'missing-list');
+    fixture.detectChanges();
+    await tick();
+
+    expect(changes).toContainEqual({ id: '', page: 1, replace: true });
+  });
+
   it('renders smart list results as compact cards with covers and annotations by default', async () => {
     await setup();
     const fixture = TestBed.createComponent(SmartListsPanel);
@@ -146,7 +187,9 @@ describe('SmartListsPanel', () => {
     await tick();
     fixture.detectChanges();
 
-    fixture.componentInstance['selectedId'].set('list-1');
+    fixture.componentRef.setInput('listId', 'list-1');
+    fixture.detectChanges();
+    await tick();
     fixture.componentInstance['items'].set([
       {
         id: 'pub-1',

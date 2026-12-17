@@ -3,6 +3,9 @@ import {
   isBookSourceFormat,
   resolveBookSource,
 } from '@app/services/books/book-source-resolver';
+import { readerReturnTo } from '@app/services/navigation/return-url';
+
+export { readerReturnTo } from '@app/services/navigation/return-url';
 
 /**
  * Форматы, которые умеет открывать читалка (foliate-js). TXT и Markdown
@@ -16,26 +19,6 @@ export const SERVER_CONVERTED_FORMATS: readonly string[] = ['txt', 'md'];
 
 export function isReadableFormat(format?: string | null): boolean {
   return isBookSourceFormat(format);
-}
-
-/**
- * URL возврата из читалки: только внутренний путь, не ведущий обратно в
- * читалку. Главная уводит в «Моё чтение», остальные страницы сохраняются
- * вместе с query (вкладка/страница полок, фильтры каталога).
- */
-export function readerReturnTo(url: string | null | undefined): string | null {
-  if (!url) {
-    return null;
-  }
-  const trimmed = url.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return null;
-  }
-  const path = trimmed.split(/[?#]/, 1)[0] || '/';
-  if (path === '/read' || path.startsWith('/read/')) {
-    return null;
-  }
-  return path === '/' ? '/reading' : trimmed;
 }
 
 /** Куда ведёт кнопка «Назад» читалки: источник открытия, иначе карточка/каталог. */

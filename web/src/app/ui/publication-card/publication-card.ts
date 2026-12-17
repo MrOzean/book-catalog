@@ -1,11 +1,12 @@
 import { UpperCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+import { internalReturnTo } from '@app/services/navigation/return-url';
 import { Cover } from '@app/ui/cover/cover';
 
 /**
@@ -26,6 +27,13 @@ export class PublicationCard {
   readonly layout = input<PublicationCardLayout>('grid');
 
   private readonly genres = inject(GenreDictionary);
+  private readonly router = inject(Router);
+
+  /** Источник перехода для кнопки «Назад» на странице публикации. */
+  protected returnQueryParams(): Record<string, string> {
+    const returnTo = internalReturnTo(this.router.url);
+    return returnTo ? { returnTo } : {};
+  }
 
   /** Обложка ответила 410 Gone: файл пропал с диска позже индексации. */
   protected readonly fileGone = signal(false);

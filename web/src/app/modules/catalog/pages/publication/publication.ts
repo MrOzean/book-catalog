@@ -1,6 +1,7 @@
+import { Location } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 import { of } from 'rxjs';
 import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
@@ -25,6 +26,8 @@ import { DownloadManager } from '@app/services/books/download-manager.service';
 import { downloadUrl, formatBytes } from '@app/services/format';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { NavigationHistoryService } from '@app/services/navigation/navigation-history.service';
+import { internalReturnTo } from '@app/services/navigation/return-url';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
@@ -62,6 +65,8 @@ import { readerLink } from '@app/modules/reader/readable-formats';
 export class PublicationPage {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly location = inject(Location);
+  private readonly navigationHistory = inject(NavigationHistoryService);
   private readonly publicationsService = inject(PublicationsService);
   private readonly genreDictionary = inject(GenreDictionary);
   private readonly reading = inject(ReadingStateService);
@@ -75,6 +80,16 @@ export class PublicationPage {
   protected readonly online = this.network.online;
   /** Параметры возврата в каталог: снимок фильтров в menu/always, иначе чистый /catalog. */
   protected readonly catalogQueryParams = this.viewState.savedQuery('catalog');
+  /** Внутренний источник перехода (returnTo из ссылки на карточку). */
+  protected readonly returnTo = signal<string | null>(null);
+  /** Куда ведёт «Назад»: источник перехода, иначе каталог со снимком фильтров. */
+  protected readonly backLink = computed<UrlTree>(() => {
+    const returnTo = this.returnTo();
+    if (returnTo) {
+      return this.router.parseUrl(returnTo);
+    }
+    return this.router.createUrlTree(['/catalog'], { queryParams: this.catalogQueryParams ?? undefined });
+  });
   /** Файл публикации доступен в OPFS (скачан явно или сохранён читалкой). */
   protected readonly fileOnDevice = signal(false);
 
@@ -122,6 +137,27 @@ export class PublicationPage {
       this.statusSaving.set(false);
       this.status.set(saved ?? previous);
     });
+  }
+
+  /** «Назад»: браузерная история, если предыдущая запись — целевой источник, иначе переход по цели. */
+  protected onBackClick(event: MouseEvent): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const target = this.router.serializeUrl(this.backLink());
+    if (this.navigationHistory.matchesPrevious(target)) {
+      this.location.back();
+    } else {
+      void this.router.navigateByUrl(target);
+    }
   }
 
   /** Локализованное название жанра; код вне словаря показываем как есть. */
@@ -172,6 +208,14 @@ export class PublicationPage {
 
   constructor() {
     void this.downloads.ready();
+
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const value = internalReturnTo(params.get('returnTo'));
+      const currentPath = this.router.url.split(/[?#]/, 1)[0];
+      const targetPath = value?.split(/[?#]/, 1)[0];
+      // Ссылка на саму карточку не должна зацикливать кнопку «Назад».
+      this.returnTo.set(value && targetPath !== currentPath ? value : null);
+    });
 
     // Проверяем наличие файла в OPFS: без сети кнопку скачивания блокируем.
     effect(() => {

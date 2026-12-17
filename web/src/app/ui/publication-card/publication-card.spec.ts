@@ -87,7 +87,7 @@ describe('PublicationCard', () => {
     expect(compiled.querySelector('.card__series')?.textContent).toContain('Миры Лема');
     expect(compiled.querySelector('.card__series')?.textContent).toContain('№3');
     expect(compiled.querySelector('.card__badge')?.textContent).toContain('FB2');
-    expect(compiled.querySelector('a')?.getAttribute('href')).toBe('/catalog/pub-1');
+    expect(compiled.querySelector('a')?.getAttribute('href')).toBe('/catalog/pub-1?returnTo=%2F');
   });
 
   it('shows placeholder initials when there is no file', async () => {

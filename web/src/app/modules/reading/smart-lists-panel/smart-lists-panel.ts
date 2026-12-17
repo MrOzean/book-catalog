@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -67,14 +67,24 @@ export class SmartListsPanel {
   /** Вид выдачи переключается только в профиле, здесь — чтение настройки. */
   protected readonly view = this.prefs.smartListsView;
 
+  /** Выбранный список и страница выдачи из URL (постоянные ссылки/возврат). */
+  readonly listId = input<string>('');
+  readonly listPage = input<number>(1);
+  readonly queryChange = output<{ id: string; page: number; replace: boolean }>();
+  readonly contentReady = output<void>();
+
   protected readonly enabled = this.reading.enabled;
   protected readonly lists = signal<SmartListDoc[]>([]);
-  protected readonly selectedId = signal('');
+  private readonly listsReady = signal(false);
+  protected readonly selectedId = computed(() => {
+    const id = this.listId();
+    return this.lists().some((list) => list.id === id) ? id : '';
+  });
   protected readonly items = signal<catalog_Publication[]>([]);
   protected readonly fromCache = signal(false);
   protected readonly loading = signal(false);
   protected readonly resultsLoading = signal(false);
-  protected readonly page = signal(1);
+  protected readonly page = computed(() => Math.max(1, this.listPage()));
   protected readonly hasMore = signal(false);
   protected readonly formOpen = signal(false);
   protected readonly editingId = signal('');
@@ -92,8 +102,38 @@ export class SmartListsPanel {
   protected formStatuses: string[] = [];
   protected formHideRead = false;
 
+  private loadGeneration = 0;
+
   constructor() {
     void this.reload();
+    // Явная смена URL (выбор списка/страницы, назад/вперёд) перезагружает выдачу.
+    effect(() => {
+      if (!this.listsReady()) {
+        return;
+      }
+      const id = this.selectedId();
+      const page = this.page();
+      if (!id) {
+        this.loadGeneration += 1;
+        this.items.set([]);
+        this.hasMore.set(false);
+        this.fromCache.set(false);
+        this.resultsLoading.set(false);
+        this.contentReady.emit();
+        return;
+      }
+      void this.loadResults(id, page);
+    });
+    // Удалённый/неизвестный список очищаем из URL.
+    effect(() => {
+      if (!this.listsReady()) {
+        return;
+      }
+      const requested = this.listId();
+      if (requested && !this.lists().some((list) => list.id === requested)) {
+        this.queryChange.emit({ id: '', page: 1, replace: true });
+      }
+    });
   }
 
   private async reload(): Promise<void> {
@@ -102,27 +142,41 @@ export class SmartListsPanel {
     }
     const lists = await this.store.list();
     this.lists.set(lists);
+    this.listsReady.set(true);
     const existing = new Set(lists.map((list) => list.id));
     this.selectedIds.update((set) => {
       const kept = new Set([...set].filter((id) => existing.has(id)));
       return kept.size === set.size ? set : kept;
     });
-    const selected = this.selectedId();
-    if (selected && !lists.some((list) => list.id === selected)) {
-      this.selectedId.set('');
+  }
+
+  private async loadResults(id: string, page: number): Promise<void> {
+    const generation = ++this.loadGeneration;
+    this.resultsLoading.set(true);
+    try {
+      const result = await this.store.loadResults(id, page, 20);
+      if (generation !== this.loadGeneration || this.selectedId() !== id || this.page() !== page) {
+        return;
+      }
+      this.items.set(result.items);
+      this.hasMore.set(result.hasMore);
+      this.fromCache.set(result.fromCache);
+      this.resultsLoading.set(false);
+      this.contentReady.emit();
+    } catch {
+      if (generation !== this.loadGeneration) {
+        return;
+      }
       this.items.set([]);
+      this.hasMore.set(false);
+      this.fromCache.set(false);
+      this.resultsLoading.set(false);
+      this.contentReady.emit();
     }
   }
 
-  protected async openList(list: SmartListDoc, page = 1): Promise<void> {
-    this.selectedId.set(list.id);
-    this.page.set(page);
-    this.resultsLoading.set(true);
-    const result = await this.store.loadResults(list.id, page, 20);
-    this.items.set(result.items);
-    this.hasMore.set(result.hasMore);
-    this.fromCache.set(result.fromCache);
-    this.resultsLoading.set(false);
+  protected openList(list: SmartListDoc, page = 1): void {
+    this.queryChange.emit({ id: list.id, page: Math.max(1, page), replace: false });
   }
 
   protected startCreate(): void {
@@ -190,21 +244,25 @@ export class SmartListsPanel {
     const name = this.formName.trim();
     if (!name) return;
     const editingId = this.editingId();
+    let targetId = editingId;
     if (editingId) {
       const existing = this.lists().find((list) => list.id === editingId);
       await this.store.update(editingId, { name, rule: this.buildRule(existing?.rule) });
     } else {
       const created = await this.store.create(name, this.buildRule());
       if (created) {
-        this.selectedId.set(created.id);
+        targetId = created.id;
       }
     }
     this.formOpen.set(false);
     await this.reload();
-    const selected = this.selectedId();
-    const list = this.lists().find((candidate) => candidate.id === selected);
-    if (list) {
-      await this.openList(list, 1);
+    if (!targetId || !this.lists().some((list) => list.id === targetId)) {
+      return;
+    }
+    if (targetId === this.selectedId() && this.page() === 1) {
+      await this.loadResults(targetId, 1);
+    } else {
+      this.queryChange.emit({ id: targetId, page: 1, replace: false });
     }
   }
 
@@ -236,10 +294,6 @@ export class SmartListsPanel {
       next.delete(list.id);
       return next;
     });
-    if (this.selectedId() === list.id) {
-      this.selectedId.set('');
-      this.items.set([]);
-    }
     await this.reload();
   }
 
@@ -250,10 +304,6 @@ export class SmartListsPanel {
     }
     for (const id of ids) {
       await this.store.remove(id);
-    }
-    if (ids.includes(this.selectedId())) {
-      this.selectedId.set('');
-      this.items.set([]);
     }
     this.selectedIds.set(new Set());
     await this.reload();

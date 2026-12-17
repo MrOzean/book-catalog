@@ -161,7 +161,11 @@
                     </div>
                   </bc-cover>
                   <div class="shelves-panel__info">
-                    <a class="shelves-panel__title" [routerLink]="['/catalog', publication.id]">
+                    <a
+                      class="shelves-panel__title"
+                      [routerLink]="['/catalog', publication.id]"
+                      [queryParams]="returnQueryParams()"
+                    >
                       {{ publication.title || ('publication.noTitle' | transloco) }}
                     </a>
                     <span class="shelves-panel__authors">{{ authorsLine(publication) }}</span>

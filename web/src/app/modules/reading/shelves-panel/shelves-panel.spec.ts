@@ -112,6 +112,23 @@ describe('ShelvesPanel', () => {
     return { store };
   }
 
+
+
+  it('canonicalizes empty selection to URL and restores the selected shelf from input', async () => {
+    const { store } = await setup();
+    const fixture = TestBed.createComponent(ShelvesPanel);
+    const changes: Array<{ id: string; replace: boolean }> = [];
+    fixture.componentInstance.selectionChange.subscribe((event) => changes.push(event));
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(changes).toContainEqual({ id: 'shelf-1', replace: true });
+    expect(store.listItems).toHaveBeenCalledWith('shelf-1');
+    const active = fixture.nativeElement.querySelector('.shelves-panel__shelf--active');
+    expect(active?.textContent).toContain('Избранное');
+  });
+
   it('confirms removal of a single shelf item via bc-confirm', async () => {
     const { store } = await setup();
     const fixture = TestBed.createComponent(ShelvesPanel);

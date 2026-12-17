@@ -3,6 +3,7 @@
   [class.card--list]="layout() === 'list'"
   [class.card--compact]="layout() === 'compact'"
   [routerLink]="['/catalog', publication().id]"
+  [queryParams]="returnQueryParams()"
 >
   <div class="card__cover">
     <bc-cover

@@ -33,6 +33,7 @@ import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { internalReturnTo } from '@app/services/navigation/return-url';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
@@ -66,26 +67,45 @@ const PAGE_SIZE = 20;
 /** Запас сентинела ленты до нижней кромки: догрузка начинается заранее. */
 const SENTINEL_ROOT_MARGIN_PX = 400;
 
-/** Состояние страницы из query-параметров (?tab=&page=) — постоянные ссылки. */
-export function parseReadingQuery(params: ParamMap): { tab: ReadingTab; page: number } {
+/** Состояние страницы из query-параметров (?tab=&page=&shelf=&list=) — постоянные ссылки. */
+export interface ReadingQuery {
+  tab: ReadingTab;
+  page: number;
+  /** Выбранная личная полка на вкладке shelves. */
+  shelf: string;
+  /** Выбранный умный список на вкладке smartLists. */
+  list: string;
+}
+
+export function parseReadingQuery(params: ParamMap): ReadingQuery {
   const tab = params.get('tab') as ReadingTab | null;
   const page = Number(params.get('page'));
+  const resolvedTab = tab && READING_TABS.includes(tab) ? tab : 'reading';
   return {
-    tab: tab && READING_TABS.includes(tab) ? tab : 'reading',
-    page: Number.isInteger(page) && page > 0 ? page : 1
+    tab: resolvedTab,
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+    shelf: resolvedTab === 'shelves' ? (params.get('shelf') ?? '') : '',
+    list: resolvedTab === 'smartLists' ? (params.get('list') ?? '') : ''
   };
 }
 
-export function readingQueryToParams(query: {
-  tab: ReadingTab;
-  page: number;
-}): Record<string, string> {
+export function readingQueryToParams(query: ReadingQuery): Record<string, string> {
   const params: Record<string, string> = {};
   if (query.tab !== 'reading') {
     params['tab'] = query.tab;
   }
-  if (query.page > 1) {
+  const pageRelevant =
+    query.tab !== 'shelves' &&
+    query.tab !== 'downloads' &&
+    (query.tab !== 'smartLists' || !!query.list);
+  if (pageRelevant && query.page > 1) {
     params['page'] = String(query.page);
+  }
+  if (query.tab === 'shelves' && query.shelf) {
+    params['shelf'] = query.shelf;
+  }
+  if (query.tab === 'smartLists' && query.list) {
+    params['list'] = query.list;
   }
   return params;
 }
@@ -171,6 +191,10 @@ export class ReadingPage {
 
   protected readonly tab = signal<ReadingTab>('reading');
   protected readonly page = signal(1);
+  /** Выбранная личная полка (вкладка shelves) — синхронизируется с URL. */
+  protected readonly shelf = signal('');
+  /** Выбранный умный список (вкладка smartLists) — синхронизируется с URL. */
+  protected readonly list = signal('');
   protected readonly total = signal(0);
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
@@ -198,7 +222,7 @@ export class ReadingPage {
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
   /** Восстановление сохранённого состояния страницы (query/прокрутка/порции ленты). */
-  private readonly locator: ViewStateLocator<{ tab: ReadingTab; page: number }>;
+  private readonly locator: ViewStateLocator<ReadingQuery>;
   private restorePagesTarget = 0;
   private restoreQueryKey = '';
   private loadedPages = 1;
@@ -206,7 +230,7 @@ export class ReadingPage {
   constructor() {
     void this.downloads.ready();
 
-    this.locator = new ViewStateLocator<{ tab: ReadingTab; page: number }>(
+    this.locator = new ViewStateLocator<ReadingQuery>(
       this.viewState,
       this.route,
       this.router,
@@ -214,13 +238,15 @@ export class ReadingPage {
         key: 'reading',
         parse: parseReadingQuery,
         toParams: readingQueryToParams,
-        keyOf: (query) => this.viewStateKey(query.tab, query.page)
+        keyOf: (query) => this.viewStateKey(query)
       }
     );
     const restored = this.locator.restoredQuery;
     if (restored) {
       this.tab.set(restored.tab);
       this.page.set(restored.page);
+      this.shelf.set(restored.shelf);
+      this.list.set(restored.list);
     }
     if (this.locator.restoreKey) {
       this.restoreQueryKey = this.locator.restoreKey;
@@ -235,9 +261,9 @@ export class ReadingPage {
     this.locator
       .query$()
       .pipe(takeUntilDestroyed())
-      .subscribe((query) => this.applyQueryState(query.tab, query.page));
+      .subscribe((query) => this.applyQueryState(query));
     if (restored) {
-      this.applyQueryState(restored.tab, restored.page);
+      this.applyQueryState(restored);
     }
 
     const cleanupScroll = this.viewState.trackScroll('reading', () => this.savedSnapshot());
@@ -317,29 +343,48 @@ export class ReadingPage {
     });
   }
 
-  private viewStateKey(tab: ReadingTab, page: number): string {
-    return `${tab}:${page}`;
+  private viewStateKey(query: ReadingQuery): string {
+    return `${query.tab}:${query.page}:${query.shelf}:${query.list}`;
   }
 
-  private applyQueryState(tab: ReadingTab, page: number): void {
-    const key = this.viewStateKey(tab, page);
+  private currentQuery(): ReadingQuery {
+    return {
+      tab: this.tab(),
+      page: this.page(),
+      shelf: this.shelf(),
+      list: this.list()
+    };
+  }
+
+  private navigateReading(query: ReadingQuery, replaceUrl = false): void {
+    void this.router.navigate(['/reading'], {
+      queryParams: readingQueryToParams(query),
+      replaceUrl
+    });
+  }
+
+  private applyQueryState(query: ReadingQuery): void {
+    const key = this.viewStateKey(query);
     if (key !== this.restoreQueryKey) {
       this.locator.cancelScrollRestore();
       this.restorePagesTarget = 0;
       this.restoreQueryKey = '';
       this.loadedPages = 1;
     }
-    this.tab.set(tab);
-    this.page.set(page);
+    this.tab.set(query.tab);
+    this.page.set(query.page);
+    this.shelf.set(query.shelf);
+    this.list.set(query.list);
     this.load();
     this.saveState();
   }
 
-  private snapshotExtras(tab: ReadingTab, page: number, existing: ViewStateSnapshot | null): Record<string, unknown> {
-    const key = this.viewStateKey(tab, page);
+  private snapshotExtras(query: ReadingQuery, existing: ViewStateSnapshot | null): Record<string, unknown> {
+    const key = this.viewStateKey(query);
     const same = existing?.['queryKey'] === key;
+    const feedTab = query.tab !== 'downloads' && query.tab !== 'shelves' && query.tab !== 'smartLists';
     const infinitePages =
-      this.infinite() && tab !== 'downloads'
+      this.infinite() && feedTab
         ? this.locator.ready
           ? Math.max(this.loadedPages, this.restorePagesTarget || 1)
           : same
@@ -350,33 +395,47 @@ export class ReadingPage {
   }
 
   private savedSnapshot(): ViewStateSnapshot | null {
-    const tab = this.tab();
-    const page = this.page();
-    return this.locator.snapshot({ tab, page }, (existing) =>
-      this.snapshotExtras(tab, page, existing)
-    );
+    const query = this.currentQuery();
+    return this.locator.snapshot(query, (existing) => this.snapshotExtras(query, existing));
   }
 
   private saveState(): void {
     if (!this.locator.enabled) {
       return;
     }
-    const tab = this.tab();
-    const page = this.page();
-    this.locator.save({ tab, page }, (existing) => this.snapshotExtras(tab, page, existing));
+    const query = this.currentQuery();
+    this.locator.save(query, (existing) => this.snapshotExtras(query, existing));
   }
 
   protected selectTab(index: number): void {
     const tab = this.tabs[index] ?? 'reading';
     if (tab !== this.tab()) {
-      void this.router.navigate(['/reading'], { queryParams: { tab, page: null } });
+      this.navigateReading({ tab, page: 1, shelf: '', list: '' });
     }
   }
 
   protected selectPage(page: number): void {
-    void this.router.navigate(['/reading'], {
-      queryParams: { tab: this.tab(), page: page > 1 ? page : null }
+    this.navigateReading({
+      ...this.currentQuery(),
+      page: page > 0 ? page : 1
     });
+  }
+
+  /** Выбор полки/списка из панели: состояние храним в URL (назад/ссылки/обновление). */
+  protected onShelfChange(event: { id: string; replace: boolean }): void {
+    this.navigateReading({ tab: 'shelves', page: 1, shelf: event.id, list: '' }, event.replace);
+  }
+
+  protected onSmartListChange(event: { id: string; page: number; replace: boolean }): void {
+    this.navigateReading(
+      { tab: 'smartLists', page: event.page > 0 ? event.page : 1, shelf: '', list: event.id },
+      event.replace
+    );
+  }
+
+  /** Содержимое полки/списка отрисовано — можно применять сохранённую прокрутку. */
+  protected onPanelReady(): void {
+    this.locator.finishScrollRestore();
   }
 
   protected load(): void {
@@ -392,7 +451,6 @@ export class ReadingPage {
       this.accumulated.set([]);
       this.locator.markReady();
       this.restorePagesTarget = 0;
-      this.locator.finishScrollRestore();
       return;
     }
     if (!this.online()) {
@@ -545,6 +603,12 @@ export class ReadingPage {
   protected readonly readLabelKey = computed(() =>
     this.tab() === 'reading' ? 'reading.continueTitle' : 'publication.read'
   );
+
+  /** Источник перехода для кнопки «Назад» в карточке публикации. */
+  protected returnQueryParams(): Record<string, string> {
+    const returnTo = internalReturnTo(this.router.url);
+    return returnTo ? { returnTo } : {};
+  }
 
   protected authorsLine(row: ReadingRow): string {
     return (row.publication.authors ?? [])

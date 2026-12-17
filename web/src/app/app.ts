@@ -19,6 +19,7 @@ export function isReaderUrl(url: string): boolean {
 }
 import { DensityService } from './services/density.service';
 import { LanguageCode, LanguageService } from './services/i18n/language.service';
+import { NavigationHistoryService } from './services/navigation/navigation-history.service';
 import { ViewStateService } from './services/navigation/view-state.service';
 import { UserSettingsService } from './services/settings/user-settings.service';
 import { SyncGateway } from './services/sync/sync-gateway.service';
@@ -52,6 +53,8 @@ export class App {
   protected readonly theme = inject(ThemeService);
   private readonly userSettings = inject(UserSettingsService);
   private readonly viewState = inject(ViewStateService);
+  // Инжекция при старте: сервис слушает историю навигации с первой страницы.
+  private readonly navigationHistory = inject(NavigationHistoryService);
   private readonly sync = inject(SyncGateway);
   protected readonly versionCheck = inject(VersionCheckService);
   protected readonly shelfDrawer = inject(AddToShelfDrawerState);

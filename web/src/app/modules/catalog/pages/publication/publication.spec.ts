@@ -1,7 +1,8 @@
+import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
@@ -26,7 +27,7 @@ const PUBLICATION: catalog_Publication = {
 describe('PublicationPage', () => {
   let http: HttpTestingController;
 
-  async function setup() {
+  async function setup(queryParams: Record<string, string> = {}) {
     OpenAPI.BASE = '';
     await TestBed.configureTestingModule({
       imports: [
@@ -44,7 +45,10 @@ describe('PublicationPage', () => {
         provideNzIcons([CloseOutline, DownloadOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
-          useValue: { paramMap: of(convertToParamMap({ id: 'pub-1' })) }
+          useValue: {
+            paramMap: of(convertToParamMap({ id: 'pub-1' })),
+            queryParamMap: of(convertToParamMap(queryParams))
+          }
         }
       ]
     }).compileComponents();
@@ -120,6 +124,39 @@ describe('PublicationPage', () => {
     const fixture = await openPage();
     const back = (fixture.nativeElement as HTMLElement).querySelector('.publication__back');
     expect(back?.getAttribute('href')).toBe('/catalog');
+  });
+
+  it('returns to the internal returnTo source (shelf/smart list/state in URL)', async () => {
+    await setup({
+      returnTo: '/reading?tab=smartLists&list=list-1&page=2'
+    });
+    const fixture = await openPage();
+    const back = (fixture.nativeElement as HTMLElement).querySelector(
+      '.publication__back'
+    ) as HTMLAnchorElement | null;
+    expect(back?.getAttribute('href')).toBe('/reading?tab=smartLists&list=list-1&page=2');
+  });
+
+  it('ignores external returnTo and falls back to the catalog', async () => {
+    await setup({ returnTo: 'https://evil.example/steal' });
+    const fixture = await openPage();
+    const back = (fixture.nativeElement as HTMLElement).querySelector('.publication__back');
+    expect(back?.getAttribute('href')).toBe('/catalog');
+  });
+
+  it('uses router navigation as fallback when the previous history entry is not the target', async () => {
+    await setup({ returnTo: '/reading?tab=shelves&shelf=shelf-1' });
+    const fixture = await openPage();
+    const location = TestBed.inject(Location);
+    const router = TestBed.inject(Router);
+    const backSpy = vi.spyOn(location, 'back').mockImplementation(() => undefined);
+    const navigateSpy = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
+    const back = (fixture.nativeElement as HTMLElement).querySelector(
+      '.publication__back'
+    ) as HTMLAnchorElement;
+    back.click();
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(navigateSpy).toHaveBeenCalledWith('/reading?tab=shelves&shelf=shelf-1');
   });
 
   it('hides the reading block for guests and makes no reading requests', async () => {

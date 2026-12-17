@@ -11,24 +11,89 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
-import { ReadingPage, parseReadingQuery } from './reading';
+import { ReadingPage, parseReadingQuery, readingQueryToParams } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
 describe('parseReadingQuery', () => {
   it('defaults to the reading shelf and first page', () => {
-    expect(parseReadingQuery(convertToParamMap({}))).toEqual({ tab: 'reading', page: 1 });
+    expect(parseReadingQuery(convertToParamMap({}))).toEqual({
+      tab: 'reading',
+      page: 1,
+      shelf: '',
+      list: ''
+    });
   });
 
   it('parses a valid tab and page', () => {
-    expect(parseReadingQuery(convertToParamMap({ tab: 'done', page: '3' }))).toEqual({ tab: 'done', page: 3 });
-    expect(parseReadingQuery(convertToParamMap({ tab: 'history' }))).toEqual({ tab: 'history', page: 1 });
+    expect(parseReadingQuery(convertToParamMap({ tab: 'done', page: '3' }))).toEqual({
+      tab: 'done',
+      page: 3,
+      shelf: '',
+      list: ''
+    });
+    expect(parseReadingQuery(convertToParamMap({ tab: 'history' }))).toEqual({
+      tab: 'history',
+      page: 1,
+      shelf: '',
+      list: ''
+    });
   });
 
-  it('ignores unknown tabs and broken pages', () => {
-    expect(parseReadingQuery(convertToParamMap({ tab: 'nope', page: '-2' }))).toEqual({ tab: 'reading', page: 1 });
-    expect(parseReadingQuery(convertToParamMap({ page: 'abc' }))).toEqual({ tab: 'reading', page: 1 });
+  it('parses selected shelf and smart list with result page', () => {
+    expect(parseReadingQuery(convertToParamMap({ tab: 'shelves', shelf: 'shelf-1' }))).toEqual({
+      tab: 'shelves',
+      page: 1,
+      shelf: 'shelf-1',
+      list: ''
+    });
+    expect(
+      parseReadingQuery(convertToParamMap({ tab: 'smartLists', list: 'list-1', page: '2' }))
+    ).toEqual({
+      tab: 'smartLists',
+      page: 2,
+      shelf: '',
+      list: 'list-1'
+    });
+  });
+
+  it('ignores unknown tabs, broken pages and params of other tabs', () => {
+    expect(parseReadingQuery(convertToParamMap({ tab: 'nope', page: '-2' }))).toEqual({
+      tab: 'reading',
+      page: 1,
+      shelf: '',
+      list: ''
+    });
+    expect(parseReadingQuery(convertToParamMap({ page: 'abc' }))).toEqual({
+      tab: 'reading',
+      page: 1,
+      shelf: '',
+      list: ''
+    });
+    expect(
+      parseReadingQuery(convertToParamMap({ tab: 'shelves', list: 'list-1', page: '2' }))
+    ).toEqual({
+      tab: 'shelves',
+      page: 2,
+      shelf: '',
+      list: ''
+    });
+  });
+
+  it('serializes only query params relevant to the active tab', () => {
+    expect(
+      readingQueryToParams({ tab: 'shelves', page: 1, shelf: 'shelf-1', list: 'stale' })
+    ).toEqual({ tab: 'shelves', shelf: 'shelf-1' });
+    expect(
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: 'stale', list: 'list-1' })
+    ).toEqual({ tab: 'smartLists', list: 'list-1', page: '2' });
+    expect(
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: '', list: '' })
+    ).toEqual({ tab: 'smartLists' });
+    expect(
+      readingQueryToParams({ tab: 'history', page: 2, shelf: 'stale', list: 'stale' })
+    ).toEqual({ tab: 'history', page: '2' });
   });
 });
 
@@ -200,10 +265,38 @@ describe('ReadingPage', () => {
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
     (fixture.componentInstance as unknown as { selectTab: (i: number) => void }).selectTab(5);
-    expect(navigate).toHaveBeenCalledWith(['/reading'], { queryParams: { tab: 'history', page: null } });
+    expect(navigate).toHaveBeenCalledWith(
+      ['/reading'],
+      { queryParams: { tab: 'history' }, replaceUrl: false }
+    );
 
     (fixture.componentInstance as unknown as { selectPage: (p: number) => void }).selectPage(2);
-    expect(navigate).toHaveBeenCalledWith(['/reading'], { queryParams: { tab: 'reading', page: 2 } });
+    expect(navigate).toHaveBeenCalledWith(
+      ['/reading'],
+      { queryParams: { page: '2' }, replaceUrl: false }
+    );
+
+    (fixture.componentInstance as unknown as { onShelfChange: (e: unknown) => void }).onShelfChange({
+      id: 'shelf-1',
+      replace: false
+    });
+    expect(navigate).toHaveBeenCalledWith(
+      ['/reading'],
+      { queryParams: { tab: 'shelves', shelf: 'shelf-1' }, replaceUrl: false }
+    );
+
+    (fixture.componentInstance as unknown as { onSmartListChange: (e: unknown) => void }).onSmartListChange({
+      id: 'list-1',
+      page: 2,
+      replace: false
+    });
+    expect(navigate).toHaveBeenCalledWith(
+      ['/reading'],
+      {
+        queryParams: { tab: 'smartLists', list: 'list-1', page: '2' },
+        replaceUrl: false
+      }
+    );
   });
 
   it('removes the row from the shelf after a successful status change', async () => {

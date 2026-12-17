@@ -22,6 +22,11 @@ services/                    — публичные сервисы прилож�
                                resetLocalCollectionsForTests()
 ```
 
+## navigation (return-url, navigation-history)
+
+- `services/navigation/return-url.ts` — `internalReturnTo()` (безопасный внутренний путь из `returnTo`) и `readerReturnTo()` (для читалки: главная → `/reading`, `/read/*` запрещён). Ссылки на карточку публикации несут `returnTo` текущего URL; страница публикации использует его для кнопки «Назад», а без него — снимок каталога.
+- `services/navigation/navigation-history.service.ts` — помнит предыдущий внутренний URL вкладки с первой навигации; инжектится в `App`, чтобы не пропустить старт. Нужен кнопкам «Назад»: `history.back()` только если `matchesPrevious(target)`, иначе переход по целевому URL (важно для цепочки карточка → читалка → карточка).
+
 ## device, error-handler
 
 ```text
