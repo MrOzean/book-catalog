@@ -13,6 +13,9 @@ export interface ReaderPosition {
   /** Общий прогресс книги 0..1 — для полок и «Продолжить чтение». */
   fraction: number;
   updatedAt: string;
+  /** HLC правки; отсутствует у старых локальных/серверных записей. */
+  hlc?: string;
+  deviceId?: string;
 }
 
 /** Документ коллекции: позиция пользователя в конкретном файле. */
@@ -25,6 +28,8 @@ export interface PositionDoc extends Omit<ReaderPosition, 'locator'> {
   locator?: ReaderLocator;
   /** Legacy-поле для старых записей и совместимости CFI-потребителей. */
   cfi?: string;
+  /** HLC последней записи (если есть). */
+  hlc?: string;
   /** Устройство последнего изменения: tie-break LWW и диагностика. */
   deviceId: string;
   /** Есть локальная правка, ожидающая отправки через SyncGateway. */
@@ -64,7 +69,14 @@ export class ReaderPositionService {
       : typeof doc.cfi === 'string' && doc.cfi
         ? { type: 'cfi', cfi: doc.cfi }
         : null;
-    return locator ? { locator, fraction: doc.fraction, updatedAt: doc.updatedAt } : null;
+    return locator
+      ? {
+          locator,
+          fraction: doc.fraction,
+          updatedAt: doc.updatedAt,
+          ...(doc.hlc ? { hlc: doc.hlc, deviceId: doc.deviceId } : {}),
+        }
+      : null;
   }
 
   /**
@@ -79,20 +91,24 @@ export class ReaderPositionService {
     locator: ReaderLocator,
     fraction: number,
     updatedAt?: string,
-    options?: { dirty?: boolean },
+    options?: { dirty?: boolean; hlc?: string; deviceId?: string },
   ): Promise<ReaderPosition> {
     const userId = this.ownerId();
     const id = `${userId}:${fileId}`;
     const cfi = cfiFromLocator(locator);
+    const stamp = updatedAt ? null : this.clock.stamp();
+    const resolvedUpdatedAt = updatedAt ?? stamp!.updatedAt;
+    const resolvedHlc = options?.hlc ?? stamp?.hlc;
     const patch = {
       userId,
       fileId,
       locator,
       ...(cfi ? { cfi } : {}),
       fraction,
-      deviceId: this.device.id,
+      deviceId: options?.deviceId ?? this.device.id,
       dirty: options?.dirty ?? false,
-      updatedAt: updatedAt ?? this.clock.now(),
+      updatedAt: resolvedUpdatedAt,
+      ...(resolvedHlc ? { hlc: resolvedHlc } : {}),
     };
     // При смене CFI на page старое legacy-поле удаляем, а не оставляем ложный CFI.
     const modifier = cfi ? { $set: patch } : { $set: patch, $unset: { cfi: true } };
@@ -106,6 +122,12 @@ export class ReaderPositionService {
         await this.collection.updateOne({ id }, modifier);
       }
     }
-    return { locator, fraction, updatedAt: patch.updatedAt };
+    return {
+      locator,
+      fraction,
+      updatedAt: patch.updatedAt,
+      ...(resolvedHlc ? { hlc: resolvedHlc } : {}),
+      deviceId: patch.deviceId,
+    };
   }
 }

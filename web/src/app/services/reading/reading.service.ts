@@ -14,6 +14,7 @@ import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { compareHlc, SyncClock } from '@app/services/sync/sync-clock.service';
 import type { ReaderLocator } from './reader-locator';
 
 export { cfiFromLocator, cfiLocator, isReaderLocator, toLocator } from './reader-locator';
@@ -48,17 +49,32 @@ function timestampOf(value: string | undefined): number {
  * при равенстве — серверная (она каноничная: уже пережила tie-break
  * по deviceId на записи). null с любой стороны — побеждает вторая.
  */
-export function pickFresher<L extends { updatedAt?: string }, S extends { updatedAt?: string }>(
-  local: L | null,
-  server: S | null,
-): L | S | null {
+export function pickFresher<
+  L extends { updatedAt?: string; hlc?: string; deviceId?: string },
+  S extends { updatedAt?: string; hlc?: string; deviceId?: string },
+>(local: L | null, server: S | null): L | S | null {
   if (!local) {
     return server;
   }
   if (!server) {
     return local;
   }
-  return timestampOf(server.updatedAt) >= timestampOf(local.updatedAt) ? server : local;
+  const hlcOrder = compareHlc(local.hlc, server.hlc);
+  if (hlcOrder !== null && hlcOrder !== 0) {
+    return hlcOrder > 0 ? local : server;
+  }
+  const localTime = timestampOf(local.updatedAt);
+  const serverTime = timestampOf(server.updatedAt);
+  if (localTime !== serverTime) {
+    return serverTime > localTime ? server : local;
+  }
+  const localDevice = local.deviceId ?? '';
+  const serverDevice = server.deviceId ?? '';
+  if (localDevice !== serverDevice && hlcOrder === null) {
+    return localDevice > serverDevice ? local : server;
+  }
+  // Равные метки: серверная запись канонична (уже прошла tie-break).
+  return server;
 }
 
 /** Полки по статусам чтения (status "none" полкой не бывает). */
@@ -70,6 +86,7 @@ export class ReadingStateService {
   private readonly authStore = inject(AuthStore);
   private readonly device = inject(DeviceService);
   private readonly network = inject(NetworkStatus);
+  private readonly clock = inject(SyncClock);
 
   /**
    * Личные данные чтения есть у любого аутентифицированного пользователя,
@@ -117,6 +134,7 @@ export class ReadingStateService {
     locator: ReaderLocator,
     fraction: number,
     updatedAt: string,
+    hlc?: string,
   ): Promise<PushProgressResult | null> {
     if (!this.enabled()) {
       return null;
@@ -129,6 +147,7 @@ export class ReadingStateService {
             locator,
             fraction,
             updatedAt,
+            ...(hlc ? { hlc } : {}),
             deviceId: this.device.id,
           },
         }),
@@ -160,9 +179,16 @@ export class ReadingStateService {
       return null;
     }
     try {
+      const stamp = this.clock.stamp();
       const response = await firstValueFrom(
         this.api.putApiV1ReadingStatus({
-          request: { publicationId, status, deviceId: this.device.id },
+          request: {
+            publicationId,
+            status,
+            deviceId: this.device.id,
+            updatedAt: stamp.updatedAt,
+            hlc: stamp.hlc,
+          },
         }),
       );
       return response.status?.status ?? status;

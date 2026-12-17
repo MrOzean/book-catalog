@@ -73,6 +73,9 @@ type PullResponse struct {
 	// ServerTime — серверное время ответа; клиент по нему правит смещение
 	// своих часов для LWW-меток.
 	ServerTime time.Time `json:"serverTime"`
+	// ServerHLC — текущая Hybrid Logical Clock сервера; клиент применяет
+	// receive-правило, чтобы его следующие метки были причинно позже.
+	ServerHLC string `json:"serverHlc"`
 	// Reset=true — курсор клиента больше текущего max(seq) журнала
 	// (например, после restore users.sqlite из резервной копии): клиент
 	// должен сбросить локальный курсор и выполнить полную синхронизацию.
@@ -91,6 +94,7 @@ type PushOperation struct {
 	Operation   Operation       `json:"operation"`
 	BaseVersion int64           `json:"baseVersion,omitempty"`
 	UpdatedAt   *time.Time      `json:"updatedAt,omitempty"`
+	HLC         string          `json:"hlc,omitempty"`
 	DeviceID    string          `json:"deviceId,omitempty"`
 	Data        json.RawMessage `json:"data,omitempty" swaggertype:"object"`
 }
@@ -137,4 +141,6 @@ type PushResponse struct {
 	NextCursor int64             `json:"nextCursor"`
 	// ServerTime — серверное время ответа (калибровка часов клиента).
 	ServerTime time.Time `json:"serverTime"`
+	// ServerHLC — текущая HLC сервера для receive-правила клиента.
+	ServerHLC string `json:"serverHlc"`
 }

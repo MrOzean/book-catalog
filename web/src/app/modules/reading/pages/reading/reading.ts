@@ -38,6 +38,7 @@ import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService, ShelfStatus } from '@app/services/reading/reading.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import { SyncClock } from '@app/services/sync/sync-clock.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
@@ -146,6 +147,7 @@ export class ReadingPage {
   private readonly cache = inject(ReadingCacheService);
   private readonly downloads = inject(DownloadManager);
   private readonly sync = inject(SyncGateway);
+  private readonly clock = inject(SyncClock);
   private readonly authStore = inject(AuthStore);
   private readonly viewState = inject(ViewStateService);
 
@@ -549,12 +551,14 @@ export class ReadingPage {
     if (!this.online()) {
       // Офлайн-правка полки: убираем из кэшированной полки и ставим status
       // в outbox SyncGateway — он применит изменение при возврате сети.
+      const stamp = this.clock.stamp();
       void this.cache.removeFromShelves(this.userId(), publicationId);
       void this.sync.enqueue({
         entityType: 'status',
         entityId: publicationId,
         operation: 'upsert',
-        updatedAt: new Date().toISOString(),
+        updatedAt: stamp.updatedAt,
+        hlc: stamp.hlc,
         data: { status }
       });
       this.pageRows.update((rows) => rows.filter((candidate) => candidate.key !== row.key));

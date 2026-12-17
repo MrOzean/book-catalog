@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookcatalog/internal/hlc"
 )
 
 // fakeStore — минимальная реализация Store для тестов валидации сервиса:
@@ -37,6 +39,14 @@ func (store *fakeStore) ListProgressByPublication(context.Context, uuid.UUID, uu
 
 func (store *fakeStore) DeleteProgress(context.Context, uuid.UUID, uuid.UUID) (MarkChange, error) {
 	return store.markChange, nil
+}
+
+func (store *fakeStore) DeleteProgressAt(_ context.Context, _ uuid.UUID, input DeleteProgressInput, _ hlc.Timestamp, _ time.Time) (DeleteProgressResult, error) {
+	return DeleteProgressResult{
+		Progress:    Progress{FileID: input.FileID},
+		Applied:     true,
+		MarkChanged: store.markChange.MarkChanged,
+	}, nil
 }
 
 func (store *fakeStore) ListContinue(_ context.Context, _ uuid.UUID, page PageRequest) (ProgressPage, error) {

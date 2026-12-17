@@ -106,10 +106,10 @@ func TestAnnotationCRUD(t *testing.T) {
 	}
 
 	// Удаление; повторное — ErrAnnotationNotFound.
-	if err := store.DeleteAnnotation(ctx, userID, created.ID); err != nil {
+	if err := store.DeleteAnnotation(ctx, userID, created.ID, time.Now().UTC()); err != nil {
 		t.Fatalf("DeleteAnnotation() error = %v", err)
 	}
-	if err := store.DeleteAnnotation(ctx, userID, created.ID); !errors.Is(err, reading.ErrAnnotationNotFound) {
+	if err := store.DeleteAnnotation(ctx, userID, created.ID, time.Now().UTC()); !errors.Is(err, reading.ErrAnnotationNotFound) {
 		t.Fatalf("DeleteAnnotation(twice) error = %v, want ErrAnnotationNotFound", err)
 	}
 	if _, err := store.UpdateAnnotation(ctx, userID, created.ID, reading.AnnotationPatch{Color: &newColor}, time.Now().UTC()); !errors.Is(err, reading.ErrAnnotationNotFound) {
@@ -188,7 +188,7 @@ func TestAnnotationListPaginationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAnnotations(owner) error = %v", err)
 	}
-	if err := store.DeleteAnnotation(ctx, otherID, foreign.Items[0].ID); !errors.Is(err, reading.ErrAnnotationNotFound) {
+	if err := store.DeleteAnnotation(ctx, otherID, foreign.Items[0].ID, time.Now().UTC()); !errors.Is(err, reading.ErrAnnotationNotFound) {
 		t.Fatalf("DeleteAnnotation(foreign) error = %v, want ErrAnnotationNotFound", err)
 	}
 }

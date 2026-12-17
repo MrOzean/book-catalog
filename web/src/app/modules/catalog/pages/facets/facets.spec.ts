@@ -129,6 +129,9 @@ describe('FacetsPage', () => {
     auth.state.set('authenticated');
     auth.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
     const manager = TestBed.inject(DownloadManager);
+    // Ждём стартовую загрузку манифестов из коллекции: её поздний refresh
+    // иначе перезапишет подставленный список пустым (гонка в полном прогоне).
+    await manager.ready();
     (manager as unknown as { itemsSignal: { set: (docs: unknown[]) => void } }).itemsSignal.set([
       {
         id: 'user-1:file-1',

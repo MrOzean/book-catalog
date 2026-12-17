@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/hlc"
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/storage/sqlite"
 	"bookcatalog/internal/syncer"
@@ -22,7 +23,7 @@ import (
 func (store *Store) GetAnnotation(ctx context.Context, userID, annotationID uuid.UUID) (reading.Annotation, error) {
 	annotation, err := scanAnnotation(store.db.Reader().QueryRowContext(ctx, `
 		SELECT id, file_id, publication_id, kind, locator, color, excerpt, body,
-		       version, content_hash, created_at, updated_at, device_id
+		       version, content_hash, created_at, updated_at, device_id, hlc
 		FROM reading_annotations
 		WHERE user_id = ? AND id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(annotationID)))
@@ -51,6 +52,13 @@ func (store *Store) CreateAnnotation(
 		annotation.ID = id
 	}
 	annotation.Version = 1
+	if annotation.HLC == "" {
+		annotation.HLC = hlc.FromTime(annotation.UpdatedAt, annotation.DeviceID).String()
+	}
+	journalAt := annotation.JournalAt.UTC()
+	if journalAt.IsZero() {
+		journalAt = annotation.UpdatedAt.UTC()
+	}
 	tx, err := store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return reading.Annotation{}, fmt.Errorf("begin create annotation: %w", err)
@@ -61,8 +69,8 @@ func (store *Store) CreateAnnotation(
 		INSERT INTO reading_annotations (
 			id, user_id, file_id, publication_id, kind, locator,
 			color, excerpt, body, version, content_hash,
-			created_at, updated_at, device_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+			created_at, updated_at, device_id, hlc
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
 	`,
 		sqlite.EncodeUUID(annotation.ID),
 		sqlite.EncodeUUID(userID),
@@ -77,11 +85,12 @@ func (store *Store) CreateAnnotation(
 		annotation.CreatedAt.UnixNano(),
 		annotation.UpdatedAt.UnixNano(),
 		annotation.DeviceID,
+		annotation.HLC,
 	); err != nil {
 		return reading.Annotation{}, fmt.Errorf("insert reading annotation: %w", err)
 	}
 	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation,
-		annotation.ID, syncer.OpUpsert, annotation, annotation.UpdatedAt); err != nil {
+		annotation.ID, syncer.OpUpsert, annotation, journalAt); err != nil {
 		return reading.Annotation{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -135,8 +144,16 @@ func (store *Store) UpdateAnnotation(
 	if patch.UpdatedAt != nil {
 		now = patch.UpdatedAt.UTC()
 	}
-	set := "version = version + 1, updated_at = ?, device_id = ?"
-	args := []any{now.UnixNano(), patch.DeviceID}
+	hlcValue := patch.HLC
+	if hlcValue == "" {
+		hlcValue = hlc.FromTime(now, patch.DeviceID).String()
+	}
+	journalAt := patch.JournalAt.UTC()
+	if journalAt.IsZero() {
+		journalAt = now
+	}
+	set := "version = version + 1, updated_at = ?, device_id = ?, hlc = ?"
+	args := []any{now.UnixNano(), patch.DeviceID, hlcValue}
 	if patch.Color != nil {
 		set += ", color = ?"
 		args = append(args, *patch.Color)
@@ -173,7 +190,7 @@ func (store *Store) UpdateAnnotation(
 
 	annotation, err := scanAnnotation(tx.QueryRowContext(ctx, `
 		SELECT id, file_id, publication_id, kind, locator, color, excerpt, body,
-		       version, content_hash, created_at, updated_at, device_id
+		       version, content_hash, created_at, updated_at, device_id, hlc
 		FROM reading_annotations
 		WHERE user_id = ? AND id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(annotationID)))
@@ -181,7 +198,7 @@ func (store *Store) UpdateAnnotation(
 		return reading.Annotation{}, fmt.Errorf("load updated annotation: %w", err)
 	}
 	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation,
-		annotation.ID, syncer.OpUpsert, annotation, now); err != nil {
+		annotation.ID, syncer.OpUpsert, annotation, journalAt); err != nil {
 		return reading.Annotation{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -193,7 +210,7 @@ func (store *Store) UpdateAnnotation(
 
 // DeleteAnnotation удаляет аннотацию пользователя (изоляция: чужая аннотация
 // неотличима от несуществующей) и пишет tombstone в sync-журнал.
-func (store *Store) DeleteAnnotation(ctx context.Context, userID, annotationID uuid.UUID) error {
+func (store *Store) DeleteAnnotation(ctx context.Context, userID, annotationID uuid.UUID, now time.Time) error {
 	tx, err := store.db.Writer().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin delete annotation: %w", err)
@@ -213,10 +230,14 @@ func (store *Store) DeleteAnnotation(ctx context.Context, userID, annotationID u
 	if affected == 0 {
 		return fmt.Errorf("%w: %s", reading.ErrAnnotationNotFound, annotationID)
 	}
-	now := time.Now().UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
 	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityAnnotation, annotationID, syncer.OpDelete, map[string]any{
 		"id":        annotationID,
 		"deletedAt": now,
+		"hlc":       hlc.FromTime(now, "").String(),
 	}, now); err != nil {
 		return err
 	}
@@ -253,7 +274,7 @@ func (store *Store) ListAnnotations(
 	}
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT id, file_id, publication_id, kind, locator, color, excerpt, body,
-		       version, content_hash, created_at, updated_at, device_id
+		       version, content_hash, created_at, updated_at, device_id, hlc
 		FROM reading_annotations
 		WHERE user_id = ? AND file_id = ? `+where+`
 		ORDER BY created_at, id
@@ -306,7 +327,7 @@ func scanAnnotation(scanner progressScanner) (reading.Annotation, error) {
 		&idRaw, &fileRaw, &pubRaw, &annotation.Kind, &locator,
 		&annotation.Color, &annotation.Excerpt, &annotation.Body,
 		&annotation.Version, &annotation.ContentHash,
-		&createdNanos, &updNanos, &annotation.DeviceID,
+		&createdNanos, &updNanos, &annotation.DeviceID, &annotation.HLC,
 	); err != nil {
 		return reading.Annotation{}, err
 	}

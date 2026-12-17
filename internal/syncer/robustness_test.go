@@ -3,11 +3,13 @@ package syncer_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/hlc"
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/syncer"
 )
@@ -284,4 +286,218 @@ func TestClockSkewClampsFutureTimestamps(t *testing.T) {
 	if parsed.After(resp.ServerTime.Add(reading.MaxClockSkew)) {
 		t.Fatalf("settings _updatedAt %v was not clamped (serverTime %v)", parsed, resp.ServerTime)
 	}
+}
+
+func TestHLCWinsOverWallClockAndTombstonesRespectOrdering(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := newTestEnv(t)
+
+	// Устройство A пишет позицию с HLC на час вперёд относительно своей
+	// уехавшей назад стены: физическая часть HLC — актуальное время, а
+	// updatedAt «на стене» — старый. LWW должен смотреть на HLC.
+	firstHLC := hlc.Timestamp{Physical: env.baseTime.Add(10 * time.Minute).UnixNano(), DeviceID: "device-a"}
+	first := syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityProgress,
+		EntityID:    env.fileID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   ptrTime(env.baseTime),
+		HLC:         firstHLC.String(),
+		DeviceID:    "device-a",
+		Data:        json.RawMessage(`{"locator":{"type":"cfi","cfi":"/6/2"},"fraction":0.2}`),
+	}
+	if resp, err := env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{first}}); err != nil {
+		t.Fatalf("Push(first) error = %v", err)
+	} else if resp.Results[0].Status != syncer.StatusApplied {
+		t.Fatalf("first status = %q (%s)", resp.Results[0].Status, resp.Results[0].Error)
+	}
+
+	// Устройство B с «более свежим» updatedAt, но более старым HLC — stale.
+	staleHLC := hlc.Timestamp{Physical: env.baseTime.Add(5 * time.Minute).UnixNano(), DeviceID: "device-b"}
+	stale := syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityProgress,
+		EntityID:    env.fileID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   ptrTime(env.baseTime.Add(2 * time.Hour)),
+		HLC:         staleHLC.String(),
+		DeviceID:    "device-b",
+		Data:        json.RawMessage(`{"locator":{"type":"cfi","cfi":"/6/8"},"fraction":0.9}`),
+	}
+	resp, err := env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{stale}})
+	if err != nil {
+		t.Fatalf("Push(stale) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusConflict {
+		t.Fatalf("stale by HLC status = %q, want conflict", resp.Results[0].Status)
+	}
+
+	// Stale-удаление прогресса не должно снести более свежую позицию.
+	staleDelete := syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityProgress,
+		EntityID:    env.fileID,
+		Operation:   syncer.OpDelete,
+		UpdatedAt:   ptrTime(env.baseTime),
+		HLC:         staleHLC.String(),
+		DeviceID:    "device-b",
+	}
+	resp, err = env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{staleDelete}})
+	if err != nil {
+		t.Fatalf("Push(stale delete) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusConflict {
+		t.Fatalf("stale delete status = %q, want conflict", resp.Results[0].Status)
+	}
+	if _, err := env.reading.GetProgress(ctx, env.userID, env.fileID); err != nil {
+		t.Fatalf("stale delete removed progress: %v", err)
+	}
+
+	// Свежее удаление принимается и пишет tombstone с HLC.
+	freshDelete := staleDelete
+	freshDelete.OperationID = uuid.Must(uuid.NewV7()).String()
+	freshDelete.HLC = hlc.Timestamp{Physical: env.baseTime.Add(30 * time.Minute).UnixNano(), DeviceID: "device-b"}.String()
+	freshDelete.UpdatedAt = ptrTime(env.baseTime.Add(30 * time.Minute))
+	resp, err = env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{freshDelete}})
+	if err != nil {
+		t.Fatalf("Push(fresh delete) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusApplied {
+		t.Fatalf("fresh delete status = %q (%s)", resp.Results[0].Status, resp.Results[0].Error)
+	}
+	if _, err := env.reading.GetProgress(ctx, env.userID, env.fileID); err == nil {
+		t.Fatal("fresh delete left progress")
+	}
+	resurrect := stale
+	resurrect.OperationID = uuid.Must(uuid.NewV7()).String()
+	resurrect.HLC = hlc.Timestamp{Physical: env.baseTime.Add(20 * time.Minute).UnixNano(), DeviceID: "device-a"}.String()
+	resp, err = env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{resurrect}})
+	if err != nil {
+		t.Fatalf("Push(resurrect) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusConflict {
+		t.Fatalf("resurrect status = %q, want conflict", resp.Results[0].Status)
+	}
+
+	// Статус: LWW и tombstone для удаления.
+	statusHLC := hlc.Timestamp{Physical: env.baseTime.Add(25 * time.Minute).UnixNano(), DeviceID: "device-a"}
+	setDone := syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityStatus,
+		EntityID:    env.pubID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   ptrTime(env.baseTime),
+		HLC:         statusHLC.String(),
+		DeviceID:    "device-a",
+		Data:        json.RawMessage(`{"status":"done"}`),
+	}
+	if resp, err := env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{setDone}}); err != nil {
+		t.Fatalf("Push(status) error = %v", err)
+	} else if resp.Results[0].Status != syncer.StatusApplied {
+		t.Fatalf("status applied = %q (%s)", resp.Results[0].Status, resp.Results[0].Error)
+	}
+	oldDelete := setDone
+	oldDelete.OperationID = uuid.Must(uuid.NewV7()).String()
+	oldDelete.Operation = syncer.OpDelete
+	oldDelete.HLC = hlc.Timestamp{Physical: env.baseTime.Add(15 * time.Minute).UnixNano(), DeviceID: "device-b"}.String()
+	resp, err = env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{oldDelete}})
+	if err != nil {
+		t.Fatalf("Push(old status delete) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusConflict {
+		t.Fatalf("old status delete = %q, want conflict", resp.Results[0].Status)
+	}
+	if record, err := env.reading.GetStatus(ctx, env.userID, env.pubID); err != nil || record.Status != reading.StatusDone {
+		t.Fatalf("status after old delete = %+v, err=%v", record, err)
+	}
+	newDelete := oldDelete
+	newDelete.OperationID = uuid.Must(uuid.NewV7()).String()
+	newDelete.HLC = hlc.Timestamp{Physical: env.baseTime.Add(35 * time.Minute).UnixNano(), DeviceID: "device-b"}.String()
+	if resp, err := env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{newDelete}}); err != nil {
+		t.Fatalf("Push(new status delete) error = %v", err)
+	} else if resp.Results[0].Status != syncer.StatusApplied {
+		t.Fatalf("new status delete = %q", resp.Results[0].Status)
+	}
+	oldUpsert := setDone
+	oldUpsert.OperationID = uuid.Must(uuid.NewV7()).String()
+	oldUpsert.HLC = hlc.Timestamp{Physical: env.baseTime.Add(20 * time.Minute).UnixNano(), DeviceID: "device-c"}.String()
+	resp, err = env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{oldUpsert}})
+	if err != nil {
+		t.Fatalf("Push(old status upsert) error = %v", err)
+	}
+	if resp.Results[0].Status != syncer.StatusConflict {
+		t.Fatalf("old status upsert = %q, want conflict", resp.Results[0].Status)
+	}
+}
+
+func TestConcurrentDuplicatePushAppliesOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := newTestEnv(t)
+
+	op := syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntityProgress,
+		EntityID:    env.fileID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   ptrTime(env.baseTime),
+		HLC:         hlc.FromTime(env.baseTime, "device-a").String(),
+		DeviceID:    "device-a",
+		Data:        json.RawMessage(`{"locator":{"type":"cfi","cfi":"/6/2"},"fraction":0.4}`),
+	}
+	const workers = 6
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		applied int
+		doubles int
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := env.service.Push(ctx, env.userID, syncer.PushBatch{Operations: []syncer.PushOperation{op}})
+			if err != nil {
+				t.Errorf("Push() error = %v", err)
+				return
+			}
+			if len(resp.Results) != 1 || resp.Results[0].Status != syncer.StatusApplied {
+				t.Errorf("result = %+v", resp.Results)
+				return
+			}
+			mu.Lock()
+			if resp.Results[0].Duplicate {
+				doubles++
+			} else {
+				applied++
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if applied != 1 || doubles != workers-1 {
+		t.Fatalf("applied=%d doubles=%d, want 1/%d", applied, doubles, workers-1)
+	}
+	progress, err := env.reading.GetProgress(ctx, env.userID, env.fileID)
+	if err != nil || progress.Version != 1 {
+		t.Fatalf("progress = %+v, err=%v; want version 1", progress, err)
+	}
+	pull, err := env.service.Pull(ctx, env.userID, 0, 100)
+	if err != nil {
+		t.Fatalf("Pull() error = %v", err)
+	}
+	progressEntries := 0
+	for _, entry := range pull.Changes {
+		if entry.EntityType == syncer.EntityProgress {
+			progressEntries++
+		}
+	}
+	if progressEntries != 1 {
+		t.Fatalf("progress journal entries = %d, want 1", progressEntries)
+	}
+}
+
+func ptrTime(value time.Time) *time.Time {
+	return &value
 }

@@ -7,7 +7,7 @@ import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { createLocalCollection } from '@app/services/local-db';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
-import { SyncClock } from '@app/services/sync/sync-clock.service';
+import { compareHlc, SyncClock } from '@app/services/sync/sync-clock.service';
 
 /**
  * Персональные настройки пользователя: единый JSON-документ (язык интерфейса,
@@ -22,6 +22,8 @@ import { SyncClock } from '@app/services/sync/sync-clock.service';
 
 /** Ключ отметки времени внутри JSON-документа настроек. */
 const META_UPDATED_AT = '_updatedAt';
+/** Ключ HLC-метки внутри JSON-документа настроек. */
+const META_HLC = '_hlc';
 
 /** Пауза перед фоновой отправкой: серия правок схлопывается в один PUT. */
 export const SETTINGS_PUSH_DEBOUNCE_MS = 500;
@@ -46,6 +48,25 @@ function createCollection(): Collection<SettingsDoc, string> {
 function timestampOf(data: Record<string, unknown>): string {
   const value = data[META_UPDATED_AT];
   return typeof value === 'string' ? value : '';
+}
+
+function hlcOf(data: Record<string, unknown>): string {
+  const value = data[META_HLC];
+  return typeof value === 'string' ? value : '';
+}
+
+/** Сравнение документов: HLC, fallback на _updatedAt. */
+export function compareSettingsDocs(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): number {
+  const hlcOrder = compareHlc(hlcOf(left), hlcOf(right));
+  if (hlcOrder !== null) {
+    return hlcOrder;
+  }
+  const leftTime = timestampOf(left);
+  const rightTime = timestampOf(right);
+  return leftTime < rightTime ? -1 : leftTime > rightTime ? 1 : 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -105,7 +126,7 @@ export class UserSettingsService {
 
     const local = await this.docOf(userId);
     if (local?.dirty) {
-      if (server && timestampOf(server) > timestampOf(local.data)) {
+      if (server && compareSettingsDocs(server, local.data) > 0) {
         // Серверная копия новее (другое устройство): last-writer-wins.
         await this.putLocal(userId, server, false);
       } else {
@@ -144,10 +165,12 @@ export class UserSettingsService {
     const userId = this.currentUserId();
     const current = (await this.docOf(userId))?.data ?? {};
     const ui = isRecord(current['ui']) ? current['ui'] : {};
+    const stamp = this.clock.stamp();
     const next = {
       ...current,
       ui: { ...ui, [key]: value },
-      [META_UPDATED_AT]: this.clock.now()
+      [META_UPDATED_AT]: stamp.updatedAt,
+      [META_HLC]: stamp.hlc,
     };
     await this.putLocal(userId, next, true);
     await this.enqueuePush(userId);
@@ -164,7 +187,7 @@ export class UserSettingsService {
       return;
     }
     const local = await this.docOf(userId);
-    if (local?.dirty && timestampOf(local.data) > timestampOf(data)) {
+    if (local?.dirty && compareSettingsDocs(local.data, data) > 0) {
       return;
     }
     await this.putLocal(userId, data, false);
@@ -180,6 +203,7 @@ export class UserSettingsService {
       entityId: userId,
       operation: 'upsert',
       updatedAt: timestampOf(doc.data) || this.clock.now(),
+      ...(hlcOf(doc.data) ? { hlc: hlcOf(doc.data) } : {}),
       data: doc.data
     });
   }

@@ -15,6 +15,8 @@ export interface OutboxDoc {
   operation: SyncOperationKind;
   baseVersion: number;
   updatedAt: string;
+  /** HLC-метка правки (physical:logical:deviceId) — ключ LWW на сервере. */
+  hlc?: string;
   deviceId: string;
   data?: unknown;
   createdAt: string;
@@ -43,6 +45,7 @@ export interface EnqueueInput {
   operation: SyncOperationKind;
   baseVersion?: number;
   updatedAt: string;
+  hlc?: string;
   data?: unknown;
 }
 

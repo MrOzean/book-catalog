@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookcatalog/internal/hlc"
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/storage/sqlite"
 	"bookcatalog/internal/syncer"
@@ -67,18 +68,20 @@ func (store *Store) SaveProgress(
 		return reading.SaveProgressResult{}, fmt.Errorf("begin save progress: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if progress.HLC == "" {
+		progress.HLC = hlc.FromTime(progress.UpdatedAt, progress.DeviceID).String()
+	}
 
-	// LWW-upsert: WHERE отсекает устаревшие записи (max(fraction) не
-	// используется — возврат назад легален при более свежем updated_at;
-	// tie-break по device_id делает порядок детерминированным). Строки,
-	// не прошедшие WHERE, не возвращаются RETURNING — это признак
-	// отклонённой записи.
+	// LWW-upsert по HLC: строка фиксированной ширины сравнивается
+	// лексикографически и уже включает deviceId как tie-break. max(fraction)
+	// не используется — возврат назад легален. Строки, не прошедшие WHERE,
+	// не возвращаются RETURNING — это признак отклонённой записи.
 	var version int64
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO reading_progress (
 			user_id, file_id, publication_id, format, locator,
-			fraction, version, content_hash, updated_at, device_id
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+			fraction, version, content_hash, updated_at, device_id, hlc
+		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
 		ON CONFLICT (user_id, file_id) DO UPDATE SET
 			publication_id = excluded.publication_id,
 			format = excluded.format,
@@ -90,10 +93,9 @@ func (store *Store) SaveProgress(
 				ELSE reading_progress.content_hash
 			END,
 			updated_at = excluded.updated_at,
-			device_id = excluded.device_id
-		WHERE excluded.updated_at > reading_progress.updated_at
-			OR (excluded.updated_at = reading_progress.updated_at
-				AND excluded.device_id > reading_progress.device_id)
+			device_id = excluded.device_id,
+			hlc = excluded.hlc
+		WHERE excluded.hlc > reading_progress.hlc
 		RETURNING version
 	`,
 		sqlite.EncodeUUID(userID),
@@ -105,6 +107,7 @@ func (store *Store) SaveProgress(
 		progress.ContentHash,
 		progress.UpdatedAt.UnixNano(),
 		progress.DeviceID,
+		progress.HLC,
 	).Scan(&version)
 
 	applied := true
@@ -252,8 +255,8 @@ func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, p
 	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO reading_status (
-			user_id, publication_id, status, content_hash, updated_at, device_id
-		) VALUES (?, ?, ?, ?, ?, ?)
+			user_id, publication_id, status, content_hash, updated_at, device_id, hlc
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, publication_id) DO UPDATE SET
 			status = excluded.status,
 			content_hash = CASE
@@ -261,9 +264,11 @@ func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, p
 				ELSE reading_status.content_hash
 			END,
 			updated_at = excluded.updated_at,
-			device_id = excluded.device_id
+			device_id = excluded.device_id,
+			hlc = excluded.hlc
 		WHERE reading_status.status != 'done'
 			AND reading_status.status != excluded.status
+			AND excluded.hlc > reading_status.hlc
 	`,
 		sqlite.EncodeUUID(userID),
 		sqlite.EncodeUUID(progress.PublicationID),
@@ -271,6 +276,7 @@ func autoStatusFromProgress(ctx context.Context, tx *sql.Tx, userID uuid.UUID, p
 		progress.ContentHash,
 		progress.UpdatedAt.UnixNano(),
 		progress.DeviceID,
+		progress.HLC,
 	)
 	if err != nil {
 		return false, fmt.Errorf("auto reading status: %w", err)
@@ -358,7 +364,7 @@ func recomputeReadMark(
 // GetProgress возвращает позицию файла пользователя.
 func (store *Store) GetProgress(ctx context.Context, userID, fileID uuid.UUID) (reading.Progress, error) {
 	progress, err := scanProgress(store.db.Reader().QueryRowContext(ctx, `
-		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id
+		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id, hlc
 		FROM reading_progress
 		WHERE user_id = ? AND file_id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(fileID)))
@@ -378,7 +384,7 @@ func (store *Store) ListProgressByPublication(
 	userID, publicationID uuid.UUID,
 ) ([]reading.Progress, error) {
 	rows, err := store.db.Reader().QueryContext(ctx, `
-		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id
+		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id, hlc
 		FROM reading_progress
 		WHERE user_id = ? AND publication_id = ?
 		ORDER BY updated_at DESC, file_id DESC
@@ -428,6 +434,7 @@ func (store *Store) DeleteProgress(ctx context.Context, userID, fileID uuid.UUID
 		"publicationId": publicationID,
 		"deletedAt":     now,
 		"deviceId":      lastDeviceID,
+		"hlc":           hlc.FromTime(now, lastDeviceID).String(),
 	}, now); err != nil {
 		return reading.MarkChange{}, err
 	}
@@ -441,6 +448,70 @@ func (store *Store) DeleteProgress(ctx context.Context, userID, fileID uuid.UUID
 	}
 	store.changed(userID)
 	return reading.MarkChange{MarkChanged: markChanged, PublicationID: publicationID}, nil
+}
+
+// DeleteProgressAt применяет LWW-удаление прогресса из sync push. Удаление
+// с HLC старше сохранённой позиции отклоняется и возвращает актуальную
+// позицию; иначе пишется tombstone с серверным created_at.
+func (store *Store) DeleteProgressAt(
+	ctx context.Context,
+	userID uuid.UUID,
+	input reading.DeleteProgressInput,
+	deleteHLC hlc.Timestamp,
+	now time.Time,
+) (reading.DeleteProgressResult, error) {
+	tx, err := store.db.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		return reading.DeleteProgressResult{}, fmt.Errorf("begin delete progress: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, err := getProgressTx(ctx, tx, userID, input.FileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reading.DeleteProgressResult{Applied: true, Existed: false}, nil
+	}
+	if err != nil {
+		if !errors.Is(err, reading.ErrProgressNotFound) && !errors.Is(err, sql.ErrNoRows) {
+			return reading.DeleteProgressResult{}, err
+		}
+		return reading.DeleteProgressResult{Applied: true, Existed: false}, nil
+	}
+	if existing.HLC != "" && existing.HLC > deleteHLC.String() {
+		return reading.DeleteProgressResult{
+			Progress: existing,
+			Applied:  false,
+			Existed:  true,
+		}, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM reading_progress WHERE user_id = ? AND file_id = ?
+	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(input.FileID)); err != nil {
+		return reading.DeleteProgressResult{}, fmt.Errorf("delete reading progress: %w", err)
+	}
+	deletedAt := time.Unix(0, deleteHLC.Physical).UTC()
+	if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityProgress, input.FileID, syncer.OpDelete, map[string]any{
+		"fileId":        input.FileID,
+		"publicationId": existing.PublicationID,
+		"deletedAt":     deletedAt,
+		"deviceId":      input.DeviceID,
+		"hlc":           deleteHLC.String(),
+	}, now); err != nil {
+		return reading.DeleteProgressResult{}, err
+	}
+	markChanged, err := recomputeReadMark(ctx, tx, userID, existing.PublicationID, now)
+	if err != nil {
+		return reading.DeleteProgressResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return reading.DeleteProgressResult{}, fmt.Errorf("commit delete progress: %w", err)
+	}
+	store.changed(userID)
+	return reading.DeleteProgressResult{
+		Progress:    existing,
+		Applied:     true,
+		Existed:     true,
+		MarkChanged: markChanged,
+	}, nil
 }
 
 // ListContinue возвращает последнюю позицию каждой публикации пользователя
@@ -469,7 +540,7 @@ func (store *Store) ListContinue(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		WITH latest AS (
 			SELECT file_id, publication_id, format, locator, fraction, version,
-			       content_hash, updated_at, device_id,
+			       content_hash, updated_at, device_id, hlc,
 			       ROW_NUMBER() OVER (
 					PARTITION BY publication_id
 					ORDER BY updated_at DESC, file_id DESC
@@ -478,7 +549,7 @@ func (store *Store) ListContinue(
 			WHERE user_id = ?
 		)
 		SELECT file_id, publication_id, format, locator, fraction, version,
-		       content_hash, updated_at, device_id
+		       content_hash, updated_at, device_id, hlc
 		FROM latest
 		WHERE rn = 1 `+where+`
 		ORDER BY updated_at DESC, publication_id DESC
@@ -533,6 +604,13 @@ func (store *Store) SetStatus(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if record.HLC == "" {
+		record.HLC = hlc.FromTime(record.UpdatedAt, record.DeviceID).String()
+	}
+	serverNow := record.ServerTime.UTC()
+	if serverNow.IsZero() {
+		serverNow = time.Now().UTC()
+	}
 	if record.Status == reading.StatusNone {
 		result, err := tx.ExecContext(ctx, `
 			DELETE FROM reading_status WHERE user_id = ? AND publication_id = ?
@@ -549,15 +627,16 @@ func (store *Store) SetStatus(
 				"publicationId": record.PublicationID,
 				"deletedAt":     record.UpdatedAt,
 				"deviceId":      record.DeviceID,
-			}, record.UpdatedAt); err != nil {
+				"hlc":           record.HLC,
+			}, serverNow); err != nil {
 				return reading.MarkChange{}, err
 			}
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO reading_status (
-				user_id, publication_id, status, content_hash, updated_at, device_id
-			) VALUES (?, ?, ?, ?, ?, ?)
+				user_id, publication_id, status, content_hash, updated_at, device_id, hlc
+			) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (user_id, publication_id) DO UPDATE SET
 				status = excluded.status,
 				content_hash = CASE
@@ -565,7 +644,8 @@ func (store *Store) SetStatus(
 					ELSE reading_status.content_hash
 				END,
 				updated_at = excluded.updated_at,
-				device_id = excluded.device_id
+				device_id = excluded.device_id,
+				hlc = excluded.hlc
 		`,
 			sqlite.EncodeUUID(userID),
 			sqlite.EncodeUUID(record.PublicationID),
@@ -573,11 +653,12 @@ func (store *Store) SetStatus(
 			record.ContentHash,
 			record.UpdatedAt.UnixNano(),
 			record.DeviceID,
+			record.HLC,
 		); err != nil {
 			return reading.MarkChange{}, fmt.Errorf("upsert reading status: %w", err)
 		}
 		if _, err := syncer.AppendJournalTx(ctx, tx, userID, syncer.EntityStatus,
-			record.PublicationID, syncer.OpUpsert, record, record.UpdatedAt); err != nil {
+			record.PublicationID, syncer.OpUpsert, record, serverNow); err != nil {
 			return reading.MarkChange{}, err
 		}
 	}
@@ -599,7 +680,7 @@ func (store *Store) GetStatus(
 	userID, publicationID uuid.UUID,
 ) (reading.StatusRecord, error) {
 	record, err := scanStatus(store.db.Reader().QueryRowContext(ctx, `
-		SELECT publication_id, status, content_hash, updated_at, device_id
+		SELECT publication_id, status, content_hash, updated_at, device_id, hlc
 		FROM reading_status
 		WHERE user_id = ? AND publication_id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(publicationID)))
@@ -635,7 +716,7 @@ func (store *Store) ListStatuses(
 		offset = (page.Page - 1) * page.PageSize
 	}
 	rows, err := store.db.Reader().QueryContext(ctx, `
-		SELECT publication_id, status, content_hash, updated_at, device_id
+		SELECT publication_id, status, content_hash, updated_at, device_id, hlc
 		FROM reading_status
 		WHERE user_id = ? AND status = ? `+where+`
 		ORDER BY updated_at DESC, publication_id DESC
@@ -865,16 +946,16 @@ func (store *Store) LastProgressByPublications(
 		// детерминированно тем же порядком, что и LWW (больший device_id).
 		rows, err := store.db.Reader().QueryContext(ctx, `
 			SELECT p.file_id, p.publication_id, p.format, p.locator, p.fraction, p.version,
-				p.content_hash, p.updated_at, p.device_id
+				p.content_hash, p.updated_at, p.device_id, p.hlc
 			FROM reading_progress p
 			JOIN (
-				SELECT publication_id, MAX(updated_at) AS max_updated
+				SELECT publication_id, MAX(hlc) AS max_hlc
 				FROM reading_progress
 				WHERE user_id = ? AND publication_id IN (`+placeholders[:len(placeholders)-1]+`)
 				GROUP BY publication_id
-			) latest ON latest.publication_id = p.publication_id AND latest.max_updated = p.updated_at
+			) latest ON latest.publication_id = p.publication_id AND latest.max_hlc = p.hlc
 			WHERE p.user_id = ?
-			ORDER BY p.device_id
+			ORDER BY p.hlc
 		`, append(args, sqlite.EncodeUUID(userID))...)
 		if err != nil {
 			return nil, fmt.Errorf("query last progress by publications: %w", err)
@@ -902,7 +983,7 @@ func (store *Store) LastProgressByPublications(
 // LWW-upsert).
 func getProgressTx(ctx context.Context, tx *sql.Tx, userID, fileID uuid.UUID) (reading.Progress, error) {
 	progress, err := scanProgress(tx.QueryRowContext(ctx, `
-		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id
+		SELECT file_id, publication_id, format, locator, fraction, version, content_hash, updated_at, device_id, hlc
 		FROM reading_progress
 		WHERE user_id = ? AND file_id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(fileID)))
@@ -916,7 +997,7 @@ func getProgressTx(ctx context.Context, tx *sql.Tx, userID, fileID uuid.UUID) (r
 // автостатуса от прогресса, чтобы записать его в sync-журнал).
 func getStatusTx(ctx context.Context, tx *sql.Tx, userID, publicationID uuid.UUID) (reading.StatusRecord, error) {
 	record, err := scanStatus(tx.QueryRowContext(ctx, `
-		SELECT publication_id, status, content_hash, updated_at, device_id
+		SELECT publication_id, status, content_hash, updated_at, device_id, hlc
 		FROM reading_status
 		WHERE user_id = ? AND publication_id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(publicationID)))
@@ -942,7 +1023,7 @@ func scanProgress(scanner progressScanner) (reading.Progress, error) {
 	if err := scanner.Scan(
 		&fileRaw, &pubRaw, &progress.Format, &locator,
 		&progress.Fraction, &progress.Version, &progress.ContentHash,
-		&updatedAtNanos, &progress.DeviceID,
+		&updatedAtNanos, &progress.DeviceID, &progress.HLC,
 	); err != nil {
 		return reading.Progress{}, err
 	}
@@ -982,7 +1063,7 @@ func scanStatus(scanner progressScanner) (reading.StatusRecord, error) {
 		updatedAtNanos int64
 	)
 	if err := scanner.Scan(
-		&pubRaw, &record.Status, &record.ContentHash, &updatedAtNanos, &record.DeviceID,
+		&pubRaw, &record.Status, &record.ContentHash, &updatedAtNanos, &record.DeviceID, &record.HLC,
 	); err != nil {
 		return reading.StatusRecord{}, err
 	}

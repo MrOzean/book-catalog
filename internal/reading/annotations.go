@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookcatalog/internal/hlc"
 )
 
 // AnnotationKind — вид аннотации чтения.
@@ -66,8 +68,11 @@ type Annotation struct {
 	Version     int64     `json:"version"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+	HLC         string    `json:"hlc,omitempty"`
 	DeviceID    string    `json:"deviceId,omitempty"`
 	ContentHash string    `json:"-"`
+	// JournalAt — серверное время для created_at журнала (не JSON).
+	JournalAt time.Time `json:"-"`
 }
 
 // AnnotationInput — вход создания аннотации. PublicationID/ContentHash
@@ -86,6 +91,7 @@ type AnnotationInput struct {
 	DeviceID      string
 	ContentHash   string
 	UpdatedAt     *time.Time
+	HLC           string
 }
 
 // AnnotationPatch — правка аннотации: nil-поле не меняется. Меняются только
@@ -99,6 +105,9 @@ type AnnotationPatch struct {
 	DeviceID    string
 	BaseVersion int64
 	UpdatedAt   *time.Time
+	HLC         string
+	// JournalAt — серверное время created_at журнала (не JSON).
+	JournalAt time.Time
 }
 
 // AnnotationPage — страница списка аннотаций файла.
@@ -124,8 +133,8 @@ type AnnotationStore interface {
 	// ErrAnnotationVersionConflict при несовпадении patch.BaseVersion.
 	UpdateAnnotation(ctx context.Context, userID, annotationID uuid.UUID, patch AnnotationPatch, now time.Time) (Annotation, error)
 	// DeleteAnnotation удаляет аннотацию пользователя;
-	// ErrAnnotationNotFound при отсутствии.
-	DeleteAnnotation(ctx context.Context, userID, annotationID uuid.UUID) error
+	// ErrAnnotationNotFound при отсутствии. now — серверное время tombstone.
+	DeleteAnnotation(ctx context.Context, userID, annotationID uuid.UUID, now time.Time) error
 	// ListAnnotations возвращает аннотации файла в порядке создания.
 	ListAnnotations(ctx context.Context, userID, fileID uuid.UUID, page PageRequest) (AnnotationPage, error)
 }
@@ -166,10 +175,9 @@ func (service *Service) CreateAnnotation(ctx context.Context, userID uuid.UUID, 
 		return Annotation{}, err
 	}
 
-	now := service.now().UTC()
-	if input.UpdatedAt != nil {
-		now = ClampFuture(*input.UpdatedAt, now)
-	}
+	serverNow := service.now().UTC()
+	timestamp := hlc.NormalizeClient(input.HLC, input.UpdatedAt, serverNow, deviceID, serverNow, MaxClockSkew)
+	logicalAt := time.Unix(0, timestamp.Physical).UTC()
 	return service.annotations.CreateAnnotation(ctx, userID, Annotation{
 		ID:            input.ID,
 		FileID:        input.FileID,
@@ -179,10 +187,12 @@ func (service *Service) CreateAnnotation(ctx context.Context, userID uuid.UUID, 
 		Color:         color,
 		Excerpt:       excerpt,
 		Body:          body,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		CreatedAt:     logicalAt,
+		UpdatedAt:     logicalAt,
+		HLC:           timestamp.String(),
 		DeviceID:      deviceID,
 		ContentHash:   input.ContentHash,
+		JournalAt:     serverNow,
 	})
 }
 
@@ -221,12 +231,13 @@ func (service *Service) UpdateAnnotation(ctx context.Context, userID, annotation
 		return Annotation{}, err
 	}
 	patch.DeviceID = deviceID
-	now := service.now().UTC()
-	if patch.UpdatedAt != nil {
-		clamped := ClampFuture(*patch.UpdatedAt, now)
-		patch.UpdatedAt = &clamped
-	}
-	return service.annotations.UpdateAnnotation(ctx, userID, annotationID, patch, now)
+	serverNow := service.now().UTC()
+	timestamp := hlc.NormalizeClient(patch.HLC, patch.UpdatedAt, serverNow, deviceID, serverNow, MaxClockSkew)
+	logicalAt := time.Unix(0, timestamp.Physical).UTC()
+	patch.UpdatedAt = &logicalAt
+	patch.HLC = timestamp.String()
+	patch.JournalAt = serverNow
+	return service.annotations.UpdateAnnotation(ctx, userID, annotationID, patch, logicalAt)
 }
 
 // DeleteAnnotation удаляет аннотацию пользователя.
@@ -234,7 +245,7 @@ func (service *Service) DeleteAnnotation(ctx context.Context, userID, annotation
 	if annotationID == uuid.Nil {
 		return ValidationError("annotationId is required")
 	}
-	return service.annotations.DeleteAnnotation(ctx, userID, annotationID)
+	return service.annotations.DeleteAnnotation(ctx, userID, annotationID, service.now().UTC())
 }
 
 // ListAnnotations возвращает аннотации файла в порядке создания.

@@ -33,7 +33,7 @@ func (store *fakeAnnotationStore) UpdateAnnotation(_ context.Context, _, annotat
 	return Annotation{ID: annotationID}, nil
 }
 
-func (store *fakeAnnotationStore) DeleteAnnotation(context.Context, uuid.UUID, uuid.UUID) error {
+func (store *fakeAnnotationStore) DeleteAnnotation(context.Context, uuid.UUID, uuid.UUID, time.Time) error {
 	return nil
 }
 

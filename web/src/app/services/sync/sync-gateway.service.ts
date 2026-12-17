@@ -10,7 +10,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
-import { SyncClock } from '@app/services/sync/sync-clock.service';
+import { compareHlc, SyncClock } from '@app/services/sync/sync-clock.service';
 import { cfiFromLocator, isReaderLocator } from '@app/services/reading/reader-locator';
 import type { PositionDoc } from '@app/services/reading/reader-position';
 import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
@@ -43,6 +43,34 @@ function timeMs(value: unknown): number {
 function settingsUpdatedAt(data: Record<string, unknown> | undefined): string {
   const value = data?.['_updatedAt'];
   return typeof value === 'string' ? value : '';
+}
+
+function settingsHlc(data: Record<string, unknown> | undefined): string | undefined {
+  const value = data?.['_hlc'];
+  return typeof value === 'string' && value ? value : undefined;
+}
+
+function payloadHlc(value: unknown): string | undefined {
+  if (isRecord(value) && typeof value['hlc'] === 'string' && value['hlc']) {
+    return value['hlc'];
+  }
+  return undefined;
+}
+
+/** Сравнение HLC с fallback на updatedAt для старых записей. */
+function compareEntityClock(
+  leftHlc: string | undefined,
+  leftUpdatedAt: string | undefined,
+  rightHlc: string | undefined,
+  rightUpdatedAt: string | undefined,
+): number {
+  const hlcOrder = compareHlc(leftHlc, rightHlc);
+  if (hlcOrder !== null) {
+    return hlcOrder;
+  }
+  const leftTime = timeMs(leftUpdatedAt);
+  const rightTime = timeMs(rightUpdatedAt);
+  return leftTime < rightTime ? -1 : leftTime > rightTime ? 1 : 0;
 }
 
 /**
@@ -148,7 +176,7 @@ export class SyncGateway {
     this.schedulePoll();
   }
 
-  /** Сброс при logout: локальные per-user данные остаются на устройстве. */
+  /** Сброс при logout: локальные per-user данные остаются под своим userId. */
   reset(): void {
     this.epoch += 1;
     this.activeUserId = null;
@@ -190,12 +218,19 @@ export class SyncGateway {
       return;
     }
     const source = new EventSource('/api/v1/sync/events');
-    source.addEventListener('ready', () => {
+    const wake = (event?: MessageEvent): void => {
+      try {
+        const data = JSON.parse(String(event?.data ?? '{}')) as { serverHlc?: string };
+        if (data.serverHlc) {
+          this.clock.observeHlc(data.serverHlc, undefined);
+        }
+      } catch {
+        // Некорректный payload события не должен блокировать pull.
+      }
       void this.syncNow();
-    });
-    source.addEventListener('change', () => {
-      void this.syncNow();
-    });
+    };
+    source.addEventListener('ready', wake as EventListener);
+    source.addEventListener('change', wake as EventListener);
     this.eventSource = source;
   }
 
@@ -228,6 +263,7 @@ export class SyncGateway {
       operation: input.operation,
       baseVersion: input.baseVersion ?? 0,
       updatedAt: input.updatedAt,
+      ...(input.hlc ? { hlc: input.hlc } : {}),
       deviceId: this.device.id,
       ...(input.data !== undefined ? { data: input.data } : {}),
       createdAt: now,
@@ -363,6 +399,7 @@ export class SyncGateway {
       operation: doc.operation,
       baseVersion: doc.baseVersion,
       updatedAt: doc.updatedAt,
+      ...(doc.hlc ? { hlc: doc.hlc } : {}),
       deviceId: doc.deviceId,
       ...(doc.data !== undefined ? { data: doc.data } : {}),
     }));
@@ -382,7 +419,8 @@ export class SyncGateway {
       return false;
     }
     const results = response.results ?? [];
-    this.clock.observe(response.serverTime);
+    this.clock.observeHlc(response.serverHlc, response.serverTime);
+    let missingResult = false;
 
     if (!this.isCurrentSession(userId, epoch)) {
       return false;
@@ -393,8 +431,10 @@ export class SyncGateway {
       }
       const result = results.find((item) => item.operationId === doc.operationId);
       if (!result) {
+        missingResult = true;
         continue;
       }
+      this.observeEntityHlc(result.entity);
       const fresh = await this.outbox.findOne({ id: doc.id }, { async: true });
       if (!fresh || fresh.operationId !== doc.operationId) {
         // Пока запрос летел, сущность изменили повторно: свежую локальную
@@ -424,17 +464,36 @@ export class SyncGateway {
           result.error,
         );
       }
-      this.notifyApplied(userId, doc.entityType, doc.entityId, doc.operation);
+      this.notifyApplied(
+        userId,
+        doc.entityType,
+        doc.entityId,
+        doc.operation,
+        result.entity,
+      );
     }
     if (!this.isCurrentSession(userId, epoch)) {
       return false;
     }
     await this.refreshPendingCount(userId);
+    if (missingResult) {
+      // Сервер не вернул результат по части операций — они остались в outbox,
+      // планируем повторную доставку (идемпотентную по operationId).
+      this.schedulePush(SYNC_RETRY_MS);
+    }
     // Если операций было больше размера батча — продолжаем в этом же цикле.
     if (all.length > batchDocs.length) {
       this.syncAgain = true;
     }
     return true;
+  }
+
+  /** Наблюдает HLC из сущности ответа push/pull (receive-правило). */
+  private observeEntityHlc(raw: unknown): void {
+    const hlc = payloadHlc(raw) ?? (isRecord(raw) ? settingsHlc(raw) : undefined);
+    if (hlc) {
+      this.clock.observeHlc(hlc, undefined);
+    }
   }
 
   /**
@@ -481,7 +540,7 @@ export class SyncGateway {
         const response = await firstValueFrom(
           this.api.getApiV1SyncPull({ cursor, limit: PULL_PAGE_SIZE }),
         );
-        this.clock.observe(response.serverTime);
+        this.clock.observeHlc(response.serverHlc, response.serverTime);
         if (!this.isCurrentSession(userId, epoch)) {
           return false;
         }
@@ -534,6 +593,7 @@ export class SyncGateway {
     if (!entityType || !entityId) {
       return;
     }
+    this.observeEntityHlc(entry.payload);
     const pending = await this.outbox.findOne(
       { id: `${userId}:${entityType}:${entityId}` },
       { async: true },
@@ -548,12 +608,36 @@ export class SyncGateway {
         return;
       }
       const progress = entry.payload as reading_Progress;
-      // Неотправленная локальная правка не старше входящей — она сама сейчас уедет.
-      if (pending && timeMs(pending.updatedAt) >= timeMs(progress?.updatedAt)) {
+      this.observeEntityHlc(progress);
+      // Неотправленная локальная правка не старше входящей (HLC+updatedAt) —
+      // она сама сейчас уедет.
+      if (
+        pending &&
+        compareEntityClock(pending.hlc, pending.updatedAt, progress?.hlc, progress?.updatedAt) >= 0
+      ) {
         return;
       }
       await this.applyServerEntity(userId, entityType, entityId, progress);
       this.notifyApplied(userId, entityType, entityId, 'upsert');
+      return;
+    }
+
+    if (entityType === 'status') {
+      if (entry.operation === 'delete') {
+        this.notifyApplied(userId, entityType, entityId, 'delete');
+        return;
+      }
+      const record = entry.payload as Record<string, unknown> | undefined;
+      this.observeEntityHlc(record);
+      if (
+        pending &&
+        compareEntityClock(pending.hlc, pending.updatedAt, payloadHlc(record), record?.['updatedAt'] as string | undefined) >= 0
+      ) {
+        return;
+      }
+      // Локального стора статусов нет: событие обновляет кэш полок и
+      // открытые страницы через onDidApply, данные подтягиваются с сервера.
+      this.notifyApplied(userId, entityType, entityId, 'upsert', record);
       return;
     }
 
@@ -577,7 +661,11 @@ export class SyncGateway {
         return;
       }
       const annotation = entry.payload as reading_Annotation;
-      if (pending && timeMs(pending.updatedAt) >= timeMs(annotation?.updatedAt)) {
+      this.observeEntityHlc(annotation);
+      if (
+        pending &&
+        compareEntityClock(pending.hlc, pending.updatedAt, annotation?.hlc, annotation?.updatedAt) >= 0
+      ) {
         return;
       }
       await this.applyServerEntity(userId, entityType, entityId, annotation);
@@ -588,10 +676,16 @@ export class SyncGateway {
     if (entityType === 'settings') {
       const payload = isRecord(entry.payload) ? entry.payload : {};
       const serverSettings = isRecord(payload['settings']) ? payload['settings'] : {};
+      this.observeEntityHlc(serverSettings);
       const local = await this.settings.findOne({ id: userId }, { async: true });
       if (
         local?.dirty &&
-        timeMs(settingsUpdatedAt(local.data)) >= timeMs(settingsUpdatedAt(serverSettings))
+        compareEntityClock(
+          settingsHlc(local.data),
+          settingsUpdatedAt(local.data),
+          settingsHlc(serverSettings),
+          settingsUpdatedAt(serverSettings),
+        ) >= 0
       ) {
         return;
       }
@@ -628,6 +722,7 @@ export class SyncGateway {
         ...(cfi ? { cfi } : {}),
         fraction: progress.fraction ?? 0,
         updatedAt: progress.updatedAt,
+        ...(progress.hlc ? { hlc: progress.hlc } : {}),
         deviceId: progress.deviceId ?? '',
         dirty: false,
       });
@@ -636,7 +731,10 @@ export class SyncGateway {
 
     if (entityType === 'annotation') {
       if (isRecord(raw) && raw['deleted'] === true) {
-        await this.annotations.removeOne({ id: entityId });
+        const local = await this.annotations.findOne({ id: entityId }, { async: true });
+        if (!local || local.userId === userId) {
+          await this.annotations.removeOne({ id: entityId });
+        }
         return;
       }
       const annotation = raw as reading_Annotation;
@@ -658,6 +756,7 @@ export class SyncGateway {
         version: annotation.version ?? 1,
         createdAt: annotation.createdAt ?? existing?.createdAt ?? annotation.updatedAt,
         updatedAt: annotation.updatedAt,
+        ...(annotation.hlc ? { hlc: annotation.hlc } : {}),
         deviceId: annotation.deviceId ?? '',
         synced: true,
         dirty: false,
@@ -679,9 +778,16 @@ export class SyncGateway {
     entityType: OutboxDoc['entityType'],
     entityId: string,
     operation: OutboxDoc['operation'],
+    data?: unknown,
   ): void {
     for (const listener of this.applyListeners) {
-      listener({ userId, entityType, entityId, operation });
+      listener({
+        userId,
+        entityType,
+        entityId,
+        operation,
+        ...(data !== undefined ? { data } : {}),
+      });
     }
   }
 

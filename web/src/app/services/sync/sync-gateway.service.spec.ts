@@ -10,6 +10,7 @@ import { ReaderPositionService } from '@app/services/reading/reader-position';
 import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
 import { cfiLocator } from '@app/services/reading/reader-locator';
 import { SyncGateway } from './sync-gateway.service';
+import { SyncClock } from './sync-clock.service';
 
 const tick = async (): Promise<void> => {
   for (let i = 0; i < 8; i += 1) {
@@ -507,5 +508,94 @@ describe('SyncGateway', () => {
     expect(await positions.positionOf('file-dirty')).toMatchObject({
       locator: cfiLocator('cfi-local'),
     });
+  });
+
+  it('sends HLC in push operations and observes server HLC from responses', async () => {
+    const clock = TestBed.inject(SyncClock);
+    clock.resetForTests();
+    const stamp = clock.stamp();
+    await gateway.enqueue({
+      entityType: 'progress',
+      entityId: 'file-hlc',
+      operation: 'upsert',
+      updatedAt: stamp.updatedAt,
+      hlc: stamp.hlc,
+      data: { locator: cfiLocator('/6/2'), fraction: 0.3 },
+    });
+    const cycle = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    expect(body.operations[0].hlc).toBe(stamp.hlc);
+    const serverPhysical = (BigInt(Date.now()) + 1_000_000n) * 1_000_000n;
+    const serverHlc = `${serverPhysical.toString().padStart(20, '0')}:000000001:server`;
+    push.flush({
+      serverHlc,
+      serverTime: new Date(Date.now() + 1_000_000).toISOString(),
+      results: [{ operationId: body.operations[0].operationId, status: 'applied' }],
+      nextCursor: 1,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 1, hasMore: false, serverHlc });
+    await cycle;
+    expect(clock.stamp().hlc > serverHlc).toBe(true);
+  });
+
+  it('notifies listeners about pulled status changes without dropping them', async () => {
+    const events: string[] = [];
+    const unsubscribe = gateway.onDidApply((event) => {
+      if (event.entityType === 'status') {
+        events.push(`${event.operation}:${event.entityId}`);
+      }
+    });
+    try {
+      const cycle = gateway.syncNow();
+      await tick();
+      http
+        .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+        .flush({
+          changes: [
+            {
+              seq: 1,
+              entityType: 'status',
+              entityId: 'pub-1',
+              operation: 'upsert',
+              payload: {
+                publicationId: 'pub-1',
+                status: 'done',
+                updatedAt: '2026-12-12T11:00:00.000Z',
+                hlc: '00000175000000000000000000:000000000:device-a',
+              },
+            },
+          ],
+          nextCursor: 1,
+          hasMore: false,
+        });
+      await cycle;
+      expect(events).toEqual(['upsert:pub-1']);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('keeps an operation in the outbox when the push response has no result for it', async () => {
+    await gateway.enqueue({
+      entityType: 'progress',
+      entityId: 'file-missing-result',
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      data: { locator: cfiLocator('/6/2'), fraction: 0.2 },
+    });
+    const cycle = gateway.syncNow();
+    await tick();
+    http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 0, hasMore: false });
+    await cycle;
+    expect(gateway.pendingCount()).toBe(1);
   });
 });

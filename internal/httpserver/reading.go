@@ -27,6 +27,7 @@ type PutReadingProgressRequest struct {
 	Locator   json.RawMessage `json:"locator" swaggertype:"object"`
 	Fraction  float64         `json:"fraction"`
 	UpdatedAt *time.Time      `json:"updatedAt,omitempty"`
+	HLC       string          `json:"hlc,omitempty"`
 	DeviceID  string          `json:"deviceId,omitempty"`
 }
 
@@ -41,6 +42,8 @@ type PutReadingStatusRequest struct {
 	PublicationID uuid.UUID      `json:"publicationId"`
 	Status        reading.Status `json:"status"`
 	DeviceID      string         `json:"deviceId,omitempty"`
+	UpdatedAt     *time.Time     `json:"updatedAt,omitempty"`
+	HLC           string         `json:"hlc,omitempty"`
 }
 
 // ReadingProgressResponse — одна позиция чтения.
@@ -126,18 +129,22 @@ type CreateReadingAnnotationRequest struct {
 	// Excerpt — снимок выделенного текста (до 500 символов).
 	Excerpt string `json:"excerpt,omitempty"`
 	// Body — текст заметки (обязателен для kind=note, до 4000 символов).
-	Body     string `json:"body,omitempty"`
-	DeviceID string `json:"deviceId,omitempty"`
+	Body      string     `json:"body,omitempty"`
+	DeviceID  string     `json:"deviceId,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	HLC       string     `json:"hlc,omitempty"`
 }
 
 // PatchReadingAnnotationRequest — тело правки аннотации: меняются только
 // переданные поля (nil — не трогать). Локатор неизменен; непустой body у
 // выделения переводит его в заметку (kind=note).
 type PatchReadingAnnotationRequest struct {
-	AnnotationID uuid.UUID `json:"annotationId"`
-	Color        *string   `json:"color,omitempty"`
-	Body         *string   `json:"body,omitempty"`
-	DeviceID     string    `json:"deviceId,omitempty"`
+	AnnotationID uuid.UUID  `json:"annotationId"`
+	Color        *string    `json:"color,omitempty"`
+	Body         *string    `json:"body,omitempty"`
+	DeviceID     string     `json:"deviceId,omitempty"`
+	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
+	HLC          string     `json:"hlc,omitempty"`
 }
 
 // DeleteReadingAnnotationRequest — тело удаления аннотации.
@@ -203,6 +210,8 @@ func (s *Server) handleCreateReadingAnnotation(w http.ResponseWriter, r *http.Re
 		Body:          request.Body,
 		DeviceID:      request.DeviceID,
 		ContentHash:   file.Hash,
+		UpdatedAt:     request.UpdatedAt,
+		HLC:           request.HLC,
 	})
 	if err != nil {
 		s.writeReadingError(w, err, "create reading annotation")
@@ -236,9 +245,11 @@ func (s *Server) handlePatchReadingAnnotation(w http.ResponseWriter, r *http.Req
 		return
 	}
 	annotation, err := s.deps.ReadingState.UpdateAnnotation(r.Context(), user.ID, request.AnnotationID, reading.AnnotationPatch{
-		Color:    request.Color,
-		Body:     request.Body,
-		DeviceID: request.DeviceID,
+		Color:     request.Color,
+		Body:      request.Body,
+		DeviceID:  request.DeviceID,
+		UpdatedAt: request.UpdatedAt,
+		HLC:       request.HLC,
 	})
 	if err != nil {
 		s.writeReadingError(w, err, "patch reading annotation")
@@ -361,6 +372,7 @@ func (s *Server) handlePutReadingProgress(w http.ResponseWriter, r *http.Request
 		Locator:       request.Locator,
 		Fraction:      request.Fraction,
 		UpdatedAt:     request.UpdatedAt,
+		HLC:           request.HLC,
 		DeviceID:      request.DeviceID,
 		ContentHash:   file.Hash,
 	})
@@ -496,6 +508,8 @@ func (s *Server) handlePutReadingStatus(w http.ResponseWriter, r *http.Request) 
 		Status:        request.Status,
 		ContentHash:   contentHash,
 		DeviceID:      request.DeviceID,
+		UpdatedAt:     request.UpdatedAt,
+		HLC:           request.HLC,
 	})
 	if err != nil {
 		s.writeReadingError(w, err, "save reading status")

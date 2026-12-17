@@ -5435,11 +5435,17 @@ const docTemplate = `{
                 "fileId": {
                     "type": "string"
                 },
+                "hlc": {
+                    "type": "string"
+                },
                 "kind": {
                     "$ref": "#/definitions/reading.AnnotationKind"
                 },
                 "locator": {
                     "type": "object"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -5612,6 +5618,12 @@ const docTemplate = `{
                 },
                 "deviceId": {
                     "type": "string"
+                },
+                "hlc": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -5627,6 +5639,9 @@ const docTemplate = `{
                 "fraction": {
                     "type": "number"
                 },
+                "hlc": {
+                    "type": "string"
+                },
                 "locator": {
                     "type": "object"
                 },
@@ -5641,11 +5656,17 @@ const docTemplate = `{
                 "deviceId": {
                     "type": "string"
                 },
+                "hlc": {
+                    "type": "string"
+                },
                 "publicationId": {
                     "type": "string"
                 },
                 "status": {
                     "$ref": "#/definitions/reading.Status"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -6085,6 +6106,9 @@ const docTemplate = `{
                 "fileId": {
                     "type": "string"
                 },
+                "hlc": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -6162,6 +6186,10 @@ const docTemplate = `{
                 "fraction": {
                     "type": "number"
                 },
+                "hlc": {
+                    "description": "HLC — гибридная метка LWW (physical:logical:deviceId); updatedAt\nостаётся для отображения и обратной совместимости.",
+                    "type": "string"
+                },
                 "locator": {
                     "type": "object"
                 },
@@ -6196,6 +6224,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "deviceId": {
+                    "type": "string"
+                },
+                "hlc": {
                     "type": "string"
                 },
                 "publicationId": {
@@ -6311,6 +6342,10 @@ const docTemplate = `{
                     "description": "Reset=true — курсор клиента больше текущего max(seq) журнала\n(например, после restore users.sqlite из резервной копии): клиент\nдолжен сбросить локальный курсор и выполнить полную синхронизацию.",
                     "type": "boolean"
                 },
+                "serverHlc": {
+                    "description": "ServerHLC — текущая Hybrid Logical Clock сервера; клиент применяет\nreceive-правило, чтобы его следующие метки были причинно позже.",
+                    "type": "string"
+                },
                 "serverTime": {
                     "description": "ServerTime — серверное время ответа; клиент по нему правит смещение\nсвоих часов для LWW-меток.",
                     "type": "string"
@@ -6352,6 +6387,9 @@ const docTemplate = `{
                 "entityType": {
                     "$ref": "#/definitions/syncer.EntityType"
                 },
+                "hlc": {
+                    "type": "string"
+                },
                 "operation": {
                     "$ref": "#/definitions/syncer.Operation"
                 },
@@ -6377,6 +6415,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/syncer.OperationResult"
                     }
+                },
+                "serverHlc": {
+                    "description": "ServerHLC — текущая HLC сервера для receive-правила клиента.",
+                    "type": "string"
                 },
                 "serverTime": {
                     "description": "ServerTime — серверное время ответа (калибровка часов клиента).",

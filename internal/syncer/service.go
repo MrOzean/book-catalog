@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/hlc"
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/users"
 )
@@ -47,6 +49,7 @@ type Service struct {
 	eventsMu         sync.Mutex
 	eventsNextID     int64
 	eventSubscribers map[int64]eventSubscriber
+	opLocks          sync.Map
 }
 
 // NewService создаёт сервис синхронизации. files и publications могут быть
@@ -68,6 +71,15 @@ func NewService(
 	}
 }
 
+// ServerHLC возвращает текущую HLC сервера для receive-правила клиента.
+func (service *Service) ServerHLC() string {
+	return hlc.Now(service.now().UTC(), "server").String()
+}
+
+func (service *Service) serverHLCAt(now time.Time) string {
+	return hlc.Now(now, "server").String()
+}
+
 // Pull возвращает страницу изменений пользователя после cursor.
 func (service *Service) Pull(ctx context.Context, userID uuid.UUID, cursor int64, limit int) (PullResponse, error) {
 	if cursor < 0 {
@@ -85,11 +97,13 @@ func (service *Service) Pull(ctx context.Context, userID uuid.UUID, cursor int64
 			return PullResponse{}, err
 		}
 		if cursor > lastSeq {
+			now := service.now().UTC()
 			return PullResponse{
 				Changes:    []Entry{},
 				NextCursor: lastSeq,
 				Reset:      true,
-				ServerTime: service.now().UTC(),
+				ServerTime: now,
+				ServerHLC:  service.serverHLCAt(now),
 			}, nil
 		}
 	}
@@ -97,7 +111,8 @@ func (service *Service) Pull(ctx context.Context, userID uuid.UUID, cursor int64
 	if err != nil {
 		return PullResponse{}, err
 	}
-	response := PullResponse{Changes: entries, NextCursor: cursor, ServerTime: service.now().UTC()}
+	now := service.now().UTC()
+	response := PullResponse{Changes: entries, NextCursor: cursor, ServerTime: now, ServerHLC: service.serverHLCAt(now)}
 	if len(entries) > limit {
 		response.Changes = entries[:limit]
 		response.HasMore = true
@@ -159,8 +174,38 @@ func (service *Service) Push(ctx context.Context, userID uuid.UUID, batch PushBa
 	if err != nil {
 		return PushResponse{}, err
 	}
-	response.ServerTime = service.now().UTC()
+	now := service.now().UTC()
+	response.ServerTime = now
+	response.ServerHLC = service.serverHLCAt(now)
 	return response, nil
+}
+
+// lockOperation сериализует параллельные доставки одной операции, чтобы
+// повторный push не успел примениться дважды до записи кэша идемпотентности.
+func (service *Service) lockOperation(userID uuid.UUID, operationID string) func() {
+	key := userID.String() + ":" + operationID
+	value, _ := service.opLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return func() {
+		mu.Unlock()
+		service.opLocks.Delete(key)
+	}
+}
+
+// normalizeOperationForHash приводит операцию к каноническому виду для хэша
+// идемпотентности: deviceId уже подставлен из батча, data сжата без пробелов.
+func normalizeOperationForHash(op PushOperation, deviceID string) (PushOperation, error) {
+	normalized := op
+	normalized.DeviceID = deviceID
+	if len(op.Data) > 0 {
+		var compacted bytes.Buffer
+		if err := json.Compact(&compacted, op.Data); err != nil {
+			return PushOperation{}, ValidationError("operation data must be valid JSON")
+		}
+		normalized.Data = json.RawMessage(compacted.Bytes())
+	}
+	return normalized, nil
 }
 
 // ValidationError — некорректный запрос pull/push (мапится HTTP-слоем в 400).
@@ -198,12 +243,19 @@ func (service *Service) applyIdempotent(
 		return OperationResult{}, ValidationError("baseVersion must be >= 0")
 	}
 
-	payload, err := json.Marshal(op)
+	normalized, err := normalizeOperationForHash(op, deviceID)
+	if err != nil {
+		return OperationResult{}, err
+	}
+	payload, err := json.Marshal(normalized)
 	if err != nil {
 		return OperationResult{}, ValidationError("invalid operation payload")
 	}
 	digest := sha256.Sum256(payload)
 	requestHash := hex.EncodeToString(digest[:])
+
+	unlock := service.lockOperation(userID, op.OperationID)
+	defer unlock()
 
 	processed, err := service.store.GetProcessed(ctx, userID, op.OperationID)
 	if err != nil {
@@ -241,10 +293,26 @@ func (service *Service) apply(ctx context.Context, userID uuid.UUID, op PushOper
 	case EntityAnnotation:
 		return service.applyAnnotation(ctx, userID, op, deviceID)
 	case EntitySettings:
-		return service.applySettings(ctx, userID, op)
+		return service.applySettings(ctx, userID, op, deviceID)
 	default:
 		return OperationResult{}, ValidationError("unsupported entityType")
 	}
+}
+
+func operationHLC(op PushOperation, deviceID string, now time.Time) hlc.Timestamp {
+	return hlc.NormalizeClient(op.HLC, op.UpdatedAt, now, deviceID, now, reading.MaxClockSkew)
+}
+
+func tombstoneHLC(tombstone *Tombstone) hlc.Timestamp {
+	if tombstone == nil {
+		return hlc.Zero
+	}
+	if tombstone.HLC != "" {
+		if parsed, err := hlc.Parse(tombstone.HLC); err == nil {
+			return parsed
+		}
+	}
+	return hlc.FromTime(tombstone.DeletedAt, "")
 }
 
 type progressPushData struct {
@@ -254,13 +322,20 @@ type progressPushData struct {
 }
 
 func (service *Service) applyProgress(ctx context.Context, userID uuid.UUID, op PushOperation, deviceID string) (OperationResult, error) {
+	now := service.now().UTC()
+	timestamp := operationHLC(op, deviceID, now)
 	if op.Operation == OpDelete {
-		err := service.reading.DeleteProgress(ctx, userID, op.EntityID)
-		if errors.Is(err, reading.ErrProgressNotFound) {
-			return OperationResult{OperationID: op.OperationID, Status: StatusApplied}, nil
-		}
+		result, err := service.reading.DeleteProgressSync(ctx, userID, reading.DeleteProgressInput{
+			FileID:    op.EntityID,
+			DeviceID:  deviceID,
+			UpdatedAt: op.UpdatedAt,
+			HLC:       timestamp.String(),
+		})
 		if err != nil {
-			return OperationResult{}, err
+			return rejectOnValidation(err, op.OperationID)
+		}
+		if result.Existed && !result.Applied {
+			return conflictResult(op.OperationID, result.Progress)
 		}
 		return OperationResult{OperationID: op.OperationID, Status: StatusApplied}, nil
 	}
@@ -269,22 +344,22 @@ func (service *Service) applyProgress(ctx context.Context, userID uuid.UUID, op 
 	if err := decodePushData(op.Data, &data); err != nil {
 		return OperationResult{}, err
 	}
-	// Удалённый прогресс не воскрешаем офлайн-правкой, сделанной до удаления.
-	// Новая позиция после «начать заново» имеет метку позже tombstone.
-	if deletedAt, deleted, err := service.store.LastDeleteTime(ctx, userID, EntityProgress, op.EntityID); err != nil {
+	// Удалённый прогресс не воскрешаем офлайн-правкой, сделанной до
+	// удаления. Новая позиция после «начать заново» имеет HLC позже tombstone.
+	tombstone, err := service.store.LastTombstone(ctx, userID, EntityProgress, op.EntityID)
+	if err != nil {
 		return OperationResult{}, err
-	} else if deleted {
-		effectiveAt := service.now().UTC()
-		if op.UpdatedAt != nil {
-			effectiveAt = reading.ClampFuture(*op.UpdatedAt, effectiveAt)
+	}
+	if tombstone != nil && !timestamp.After(tombstoneHLC(tombstone)) {
+		encoded, marshalErr := json.Marshal(map[string]any{
+			"fileId":  op.EntityID,
+			"deleted": true,
+			"hlc":     tombstone.HLC,
+		})
+		if marshalErr != nil {
+			return OperationResult{}, marshalErr
 		}
-		if !effectiveAt.After(deletedAt) {
-			encoded, marshalErr := json.Marshal(map[string]any{"fileId": op.EntityID, "deleted": true})
-			if marshalErr != nil {
-				return OperationResult{}, marshalErr
-			}
-			return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: encoded}, nil
-		}
+		return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: encoded}, nil
 	}
 	if service.files == nil {
 		return OperationResult{}, errors.New("file resolver is not configured")
@@ -303,6 +378,7 @@ func (service *Service) applyProgress(ctx context.Context, userID uuid.UUID, op 
 		Locator:       data.Locator,
 		Fraction:      data.Fraction,
 		UpdatedAt:     op.UpdatedAt,
+		HLC:           timestamp.String(),
 		DeviceID:      deviceID,
 		ContentHash:   file.Hash,
 	})
@@ -333,6 +409,8 @@ func (service *Service) applyStatus(ctx context.Context, userID uuid.UUID, op Pu
 		}
 		target = data.Status
 	}
+	now := service.now().UTC()
+	timestamp := operationHLC(op, deviceID, now)
 	var contentHash string
 	if target != reading.StatusNone && service.publications != nil {
 		publication, err := service.publications.GetPublication(ctx, op.EntityID)
@@ -346,22 +424,37 @@ func (service *Service) applyStatus(ctx context.Context, userID uuid.UUID, op Pu
 			contentHash = publication.File.Hash
 		}
 	}
-	if target != reading.StatusNone && op.UpdatedAt != nil {
-		// LWW для статуса: (updatedAt, deviceId); равенство обеих меток —
-		// повторная доставка той же операции, ничего не пишем.
-		incoming := reading.ClampFuture(*op.UpdatedAt, service.now().UTC())
-		existing, err := service.reading.GetStatus(ctx, userID, op.EntityID)
-		if err == nil && (existing.UpdatedAt.After(incoming) ||
-			(existing.UpdatedAt.Equal(incoming) && existing.DeviceID >= deviceID)) {
+	tombstone, err := service.store.LastTombstone(ctx, userID, EntityStatus, op.EntityID)
+	if err != nil {
+		return OperationResult{}, err
+	}
+	if target != reading.StatusNone && tombstone != nil && !timestamp.After(tombstoneHLC(tombstone)) {
+		encoded, marshalErr := json.Marshal(map[string]any{
+			"publicationId": op.EntityID,
+			"deleted":       true,
+			"hlc":           tombstone.HLC,
+		})
+		if marshalErr != nil {
+			return OperationResult{}, marshalErr
+		}
+		return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: encoded}, nil
+	}
+	existing, err := service.reading.GetStatus(ctx, userID, op.EntityID)
+	if err == nil {
+		existingHLC := existing.HLC
+		if existingHLC == "" {
+			existingHLC = hlc.FromTime(existing.UpdatedAt, existing.DeviceID).String()
+		}
+		existingTimestamp, parseErr := hlc.Parse(existingHLC)
+		if parseErr == nil && !timestamp.After(existingTimestamp) {
 			encoded, marshalErr := json.Marshal(existing)
 			if marshalErr != nil {
 				return OperationResult{}, marshalErr
 			}
 			return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: encoded}, nil
 		}
-		if err != nil && !errors.Is(err, reading.ErrStatusNotFound) {
-			return OperationResult{}, err
-		}
+	} else if !errors.Is(err, reading.ErrStatusNotFound) {
+		return OperationResult{}, err
 	}
 	record, err := service.reading.PutStatus(ctx, userID, reading.StatusInput{
 		PublicationID: op.EntityID,
@@ -369,6 +462,7 @@ func (service *Service) applyStatus(ctx context.Context, userID uuid.UUID, op Pu
 		ContentHash:   contentHash,
 		DeviceID:      deviceID,
 		UpdatedAt:     op.UpdatedAt,
+		HLC:           timestamp.String(),
 	})
 	if err != nil {
 		return rejectOnValidation(err, op.OperationID)
@@ -408,9 +502,9 @@ func (service *Service) applyAnnotation(ctx context.Context, userID uuid.UUID, o
 	// Tombstone-гард: если аннотация была удалена на сервере, поздняя по seq
 	// правка из офлайн-очереди не должна молча воскрешать её (возврат
 	// конфликта заставляет клиент удалить локальную копию).
-	if _, deleted, err := service.store.LastDeleteTime(ctx, userID, EntityAnnotation, op.EntityID); err != nil {
+	if tombstone, err := service.store.LastTombstone(ctx, userID, EntityAnnotation, op.EntityID); err != nil {
 		return OperationResult{}, err
-	} else if deleted {
+	} else if tombstone != nil {
 		encoded, err := json.Marshal(map[string]any{"id": op.EntityID, "deleted": true})
 		if err != nil {
 			return OperationResult{}, err
@@ -434,6 +528,7 @@ func (service *Service) applyAnnotation(ctx context.Context, userID uuid.UUID, o
 			DeviceID:    deviceID,
 			BaseVersion: op.BaseVersion,
 			UpdatedAt:   op.UpdatedAt,
+			HLC:         op.HLC,
 		})
 		if errors.Is(err, reading.ErrAnnotationVersionConflict) {
 			current, getErr := service.reading.GetAnnotation(ctx, userID, op.EntityID)
@@ -480,6 +575,7 @@ func (service *Service) applyAnnotation(ctx context.Context, userID uuid.UUID, o
 		DeviceID:      deviceID,
 		ContentHash:   file.Hash,
 		UpdatedAt:     op.UpdatedAt,
+		HLC:           op.HLC,
 	})
 	if err != nil {
 		return rejectOnValidation(err, op.OperationID)
@@ -487,7 +583,7 @@ func (service *Service) applyAnnotation(ctx context.Context, userID uuid.UUID, o
 	return appliedEntityResult(op.OperationID, created)
 }
 
-func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op PushOperation) (OperationResult, error) {
+func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op PushOperation, deviceID string) (OperationResult, error) {
 	if op.Operation == OpDelete {
 		return OperationResult{}, ValidationError("settings delete is not supported")
 	}
@@ -504,6 +600,18 @@ func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op 
 		return OperationResult{}, ValidationError("settings must be a JSON object")
 	}
 	canonical := append(json.RawMessage(nil), op.Data...)
+	rawHLC, _ := incoming["_hlc"].(string)
+	if rawHLC != "" {
+		normalized := hlc.NormalizeClient(rawHLC, nil, now, deviceID, now, reading.MaxClockSkew)
+		if normalized.String() != rawHLC {
+			incoming["_hlc"] = normalized.String()
+			encoded, marshalErr := json.Marshal(incoming)
+			if marshalErr != nil {
+				return OperationResult{}, marshalErr
+			}
+			canonical = encoded
+		}
+	}
 	if rawTimestamp, ok := incoming["_updatedAt"].(string); ok {
 		if parsed, err := time.Parse(time.RFC3339Nano, rawTimestamp); err == nil {
 			clamped := reading.ClampFuture(parsed, now)
@@ -527,8 +635,9 @@ func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op 
 	if len(current) > 0 {
 		var stored map[string]any
 		if err := json.Unmarshal(current, &stored); err == nil {
-			// Равная метка — повторная доставка того же документа.
-			if compareSettingsTimestamp(settingsTimestamp(stored), settingsTimestamp(incoming)) >= 0 {
+			// HLC предпочтительнее; старые документы без _hlc сравниваются
+			// по _updatedAt. Равная метка — повторная доставка того же документа.
+			if compareSettingsClock(stored, incoming) >= 0 {
 				return OperationResult{OperationID: op.OperationID, Status: StatusConflict, Entity: current}, nil
 			}
 		}
@@ -546,6 +655,25 @@ func (service *Service) applySettings(ctx context.Context, userID uuid.UUID, op 
 func settingsTimestamp(document map[string]any) string {
 	value, _ := document["_updatedAt"].(string)
 	return value
+}
+
+func settingsHLC(document map[string]any) string {
+	value, _ := document["_hlc"].(string)
+	return value
+}
+
+func compareSettingsClock(stored, incoming map[string]any) int {
+	storedHLC := settingsHLC(stored)
+	incomingHLC := settingsHLC(incoming)
+	if storedHLC != "" && incomingHLC != "" {
+		if left, leftErr := hlc.Parse(storedHLC); leftErr == nil {
+			if right, rightErr := hlc.Parse(incomingHLC); rightErr == nil {
+				return hlc.Compare(left, right)
+			}
+		}
+		return strings.Compare(storedHLC, incomingHLC)
+	}
+	return compareSettingsTimestamp(settingsTimestamp(stored), settingsTimestamp(incoming))
 }
 
 // compareSettingsTimestamp сравнивает ISO-метки времени: сначала как

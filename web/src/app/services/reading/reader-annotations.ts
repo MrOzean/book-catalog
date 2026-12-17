@@ -32,6 +32,8 @@ export interface ReaderAnnotationDoc {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** HLC правки (physical:logical:deviceId). */
+  hlc?: string;
   deviceId: string;
   /** Сервер уже знает об аннотации (false — при flush нужен POST). */
   synced: boolean;
@@ -88,6 +90,7 @@ export function docFromServer(
     version: raw.version ?? 1,
     createdAt: raw.createdAt ?? '',
     updatedAt: raw.updatedAt ?? '',
+    ...(raw.hlc ? { hlc: raw.hlc } : {}),
     deviceId: raw.deviceId ?? '',
     synced: true,
     dirty: false,
@@ -199,7 +202,7 @@ export class ReaderAnnotationsStore {
       return null;
     }
     await this.collection.ready();
-    const now = this.clock.now();
+    const stamp = this.clock.stamp();
     const doc: ReaderAnnotationDoc = {
       id: newLocalId(),
       userId: this.ownerId(),
@@ -210,8 +213,9 @@ export class ReaderAnnotationsStore {
       excerpt: input.excerpt ?? '',
       body: input.body ?? '',
       version: 0,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: stamp.updatedAt,
+      updatedAt: stamp.updatedAt,
+      hlc: stamp.hlc,
       deviceId: this.device.id,
       synced: false,
       dirty: true,
@@ -237,12 +241,14 @@ export class ReaderAnnotationsStore {
       return null;
     }
     const body = patch.body ?? doc.body;
+    const stamp = this.clock.stamp();
     const next: ReaderAnnotationDoc = {
       ...doc,
       color: patch.color ?? doc.color,
       body,
       kind: doc.kind === 'highlight' && body.trim() ? 'note' : doc.kind,
-      updatedAt: this.clock.now(),
+      updatedAt: stamp.updatedAt,
+      hlc: stamp.hlc,
       dirty: true,
     };
     await this.put(next);
@@ -269,14 +275,15 @@ export class ReaderAnnotationsStore {
       await this.sync.cancel('annotation', id);
       return true;
     }
-    const updatedAt = this.clock.now();
-    await this.put({ ...doc, deleted: true, dirty: true, updatedAt });
+    const stamp = this.clock.stamp();
+    await this.put({ ...doc, deleted: true, dirty: true, updatedAt: stamp.updatedAt, hlc: stamp.hlc });
     await this.sync.enqueue({
       entityType: 'annotation',
       entityId: id,
       operation: 'delete',
       baseVersion: doc.version,
-      updatedAt,
+      updatedAt: stamp.updatedAt,
+      hlc: stamp.hlc,
     });
     void this.flush();
     return true;
@@ -297,6 +304,7 @@ export class ReaderAnnotationsStore {
       operation: 'upsert',
       baseVersion: doc.synced ? doc.version : 0,
       updatedAt: doc.updatedAt,
+      ...(doc.hlc ? { hlc: doc.hlc } : {}),
       data: {
         fileId: doc.fileId,
         kind: doc.kind,

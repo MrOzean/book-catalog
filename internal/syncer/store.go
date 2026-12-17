@@ -84,36 +84,61 @@ func (store *Store) LastSeq(ctx context.Context, userID uuid.UUID) (int64, error
 	return seq, nil
 }
 
-// LastDeleteTime проверяет последнее событие сущности: если это tombstone
-// (delete), возвращает его время. Нужен push, чтобы отложенная правка с
-// другого устройства не воскрешала удалённую запись при clock skew.
-func (store *Store) LastDeleteTime(
+// Tombstone — последнее удаление сущности в журнале.
+type Tombstone struct {
+	HLC       string
+	DeletedAt time.Time
+	CreatedAt time.Time
+}
+
+// LastTombstone проверяет последнее событие сущности: если это tombstone
+// (delete), возвращает его HLC/время. Нужен push, чтобы отложенная правка
+// с другого устройства не воскрешала удалённую запись.
+func (store *Store) LastTombstone(
 	ctx context.Context,
 	userID uuid.UUID,
 	entityType EntityType,
 	entityID uuid.UUID,
-) (time.Time, bool, error) {
+) (*Tombstone, error) {
 	var (
 		operation    string
+		payload      string
 		createdNanos int64
 	)
 	err := store.db.Reader().QueryRowContext(ctx, `
-		SELECT operation, created_at
+		SELECT operation, payload, created_at
 		FROM sync_journal
 		WHERE user_id = ? AND entity_type = ? AND entity_id = ?
 		ORDER BY seq DESC
 		LIMIT 1
-	`, sqlite.EncodeUUID(userID), string(entityType), sqlite.EncodeUUID(entityID)).Scan(&operation, &createdNanos)
+	`, sqlite.EncodeUUID(userID), string(entityType), sqlite.EncodeUUID(entityID)).Scan(&operation, &payload, &createdNanos)
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("query last sync event: %w", err)
+		return nil, fmt.Errorf("query last sync event: %w", err)
 	}
 	if Operation(operation) != OpDelete {
-		return time.Time{}, false, nil
+		return nil, nil
 	}
-	return time.Unix(0, createdNanos).UTC(), true, nil
+	tombstone := &Tombstone{CreatedAt: time.Unix(0, createdNanos).UTC()}
+	if payload != "" {
+		var body map[string]any
+		if json.Unmarshal([]byte(payload), &body) == nil {
+			if rawHLC, ok := body["hlc"].(string); ok {
+				tombstone.HLC = rawHLC
+			}
+			if rawDeletedAt, ok := body["deletedAt"].(string); ok {
+				if parsed, err := time.Parse(time.RFC3339Nano, rawDeletedAt); err == nil {
+					tombstone.DeletedAt = parsed.UTC()
+				}
+			}
+		}
+	}
+	if tombstone.DeletedAt.IsZero() {
+		tombstone.DeletedAt = tombstone.CreatedAt
+	}
+	return tombstone, nil
 }
 
 // ProcessedOperation — сохранённый ответ ранее обработанной push-операции.

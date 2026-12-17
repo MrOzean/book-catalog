@@ -120,6 +120,33 @@ describe('LoginPage', () => {
     http.verify();
   });
 
+  it('restarts sync pull after a successful password login', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    await tick();
+    http.expectOne('/api/v1/auth/me').flush({ error: 'unauthorized' }, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/v1/auth/methods').flush({ password: true, oidc: false });
+    await tick();
+
+    fixture.componentInstance['login'] = 'reader';
+    fixture.componentInstance['password'] = 'secret-pass';
+    const submitting = fixture.componentInstance['submit']();
+    await tick();
+    http
+      .expectOne('/api/v1/auth/login')
+      .flush({ id: 'u1', login: 'reader', role: 'reader' });
+    await tick();
+    http
+      .expectOne('/api/v1/auth/me')
+      .flush({ id: 'u1', login: 'reader', role: 'reader' });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 0, hasMore: false });
+    await submitting;
+    http.verify();
+  });
+
   it('shows a linking hint when the OIDC login conflicts with an existing user', async () => {
     const fixture = await setup({ error: 'oidc_login_taken' });
     const http = TestBed.inject(HttpTestingController);

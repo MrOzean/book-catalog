@@ -42,12 +42,21 @@ export class ReaderProgressService {
     ]);
     const serverPosition: ReaderPosition | null =
       server && isReaderLocator(server.locator) && server.updatedAt
-        ? { locator: server.locator, fraction: server.fraction ?? 0, updatedAt: server.updatedAt }
+        ? {
+            locator: server.locator,
+            fraction: server.fraction ?? 0,
+            updatedAt: server.updatedAt,
+            ...(server.hlc ? { hlc: server.hlc } : {}),
+            ...(server.deviceId ? { deviceId: server.deviceId } : {}),
+          }
         : null;
     const winner = pickFresher(local, serverPosition);
     if (winner && winner === serverPosition) {
       await this.positions
-        .save(fileId, serverPosition.locator, serverPosition.fraction, serverPosition.updatedAt)
+        .save(fileId, serverPosition.locator, serverPosition.fraction, serverPosition.updatedAt, {
+          hlc: serverPosition.hlc,
+          deviceId: serverPosition.deviceId,
+        })
         .catch(() => null);
     }
     return winner;
@@ -117,6 +126,7 @@ export class ReaderProgressService {
             entityId: position.fileId,
             operation: 'upsert',
             updatedAt: saved.updatedAt,
+            ...(saved.hlc ? { hlc: saved.hlc } : {}),
             data: {
               locator: position.locator,
               fraction: position.fraction,

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookcatalog/internal/hlc"
 )
 
 // ReadDoneFraction — порог fraction, при достижении которого публикация
@@ -97,7 +99,10 @@ type Progress struct {
 	// для cursor-sync M3.
 	Version   int64     `json:"version"`
 	UpdatedAt time.Time `json:"updatedAt"`
-	DeviceID  string    `json:"deviceId,omitempty"`
+	// HLC — гибридная метка LWW (physical:logical:deviceId); updatedAt
+	// остаётся для отображения и обратной совместимости.
+	HLC      string `json:"hlc,omitempty"`
+	DeviceID string `json:"deviceId,omitempty"`
 	// ContentHash — xxh64 содержимого файла на момент записи (пусто, если
 	// хэш ещё не вычислен). Служебное поле для reconciler'а, в JSON не
 	// отдаётся.
@@ -109,7 +114,11 @@ type StatusRecord struct {
 	PublicationID uuid.UUID `json:"publicationId"`
 	Status        Status    `json:"status"`
 	UpdatedAt     time.Time `json:"updatedAt"`
+	HLC           string    `json:"hlc,omitempty"`
 	DeviceID      string    `json:"deviceId,omitempty"`
+	// ServerTime — серверное время записи (не отдаётся в JSON), для
+	// created_at журнала синхронизации; не влияет на LWW.
+	ServerTime time.Time `json:"-"`
 	// ContentHash — хэш «главного» файла публикации (см. Progress.ContentHash).
 	ContentHash string `json:"-"`
 }
@@ -146,6 +155,7 @@ type ProgressInput struct {
 	// UpdatedAt опционален: клиент с честными часами передаёт время своей
 	// правки для LWW; без него берётся серверное «сейчас».
 	UpdatedAt *time.Time
+	HLC       string
 	DeviceID  string
 	// ContentHash — хэш содержимого файла из каталога (может быть пустым,
 	// если хэш ещё не вычислен фоновой задачей).
@@ -161,6 +171,25 @@ type StatusInput struct {
 	ContentHash   string
 	DeviceID      string
 	UpdatedAt     *time.Time
+	HLC           string
+}
+
+// DeleteProgressInput — управляемое LWW-удаление прогресса из sync push.
+type DeleteProgressInput struct {
+	FileID    uuid.UUID
+	DeviceID  string
+	UpdatedAt *time.Time
+	HLC       string
+}
+
+// DeleteProgressResult — результат LWW-удаления прогресса.
+type DeleteProgressResult struct {
+	// Progress — актуальная серверная позиция (при откате stale-удаления)
+	// либо удалённая позиция; Used=false значит, что применять нечего (404).
+	Progress    Progress
+	Applied     bool
+	Existed     bool
+	MarkChanged bool
 }
 
 // SaveProgressResult — итог LWW-upsert прогресса.
@@ -245,6 +274,10 @@ type Store interface {
 	// DeleteProgress удаляет позицию файла с пересчётом read_marks;
 	// ErrProgressNotFound при отсутствии.
 	DeleteProgress(ctx context.Context, userID, fileID uuid.UUID) (MarkChange, error)
+	// DeleteProgressAt удаляет позицию по правилам LWW HLC: stale-удаление
+	// не применяется и возвращает актуальную позицию. Tombstone пишется с
+	// серверным created_at и HLC удаления.
+	DeleteProgressAt(ctx context.Context, userID uuid.UUID, input DeleteProgressInput, deleteHLC hlc.Timestamp, now time.Time) (DeleteProgressResult, error)
 	// ListContinue возвращает последнюю позицию каждой публикации
 	// (группировка по publication_id), свежие первыми.
 	ListContinue(ctx context.Context, userID uuid.UUID, page PageRequest) (ProgressPage, error)
@@ -325,10 +358,8 @@ func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input
 	}
 
 	now := service.now().UTC()
-	updatedAt := now
-	if input.UpdatedAt != nil {
-		updatedAt = ClampFuture(*input.UpdatedAt, now)
-	}
+	timestamp := hlc.NormalizeClient(input.HLC, input.UpdatedAt, now, deviceID, now, MaxClockSkew)
+	updatedAt := time.Unix(0, timestamp.Physical).UTC()
 	result, err := service.store.SaveProgress(ctx, userID, Progress{
 		FileID:        input.FileID,
 		PublicationID: input.PublicationID,
@@ -336,6 +367,7 @@ func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input
 		Locator:       locator,
 		Fraction:      input.Fraction,
 		UpdatedAt:     updatedAt,
+		HLC:           timestamp.String(),
 		DeviceID:      deviceID,
 		ContentHash:   input.ContentHash,
 	}, service.sessionGap, now)
@@ -379,6 +411,35 @@ func (service *Service) DeleteProgress(ctx context.Context, userID, fileID uuid.
 	return nil
 }
 
+// DeleteProgressSync применяет удаление прогресса из sync push по HLC LWW:
+// удаление с меткой старше сохранённой позиции отклоняется.
+func (service *Service) DeleteProgressSync(
+	ctx context.Context,
+	userID uuid.UUID,
+	input DeleteProgressInput,
+) (DeleteProgressResult, error) {
+	if input.FileID == uuid.Nil {
+		return DeleteProgressResult{}, ValidationError("fileId is required")
+	}
+	deviceID, err := validateDeviceID(input.DeviceID)
+	if err != nil {
+		return DeleteProgressResult{}, err
+	}
+	now := service.now().UTC()
+	timestamp := hlc.NormalizeClient(input.HLC, input.UpdatedAt, now, deviceID, now, MaxClockSkew)
+	result, err := service.store.DeleteProgressAt(ctx, userID, DeleteProgressInput{
+		FileID:   input.FileID,
+		DeviceID: deviceID,
+	}, timestamp, now)
+	if err != nil {
+		return DeleteProgressResult{}, err
+	}
+	if result.MarkChanged {
+		service.notifyReadChange(ctx, result.Progress.PublicationID)
+	}
+	return result, nil
+}
+
 // ListContinue возвращает «Продолжить чтение»: последние позиции
 // по публикациям.
 func (service *Service) ListContinue(ctx context.Context, userID uuid.UUID, page PageRequest) (ProgressPage, error) {
@@ -411,16 +472,29 @@ func (service *Service) PutStatus(ctx context.Context, userID uuid.UUID, input S
 		return StatusRecord{}, err
 	}
 
-	updatedAt := service.now().UTC()
-	if input.UpdatedAt != nil {
-		updatedAt = ClampFuture(*input.UpdatedAt, updatedAt)
+	now := service.now().UTC()
+	timestamp := hlc.NormalizeClient(input.HLC, input.UpdatedAt, now, deviceID, now, MaxClockSkew)
+	existing, err := service.store.GetStatus(ctx, userID, input.PublicationID)
+	if err == nil {
+		existingHLC := existing.HLC
+		if existingHLC == "" {
+			existingHLC = hlc.FromTime(existing.UpdatedAt, existing.DeviceID).String()
+		}
+		if existingTimestamp, parseErr := hlc.Parse(existingHLC); parseErr == nil && !timestamp.After(existingTimestamp) {
+			return existing, nil
+		}
+	} else if !errors.Is(err, ErrStatusNotFound) {
+		return StatusRecord{}, err
 	}
+	updatedAt := time.Unix(0, timestamp.Physical).UTC()
 	record := StatusRecord{
 		PublicationID: input.PublicationID,
 		Status:        input.Status,
 		UpdatedAt:     updatedAt,
+		HLC:           timestamp.String(),
 		DeviceID:      deviceID,
 		ContentHash:   input.ContentHash,
+		ServerTime:    now,
 	}
 	change, err := service.store.SetStatus(ctx, userID, record)
 	if err != nil {

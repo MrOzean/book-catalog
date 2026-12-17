@@ -137,7 +137,8 @@ func (s *Server) handleSyncEvents(w http.ResponseWriter, r *http.Request) {
 	header.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	_, _ = fmt.Fprintf(w, "retry: 3000\nevent: ready\ndata: {\"cursor\":%d}\n\n", cursor)
+	serverHLC := s.deps.Sync.ServerHLC()
+	_, _ = fmt.Fprintf(w, "retry: 3000\nevent: ready\ndata: {\"cursor\":%d,\"serverHlc\":%q}\n\n", cursor, serverHLC)
 	flusher.Flush()
 
 	ticker := time.NewTicker(sseKeepAliveInterval)

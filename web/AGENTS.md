@@ -78,9 +78,13 @@ services/                    — публичные сервисы прилож�
                                push. Серверный tombstone аннотации применяется
                                безусловно (без сравнения deletedAt с локальными
                                часами) и убирает локальную копию и pending-операцию.
-                               Метки updatedAt/_updatedAt для новых правок берутся
-                               из SyncClock (поправка по serverTime pull/push), а не
-                               из сырых часов устройства. Подписка на входящие
+                               Метки для новых правок — HLC из SyncClock
+                               (`stamp()` возвращает hlc + updatedAt; receive-правило по
+                               serverHlc из pull/push/SSE ready, персист в localStorage),
+                               поэтому порядок причинный даже при уехавших часах; старые
+                               записи без hlc сравниваются по updatedAt+deviceId.
+                               Серверный LWW статусов/прогресса и tombstone-гарды тоже
+                               работают по HLC. Подписка на входящие
                                изменения — onDidApply (для настроек несёт data с
                                JSON-документом)
   device/                    — device.service: идентичность устройства (стабильный

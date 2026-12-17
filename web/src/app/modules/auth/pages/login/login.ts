@@ -11,6 +11,7 @@ import { NzInputDirective } from 'ng-zorro-antd/input';
 import { ApiError } from '@app/api/generated/core/ApiError';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { Input } from '@app/ui/input/input';
 
 type LoginError =
@@ -38,6 +39,7 @@ type LoginError =
 export class LoginPage {
   private readonly authStore = inject(AuthStore);
   private readonly authService = inject(AuthService);
+  private readonly sync = inject(SyncGateway);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -83,6 +85,9 @@ export class LoginPage {
     this.errorKey.set('');
     try {
       await this.authStore.login(this.login.trim(), this.password);
+      // После logout→login без перезагрузки страницы заново запускаем
+      // push→pull и страховочный poll (SSE — только ускоритель).
+      void this.sync.start();
       await this.router.navigateByUrl(this.returnUrl());
     } catch (error) {
       this.errorKey.set(describeLoginError(error));
