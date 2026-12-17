@@ -5,7 +5,9 @@ import { TestBed } from '@angular/core/testing';
 import { OpenAPI } from '@app/api/generated';
 import type { syncer_Entry } from '@app/api/generated/models/syncer_Entry';
 import { AuthStore } from '@app/services/auth/auth-store';
-import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { createLocalCollection, resetLocalCollectionsForTests } from '@app/services/local-db';
+import type { ShelfItemDoc } from '@app/services/reading/shelves.service';
+import type { OutboxDoc } from './sync-types';
 import { ReaderPositionService } from '@app/services/reading/reader-position';
 import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
 import { cfiLocator } from '@app/services/reading/reader-locator';
@@ -111,6 +113,73 @@ describe('SyncGateway', () => {
       fraction: 0.75,
       updatedAt: '2026-12-12T11:00:00.000Z',
     });
+  });
+
+  it('migrates legacy 44-character shelfItem ids in the local cache and outbox', async () => {
+    const legacyId = 'a7c9d1c8-1381-53de-b778-28ab9b42a8f8547d1c76';
+    const canonicalId = 'a7c9d1c8-1381-53de-b778-28ab9b42a8f8';
+    const shelfId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    const publicationId = '01a1f1c7-3cb7-7cd8-bef5-64fc2cdfa666';
+    const shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
+    const outbox = createLocalCollection<OutboxDoc>('syncOutbox');
+    await shelfItems.ready();
+    await outbox.ready();
+    await shelfItems.insert({
+      id: legacyId,
+      userId: USER.id,
+      shelfId,
+      publicationId,
+      position: '00000001',
+      addedAt: '2026-12-17T04:25:23.315Z',
+      version: 0,
+      updatedAt: '2026-12-17T04:25:23.315Z',
+      deviceId: 'device-1',
+      dirty: true,
+    });
+    await outbox.insert({
+      id: `${USER.id}:shelfItem:${legacyId}`,
+      operationId: '3c37930e-dda7-44f4-8ec8-3c0cfbcef271',
+      userId: USER.id,
+      entityType: 'shelfItem',
+      entityId: legacyId,
+      operation: 'upsert',
+      baseVersion: 0,
+      updatedAt: '2026-12-17T04:25:23.315Z',
+      deviceId: 'device-1',
+      data: { shelfId, publicationId, position: '00000001' },
+      createdAt: '2026-12-17T04:25:23.315Z',
+    });
+
+    await gateway.migrateLegacyShelfItemIds();
+
+    expect(await shelfItems.findOne({ id: legacyId }, { async: true })).toBeFalsy();
+    expect(await shelfItems.findOne({ id: canonicalId }, { async: true })).toMatchObject({
+      id: canonicalId,
+      shelfId,
+      publicationId,
+    });
+    expect(
+      await outbox.findOne({ id: `${USER.id}:shelfItem:${legacyId}` }, { async: true }),
+    ).toBeFalsy();
+    expect(
+      await outbox.findOne({ id: `${USER.id}:shelfItem:${canonicalId}` }, { async: true }),
+    ).toMatchObject({ entityId: canonicalId });
+
+    const cycle = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    expect(body.operations).toHaveLength(1);
+    expect(body.operations[0].entityId).toBe(canonicalId);
+    push.flush({
+      results: [{ operationId: body.operations[0].operationId, status: 'applied' }],
+      nextCursor: 1,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 1, hasMore: false });
+    await cycle;
   });
 
   it('round-trips opaque page locators for progress and annotations', async () => {

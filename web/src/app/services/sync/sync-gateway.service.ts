@@ -14,6 +14,7 @@ import { compareHlc, SyncClock } from '@app/services/sync/sync-clock.service';
 import { cfiFromLocator, isReaderLocator } from '@app/services/reading/reader-locator';
 import type { PositionDoc } from '@app/services/reading/reader-position';
 import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
+import { canonicalShelfItemId } from '@app/services/reading/shelf-item-id';
 import type { ShelfDoc, ShelfItemDoc, SmartListDoc } from '@app/services/reading/shelves.service';
 import type { SmartListRule } from '@app/services/reading/smart-list-rule';
 import { EnqueueInput, OutboxDoc, SyncApplyEvent, SyncMetadataDoc, newSyncId } from './sync-types';
@@ -118,6 +119,7 @@ export class SyncGateway {
   private syncAgain = false;
   /** Поколение сессии: старые in-flight ответы не применяются после logout/смены пользователя. */
   private epoch = 0;
+  private legacyShelfItemMigration: Promise<void> | null = null;
 
   constructor() {
     // Смена пользователя (login/logout) — останавливаем старый цикл: его
@@ -140,6 +142,7 @@ export class SyncGateway {
         this.pendingCount.set(0);
         this.lastSyncedAt.set(null);
         if (userId) {
+          void this.migrateLegacyShelfItemIds();
           void this.refreshPendingCount(userId);
           this.openEventStream();
         }
@@ -177,8 +180,59 @@ export class SyncGateway {
 
   /** Первичный запуск после восстановления сессии (App). */
   async start(): Promise<void> {
+    await this.migrateLegacyShelfItemIds();
     await this.syncNow();
     this.schedulePoll();
+  }
+
+  /**
+   * Чинит локальные документы элементов полок и операции outbox, созданные
+   * старым uuidV5 с 44-символьным entityId: иначе сервер отклоняет весь
+   * push-батч как невалидный JSON (invalid UUID length: 44).
+   */
+  async migrateLegacyShelfItemIds(): Promise<void> {
+    if (!this.legacyShelfItemMigration) {
+      this.legacyShelfItemMigration = this.runLegacyShelfItemMigration().catch(() => {
+        this.legacyShelfItemMigration = null;
+      });
+    }
+    await this.legacyShelfItemMigration;
+  }
+
+  private async runLegacyShelfItemMigration(): Promise<void> {
+    await this.shelfItems.ready();
+    await this.outbox.ready();
+    const items = await this.shelfItems.find(undefined, { async: true }).fetch();
+    for (const doc of items) {
+      const id = canonicalShelfItemId(doc.id);
+      if (id === doc.id) {
+        continue;
+      }
+      const existing = await this.shelfItems.findOne({ id }, { async: true });
+      if (
+        !existing ||
+        compareEntityClock(doc.hlc, doc.updatedAt, existing.hlc, existing.updatedAt) > 0
+      ) {
+        await this.putShelfItem({ ...doc, id });
+      }
+      await this.shelfItems.removeOne({ id: doc.id });
+    }
+    const operations = await this.outbox.find({ entityType: 'shelfItem' }, { async: true }).fetch();
+    for (const doc of operations) {
+      const entityId = canonicalShelfItemId(doc.entityId);
+      if (entityId === doc.entityId) {
+        continue;
+      }
+      const id = `${doc.userId}:shelfItem:${entityId}`;
+      const existing = await this.outbox.findOne({ id }, { async: true });
+      if (
+        !existing ||
+        compareEntityClock(doc.hlc, doc.updatedAt, existing.hlc, existing.updatedAt) > 0
+      ) {
+        await this.putOutbox({ ...doc, id, entityId });
+      }
+      await this.outbox.removeOne({ id: doc.id });
+    }
   }
 
   /** Сброс при logout: локальные per-user данные остаются под своим userId. */
@@ -254,6 +308,7 @@ export class SyncGateway {
     if (!userId) {
       return;
     }
+    await this.migrateLegacyShelfItemIds();
     await this.outbox.ready();
     if (this.currentUserId() !== userId) {
       return;
@@ -386,6 +441,7 @@ export class SyncGateway {
 
   /** Возвращает false при сетевом сбое (операции остаются в outbox). */
   private async pushPending(userId: string, epoch: number): Promise<boolean> {
+    await this.migrateLegacyShelfItemIds();
     await this.outbox.ready();
     if (!this.isCurrentSession(userId, epoch)) {
       return false;
