@@ -151,6 +151,7 @@ describe('FacetsPage', () => {
     ]);
     TestBed.inject(NetworkStatus).online.set(false);
     fixture.detectChanges();
+    await fixture.whenStable();
 
     expect(fixture.componentInstance['items']()).toEqual(['Абнетт Дэн', 'Булгаков Михаил']);
     http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
@@ -159,6 +160,7 @@ describe('FacetsPage', () => {
     params$.next(convertToParamMap({ letter: 'б' }));
     await tick();
     fixture.detectChanges();
+    await fixture.whenStable();
     expect(fixture.componentInstance['items']()).toEqual(['Булгаков Михаил']);
     http.expectNone((r) => r.url.startsWith('/api/v1/search/filters'));
     http.verify();
