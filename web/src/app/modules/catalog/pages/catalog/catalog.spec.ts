@@ -13,6 +13,7 @@ import {
   InfoCircleFill,
   MenuOutline,
   MinusOutline,
+  PlusOutline,
   SearchOutline,
   SettingOutline,
   TableOutline
@@ -88,6 +89,7 @@ describe('CatalogPage cursor pagination', () => {
           InfoCircleFill,
           MenuOutline,
           MinusOutline,
+          PlusOutline,
           SearchOutline,
           SettingOutline,
           TableOutline

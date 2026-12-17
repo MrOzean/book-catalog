@@ -29,7 +29,7 @@
 ## 2. Исходные системы и что из них берём
 
 | Система | Что перенимаем |
-|---|---|
+| --- | --- |
 | **inpx-web** | Несколько независимых источников, варианты INPX, ZIP/7z, FB2/EPUB, FLibrary/Heimdall, folder mode, OPDS, конвертации как последующее расширение |
 | **Polka** | Go, SQLite WAL, идею FTS-поиска, раздельные каталог и пользовательские данные, потоковый импорт, OPDS/KOSync, локальные рекомендации, desktop offline как референс |
 | **Kavita** | Разделение типов библиотек, модель серий/томов/выпусков/глав, значимость файловой иерархии, ComicInfo.xml, parser profiles, специализированные comic/manga readers |
@@ -51,7 +51,7 @@
 ## 3. Реальные библиотеки как исходный стенд
 
 | Источник | Содержимое | Записей | Объём |
-|---|---|---:|---:|
+| --- | --- | ---: | ---: |
 | `fb2.flibusta.lib.rus.ec.7z` | 814 INP + 814 архивов 7z | 819 709 | 88 245 010 956 байт |
 | `traum.7z` | 52 INP + 52 архива, FB2/EPUB, `covers`, `images`, `etc` | 185 872 | 19 761 313 488 байт |
 | `own` | 392 FB2 и один отдельный 7z; folder mode индексирует только FB2/EPUB | 392 файла | 1 112 884 279 байт |
@@ -121,7 +121,7 @@
 ## 5. Ключевые архитектурные решения
 
 | Область | Решение |
-|---|---|
+| --- | --- |
 | Backend | Go, модульный монолит |
 | Web UI | Angular, standalone components, Angular Signals |
 | System of record | SQLite |
@@ -210,7 +210,6 @@ book-catalog backup
 book-catalog restore
 book-catalog healthcheck
 ```
-
 
 ### 7.3 Docker
 
@@ -597,7 +596,7 @@ parent_directory = "Publisher A/Series Name A/Specials"
 ### 12.2 Parser profiles
 
 | Профиль | Основное правило |
-|---|---|
+| --- | --- |
 | `manga` | Иерархия серии, тома и главы, русские и азиатские маркеры |
 | `comic` | Гибкий разбор серии, выпусков `#`, томов и годов |
 | `comic_vine` | `ComicInfo.Series + Volume` приоритетнее пути; иначе `Series (Volume Year)` из папки |
@@ -970,7 +969,7 @@ Fuzzy по очень коротким строкам ограничиваетс
 ### 14.8 Bleve против SQLite FTS5
 
 | Критерий | Bleve | SQLite FTS5 |
-|---|---|---|
+| --- | --- | --- |
 | Внешний процесс | Не нужен | Не нужен |
 | Standalone | Да, без vectors | Да |
 | Русская морфология | Готовый анализатор | Требует расширений/подготовки |
@@ -1085,7 +1084,7 @@ Online file и offline file должны использовать один reade
 ### 16.4 Локаторы
 
 | Формат | Локатор |
-|---|---|
+| --- | --- |
 | EPUB | CFI + href + text anchor |
 | FB2 | section/XPath + offset + text anchor |
 | PDF | page + position/scale |
@@ -1406,7 +1405,7 @@ WebSocket/SSE только сообщает клиенту, что пора вы
 ### 19.6 Конфликты
 
 | Данные | Правило |
-|---|---|
+| --- | --- |
 | Позиция чтения | Последняя версия по HLC/времени с device tie-break; никогда не `max(progress)` |
 | Оценка | Last-write-wins по версии |
 | Закладка | Merge по UUID, удаление через tombstone |
@@ -1439,7 +1438,6 @@ version
 Личные данные в open mode пишутся под синтетического пользователя: переход к многопользовательскому режиму не меняет модель хранения.
 
 ### 19.7 KOSync
-
 
 - KOReader → web преимущественно передаёт процент;
 - точный xpointer не становится web locator;
@@ -1643,7 +1641,6 @@ Desktop передаёт полный state, зависит от timestamps и �
 - 30-секундный общий download timeout;
 - upload limit 512 MiB;
 - нет CBR.
-
 
 ---
 
@@ -1865,21 +1862,21 @@ Desktop передаёт полный state, зависит от timestamps и �
 
 ## 33. Использованные источники
 
-- https://github.com/AceAsket/inpx-web
-- https://github.com/Kareadita/Kavita
-- https://github.com/vestigiumincaligne/polka
-- https://github.com/blevesearch/bleve
-- https://github.com/maxnowack/signaldb
-- https://signaldb.js.org/sync/
-- https://signaldb.js.org/data-persistence/
-- https://signaldb.js.org/reference/indexeddb/
-- https://signaldb.js.org/reference/opfs/
-- https://signaldb.js.org/guides/angular/
-- https://wiki.kavitareader.com/guides/scanner/#file-layout
-- https://wiki.kavitareader.com/guides/scanner/manga/
-- https://wiki.kavitareader.com/guides/scanner/comic/
-- https://wiki.kavitareader.com/guides/scanner/comicvine/
-- https://wiki.kavitareader.com/guides/metadata/comics/
+- <https://github.com/AceAsket/inpx-web>
+- <https://github.com/Kareadita/Kavita>
+- <https://github.com/vestigiumincaligne/polka>
+- <https://github.com/blevesearch/bleve>
+- <https://github.com/maxnowack/signaldb>
+- <https://signaldb.js.org/sync/>
+- <https://signaldb.js.org/data-persistence/>
+- <https://signaldb.js.org/reference/indexeddb/>
+- <https://signaldb.js.org/reference/opfs/>
+- <https://signaldb.js.org/guides/angular/>
+- <https://wiki.kavitareader.com/guides/scanner/#file-layout>
+- <https://wiki.kavitareader.com/guides/scanner/manga/>
+- <https://wiki.kavitareader.com/guides/scanner/comic/>
+- <https://wiki.kavitareader.com/guides/scanner/comicvine/>
+- <https://wiki.kavitareader.com/guides/metadata/comics/>
 
 ---
 
