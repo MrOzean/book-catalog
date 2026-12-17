@@ -10,6 +10,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { OpenAPI } from '@app/api/generated';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { ConfirmationPrefs } from '@app/services/confirmation-prefs';
 import { ProfilePage } from './profile';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -228,5 +229,16 @@ describe('ProfilePage', () => {
 
     const button = element.querySelector<HTMLButtonElement>('.profile__method button');
     expect(button?.disabled).toBe(true);
+  });
+
+  it('changes the confirmation presentation mode from the interface settings', async () => {
+    const fixture = await setup();
+    const prefs = TestBed.inject(ConfirmationPrefs);
+
+    expect(prefs.mode()).toBe('auto');
+    fixture.componentInstance['onConfirmationModeChange']('modal');
+    expect(prefs.mode()).toBe('modal');
+    fixture.componentInstance['onConfirmationModeChange']('popup');
+    expect(prefs.mode()).toBe('popup');
   });
 });

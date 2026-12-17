@@ -123,21 +123,16 @@
             <span nz-icon nzType="edit"></span>
             {{ 'common.edit' | transloco }}
           </button>
-          <button
-            nz-button
-            nzType="default"
-            nzSize="small"
-            nzDanger
-            type="button"
-            [nzLoading]="isBusy('delete:' + alias.id)"
+          <bc-confirm
+            size="small"
+            [loading]="isBusy('delete:' + alias.id)"
             [disabled]="!online()"
-            nz-popconfirm
-            [nzPopconfirmTitle]="confirmKey(alias) | transloco : { alias: alias.alias ?? '' }"
-            (nzOnConfirm)="remove(alias)"
+            [title]="confirmKey(alias) | transloco : { alias: alias.alias ?? '' }"
+            (confirm)="remove(alias)"
           >
             <span nz-icon [nzType]="alias.origin === 'builtin' ? 'stop' : 'delete'"></span>
             {{ (alias.origin === 'builtin' ? 'admin.genres.aliases.disable' : 'common.delete') | transloco }}
-          </button>
+          </bc-confirm>
         </div>
       </td>
     </ng-template>

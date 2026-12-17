@@ -21,6 +21,7 @@ import { NzOptionComponent, NzOptionGroupComponent, NzSelectComponent } from 'ng
 import { NzSliderComponent } from 'ng-zorro-antd/slider';
 
 import { ColorInput } from '@app/ui/color-input/color-input';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { customFontFaceCss, fontStack, READER_FONTS } from '../../reader-theme';
 import {
@@ -63,6 +64,7 @@ import {
     NzSelectComponent,
     NzSliderComponent,
     ColorInput,
+    Confirm,
     RadioGroup
   ],
   templateUrl: './reader-settings-drawer.html',

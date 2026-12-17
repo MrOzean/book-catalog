@@ -55,14 +55,26 @@
   white-space: nowrap;
 }
 
+.shelves-panel__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
 .shelves-panel__row {
   display: grid;
-  grid-template-columns: auto 56px 1fr auto;
+  grid-template-columns: auto auto 56px 1fr auto;
   gap: 12px;
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
+}
+
+.shelves-panel__check {
+  display: inline-flex;
 }
 
 .shelves-panel__order {
@@ -105,10 +117,6 @@
   }
 }
 
-.shelves-panel__confirm-text {
-  margin: 0;
-}
-
 .shelves-panel__row.cdk-drag-preview {
   box-sizing: border-box;
   background: var(--color-surface);
@@ -149,7 +157,7 @@
   min-width: 0;
 
   &--missing {
-    grid-column: 2 / -2;
+    grid-column: 3 / -2;
     color: var(--color-muted);
   }
 }

@@ -12,7 +12,6 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -21,6 +20,7 @@ import type { genres_AdminGroup } from '@app/api/generated/models/genres_AdminGr
 import type { genres_GenreRecord } from '@app/api/generated/models/genres_GenreRecord';
 import { GenresService } from '@app/api/generated/services/GenresService';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
 
@@ -62,10 +62,10 @@ interface GenreForm {
     NzIconDirective,
     NzInputDirective,
     NzOptionComponent,
-    NzPopconfirmDirective,
     NzSelectComponent,
     NzSpinComponent,
     NzTagComponent,
+    Confirm,
     Input,
     Select
   ],

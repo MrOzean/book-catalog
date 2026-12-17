@@ -132,16 +132,15 @@
                   [ngModel]="font.name"
                   (ngModelChange)="onCustomFontName(font.id, $event)"
                 />
-                <button
-                  nz-button
-                  nzType="text"
-                  nzSize="small"
-                  type="button"
-                  [attr.aria-label]="'reader.customFont.delete' | transloco"
-                  (click)="removeCustomFont(font.id)"
+                <bc-confirm
+                  buttonType="text"
+                  size="small"
+                  [ariaLabel]="'reader.customFont.delete' | transloco"
+                  [title]="'reader.customFont.deleteConfirm' | transloco : { name: font.name }"
+                  (confirm)="removeCustomFont(font.id)"
                 >
                   <span nz-icon nzType="delete"></span>
-                </button>
+                </bc-confirm>
               </div>
             }
             @if (prefsService.prefs().font === 'system') {

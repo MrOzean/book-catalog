@@ -78,18 +78,14 @@
                 {{ 'downloads.retry' | transloco }}
               </button>
             }
-            <button
-              nz-button
-              nzType="text"
-              nzDanger
-              type="button"
-              nz-popconfirm
-              [nzPopconfirmTitle]="'downloads.removeConfirm' | transloco"
-              (nzOnConfirm)="remove(item)"
+            <bc-confirm
+              buttonType="text"
+              [title]="'downloads.removeConfirm' | transloco"
+              (confirm)="remove(item)"
             >
               <span nz-icon nzType="delete"></span>
               {{ 'downloads.remove' | transloco }}
-            </button>
+            </bc-confirm>
           </div>
         </li>
       }

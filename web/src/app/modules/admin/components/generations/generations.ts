@@ -5,13 +5,13 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_ImportGeneration } from '@app/api/generated/models/catalog_ImportGeneration';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
 
 const PAGE_SIZE = 10;
@@ -32,9 +32,9 @@ const STATUS_COLORS: Record<string, string> = {
     TranslocoPipe,
     NzButtonComponent,
     NzIconDirective,
-    NzPopconfirmDirective,
     NzTagComponent,
     NzTooltipDirective,
+    Confirm,
     DataTable
   ],
   templateUrl: './generations.html',

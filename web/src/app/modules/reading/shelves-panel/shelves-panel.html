@@ -65,17 +65,15 @@
                   >
                     <span nz-icon nzType="edit"></span>
                   </button>
-                  <button
-                    nz-button
-                    nzType="text"
-                    nzSize="small"
-                    type="button"
-                    (click)="askDeleteShelf(shelf)"
-                    [attr.aria-label]="'common.delete' | transloco"
-                    [title]="'common.delete' | transloco"
+                  <bc-confirm
+                    buttonType="text"
+                    size="small"
+                    [ariaLabel]="'common.delete' | transloco"
+                    [title]="'reading.personalShelves.deleteConfirm' | transloco : { name: shelf.name }"
+                    (confirm)="deleteShelf(shelf)"
                   >
                     <span nz-icon nzType="delete"></span>
-                  </button>
+                  </bc-confirm>
                 }
               </li>
             }
@@ -89,6 +87,21 @@
         } @else if (rows().length === 0) {
           <nz-empty [nzNotFoundContent]="'reading.emptyShelf' | transloco" />
         } @else {
+          <div class="shelves-panel__bulk">
+            <label nz-checkbox [ngModel]="allItemsSelected()" (ngModelChange)="toggleAllItems($event)">
+              {{ 'reading.personalShelves.selectAll' | transloco }}
+            </label>
+            @if (selectedItemCount() > 0) {
+              <bc-confirm
+                size="small"
+                [title]="'reading.personalShelves.removeSelectedConfirm' | transloco : { count: selectedItemCount() }"
+                (confirm)="removeSelectedItems()"
+              >
+                <span nz-icon nzType="delete"></span>
+                {{ 'reading.personalShelves.removeSelected' | transloco : { count: selectedItemCount() } }}
+              </bc-confirm>
+            }
+          </div>
           <ul
             class="shelves-panel__list"
             cdkDropList
@@ -97,6 +110,13 @@
           >
             @for (row of rows(); track row.item.id; let index = $index) {
               <li class="shelves-panel__row" cdkDrag>
+                <label
+                  nz-checkbox
+                  class="shelves-panel__check"
+                  [ngModel]="isItemSelected(row.item.id)"
+                  (ngModelChange)="toggleItemSelected(row.item.id, $event)"
+                  [attr.aria-label]="'reading.personalShelves.selectItem' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
+                ></label>
                 <div class="shelves-panel__order">
                   <button
                     nz-button
@@ -151,16 +171,14 @@
                     {{ 'reading.personalShelves.missing' | transloco }}
                   </div>
                 }
-                <button
-                  nz-button
-                  nzType="text"
-                  type="button"
-                  [attr.aria-label]="'reading.personalShelves.remove' | transloco"
-                  [title]="'reading.personalShelves.remove' | transloco"
-                  (click)="removeItem(row)"
+                <bc-confirm
+                  buttonType="text"
+                  [ariaLabel]="'reading.personalShelves.remove' | transloco"
+                  [title]="'reading.personalShelves.removeConfirm' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
+                  (confirm)="removeItem(row)"
                 >
                   <span nz-icon nzType="delete"></span>
-                </button>
+                </bc-confirm>
               </li>
             }
           </ul>
@@ -168,27 +186,4 @@
       </div>
     </div>
   </nz-spin>
-
-  <nz-modal
-    [nzVisible]="deleteTarget() !== null"
-    [nzTitle]="'common.deleteConfirmation' | transloco"
-    nzCentered
-    (nzOnCancel)="cancelDeleteShelf()"
-  >
-    <ng-container *nzModalContent>
-      @if (deleteTarget(); as shelf) {
-        <p class="shelves-panel__confirm-text">
-          {{ 'reading.personalShelves.deleteConfirm' | transloco: { name: shelf.name } }}
-        </p>
-      }
-    </ng-container>
-    <ng-container *nzModalFooter>
-      <button nz-button type="button" (click)="cancelDeleteShelf()">
-        {{ 'common.cancel' | transloco }}
-      </button>
-      <button nz-button nzType="primary" nzDanger type="button" (click)="confirmDeleteShelf()">
-        {{ 'common.delete' | transloco }}
-      </button>
-    </ng-container>
-  </nz-modal>
 }

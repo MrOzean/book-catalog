@@ -9,7 +9,6 @@ import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
@@ -23,6 +22,7 @@ import { AuthStore } from '@app/services/auth/auth-store';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ScrollViewStateLocator } from '@app/services/navigation/view-state-locator';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -50,10 +50,10 @@ const EMPTY_CREATE_FORM: CreateUserForm = { login: '', password: '', displayName
     NzIconDirective,
     NzInputDirective,
     NzOptionComponent,
-    NzPopconfirmDirective,
     NzSelectComponent,
     NzTagComponent,
     NzTooltipDirective,
+    Confirm,
     DataTable,
     Input,
     Select

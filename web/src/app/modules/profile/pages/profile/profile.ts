@@ -11,7 +11,6 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
@@ -19,6 +18,7 @@ import type { users_Identity } from '@app/api/generated/models/users_Identity';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { ConfirmationMode, ConfirmationPrefs } from '@app/services/confirmation-prefs';
 import { DensityService } from '@app/services/density.service';
 import { LanguageCode, LanguageService } from '@app/services/i18n/language.service';
 import {
@@ -31,6 +31,7 @@ import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.
 import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ColorInput } from '@app/ui/color-input/color-input';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { Input } from '@app/ui/input/input';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Select } from '@app/ui/select/select';
@@ -49,10 +50,10 @@ import { Select } from '@app/ui/select/select';
     NzIconDirective,
     NzInputDirective,
     NzOptionComponent,
-    NzPopconfirmDirective,
     NzSelectComponent,
     NzTagComponent,
     ColorInput,
+    Confirm,
     Input,
     RadioGroup,
     Select
@@ -76,6 +77,7 @@ export class ProfilePage {
   protected readonly language = inject(LanguageService);
   protected readonly theme = inject(ThemeService);
   protected readonly density = inject(DensityService);
+  protected readonly confirmationPrefs = inject(ConfirmationPrefs);
   protected readonly viewState = inject(ViewStateService);
   private readonly userSettings = inject(UserSettingsService);
 
@@ -156,6 +158,11 @@ export class ProfilePage {
   /** Плотность таблиц — радиогруппа «Обычная/Компактная». */
   protected onDensityChange(value: string): void {
     this.density.set(value === 'compact' ? 'compact' : 'comfortable');
+  }
+
+  /** Режим подтверждений деструктивных действий (per-device). */
+  protected onConfirmationModeChange(value: string): void {
+    this.confirmationPrefs.setMode(value as ConfirmationMode);
   }
 
   /** Вид ленты каталога: радиогруппа мапится на boolean-предпочтение. */

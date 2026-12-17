@@ -97,21 +97,16 @@
               OIDC
             </button>
           }
-          <button
-            nz-button
-            nzType="default"
-            nzSize="small"
-            nzDanger
-            type="button"
-            [nzLoading]="busyIds().has(user.id ?? '')"
+          <bc-confirm
+            size="small"
+            [loading]="busyIds().has(user.id ?? '')"
             [disabled]="!online() || user.id === currentUserId()"
-            nz-popconfirm
-            [nzPopconfirmTitle]="'admin.users.deleteConfirm' | transloco : { login: user.login }"
-            (nzOnConfirm)="remove(user)"
+            [title]="'admin.users.deleteConfirm' | transloco : { login: user.login }"
+            (confirm)="remove(user)"
           >
             <span nz-icon nzType="delete"></span>
             {{ 'admin.users.delete' | transloco }}
-          </button>
+          </bc-confirm>
         </div>
       </td>
     </ng-template>
@@ -255,20 +250,15 @@
               >
                 {{ 'admin.users.oidcRelink' | transloco }}
               </button>
-              <button
-                nz-button
-                nzType="default"
-                nzSize="small"
-                nzDanger
-                type="button"
-                [nzLoading]="identityBusy()"
+              <bc-confirm
+                size="small"
+                [loading]="identityBusy()"
                 [disabled]="!online()"
-                nz-popconfirm
-                [nzPopconfirmTitle]="'admin.users.oidcUnlinkConfirm' | transloco"
-                (nzOnConfirm)="unlinkIdentity(identity)"
+                [title]="'admin.users.oidcUnlinkConfirm' | transloco"
+                (confirm)="unlinkIdentity(identity)"
               >
                 {{ 'admin.users.oidcUnlink' | transloco }}
-              </button>
+              </bc-confirm>
             </div>
           </div>
         }

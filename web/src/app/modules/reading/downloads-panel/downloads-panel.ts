@@ -5,7 +5,6 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzProgressComponent } from 'ng-zorro-antd/progress';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
@@ -13,6 +12,7 @@ import { DownloadDoc, DownloadManager, StorageInfo } from '@app/services/books/d
 import { formatBytes } from '@app/services/format';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { Cover } from '@app/ui/cover/cover';
 import { SearchInput } from '@app/ui/search-input/search-input';
 
@@ -30,9 +30,9 @@ function normalize(value: string): string {
     NzButtonComponent,
     NzEmptyComponent,
     NzIconDirective,
-    NzPopconfirmDirective,
     NzProgressComponent,
     NzTagComponent,
+    Confirm,
     Cover,
     SearchInput
   ],

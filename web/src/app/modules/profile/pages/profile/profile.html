@@ -79,21 +79,20 @@
                       <nz-tag nzColor="purple">{{ issuerName(identity.issuer ?? '') }}</nz-tag>
                       <span class="profile__subject" [title]="identity.subject">{{ identity.subject }}</span>
                     </span>
-                    <button
-                      nz-button
-                      nzType="text"
-                      nzSize="small"
-                      nzDanger
-                      type="button"
+                    <bc-confirm
+                      buttonType="text"
+                      size="small"
                       [disabled]="!canUnlink(current)"
-                      [attr.title]="(canUnlink(current) ? 'profile.unlink' : 'profile.unlinkLastHint') | transloco"
-                      nz-popconfirm
-                      [nzPopconfirmTitle]="'profile.unlinkConfirm' | transloco"
-                      (nzOnConfirm)="unlink(identity)"
+                      [title]="'profile.unlinkConfirm' | transloco"
+                      (confirm)="unlink(identity)"
                     >
-                      <span nz-icon nzType="disconnect"></span>
+                      <span
+                        nz-icon
+                        nzType="disconnect"
+                        [attr.title]="(canUnlink(current) ? 'profile.unlink' : 'profile.unlinkLastHint') | transloco"
+                      ></span>
                       {{ 'profile.unlink' | transloco }}
-                    </button>
+                    </bc-confirm>
                   </li>
                 }
               </ul>
@@ -223,6 +222,19 @@
             [ngModel]="density.current()"
             (ngModelChange)="onDensityChange($event)"
           />
+        </div>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.confirmMode' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'auto', label: 'profile.confirmAuto' | transloco },
+              { value: 'popup', label: 'profile.confirmPopup' | transloco },
+              { value: 'modal', label: 'profile.confirmModal' | transloco }
+            ]"
+            [ngModel]="confirmationPrefs.mode()"
+            (ngModelChange)="onConfirmationModeChange($event)"
+          />
+          <p class="profile__setting-hint">{{ 'profile.confirmModeHint' | transloco }}</p>
         </div>
       </section>
 

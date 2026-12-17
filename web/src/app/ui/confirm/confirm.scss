@@ -1,0 +1,19 @@
+:host {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.confirm__content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.confirm__title {
+  font-weight: 500;
+}
+
+.confirm__message {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}

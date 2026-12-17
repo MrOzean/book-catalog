@@ -5,10 +5,10 @@ import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
@@ -20,6 +20,7 @@ import {
   ShelvesStore,
 } from '@app/services/reading/shelves.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { Cover } from '@app/ui/cover/cover';
 
 interface ShelfRow {
@@ -37,11 +38,12 @@ interface ShelfRow {
     DragDropModule,
     TranslocoPipe,
     NzButtonComponent,
+    NzCheckboxComponent,
     NzEmptyComponent,
     NzIconDirective,
     NzInputModule,
-    NzModalModule,
     NzSpinComponent,
+    Confirm,
     Cover,
   ],
   templateUrl: './shelves-panel.html',
@@ -61,7 +63,12 @@ export class ShelvesPanel {
   protected newName = '';
   protected editName = '';
   protected readonly editingId = signal('');
-  protected readonly deleteTarget = signal<ShelfDoc | null>(null);
+  protected readonly selectedItemIds = signal<Set<string>>(new Set());
+  protected readonly selectedItemCount = computed(() => this.selectedItemIds().size);
+  protected readonly allItemsSelected = computed(() => {
+    const rows = this.rows();
+    return rows.length > 0 && rows.every((row) => this.selectedItemIds().has(row.item.id));
+  });
   protected readonly selectedShelf = computed(
     () => this.shelves().find((shelf) => shelf.id === this.selectedId()) ?? null,
   );
@@ -94,6 +101,7 @@ export class ShelvesPanel {
   protected async selectShelf(id: string): Promise<void> {
     this.selectedId.set(id);
     this.editingId.set('');
+    this.selectedItemIds.set(new Set());
     await this.loadItems();
   }
 
@@ -101,6 +109,7 @@ export class ShelvesPanel {
     const shelfId = this.selectedId();
     if (!shelfId) {
       this.rows.set([]);
+      this.selectedItemIds.set(new Set());
       return;
     }
     const items = await this.store.listItems(shelfId);
@@ -113,6 +122,11 @@ export class ShelvesPanel {
         publication: publications.get(item.publicationId) ?? null,
       })),
     );
+    const existing = new Set(items.map((item) => item.id));
+    this.selectedItemIds.update((set) => {
+      const kept = new Set([...set].filter((id) => existing.has(id)));
+      return kept.size === set.size ? set : kept;
+    });
   }
 
   protected async createShelf(): Promise<void> {
@@ -141,27 +155,56 @@ export class ShelvesPanel {
     await this.reload();
   }
 
-  protected askDeleteShelf(shelf: ShelfDoc): void {
-    this.deleteTarget.set(shelf);
-  }
-
-  protected cancelDeleteShelf(): void {
-    this.deleteTarget.set(null);
-  }
-
-  protected async confirmDeleteShelf(): Promise<void> {
-    const shelf = this.deleteTarget();
-    this.deleteTarget.set(null);
-    if (!shelf) return;
+  protected async deleteShelf(shelf: ShelfDoc): Promise<void> {
     await this.store.deleteShelf(shelf.id);
     if (this.selectedId() === shelf.id) {
       this.selectedId.set('');
+      this.rows.set([]);
+      this.selectedItemIds.set(new Set());
     }
     await this.reload();
   }
 
+  protected isItemSelected(id: string): boolean {
+    return this.selectedItemIds().has(id);
+  }
+
+  protected toggleItemSelected(id: string, checked: boolean): void {
+    this.selectedItemIds.update((set) => {
+      const next = new Set(set);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  protected toggleAllItems(checked: boolean): void {
+    this.selectedItemIds.set(checked ? new Set(this.rows().map((row) => row.item.id)) : new Set());
+  }
+
   protected async removeItem(row: ShelfRow): Promise<void> {
     await this.store.removeFromShelf(row.item.id);
+    this.selectedItemIds.update((set) => {
+      if (!set.has(row.item.id)) return set;
+      const next = new Set(set);
+      next.delete(row.item.id);
+      return next;
+    });
+    await this.loadItems();
+  }
+
+  protected async removeSelectedItems(): Promise<void> {
+    const ids = [...this.selectedItemIds()];
+    if (!ids.length) {
+      return;
+    }
+    for (const id of ids) {
+      await this.store.removeFromShelf(id);
+    }
+    this.selectedItemIds.set(new Set());
     await this.loadItems();
   }
 

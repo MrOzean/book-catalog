@@ -7,6 +7,23 @@
         <span nz-icon nzType="plus"></span>
         {{ 'reading.smartLists.create' | transloco }}
       </button>
+      @if (lists().length > 0) {
+        <div class="smart-lists__bulk">
+          <label nz-checkbox [ngModel]="allSelected()" (ngModelChange)="toggleAllSelected($event)">
+            {{ 'reading.smartLists.selectAll' | transloco }}
+          </label>
+          @if (selectedCount() > 0) {
+            <bc-confirm
+              size="small"
+              [title]="'reading.smartLists.deleteSelectedConfirm' | transloco : { count: selectedCount() }"
+              (confirm)="removeSelected()"
+            >
+              <span nz-icon nzType="delete"></span>
+              {{ 'reading.smartLists.deleteSelected' | transloco : { count: selectedCount() } }}
+            </bc-confirm>
+          }
+        </div>
+      }
     </div>
 
     @if (formOpen()) {
@@ -76,6 +93,12 @@
         @for (list of lists(); track list.id) {
           <li class="smart-lists__card" [class.smart-lists__card--active]="list.id === selectedId()">
             <div class="smart-lists__card-head">
+              <label
+                nz-checkbox
+                [ngModel]="isSelected(list.id)"
+                (ngModelChange)="toggleSelected(list.id, $event)"
+                [attr.aria-label]="'reading.smartLists.select' | transloco : { name: list.name }"
+              ></label>
               <button
                 nz-button
                 nzType="text"
@@ -91,16 +114,15 @@
               <button nz-button nzType="text" nzSize="small" type="button" (click)="startEdit(list)">
                 <span nz-icon nzType="edit"></span>
               </button>
-              <button
-                nz-button
-                nzType="text"
-                nzSize="small"
-                type="button"
-                [attr.aria-label]="'common.delete' | transloco"
-                (click)="removeList(list)"
+              <bc-confirm
+                buttonType="text"
+                size="small"
+                [ariaLabel]="'common.delete' | transloco"
+                [title]="'reading.smartLists.deleteConfirm' | transloco : { name: list.name }"
+                (confirm)="removeList(list)"
               >
                 <span nz-icon nzType="delete"></span>
-              </button>
+              </bc-confirm>
             </div>
             <div class="smart-lists__summary">
               @for (part of summary(list); track part.key) {

@@ -1,0 +1,31 @@
+<button
+  nz-button
+  [nzType]="buttonType()"
+  [nzSize]="size()"
+  [nzDanger]="danger()"
+  [nzLoading]="loading()"
+  [disabled]="disabled()"
+  type="button"
+  [attr.aria-label]="ariaLabel() || null"
+  nz-popconfirm
+  #popconfirm="nzPopconfirm"
+  [nzPopconfirmTrigger]="null"
+  [nzPopconfirmTitle]="confirmContent"
+  [nzPopconfirmPlacement]="placement()"
+  [nzOkText]="okText()"
+  [nzCancelText]="cancelText()"
+  [nzOkDanger]="danger()"
+  (nzOnConfirm)="onConfirmed()"
+  (click)="onTriggerClick(popconfirm, $event)"
+>
+  <ng-content />
+</button>
+
+<ng-template #confirmContent>
+  <div class="confirm__content">
+    <span class="confirm__title">{{ title() }}</span>
+    @if (message()) {
+      <span class="confirm__message">{{ message() }}</span>
+    }
+  </div>
+</ng-template>

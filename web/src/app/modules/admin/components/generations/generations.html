@@ -24,24 +24,20 @@
       <span nz-icon nzType="reload"></span>
       {{ 'common.refresh' | transloco }}
     </button>
-    <button
-      nz-button
-      nzType="default"
-      nzSize="small"
-      type="button"
+    <bc-confirm
+      size="small"
       [disabled]="!online()"
+      [loading]="cleaning()"
       [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
       nz-tooltip
-      nz-popconfirm
-      [nzPopconfirmTitle]="'admin.generations.cleanupConfirm' | transloco"
-      [nzOkText]="'admin.generations.cleanupOk' | transloco"
-      [nzCancelText]="'common.cancel' | transloco"
-      (nzOnConfirm)="cleanup()"
-      [nzLoading]="cleaning()"
+      [title]="'admin.generations.cleanupConfirm' | transloco"
+      [okText]="'admin.generations.cleanupOk' | transloco"
+      [cancelText]="'common.cancel' | transloco"
+      (confirm)="cleanup()"
     >
       <span nz-icon nzType="clear"></span>
       {{ 'admin.generations.cleanup' | transloco }}
-    </button>
+    </bc-confirm>
   </div>
 
   <ng-template #head>

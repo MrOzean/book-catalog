@@ -11,7 +11,6 @@ import { NzDrawerModule } from 'ng-zorro-antd/drawer';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzPopconfirmDirective } from 'ng-zorro-antd/popconfirm';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzSwitchComponent } from 'ng-zorro-antd/switch';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -21,6 +20,7 @@ import { GenresService } from '@app/api/generated/services/GenresService';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
@@ -96,10 +96,10 @@ interface AliasForm {
     NzIconDirective,
     NzInputDirective,
     NzOptionComponent,
-    NzPopconfirmDirective,
     NzSelectComponent,
     NzSwitchComponent,
     NzTagComponent,
+    Confirm,
     DataTable,
     FilterDrawer,
     Input,

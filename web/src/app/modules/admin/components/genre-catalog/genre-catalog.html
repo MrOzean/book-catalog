@@ -24,18 +24,14 @@
         <span nz-icon nzType="reload"></span>
         {{ 'common.refresh' | transloco }}
       </button>
-      <button
-        nz-button
-        nzType="default"
-        type="button"
+      <bc-confirm
         [disabled]="!online() || remapping()"
-        nz-popconfirm
-        [nzPopconfirmTitle]="'admin.genres.remapConfirm' | transloco"
-        (nzOnConfirm)="remapAll()"
+        [title]="'admin.genres.remapConfirm' | transloco"
+        (confirm)="remapAll()"
       >
         <span nz-icon nzType="sync"></span>
         {{ 'admin.genres.remap' | transloco }}
-      </button>
+      </bc-confirm>
       <button nz-button nzType="default" type="button" [disabled]="!online()" (click)="openCreateGroup()">
         <span nz-icon nzType="plus"></span>
         {{ 'admin.genres.addGroup' | transloco }}
@@ -103,21 +99,16 @@
               {{ 'common.edit' | transloco }}
             </button>
             @if (group.origin === 'custom') {
-              <button
-                nz-button
-                nzType="default"
-                nzSize="small"
-                nzDanger
-                type="button"
-                [nzLoading]="isBusy('group:' + group.id)"
+              <bc-confirm
+                size="small"
+                [loading]="isBusy('group:' + group.id)"
                 [disabled]="!online()"
-                nz-popconfirm
-                [nzPopconfirmTitle]="'admin.genres.groupDeleteConfirm' | transloco : { name: groupName(group) }"
-                (nzOnConfirm)="deleteGroup(group)"
+                [title]="'admin.genres.groupDeleteConfirm' | transloco : { name: groupName(group) }"
+                (confirm)="deleteGroup(group)"
               >
                 <span nz-icon nzType="delete"></span>
                 {{ 'common.delete' | transloco }}
-              </button>
+              </bc-confirm>
             }
           </div>
         </ng-template>
@@ -156,21 +147,16 @@
                         {{ 'common.edit' | transloco }}
                       </button>
                       @if (genre.origin === 'custom') {
-                        <button
-                          nz-button
-                          nzType="default"
-                          nzSize="small"
-                          nzDanger
-                          type="button"
-                          [nzLoading]="isBusy('genre:' + genre.id)"
+                        <bc-confirm
+                          size="small"
+                          [loading]="isBusy('genre:' + genre.id)"
                           [disabled]="!online()"
-                          nz-popconfirm
-                          [nzPopconfirmTitle]="'admin.genres.genreDeleteConfirm' | transloco : { name: genreName(genre) }"
-                          (nzOnConfirm)="deleteGenre(genre)"
+                          [title]="'admin.genres.genreDeleteConfirm' | transloco : { name: genreName(genre) }"
+                          (confirm)="deleteGenre(genre)"
                         >
                           <span nz-icon nzType="delete"></span>
                           {{ 'common.delete' | transloco }}
-                        </button>
+                        </bc-confirm>
                       }
                     </div>
                   </li>

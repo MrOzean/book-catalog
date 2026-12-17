@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -22,6 +22,7 @@ import {
   ruleSummaryParts,
   ruleToCatalogParams,
 } from '@app/services/reading/smart-list-rule';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { Select } from '@app/ui/select/select';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
 
@@ -41,6 +42,7 @@ import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
     NzOptionComponent,
     NzSelectComponent,
     NzSpinComponent,
+    Confirm,
     GenreSelect,
     Select,
     SuggestInput,
@@ -66,6 +68,12 @@ export class SmartListsPanel {
   protected readonly hasMore = signal(false);
   protected readonly formOpen = signal(false);
   protected readonly editingId = signal('');
+  protected readonly selectedIds = signal<Set<string>>(new Set());
+  protected readonly selectedCount = computed(() => this.selectedIds().size);
+  protected readonly allSelected = computed(() => {
+    const lists = this.lists();
+    return lists.length > 0 && lists.every((list) => this.selectedIds().has(list.id));
+  });
 
   protected formName = '';
   protected formQuery = '';
@@ -84,6 +92,11 @@ export class SmartListsPanel {
     }
     const lists = await this.store.list();
     this.lists.set(lists);
+    const existing = new Set(lists.map((list) => list.id));
+    this.selectedIds.update((set) => {
+      const kept = new Set([...set].filter((id) => existing.has(id)));
+      return kept.size === set.size ? set : kept;
+    });
     const selected = this.selectedId();
     if (selected && !lists.some((list) => list.id === selected)) {
       this.selectedId.set('');
@@ -185,12 +198,54 @@ export class SmartListsPanel {
     }
   }
 
+  protected isSelected(id: string): boolean {
+    return this.selectedIds().has(id);
+  }
+
+  protected toggleSelected(id: string, checked: boolean): void {
+    this.selectedIds.update((set) => {
+      const next = new Set(set);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  protected toggleAllSelected(checked: boolean): void {
+    this.selectedIds.set(checked ? new Set(this.lists().map((list) => list.id)) : new Set());
+  }
+
   protected async removeList(list: SmartListDoc): Promise<void> {
     await this.store.remove(list.id);
+    this.selectedIds.update((set) => {
+      if (!set.has(list.id)) return set;
+      const next = new Set(set);
+      next.delete(list.id);
+      return next;
+    });
     if (this.selectedId() === list.id) {
       this.selectedId.set('');
       this.items.set([]);
     }
+    await this.reload();
+  }
+
+  protected async removeSelected(): Promise<void> {
+    const ids = [...this.selectedIds()];
+    if (!ids.length) {
+      return;
+    }
+    for (const id of ids) {
+      await this.store.remove(id);
+    }
+    if (ids.includes(this.selectedId())) {
+      this.selectedId.set('');
+      this.items.set([]);
+    }
+    this.selectedIds.set(new Set());
     await this.reload();
   }
 

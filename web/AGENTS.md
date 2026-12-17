@@ -315,6 +315,23 @@ ui/                          — переиспользуемые компоне
                                по scrollHeight, maxlength + счётчик символов,
                                output submitted по Ctrl/Cmd+Enter (модалка
                                заметок читалки)
+  confirm/                    — ЕДИНСТВЕННЫЙ способ подтверждать деструктивные
+                                действия (bc-confirm): на устройствах с мышкой
+                                popconfirm у кнопки, на сенсорных — модальный
+                                диалог; режим «Авто / Попап / Модальное окно»
+                                настраивается в профиле (ConfirmationPrefs,
+                                localStorage per-device). Входы: title, message,
+                                modalTitle, okText, cancelText, danger, disabled,
+                                loading, buttonType, size, ariaLabel, placement;
+                                output confirm. В popconfirm заголовок — title,
+                                в модалке заголовок — modalTitle (по умолчанию
+                                common.confirmTitle «Подтверждение действия»),
+                                а title + message выводятся в теле. Сырые nz-popconfirm и самодельные
+                                подтверждающие nz-modal в компонентах не используем.
+                                Исключения: удаление библиотеки (обязательный ввод
+                                точного имени — всегда модалка с полем ввода);
+                                удаление аннотаций чтения и очистка библиотеки
+                                подтверждения не требуют.
   radio-group/                — ЕДИНСТВЕННЫЙ способ рендерить радиогруппы-«прессы»
                                 (bc-radio-group): solid-кнопки nz-radio-button
                                 по конфигу options [{value, label, disabled?}]
@@ -341,7 +358,9 @@ modules/                     — смысловые блоки = lazy chunks
            учётной записи, карточка «Интерфейс» (видна и в open mode), разбитая
            на группы с подзаголовками: «Общее» (язык — LanguageService + фоном
            в серверный профиль; тема — ThemeService, у custom четыре
-           bc-color-input; плотность таблиц — DensityService радиогруппой),
+           bc-color-input; плотность таблиц — DensityService радиогруппой;
+           подтверждения действий — радиогруппа Авто / Попап / Модальное окно
+           поверх ConfirmationPrefs),
            «Каталог» (вид ленты страницы/бесконечный скролл и вид карточек
            сетка/список — радиогруппы поверх boolean-предпочтений CatalogPrefs,
            компактная панель — чекбокс), «Моё чтение» (вид ленты — радиогруппа
@@ -450,9 +469,11 @@ modules/                     — смысловые блоки = lazy chunks
            исчезла из каталога до reconciler'а) пропускаются; пункт топбара
            виден всем аутентифицированным (включая open mode).
            Добавлены вкладки «Мои полки» (bc-shelves-panel: CRUD полок,
-           состав, удаление с подтверждением nz-popconfirm, порядок через
+           состав, удаление полки/элемента с подтверждением bc-confirm,
+           массовое удаление выбранных чекбоксами элементов, порядок через
            CDK drag&drop по ручке и кнопками вверх/вниз) и «Мои списки»
            (bc-smart-lists-panel: CRUD умных списков, форма правила,
+           удаление списка и массовое удаление выбранных через bc-confirm,
            лента выдачи с пагинацией, офлайн-баннер кэша, ссылка в каталог);
            в строке чтения и в карточке каталога — bc-add-to-shelf (кнопка
            «Добавить на полку» открывает дровер со списком полок и формой
@@ -601,6 +622,7 @@ modules/                     — смысловые блоки = lazy chunks
 - **Возврат на место (view state)**: страницы не пишут restore-логику руками — используют `ViewStateLocator` (`services/navigation/view-state-locator.ts`) с `parse`/`toParams`/`keyOf`; для страниц только со скроллом — `ScrollViewStateLocator`. Локатор сам восстанавливает снимок из `ViewStateService` при пустом URL через `replaceUrl`, отбрасывает эхо своей навигации, отдаёт `restoredQuery`/`extra` (`infinitePages`) и `finishScrollRestore()`, сохраняет query+queryKey+scrollY. Явные query-параметры URL всегда важнее снимка; режимы `none/menu/always` — в `ViewStateService` (`menu` очищает снимок при клике по меню, `always` возвращает его и в том же разделе через `onMenuNavigate`/`consumeMenuRestore`). Ссылки возврата берут параметры через `viewState.savedQuery(key)` (например, «Назад в каталог» на странице публикации).
 - **API — только через сгенерированные сервисы** (`api/generated/services/*`). `OpenAPI.BASE = ''` выставлен в `app.config.ts` — запросы same-origin (dev-proxy → Go, cookie-сессии работают); в тестах без `app.config` его нужно выставлять вручную. Обложки/скачивание — прямые URL из `services/format.ts`.
 - **UI-kit — NG-ZORRO**, велосипеды не изобретаем. Используемые иконки регистрируются в `APP_ICONS` в `app.config.ts` (иначе NzIconService тянет svg по HTTP). В v22 вместо `nz-input-group` — `nz-input-wrapper` + `nzInputPrefix`.
+- **Подтверждения деструктивных действий — только через `bc-confirm`** (`ui/confirm/`): по умолчанию «Авто» — popconfirm на устройствах с мышкой и модальный диалог на сенсорных; пользователь может принудительно выбрать «Попап» или «Модальное окно» в профиле (режим применяется сразу). Новые `nz-popconfirm`/подтверждающие `nz-modal` не заводим; для подтверждения, где экран должен всегда оставаться модальным (например, ввод точного имени библиотеки), допустима отдельная модалка. Аннотации чтения и очистка библиотеки подтверждения не запрашивают намеренно.
 - **i18n — Transloco 9** (для Angular ≥20; стоит 9.0.0-alpha, stable 8.x несовместим по peer deps). Все строки — ключи в `public/i18n/ru.json` и `en.json` (оба файла всегда синхронно), в шаблонах `| transloco`, локаль zorro переключается в `LanguageService.setLanguage`.
 
 ## Тесты (vitest, `npx ng test --watch=false`)
