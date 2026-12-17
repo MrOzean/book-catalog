@@ -162,6 +162,55 @@
   }
 }
 
+// Компактная строка (выдача умных списков и другие плотные перечни):
+// маленькая обложка, заголовок, авторы и аннотация; служебные поля скрыты.
+.card--compact {
+  flex-direction: row;
+  align-items: flex-start;
+
+  // Обложка тянется на всю высоту строки: иначе при длинной аннотации
+  // снизу остаётся зазор между картинкой и краем карточки.
+  .card__cover {
+    flex: 0 0 56px;
+    align-self: stretch;
+    aspect-ratio: auto;
+    min-height: 74px;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .card__placeholder {
+    font-size: 1rem;
+  }
+
+  .card__body {
+    flex: 1;
+    min-width: 0;
+    gap: 3px;
+    padding: 8px 10px;
+  }
+
+  .card__title {
+    font-size: 0.92rem;
+  }
+
+  // Серия в плотной строке лишняя, а жанр и формат помещаются.
+  .card__series {
+    display: none;
+  }
+
+  .card__meta {
+    gap: 6px;
+    margin-top: 2px;
+    font-size: 0.78rem;
+  }
+
+  .card__annotation {
+    margin-top: 2px;
+    -webkit-line-clamp: 2;
+  }
+}
+
 @media (max-width: 576px) {
   .card--list .card__cover {
     flex-basis: 96px;

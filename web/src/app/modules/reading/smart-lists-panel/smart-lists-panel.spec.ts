@@ -16,6 +16,7 @@ import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
+import { ReadingPrefs } from '../reading-prefs';
 import { SmartListsPanel } from './smart-lists-panel';
 
 const tick = async (): Promise<void> => {
@@ -136,5 +137,41 @@ describe('SmartListsPanel', () => {
 
     expect(fixture.componentInstance['lists']()).toEqual([]);
     expect(fixture.componentInstance['selectedCount']()).toBe(0);
+  });
+
+  it('renders smart list results as compact cards with covers and annotations by default', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    fixture.componentInstance['selectedId'].set('list-1');
+    fixture.componentInstance['items'].set([
+      {
+        id: 'pub-1',
+        title: 'Солярис',
+        authors: [{ name: 'Лем Станислав' }],
+        annotation: 'Краткая аннотация книги.',
+      },
+    ]);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.reading-split__side')).not.toBeNull();
+    expect(element.querySelector('.smart-lists__items--grid')).toBeNull();
+    expect(element.querySelector('.card--compact')).not.toBeNull();
+    expect(element.querySelector('.card__annotation')?.textContent).toContain('Краткая аннотация');
+    expect(element.querySelector('bc-add-to-shelf')).not.toBeNull();
+
+    TestBed.inject(ReadingPrefs).setSmartListsView('grid');
+    fixture.detectChanges();
+
+    expect(element.querySelector('.smart-lists__items--grid')).not.toBeNull();
+    expect(element.querySelector('.card--compact')).toBeNull();
+    expect(element.querySelector('.smart-lists__item bc-publication-card')).not.toBeNull();
+    expect(element.querySelector('.smart-lists__item bc-add-to-shelf')).not.toBeNull();
   });
 });

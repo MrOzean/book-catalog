@@ -4,12 +4,15 @@
   gap: 12px;
 }
 
-.smart-lists__bar {
+.smart-lists__side {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
-  align-items: center;
-  justify-content: space-between;
+  min-width: 0;
+}
+
+.smart-lists__content {
+  min-width: 0;
 }
 
 .smart-lists__bulk {
@@ -70,8 +73,12 @@
 
 .smart-lists__name {
   flex: 1;
-  min-width: 120px;
+  min-width: 100px;
+  padding-inline: 4px;
+  overflow: hidden;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
 }
 
@@ -89,6 +96,25 @@
   border-radius: 10px;
 }
 
+.smart-lists__results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.smart-lists__results-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.smart-lists__results-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
 .smart-lists__cache-note {
   margin: 0;
   padding: 6px 10px;
@@ -101,38 +127,52 @@
 .smart-lists__items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 0 8px;
+  gap: 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
-}
 
-.smart-lists__item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
-
-  a {
-    color: inherit;
-    font-weight: 600;
-    text-decoration: none;
-
-    &:hover {
-      color: var(--color-accent);
-    }
+  &--grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 16px;
+    align-items: stretch;
   }
 }
 
-.smart-lists__item-authors {
-  color: var(--color-muted);
-  font-size: 0.85rem;
+.smart-lists__item {
+  position: relative;
+  min-width: 0;
+}
+
+// В строке кнопка полки стоит справа от карточки и ничего не перекрывает.
+.smart-lists__items:not(.smart-lists__items--grid) .smart-lists__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+
+  .smart-lists__shelf {
+    margin-top: 8px;
+  }
+}
+
+// В сетке — поверх обложки, как в каталоге.
+.smart-lists__items--grid .smart-lists__shelf {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 
 .smart-lists__pager {
   display: flex;
   justify-content: center;
   gap: 8px;
+}
+
+@media (max-width: 576px) {
+  .smart-lists__items--grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 12px;
+  }
 }

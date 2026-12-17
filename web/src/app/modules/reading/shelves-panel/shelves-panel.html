@@ -2,8 +2,8 @@
   <nz-empty [nzNotFoundContent]="'reading.personalShelves.loginRequired' | transloco" />
 } @else {
   <nz-spin [nzSpinning]="loading()">
-    <div class="shelves-panel">
-      <aside class="shelves-panel__side">
+    <bc-reading-split class="shelves-panel">
+      <aside splitSide class="shelves-panel__side">
         <div class="shelves-panel__create">
           <input
             nz-input
@@ -81,7 +81,7 @@
         }
       </aside>
 
-      <div class="shelves-panel__content">
+      <div splitContent class="shelves-panel__content">
         @if (!selectedShelf()) {
           <nz-empty [nzNotFoundContent]="'reading.personalShelves.selectHint' | transloco" />
         } @else if (rows().length === 0) {
@@ -184,6 +184,6 @@
           </ul>
         }
       </div>
-    </div>
+    </bc-reading-split>
   </nz-spin>
 }

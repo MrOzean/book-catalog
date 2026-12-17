@@ -166,6 +166,30 @@ describe('PublicationCard', () => {
     expect(compiled.querySelector('.card__annotation')?.textContent).toContain('Первый абзац.');
   });
 
+  it('renders a compact row with annotation', async () => {
+    const fixture = TestBed.createComponent(PublicationCard);
+    fixture.componentRef.setInput('layout', 'compact');
+    fixture.componentRef.setInput('publication', {
+      id: 'pub-compact',
+      title: 'Солярис',
+      genres: ['sf_action'],
+      annotation: 'Краткая аннотация книги.',
+      file: { id: 'file-compact', format: 'fb2', availability: 'available' }
+    });
+    fixture.detectChanges();
+    http
+      .expectOne('/api/v1/publications/cover?fileId=file-compact')
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await fixture.whenStable();
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('a')?.classList).toContain('card--compact');
+    expect(compiled.querySelector('.card__title')?.textContent).toContain('Солярис');
+    expect(compiled.querySelector('.card__genres')?.textContent).toContain('Боевая фантастика');
+    expect(compiled.querySelector('.card__badge')?.textContent).toContain('FB2');
+    expect(compiled.querySelector('.card__annotation')?.textContent).toContain('Краткая аннотация');
+  });
+
   it('shows genres and annotation in the grid layout too', async () => {
     const fixture = TestBed.createComponent(PublicationCard);
     fixture.componentRef.setInput('publication', {

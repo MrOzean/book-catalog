@@ -311,6 +311,17 @@
           />
         </div>
         <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.smartListsView' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'list', label: 'profile.viewList' | transloco },
+              { value: 'grid', label: 'profile.viewGrid' | transloco }
+            ]"
+            [ngModel]="readingPrefs.smartListsView()"
+            (ngModelChange)="onSmartListsViewChange($event)"
+          />
+        </div>
+        <div class="profile__setting">
           <label
             nz-checkbox
             class="profile__setting-checkbox"

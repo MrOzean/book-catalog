@@ -22,6 +22,7 @@ import {
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { Cover } from '@app/ui/cover/cover';
+import { ReadingSplit } from '../components/reading-split/reading-split';
 
 interface ShelfRow {
   item: ShelfItemDoc;
@@ -45,6 +46,7 @@ interface ShelfRow {
     NzSpinComponent,
     Confirm,
     Cover,
+    ReadingSplit,
   ],
   templateUrl: './shelves-panel.html',
   styleUrl: './shelves-panel.scss',

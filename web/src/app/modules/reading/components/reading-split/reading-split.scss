@@ -1,0 +1,30 @@
+:host {
+  display: block;
+}
+
+.reading-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.reading-split__side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.reading-split__content {
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .reading-split {
+    grid-template-columns: 1fr;
+  }
+}

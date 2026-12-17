@@ -1,17 +1,12 @@
-.shelves-panel {
-  display: grid;
-  grid-template-columns: minmax(220px, 280px) 1fr;
-  gap: 16px;
-  align-items: start;
-}
-
 .shelves-panel__side {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
+  min-width: 0;
+}
+
+.shelves-panel__content {
+  min-width: 0;
 }
 
 .shelves-panel__create {
@@ -177,8 +172,3 @@
   font-size: 0.85rem;
 }
 
-@media (max-width: 768px) {
-  .shelves-panel {
-    grid-template-columns: 1fr;
-  }
-}

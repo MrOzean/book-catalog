@@ -185,6 +185,11 @@ export class ProfilePage {
     this.readingPrefs.setInfiniteScroll(value === 'infinite');
   }
 
+  /** Вид выдачи умных списков: компактный список/сетка. */
+  protected onSmartListsViewChange(value: string): void {
+    this.readingPrefs.setSmartListsView(value === 'grid' ? 'grid' : 'list');
+  }
+
   /** Цвет своей темы: применяется сразу, хранится локально. */
   protected onCustomColor(key: keyof CustomThemeColors, value: string): void {
     this.theme.setCustom({ ...this.theme.custom(), [key]: value });

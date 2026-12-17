@@ -22,9 +22,13 @@ import {
   ruleSummaryParts,
   ruleToCatalogParams,
 } from '@app/services/reading/smart-list-rule';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Confirm } from '@app/ui/confirm/confirm';
+import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { Select } from '@app/ui/select/select';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
+import { ReadingSplit } from '../components/reading-split/reading-split';
+import { ReadingPrefs } from '../reading-prefs';
 
 /** Вкладка «Мои списки»: умные списки, их правила, выдача и офлайн-кэш. */
 @Component({
@@ -42,8 +46,11 @@ import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
     NzOptionComponent,
     NzSelectComponent,
     NzSpinComponent,
+    AddToShelf,
     Confirm,
     GenreSelect,
+    PublicationCard,
+    ReadingSplit,
     Select,
     SuggestInput,
   ],
@@ -54,8 +61,11 @@ export class SmartListsPanel {
   private readonly store = inject(SmartListsStore);
   private readonly reading = inject(ReadingStateService);
   private readonly genres = inject(GenreDictionary);
+  private readonly prefs = inject(ReadingPrefs);
 
   protected readonly genreNodes = this.genres.nodes;
+  /** Вид выдачи переключается только в профиле, здесь — чтение настройки. */
+  protected readonly view = this.prefs.smartListsView;
 
   protected readonly enabled = this.reading.enabled;
   protected readonly lists = signal<SmartListDoc[]>([]);
@@ -271,9 +281,5 @@ export class SmartListsPanel {
 
   protected catalogParams(rule: SmartListRule): Record<string, string | string[]> {
     return ruleToCatalogParams(rule);
-  }
-
-  protected authorsLine(publication: catalog_Publication): string {
-    return (publication.authors ?? []).map((author) => author.name).filter(Boolean).join(', ');
   }
 }

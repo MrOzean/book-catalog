@@ -2,30 +2,6 @@
   <nz-empty [nzNotFoundContent]="'reading.personalShelves.loginRequired' | transloco" />
 } @else {
   <div class="smart-lists">
-    <div class="smart-lists__bar">
-      <button nz-button nzType="primary" type="button" (click)="startCreate()">
-        <span nz-icon nzType="plus"></span>
-        {{ 'reading.smartLists.create' | transloco }}
-      </button>
-      @if (lists().length > 0) {
-        <div class="smart-lists__bulk">
-          <label nz-checkbox [ngModel]="allSelected()" (ngModelChange)="toggleAllSelected($event)">
-            {{ 'reading.smartLists.selectAll' | transloco }}
-          </label>
-          @if (selectedCount() > 0) {
-            <bc-confirm
-              size="small"
-              [title]="'reading.smartLists.deleteSelectedConfirm' | transloco : { count: selectedCount() }"
-              (confirm)="removeSelected()"
-            >
-              <span nz-icon nzType="delete"></span>
-              {{ 'reading.smartLists.deleteSelected' | transloco : { count: selectedCount() } }}
-            </bc-confirm>
-          }
-        </div>
-      }
-    </div>
-
     @if (formOpen()) {
       <form class="smart-lists__form" (ngSubmit)="saveForm()">
         <h3>
@@ -86,100 +62,145 @@
       </form>
     }
 
-    @if (lists().length === 0) {
-      <nz-empty [nzNotFoundContent]="'reading.smartLists.empty' | transloco" />
-    } @else {
-      <ul class="smart-lists__lists">
-        @for (list of lists(); track list.id) {
-          <li class="smart-lists__card" [class.smart-lists__card--active]="list.id === selectedId()">
-            <div class="smart-lists__card-head">
-              <label
-                nz-checkbox
-                [ngModel]="isSelected(list.id)"
-                (ngModelChange)="toggleSelected(list.id, $event)"
-                [attr.aria-label]="'reading.smartLists.select' | transloco : { name: list.name }"
-              ></label>
-              <button
-                nz-button
-                nzType="text"
-                type="button"
-                class="smart-lists__name"
-                (click)="openList(list, 1)"
+    <bc-reading-split>
+      <div splitSide class="smart-lists__side">
+        <button nz-button nzType="primary" type="button" (click)="startCreate()">
+          <span nz-icon nzType="plus"></span>
+          {{ 'reading.smartLists.create' | transloco }}
+        </button>
+
+        @if (lists().length > 0) {
+          <div class="smart-lists__bulk">
+            <label nz-checkbox [ngModel]="allSelected()" (ngModelChange)="toggleAllSelected($event)">
+              {{ 'reading.smartLists.selectAll' | transloco }}
+            </label>
+            @if (selectedCount() > 0) {
+              <bc-confirm
+                size="small"
+                [title]="'reading.smartLists.deleteSelectedConfirm' | transloco : { count: selectedCount() }"
+                (confirm)="removeSelected()"
               >
-                {{ list.name }}
-              </button>
+                <span nz-icon nzType="delete"></span>
+                {{ 'reading.smartLists.deleteSelected' | transloco : { count: selectedCount() } }}
+              </bc-confirm>
+            }
+          </div>
+        }
+
+        @if (lists().length === 0) {
+          <nz-empty [nzNotFoundContent]="'reading.smartLists.empty' | transloco" />
+        } @else {
+          <ul class="smart-lists__lists">
+            @for (list of lists(); track list.id) {
+              <li class="smart-lists__card" [class.smart-lists__card--active]="list.id === selectedId()">
+                <div class="smart-lists__card-head">
+                  <label
+                    nz-checkbox
+                    [ngModel]="isSelected(list.id)"
+                    (ngModelChange)="toggleSelected(list.id, $event)"
+                    [attr.aria-label]="'reading.smartLists.select' | transloco : { name: list.name }"
+                  ></label>
+                  <button
+                    nz-button
+                    nzType="text"
+                    type="button"
+                    class="smart-lists__name"
+                    (click)="openList(list, 1)"
+                  >
+                    {{ list.name }}
+                  </button>
+                  <button
+                    nz-button
+                    nzType="text"
+                    nzSize="small"
+                    type="button"
+                    [attr.aria-label]="'common.edit' | transloco"
+                    [title]="'common.edit' | transloco"
+                    (click)="startEdit(list)"
+                  >
+                    <span nz-icon nzType="edit"></span>
+                  </button>
+                  <bc-confirm
+                    buttonType="text"
+                    size="small"
+                    [ariaLabel]="'common.delete' | transloco"
+                    [title]="'reading.smartLists.deleteConfirm' | transloco : { name: list.name }"
+                    (confirm)="removeList(list)"
+                  >
+                    <span nz-icon nzType="delete"></span>
+                  </bc-confirm>
+                </div>
+                <div class="smart-lists__summary">
+                  @for (part of summary(list); track part.key) {
+                    @if (part.value) {
+                      <span class="smart-lists__chip">
+                        {{ ('filter.' + part.key) | transloco }}: {{ summaryValue(part) }}
+                      </span>
+                    } @else {
+                      <span class="smart-lists__chip">{{ ('filter.' + part.key) | transloco }}</span>
+                    }
+                  }
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+
+      <div splitContent class="smart-lists__content">
+        @if (selectedList(); as list) {
+          <section class="smart-lists__results">
+            <header class="smart-lists__results-head">
+              <h3 class="smart-lists__results-title">{{ list.name }}</h3>
               <a nz-button nzType="text" nzSize="small" [routerLink]="['/catalog']" [queryParams]="catalogParams(list.rule)">
                 {{ 'reading.smartLists.openInCatalog' | transloco }}
               </a>
-              <button nz-button nzType="text" nzSize="small" type="button" (click)="startEdit(list)">
-                <span nz-icon nzType="edit"></span>
-              </button>
-              <bc-confirm
-                buttonType="text"
-                size="small"
-                [ariaLabel]="'common.delete' | transloco"
-                [title]="'reading.smartLists.deleteConfirm' | transloco : { name: list.name }"
-                (confirm)="removeList(list)"
+            </header>
+            @if (fromCache()) {
+              <p class="smart-lists__cache-note">{{ 'reading.smartLists.offlineCache' | transloco }}</p>
+            }
+            <nz-spin [nzSpinning]="resultsLoading()">
+              @if (!resultsLoading() && items().length === 0) {
+                <nz-empty [nzNotFoundContent]="'reading.smartLists.noResults' | transloco" />
+              } @else {
+                <ul class="smart-lists__items" [class.smart-lists__items--grid]="view() === 'grid'">
+                  @for (publication of items(); track publication.id) {
+                    <li class="smart-lists__item">
+                      <bc-publication-card
+                        [publication]="publication"
+                        [layout]="view() === 'grid' ? 'grid' : 'compact'"
+                      />
+                      @if (publication.id) {
+                        <bc-add-to-shelf class="smart-lists__shelf" [publicationId]="publication.id" />
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+            </nz-spin>
+            <div class="smart-lists__pager">
+              <button
+                nz-button
+                type="button"
+                [disabled]="page() <= 1 || resultsLoading()"
+                (click)="openList(list, page() - 1)"
               >
-                <span nz-icon nzType="delete"></span>
-              </bc-confirm>
+                {{ 'common.prevPage' | transloco }}
+              </button>
+              <button
+                nz-button
+                type="button"
+                [disabled]="!hasMore() || resultsLoading()"
+                (click)="openList(list, page() + 1)"
+              >
+                {{ 'common.nextPage' | transloco }}
+              </button>
             </div>
-            <div class="smart-lists__summary">
-              @for (part of summary(list); track part.key) {
-                @if (part.value) {
-                  <span class="smart-lists__chip">
-                    {{ ('filter.' + part.key) | transloco }}: {{ summaryValue(part) }}
-                  </span>
-                } @else {
-                  <span class="smart-lists__chip">{{ ('filter.' + part.key) | transloco }}</span>
-                }
-              }
-            </div>
-          </li>
+          </section>
+        } @else {
+          <nz-empty [nzNotFoundContent]="'reading.smartLists.selectHint' | transloco" />
         }
-      </ul>
-    }
-
-    @if (selectedList(); as list) {
-      <section class="smart-lists__results">
-        @if (fromCache()) {
-          <p class="smart-lists__cache-note">{{ 'reading.smartLists.offlineCache' | transloco }}</p>
-        }
-        <nz-spin [nzSpinning]="resultsLoading()">
-          @if (!resultsLoading() && items().length === 0) {
-            <nz-empty [nzNotFoundContent]="'reading.smartLists.noResults' | transloco" />
-          } @else {
-            <ul class="smart-lists__items">
-              @for (publication of items(); track publication.id) {
-                <li class="smart-lists__item">
-                  <a [routerLink]="['/catalog', publication.id]">
-                    {{ publication.title || ('publication.noTitle' | transloco) }}
-                  </a>
-                  <span class="smart-lists__item-authors">{{ authorsLine(publication) }}</span>
-                </li>
-              }
-            </ul>
-          }
-        </nz-spin>
-        <div class="smart-lists__pager">
-          <button
-            nz-button
-            type="button"
-            [disabled]="page() <= 1 || resultsLoading()"
-            (click)="openList(list, page() - 1)"
-          >
-            {{ 'common.prevPage' | transloco }}
-          </button>
-          <button
-            nz-button
-            type="button"
-            [disabled]="!hasMore() || resultsLoading()"
-            (click)="openList(list, page() + 1)"
-          >
-            {{ 'common.nextPage' | transloco }}
-          </button>
-        </div>
-      </section>
-    }
+      </div>
+    </bc-reading-split>
   </div>
 }

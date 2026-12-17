@@ -8,8 +8,11 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { Cover } from '@app/ui/cover/cover';
 
-/** Раскладка карточки: grid — вертикальная плитка, list — широкая строка списка. */
-export type PublicationCardLayout = 'grid' | 'list';
+/**
+ * Раскладка карточки: grid — вертикальная плитка, list — широкая строка
+ * списка, compact — компактная строка с маленькой обложкой и аннотацией.
+ */
+export type PublicationCardLayout = 'grid' | 'list' | 'compact';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,

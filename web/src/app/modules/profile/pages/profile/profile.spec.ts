@@ -11,6 +11,7 @@ import { OpenAPI } from '@app/api/generated';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { ConfirmationPrefs } from '@app/services/confirmation-prefs';
+import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ProfilePage } from './profile';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -66,6 +67,14 @@ describe('ProfilePage', () => {
     fixture.detectChanges();
     return fixture;
   }
+
+  it('updates the smart list results layout preference', async () => {
+    const fixture = await setup();
+
+    fixture.componentInstance['onSmartListsViewChange']('grid');
+
+    expect(TestBed.inject(ReadingPrefs).smartListsView()).toBe('grid');
+  });
 
   it('shows account facts and the current display name', async () => {
     const fixture = await setup();
