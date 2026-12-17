@@ -106,6 +106,7 @@ describe('CatalogPage cursor pagination', () => {
 
   it('requests the next page by cursor from nextCursor and resets on filter change', async () => {
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
 
@@ -166,6 +167,7 @@ describe('CatalogPage cursor pagination', () => {
     );
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
 
@@ -207,6 +209,7 @@ describe('CatalogPage cursor pagination', () => {
     params$.next(convertToParamMap({ page: '5' }));
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
 
@@ -354,6 +357,7 @@ describe('CatalogPage cursor pagination', () => {
     // Открываем каталог онлайн с фильтрами года и доступности, затем теряем сеть.
     params$.next(convertToParamMap({ yearMin: '2000', availability: 'missing', author: 'Толстой' }));
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -432,6 +436,7 @@ describe('CatalogPage cursor pagination', () => {
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -465,6 +470,7 @@ describe('CatalogPage cursor pagination', () => {
   it('saves query, filters, page and scroll position into the user view state', async () => {
     params$.next(convertToParamMap({ q: 'лем', format: 'fb2', page: '2' }));
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -510,6 +516,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -581,6 +588,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -627,6 +635,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -687,6 +696,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -741,6 +751,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -796,6 +807,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();
@@ -861,6 +873,7 @@ describe('CatalogPage cursor pagination', () => {
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
 
     const fixture = TestBed.createComponent(CatalogPage);
+    fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
     await tick();

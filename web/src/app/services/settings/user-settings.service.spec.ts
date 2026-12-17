@@ -47,6 +47,9 @@ describe('UserSettingsService', () => {
   function authenticate(): void {
     authStore.applyUser(USER);
     authStore.state.set('authenticated');
+    // Флашим эффект SyncGateway (смена пользователя) до включения фейковых
+    // таймеров теста: иначе отложенный clearTimers может снести push-таймер.
+    TestBed.tick();
   }
 
   function flushPull(nextCursor = 1): void {

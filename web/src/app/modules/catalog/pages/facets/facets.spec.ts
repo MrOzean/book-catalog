@@ -129,29 +129,30 @@ describe('FacetsPage', () => {
     auth.state.set('authenticated');
     auth.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
     const manager = TestBed.inject(DownloadManager);
-    // Ждём стартовую загрузку манифестов из коллекции: её поздний refresh
-    // иначе перезапишет подставленный список пустым (гонка в полном прогоне).
+    // Кладём манифест в коллекцию, а не в приватный signal: поздний refresh
+    // после стартовой загрузки прочитает тот же документ и не затрёт его пустым.
+    const put = (manager as unknown as { put: (doc: unknown) => Promise<void> }).put.bind(manager);
     await manager.ready();
-    (manager as unknown as { itemsSignal: { set: (docs: unknown[]) => void } }).itemsSignal.set([
-      {
-        id: 'user-1:file-1',
-        userId: 'user-1',
-        publicationId: 'pub-1',
-        fileId: 'file-1',
-        format: 'fb2',
-        localFormat: 'fb2',
-        title: 'Книга',
-        authors: ['Булгаков Михаил', 'Абнетт Дэн'],
-        language: '',
-        genres: [],
-        annotation: '',
-        state: 'ready',
-        bytesTotal: 10,
-        bytesReceived: 10,
-        createdAt: '2026-12-01T10:00:00Z',
-        updatedAt: '2026-12-01T10:00:00Z'
-      }
-    ]);
+    await put({
+      id: 'user-1:file-1',
+      userId: 'user-1',
+      publicationId: 'pub-1',
+      fileId: 'file-1',
+      format: 'fb2',
+      localFormat: 'fb2',
+      title: 'Книга',
+      authors: ['Булгаков Михаил', 'Абнетт Дэн'],
+      language: '',
+      genres: [],
+      annotation: '',
+      state: 'ready',
+      bytesTotal: 10,
+      bytesReceived: 10,
+      createdAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z'
+    });
+    await tick();
+    await manager.ready();
     TestBed.inject(NetworkStatus).online.set(false);
     fixture.detectChanges();
     await fixture.whenStable();
