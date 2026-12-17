@@ -889,6 +889,20 @@ definitions:
       jobId:
         type: string
     type: object
+  httpserver.GetPublicationsBatchRequest:
+    properties:
+      ids:
+        items:
+          type: string
+        type: array
+    type: object
+  httpserver.GetPublicationsBatchResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/catalog.Publication'
+        type: array
+    type: object
   httpserver.HealthResponse:
     properties:
       status:
@@ -1364,12 +1378,18 @@ definitions:
     - status
     - annotation
     - settings
+    - shelf
+    - shelfItem
+    - smartList
     type: string
     x-enum-varnames:
     - EntityProgress
     - EntityStatus
     - EntityAnnotation
     - EntitySettings
+    - EntityShelf
+    - EntityShelfItem
+    - EntitySmartList
   syncer.Entry:
     properties:
       createdAt:
@@ -3122,6 +3142,33 @@ paths:
       summary: Публикация по ID
       tags:
       - publications
+  /api/v1/publications/batch:
+    post:
+      consumes:
+      - application/json
+      description: Возвращает карточки публикаций по списку UUID (до 200). Ненайденные
+        ID пропускаются.
+      parameters:
+      - description: Список UUID публикаций
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.GetPublicationsBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GetPublicationsBatchResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Публикации пакетом
+      tags:
+      - publications
   /api/v1/publications/cover:
     get:
       description: Возвращает обложку по UUID media-файла. Сначала проверяется внешний
@@ -3622,6 +3669,59 @@ paths:
       summary: Сбросить позицию чтения
       tags:
       - reading
+  /api/v1/reading/smart-lists/publications:
+    get:
+      description: Вычисляет сохранённое правило умного списка текущего пользователя
+        через поисковый индекс/каталог с персональными фильтрами (статус чтения, скрыть
+        прочитанное).
+      parameters:
+      - description: UUID умного списка
+        in: query
+        name: smartListId
+        required: true
+        type: string
+      - description: Номер страницы; нельзя сочетать с cursor
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - default: 50
+        description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      - description: Cursor из nextCursor
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.PublicationPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Публикации умного списка
+      tags:
+      - reading
   /api/v1/reading/status:
     get:
       description: Возвращает статус чтения публикации текущего пользователя; если
@@ -3973,6 +4073,14 @@ paths:
         in: query
         name: hideRead
         type: boolean
+      - collectionFormat: multi
+        description: Эффективный статус чтения (notstarted/want/reading/done); параметр
+          повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: readingStatus
+        type: array
       produces:
       - application/json
       responses:

@@ -32,6 +32,7 @@ import (
 
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/genres"
+	"bookcatalog/internal/reading"
 )
 
 const (
@@ -60,6 +61,8 @@ const (
 	availabilityField = "availability"
 	availabilityValue = "available"
 	readUsersField    = "readUsers"
+	wantUsersField    = "wantUsers"
+	readingUsersField = "readingUsers"
 )
 
 // ErrIndexSchemaMismatch возвращается при hideDuplicates=true на индексе,
@@ -74,6 +77,12 @@ var ErrIndexSchemaMismatch = errors.New(
 // (декорация readUsers выполняется при индексации из read_marks users.sqlite).
 var ErrIndexSchemaMismatchReadUsers = errors.New(
 	"search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it",
+)
+
+// ErrIndexSchemaMismatchReadingStatus возвращается при фильтре по статусу
+// чтения на индексе, созданном схемой без полей wantUsers/readingUsers.
+var ErrIndexSchemaMismatchReadingStatus = errors.New(
+	"search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it",
 )
 
 // logger возвращает логгер пакета с меткой компонента.
@@ -100,8 +109,9 @@ type Engine struct {
 	// Recreate под Lock не закроет Bleve-экземпляр, пока идёт запрос.
 	indexMu               sync.RWMutex
 	index                 bleve.Index
-	schemaHasDuplicateKey bool
-	schemaHasReadUsers    bool
+	schemaHasDuplicateKey  bool
+	schemaHasReadUsers     bool
+	schemaHasReadingStatus bool
 
 	// dictSnapshots — кэш снимков словарей термов display-полей для глобальных
 	// подсказок значений фильтров: полный перебор словаря Bleve стоит около
@@ -146,8 +156,12 @@ type searchDocument struct {
 	// users.sqlite). Персональный фильтр hideRead: MustNot-терм по user ID.
 	// Индекс общий для пользователей, а источник истины персистентен
 	// (users.sqlite), поэтому полное пересоздание индекса ничего не теряет.
-	ReadUsers []string  `json:"readUsers,omitempty"`
-	SortTitle string    `json:"sortTitle"`
+	ReadUsers []string `json:"readUsers,omitempty"`
+	// WantUsers/ReadingUsers — пользователи с эффективным статусом want/reading
+	// (проекция users.sqlite). notStarted — отсутствие всех трёх меток.
+	WantUsers    []string `json:"wantUsers,omitempty"`
+	ReadingUsers []string `json:"readingUsers,omitempty"`
+	SortTitle    string   `json:"sortTitle"`
 	Year      int       `json:"year,omitempty"`
 	Rating    int       `json:"rating,omitempty"`
 	ISBN      string    `json:"isbn,omitempty"`
@@ -214,14 +228,16 @@ func Open(path string) (*Engine, error) {
 	engine := &Engine{
 		path:                  path,
 		index:                 index,
-		schemaHasDuplicateKey: indexMappingHasField(index, duplicateKeyField),
-		schemaHasReadUsers:    indexMappingHasField(index, readUsersField),
+		schemaHasDuplicateKey:  indexMappingHasField(index, duplicateKeyField),
+		schemaHasReadUsers:     indexMappingHasField(index, readUsersField),
+		schemaHasReadingStatus: indexMappingHasField(index, wantUsersField) && indexMappingHasField(index, readingUsersField),
 	}
 	logger().Info("search index opened",
 		"path", path,
 		"created", created,
 		"schema_has_duplicate_key", engine.schemaHasDuplicateKey,
 		"schema_has_read_users", engine.schemaHasReadUsers,
+		"schema_has_reading_status", engine.schemaHasReadingStatus,
 	)
 	return engine, nil
 }
@@ -258,6 +274,8 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	// readUsers — персональный фильтр hideRead: keyword-термы user ID,
 	// читать значение из хитов не нужно (Store=false).
 	documentMapping.AddFieldMappingsAt(readUsersField, keywordField(false))
+	documentMapping.AddFieldMappingsAt(wantUsersField, keywordField(false))
+	documentMapping.AddFieldMappingsAt(readingUsersField, keywordField(false))
 	documentMapping.AddFieldMappingsAt("sortTitle", keywordField(true))
 	documentMapping.AddFieldMappingsAt("year", bleve.NewNumericFieldMapping())
 	documentMapping.AddFieldMappingsAt("rating", bleve.NewNumericFieldMapping())
@@ -392,6 +410,7 @@ func (engine *Engine) Recreate() error {
 	engine.index = index
 	engine.schemaHasDuplicateKey = true
 	engine.schemaHasReadUsers = true
+	engine.schemaHasReadingStatus = true
 	engine.invalidateDictSnapshots()
 	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
@@ -428,6 +447,15 @@ func (engine *Engine) IndexPublicationWithReaders(
 	publication catalog.Publication,
 	readUsers []uuid.UUID,
 ) error {
+	return engine.IndexPublicationWithStatusUsers(publication, reading.StatusUsers{Done: readUsers})
+}
+
+// IndexPublicationWithStatusUsers добавляет публикацию с декорацией
+// пользователей по всем эффективным статусам чтения.
+func (engine *Engine) IndexPublicationWithStatusUsers(
+	publication catalog.Publication,
+	statusUsers reading.StatusUsers,
+) error {
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 
@@ -437,7 +465,7 @@ func (engine *Engine) IndexPublicationWithReaders(
 	if engine.batch == nil {
 		return fmt.Errorf("library index sync is not started")
 	}
-	if err := engine.batch.Index(publication.ID.String(), documentFromPublication(publication, readUsers)); err != nil {
+	if err := engine.batch.Index(publication.ID.String(), documentFromPublicationWithStatus(publication, statusUsers)); err != nil {
 		return err
 	}
 	if engine.batch.Size() >= indexBatchSize {
@@ -455,10 +483,16 @@ func (engine *Engine) IndexPublicationWithReaders(
 // пересобирается целиком из тех же источников, что и при sync, поэтому
 // гонка с батч-синхронизацией сходится к одному состоянию.
 func (engine *Engine) UpdatePublication(publication catalog.Publication, readUsers []uuid.UUID) error {
+	return engine.UpdatePublicationWithStatusUsers(publication, reading.StatusUsers{Done: readUsers})
+}
+
+// UpdatePublicationWithStatusUsers перезаписывает документ с полной
+// декорацией статусов чтения (wantUsers/readingUsers/readUsers).
+func (engine *Engine) UpdatePublicationWithStatusUsers(publication catalog.Publication, statusUsers reading.StatusUsers) error {
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
 
-	return engine.index.Index(publication.ID.String(), documentFromPublication(publication, readUsers))
+	return engine.index.Index(publication.ID.String(), documentFromPublicationWithStatus(publication, statusUsers))
 }
 
 // EndLibrarySync сбрасывает остаток батча в индекс и закрывает синхронизацию
@@ -542,12 +576,18 @@ func (engine *Engine) deleteLibraryDocuments(ctx context.Context, libraryID uuid
 // readUsers — пользователи, прочитавшие публикацию (декорация из read_marks
 // users.sqlite для фильтра hideRead; nil — документ без читателей).
 func documentFromPublication(publication catalog.Publication, readUsers []uuid.UUID) searchDocument {
+	return documentFromPublicationWithStatus(publication, reading.StatusUsers{Done: readUsers})
+}
+
+func documentFromPublicationWithStatus(publication catalog.Publication, statusUsers reading.StatusUsers) searchDocument {
 	document := searchDocument{
 		ID:              publication.ID.String(),
 		LibraryID:       publication.LibraryID.String(),
 		Language:        normalizeLanguageCode(publication.Language),
 		DuplicateKey:    duplicateKeyForPublication(publication),
-		ReadUsers:       uuidStrings(readUsers),
+		ReadUsers:       uuidStrings(statusUsers.Done),
+		WantUsers:       uuidStrings(statusUsers.Want),
+		ReadingUsers:    uuidStrings(statusUsers.Reading),
 		SortTitle:       publication.SortTitle,
 		Year:            publication.Year,
 		Rating:          publication.Rating,
@@ -858,6 +898,10 @@ func (engine *Engine) Search(
 		logger().WarnContext(ctx, "search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, "", ErrIndexSchemaMismatchReadUsers
 	}
+	if len(publicationQuery.ReadingStatuses) > 0 && !engine.schemaHasReadingStatus {
+		logger().WarnContext(ctx, "search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, "", ErrIndexSchemaMismatchReadingStatus
+	}
 
 	start := time.Now()
 	result, err := engine.index.SearchInContext(ctx, request)
@@ -956,6 +1000,10 @@ func (engine *Engine) SearchDeduplicated(
 	if publicationQuery.HideRead && !engine.schemaHasReadUsers {
 		logger().WarnContext(ctx, "search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, false, "", ErrIndexSchemaMismatchReadUsers
+	}
+	if len(publicationQuery.ReadingStatuses) > 0 && !engine.schemaHasReadingStatus {
+		logger().WarnContext(ctx, "search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, false, "", ErrIndexSchemaMismatchReadingStatus
 	}
 
 	cursor, err := decodeSearchCursor(publicationQuery)
@@ -1443,6 +1491,40 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	var mustNot []query.Query
 	if publicationQuery.HideRead {
 		mustNot = append(mustNot, termFilter(readUsersField, publicationQuery.ReaderID.String()))
+	}
+	if len(publicationQuery.ReadingStatuses) > 0 {
+		reader := publicationQuery.ReaderID.String()
+		requested := make(map[string]bool, len(publicationQuery.ReadingStatuses))
+		for _, status := range publicationQuery.ReadingStatuses {
+			requested[status] = true
+		}
+		statusFields := []struct {
+			status string
+			field  string
+		}{
+			{catalog.ReadingStatusDone, readUsersField},
+			{catalog.ReadingStatusWant, wantUsersField},
+			{catalog.ReadingStatusReading, readingUsersField},
+		}
+		if requested[catalog.ReadingStatusNotStarted] {
+			// notStarted — отсутствие любой из трёх меток; исключаем только
+			// невыбранные явные статусы (выбранные остаются в выдаче).
+			for _, entry := range statusFields {
+				if !requested[entry.status] {
+					mustNot = append(mustNot, termFilter(entry.field, reader))
+				}
+			}
+		} else {
+			disjuncts := make([]query.Query, 0, len(statusFields))
+			for _, entry := range statusFields {
+				if requested[entry.status] {
+					disjuncts = append(disjuncts, termFilter(entry.field, reader))
+				}
+			}
+			if len(disjuncts) > 0 {
+				must = append(must, query.NewDisjunctionQuery(disjuncts))
+			}
+		}
 	}
 	return query.NewBooleanQuery(must, nil, mustNot)
 }

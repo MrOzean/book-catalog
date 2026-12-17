@@ -151,7 +151,15 @@ services/                    — публичные сервисы прилож�
                                синхронный findOne вне reactive scope запрещён — читаем
                                findOne({id}, { async: true }); upsert не создаёт документ из
                                селектора — update + insert с fallback при гонке
-  reading/                   — reading.service (ReadingStateService): фасад личных данных
+  reading/                   — shelves.service.ts: local-first ShelvesStore и SmartListsStore
+                               (коллекции shelves/shelfItems/smartLists/smartListCache,
+                               LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
+                               в SignalDB + outbox (shelf/shelfItem/smartList),
+                               гидратация карточек полок батчем, выдача умного списка
+                               с сервера + кэш последней выдачи для офлайна;
+                               smart-list-rule.ts — SmartListRule и маппинг фильтров
+                               каталога ↔ правило ↔ query-параметры ссылки.
+                               reading.service (ReadingStateService): фасад личных данных
                                чтения (M2) поверх сгенерированного ReadingService — серверный
                                прогресс, статусы, «Продолжить чтение», полки, история,
                                аннотации (закладки/выделения/заметки файла).
@@ -440,7 +448,17 @@ modules/                     — смысловые блоки = lazy chunks
            оптимистично после подтверждения сервера, при сбое — откат
            пересозданием списка); элементы без карточки публикации (книга
            исчезла из каталога до reconciler'а) пропускаются; пункт топбара
-           виден всем аутентифицированным (включая open mode)
+           виден всем аутентифицированным (включая open mode).
+           Добавлены вкладки «Мои полки» (bc-shelves-panel: CRUD полок,
+           состав, удаление с подтверждением nz-popconfirm, порядок через
+           CDK drag&drop по ручке и кнопками вверх/вниз) и «Мои списки»
+           (bc-smart-lists-panel: CRUD умных списков, форма правила,
+           лента выдачи с пагинацией, офлайн-баннер кэша, ссылка в каталог);
+           в строке чтения и в карточке каталога — bc-add-to-shelf (кнопка
+           «Добавить на полку» открывает дровер со списком полок и формой
+           создания/добавления), на странице публикации — блок чекбоксов
+           полок с созданием новой; в каталоге — фильтр readingStatus и
+           кнопка «Сохранить как список» (фильтры/запрос/сортировка из URL)
   catalog/ catalog.routes.ts + components/ + pages/catalog/ + pages/publication/ + pages/facets/
            /catalog, /catalog/authors, /catalog/series, /catalog/:id
            components/ — standalone-блоки страницы каталога: catalog-toolbar,

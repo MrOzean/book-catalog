@@ -1,0 +1,224 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+
+import { TranslocoPipe } from '@jsverse/transloco';
+import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
+import { NzEmptyComponent } from 'ng-zorro-antd/empty';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzInputModule } from 'ng-zorro-antd/input';
+import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
+import { NzSpinComponent } from 'ng-zorro-antd/spin';
+
+import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { GenreSelect } from '@app/modules/catalog/components/genre-select/genre-select';
+import { GenreDictionary } from '@app/services/genres/genre-dictionary';
+import { ReadingStateService } from '@app/services/reading/reading.service';
+import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
+import {
+  SmartListRule,
+  normalizeSmartListRule,
+  ruleSummaryParts,
+  ruleToCatalogParams,
+} from '@app/services/reading/smart-list-rule';
+import { Select } from '@app/ui/select/select';
+import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
+
+/** Вкладка «Мои списки»: умные списки, их правила, выдача и офлайн-кэш. */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'bc-smart-lists-panel',
+  imports: [
+    FormsModule,
+    RouterLink,
+    TranslocoPipe,
+    NzButtonComponent,
+    NzCheckboxComponent,
+    NzEmptyComponent,
+    NzIconDirective,
+    NzInputModule,
+    NzOptionComponent,
+    NzSelectComponent,
+    NzSpinComponent,
+    GenreSelect,
+    Select,
+    SuggestInput,
+  ],
+  templateUrl: './smart-lists-panel.html',
+  styleUrl: './smart-lists-panel.scss',
+})
+export class SmartListsPanel {
+  private readonly store = inject(SmartListsStore);
+  private readonly reading = inject(ReadingStateService);
+  private readonly genres = inject(GenreDictionary);
+
+  protected readonly genreNodes = this.genres.nodes;
+
+  protected readonly enabled = this.reading.enabled;
+  protected readonly lists = signal<SmartListDoc[]>([]);
+  protected readonly selectedId = signal('');
+  protected readonly items = signal<catalog_Publication[]>([]);
+  protected readonly fromCache = signal(false);
+  protected readonly loading = signal(false);
+  protected readonly resultsLoading = signal(false);
+  protected readonly page = signal(1);
+  protected readonly hasMore = signal(false);
+  protected readonly formOpen = signal(false);
+  protected readonly editingId = signal('');
+
+  protected formName = '';
+  protected formQuery = '';
+  protected readonly formAuthors = signal<string[]>([]);
+  protected readonly formGenres = signal<string[]>([]);
+  protected formStatuses: string[] = [];
+  protected formHideRead = false;
+
+  constructor() {
+    void this.reload();
+  }
+
+  private async reload(): Promise<void> {
+    if (!this.enabled()) {
+      return;
+    }
+    const lists = await this.store.list();
+    this.lists.set(lists);
+    const selected = this.selectedId();
+    if (selected && !lists.some((list) => list.id === selected)) {
+      this.selectedId.set('');
+      this.items.set([]);
+    }
+  }
+
+  protected async openList(list: SmartListDoc, page = 1): Promise<void> {
+    this.selectedId.set(list.id);
+    this.page.set(page);
+    this.resultsLoading.set(true);
+    const result = await this.store.loadResults(list.id, page, 20);
+    this.items.set(result.items);
+    this.hasMore.set(result.hasMore);
+    this.fromCache.set(result.fromCache);
+    this.resultsLoading.set(false);
+  }
+
+  protected startCreate(): void {
+    this.editingId.set('');
+    this.formName = '';
+    this.formQuery = '';
+    this.formAuthors.set([]);
+    this.formGenres.set([]);
+    this.formStatuses = [];
+    this.formHideRead = false;
+    this.formOpen.set(true);
+  }
+
+  protected startEdit(list: SmartListDoc): void {
+    this.editingId.set(list.id);
+    const rule = normalizeSmartListRule(list.rule);
+    this.formName = list.name;
+    this.formQuery = rule.query ?? '';
+    this.formAuthors.set([...(rule.author ?? [])]);
+    this.formGenres.set([...(rule.genre ?? [])]);
+    this.formStatuses = [...(rule.readingStatus ?? [])];
+    this.formHideRead = rule.hideRead ?? false;
+    this.formOpen.set(true);
+  }
+
+  protected cancelForm(): void {
+    this.formOpen.set(false);
+  }
+
+  private buildRule(base?: SmartListRule): SmartListRule {
+    const preserved: SmartListRule = base
+      ? {
+          ...(base.libraryId?.length ? { libraryId: base.libraryId } : {}),
+          ...(base.format?.length ? { format: base.format } : {}),
+          ...(base.language?.length ? { language: base.language } : {}),
+          ...(base.series?.length ? { series: base.series } : {}),
+          ...(base.keyword?.length ? { keyword: base.keyword } : {}),
+          ...(base.isbn?.length ? { isbn: base.isbn } : {}),
+          ...(base.authorOperation ? { authorOperation: base.authorOperation } : {}),
+          ...(base.seriesOperation ? { seriesOperation: base.seriesOperation } : {}),
+          ...(base.genreOperation ? { genreOperation: base.genreOperation } : {}),
+          ...(base.keywordOperation ? { keywordOperation: base.keywordOperation } : {}),
+          ...(base.availability ? { availability: base.availability } : {}),
+          ...(base.year ? { year: base.year } : {}),
+          ...(base.yearMin ? { yearMin: base.yearMin } : {}),
+          ...(base.yearMax ? { yearMax: base.yearMax } : {}),
+          ...(base.rating ? { rating: base.rating } : {}),
+          ...(base.ratingMin ? { ratingMin: base.ratingMin } : {}),
+          ...(base.hideDuplicates ? { hideDuplicates: true } : {}),
+          ...(base.sort ? { sort: base.sort } : {}),
+          ...(base.order ? { order: base.order } : {}),
+        }
+      : {};
+    return normalizeSmartListRule({
+      ...preserved,
+      ...(this.formQuery.trim() ? { query: this.formQuery.trim() } : {}),
+      ...(this.formAuthors().length ? { author: this.formAuthors() } : {}),
+      ...(this.formGenres().length ? { genre: this.formGenres() } : {}),
+      ...(this.formStatuses.length ? { readingStatus: this.formStatuses } : {}),
+      ...(this.formHideRead ? { hideRead: true } : {}),
+    });
+  }
+
+  protected async saveForm(): Promise<void> {
+    const name = this.formName.trim();
+    if (!name) return;
+    const editingId = this.editingId();
+    if (editingId) {
+      const existing = this.lists().find((list) => list.id === editingId);
+      await this.store.update(editingId, { name, rule: this.buildRule(existing?.rule) });
+    } else {
+      const created = await this.store.create(name, this.buildRule());
+      if (created) {
+        this.selectedId.set(created.id);
+      }
+    }
+    this.formOpen.set(false);
+    await this.reload();
+    const selected = this.selectedId();
+    const list = this.lists().find((candidate) => candidate.id === selected);
+    if (list) {
+      await this.openList(list, 1);
+    }
+  }
+
+  protected async removeList(list: SmartListDoc): Promise<void> {
+    await this.store.remove(list.id);
+    if (this.selectedId() === list.id) {
+      this.selectedId.set('');
+      this.items.set([]);
+    }
+    await this.reload();
+  }
+
+  protected selectedList(): SmartListDoc | null {
+    return this.lists().find((list) => list.id === this.selectedId()) ?? null;
+  }
+
+  protected summary(list: SmartListDoc): Array<{ key: string; value: string }> {
+    return ruleSummaryParts(list.rule);
+  }
+
+  protected summaryValue(part: { key: string; value: string }): string {
+    if (part.key === 'readingStatus') {
+      return part.value
+        .split(', ')
+        .map((status) =>
+          status === 'notstarted' ? 'notstarted' : status,
+        )
+        .join(', ');
+    }
+    return part.value;
+  }
+
+  protected catalogParams(rule: SmartListRule): Record<string, string | string[]> {
+    return ruleToCatalogParams(rule);
+  }
+
+  protected authorsLine(publication: catalog_Publication): string {
+    return (publication.authors ?? []).map((author) => author.name).filter(Boolean).join(', ');
+  }
+}

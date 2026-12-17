@@ -14,6 +14,8 @@ import { compareHlc, SyncClock } from '@app/services/sync/sync-clock.service';
 import { cfiFromLocator, isReaderLocator } from '@app/services/reading/reader-locator';
 import type { PositionDoc } from '@app/services/reading/reader-position';
 import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
+import type { ShelfDoc, ShelfItemDoc, SmartListDoc } from '@app/services/reading/shelves.service';
+import type { SmartListRule } from '@app/services/reading/smart-list-rule';
 import { EnqueueInput, OutboxDoc, SyncApplyEvent, SyncMetadataDoc, newSyncId } from './sync-types';
 
 /** Пауза перед отправкой накопленных операций (листание/серия правок схлопывается). */
@@ -96,6 +98,9 @@ export class SyncGateway {
   private readonly positions = createLocalCollection<PositionDoc>('readerPositions');
   private readonly annotations = createLocalCollection<ReaderAnnotationDoc>('readerAnnotations');
   private readonly settings = createLocalCollection<SettingsDoc>('settings');
+  private readonly shelves = createLocalCollection<ShelfDoc>('shelves');
+  private readonly shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
+  private readonly smartLists = createLocalCollection<SmartListDoc>('smartLists');
 
   /** Число операций в outbox текущего пользователя (для индикатора в профиле). */
   readonly pendingCount = signal(0);
@@ -585,6 +590,21 @@ export class SyncGateway {
     if (settingsDoc && !settingsDoc.dirty) {
       await this.settings.removeOne({ id: userId });
     }
+    for (const doc of await this.shelves.find({ userId }, { async: true }).fetch()) {
+      if (!doc.dirty) {
+        await this.shelves.removeOne({ id: doc.id });
+      }
+    }
+    for (const doc of await this.shelfItems.find({ userId }, { async: true }).fetch()) {
+      if (!doc.dirty) {
+        await this.shelfItems.removeOne({ id: doc.id });
+      }
+    }
+    for (const doc of await this.smartLists.find({ userId }, { async: true }).fetch()) {
+      if (!doc.dirty) {
+        await this.smartLists.removeOne({ id: doc.id });
+      }
+    }
   }
 
   private async applyEntry(userId: string, entry: syncer_Entry): Promise<void> {
@@ -669,6 +689,39 @@ export class SyncGateway {
         return;
       }
       await this.applyServerEntity(userId, entityType, entityId, annotation);
+      this.notifyApplied(userId, entityType, entityId, 'upsert');
+      return;
+    }
+
+    if (entityType === 'shelf' || entityType === 'shelfItem' || entityType === 'smartList') {
+      const payload = isRecord(entry.payload) ? entry.payload : undefined;
+      if (entry.operation === 'delete') {
+        // Удаление сильнее офлайн-правок: убираем локальную копию и pending.
+        if (entityType === 'shelf') {
+          await this.removeShelfLocal(entityId);
+        } else if (entityType === 'shelfItem') {
+          await this.shelfItems.removeOne({ id: entityId });
+        } else {
+          await this.smartLists.removeOne({ id: entityId });
+        }
+        if (pending) {
+          await this.outbox.removeOne({ id: pending.id });
+        }
+        this.notifyApplied(userId, entityType, entityId, 'delete');
+        return;
+      }
+      if (
+        pending &&
+        compareEntityClock(
+          pending.hlc,
+          pending.updatedAt,
+          payloadHlc(payload),
+          payload?.['updatedAt'] as string | undefined,
+        ) >= 0
+      ) {
+        return;
+      }
+      await this.applyServerEntity(userId, entityType, entityId, payload);
       this.notifyApplied(userId, entityType, entityId, 'upsert');
       return;
     }
@@ -765,10 +818,121 @@ export class SyncGateway {
       return;
     }
 
+    if (entityType === 'shelf') {
+      if (!isRecord(raw) || raw['deleted'] === true) {
+        await this.removeShelfLocal(entityId);
+        return;
+      }
+      await this.putShelf({
+        id: entityId,
+        userId,
+        name: typeof raw['name'] === 'string' ? raw['name'] : '',
+        description: typeof raw['description'] === 'string' ? raw['description'] : '',
+        version: typeof raw['version'] === 'number' ? raw['version'] : 1,
+        createdAt: typeof raw['createdAt'] === 'string' ? raw['createdAt'] : '',
+        updatedAt: typeof raw['updatedAt'] === 'string' ? raw['updatedAt'] : '',
+        ...(typeof raw['hlc'] === 'string' && raw['hlc'] ? { hlc: raw['hlc'] } : {}),
+        deviceId: typeof raw['deviceId'] === 'string' ? raw['deviceId'] : '',
+        dirty: false,
+      });
+      return;
+    }
+
+    if (entityType === 'shelfItem') {
+      if (!isRecord(raw) || raw['deleted'] === true) {
+        await this.shelfItems.removeOne({ id: entityId });
+        return;
+      }
+      if (typeof raw['shelfId'] !== 'string' || typeof raw['publicationId'] !== 'string') {
+        return;
+      }
+      await this.putShelfItem({
+        id: entityId,
+        userId,
+        shelfId: raw['shelfId'],
+        publicationId: raw['publicationId'],
+        position: typeof raw['position'] === 'string' ? raw['position'] : '',
+        addedAt: typeof raw['addedAt'] === 'string' ? raw['addedAt'] : '',
+        version: typeof raw['version'] === 'number' ? raw['version'] : 1,
+        updatedAt: typeof raw['updatedAt'] === 'string' ? raw['updatedAt'] : '',
+        ...(typeof raw['hlc'] === 'string' && raw['hlc'] ? { hlc: raw['hlc'] } : {}),
+        deviceId: typeof raw['deviceId'] === 'string' ? raw['deviceId'] : '',
+        dirty: false,
+      });
+      return;
+    }
+
+    if (entityType === 'smartList') {
+      if (!isRecord(raw) || raw['deleted'] === true) {
+        await this.smartLists.removeOne({ id: entityId });
+        return;
+      }
+      const rule = isRecord(raw['rule']) ? (raw['rule'] as SmartListRule) : {};
+      await this.putSmartList({
+        id: entityId,
+        userId,
+        name: typeof raw['name'] === 'string' ? raw['name'] : '',
+        rule,
+        version: typeof raw['version'] === 'number' ? raw['version'] : 1,
+        createdAt: typeof raw['createdAt'] === 'string' ? raw['createdAt'] : '',
+        updatedAt: typeof raw['updatedAt'] === 'string' ? raw['updatedAt'] : '',
+        ...(typeof raw['hlc'] === 'string' && raw['hlc'] ? { hlc: raw['hlc'] } : {}),
+        deviceId: typeof raw['deviceId'] === 'string' ? raw['deviceId'] : '',
+        dirty: false,
+      });
+      return;
+    }
+
     if (entityType === 'settings' && isRecord(raw)) {
       await this.putSettings({ id: userId, data: raw, dirty: false });
       for (const listener of this.applyListeners) {
         listener({ userId, entityType, entityId, operation: 'upsert', data: raw });
+      }
+    }
+  }
+
+  private async removeShelfLocal(shelfId: string): Promise<void> {
+    await this.shelves.removeOne({ id: shelfId });
+    for (const item of await this.shelfItems.find({ shelfId }, { async: true }).fetch()) {
+      await this.shelfItems.removeOne({ id: item.id });
+    }
+  }
+
+  private async putShelf(doc: ShelfDoc): Promise<void> {
+    const updated = await this.shelves.updateOne({ id: doc.id }, { $set: doc });
+    if (updated === 0) {
+      try {
+        await this.shelves.insert(doc);
+      } catch {
+        await this.shelves.updateOne({ id: doc.id }, { $set: doc });
+      }
+    }
+  }
+
+  private async putShelfItem(doc: ShelfItemDoc): Promise<void> {
+    const updated = await this.shelfItems.updateOne({ id: doc.id }, { $set: doc });
+    if (updated === 0) {
+      try {
+        await this.shelfItems.insert(doc);
+      } catch {
+        await this.shelfItems.updateOne({ id: doc.id }, { $set: doc });
+      }
+    }
+  }
+
+  private async putSmartList(doc: SmartListDoc): Promise<void> {
+    const updated = await this.smartLists.updateOne(
+      { id: doc.id },
+      { $set: doc as unknown as Record<string, unknown> },
+    );
+    if (updated === 0) {
+      try {
+        await this.smartLists.insert(doc);
+      } catch {
+        await this.smartLists.updateOne(
+          { id: doc.id },
+          { $set: doc as unknown as Record<string, unknown> },
+        );
       }
     }
   }

@@ -1,0 +1,11 @@
+@if (enabled()) {
+  <button
+    type="button"
+    class="add-shelf__toggle"
+    [attr.aria-label]="'reading.personalShelves.addToShelf' | transloco"
+    [title]="'reading.personalShelves.addToShelf' | transloco"
+    (click)="openDrawer()"
+  >
+    +
+  </button>
+}

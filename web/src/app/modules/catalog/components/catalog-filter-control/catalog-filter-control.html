@@ -205,4 +205,22 @@
       {{ 'filter.hideRead' | transloco }}
     </label>
   }
+  @case ('readingStatus') {
+    <bc-select [label]="'filter.readingStatus' | transloco">
+      <nz-select
+        nzMode="multiple"
+        [nzMaxTagCount]="1"
+        nzAllowClear
+        [nzDisabled]="offline()"
+        [ngModel]="query().readingStatuses"
+        [attr.aria-label]="'filter.readingStatus' | transloco"
+        (ngModelChange)="onReadingStatusChange($event)"
+      >
+        <nz-option nzValue="notstarted" [nzLabel]="'reading.filterStatus.notstarted' | transloco" />
+        <nz-option nzValue="want" [nzLabel]="'reading.status.want' | transloco" />
+        <nz-option nzValue="reading" [nzLabel]="'reading.status.reading' | transloco" />
+        <nz-option nzValue="done" [nzLabel]="'reading.status.done' | transloco" />
+      </nz-select>
+    </bc-select>
+  }
 }

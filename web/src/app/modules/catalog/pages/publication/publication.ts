@@ -8,8 +8,10 @@ import { FormsModule } from '@angular/forms';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzDescriptionsComponent, NzDescriptionsItemComponent } from 'ng-zorro-antd/descriptions';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzInputModule } from 'ng-zorro-antd/input';
 import { NzResultComponent } from 'ng-zorro-antd/result';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -26,6 +28,7 @@ import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
+import { ShelfDoc, ShelvesStore } from '@app/services/reading/shelves.service';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
@@ -40,9 +43,11 @@ import { readerLink } from '@app/modules/reader/readable-formats';
     FormsModule,
     TranslocoPipe,
     NzButtonComponent,
+    NzCheckboxComponent,
     NzDescriptionsComponent,
     NzDescriptionsItemComponent,
     NzIconDirective,
+    NzInputModule,
     NzResultComponent,
     NzSpinComponent,
     NzTagComponent,
@@ -60,6 +65,7 @@ export class PublicationPage {
   private readonly publicationsService = inject(PublicationsService);
   private readonly genreDictionary = inject(GenreDictionary);
   private readonly reading = inject(ReadingStateService);
+  private readonly shelvesStore = inject(ShelvesStore);
   private readonly downloads = inject(DownloadManager);
   private readonly readingCache = inject(ReadingCacheService);
   private readonly network = inject(NetworkStatus);
@@ -88,6 +94,11 @@ export class PublicationPage {
   protected readonly status = signal<reading_Status>('none');
   protected readonly statusSaving = signal(false);
   protected readonly progressItems = signal<reading_Progress[]>([]);
+  /** Личные полки: список, членство текущей публикации и поле новой полки. */
+  protected readonly shelves = signal<ShelfDoc[]>([]);
+  protected readonly shelfMembership = signal<ReadonlySet<string>>(new Set());
+  protected newShelfName = '';
+  protected readonly shelfBusy = signal(false);
 
   /** Максимальный прогресс по форматам в процентах; null — книгу не читали. */
   protected readonly progressPercent = computed(() => {
@@ -187,6 +198,8 @@ export class PublicationPage {
           this.publication.set(null);
           this.status.set('none');
           this.progressItems.set([]);
+          this.shelves.set([]);
+          this.shelfMembership.set(new Set());
           if (!id) {
             this.notFound.set(true);
             this.loading.set(false);
@@ -249,5 +262,44 @@ export class PublicationPage {
     }
     void this.reading.statusOf(publication.id).then((status) => this.status.set(status));
     void this.reading.progressByPublication(publication.id).then((items) => this.progressItems.set(items));
+    void this.loadShelves(publication.id);
+  }
+
+  private async loadShelves(publicationId: string): Promise<void> {
+    const [shelves, membership] = await Promise.all([
+      this.shelvesStore.listShelves(),
+      this.shelvesStore.membership(publicationId)
+    ]);
+    this.shelves.set(shelves);
+    this.shelfMembership.set(membership);
+  }
+
+  protected async toggleShelf(shelfId: string, member: boolean): Promise<void> {
+    const publicationId = this.publication()?.id;
+    if (!publicationId || this.shelfBusy()) return;
+    this.shelfBusy.set(true);
+    await this.shelvesStore.setMembership(shelfId, publicationId, member);
+    const membership = new Set(this.shelfMembership());
+    if (member) membership.add(shelfId);
+    else membership.delete(shelfId);
+    this.shelfMembership.set(membership);
+    this.shelfBusy.set(false);
+  }
+
+  protected async createShelfAndAdd(): Promise<void> {
+    const publicationId = this.publication()?.id;
+    const name = this.newShelfName.trim();
+    if (!publicationId || !name || this.shelfBusy()) return;
+    this.shelfBusy.set(true);
+    const created = await this.shelvesStore.createShelf(name);
+    if (created) {
+      await this.shelvesStore.addToShelf(created.id, publicationId);
+      this.shelves.set(await this.shelvesStore.listShelves());
+      const membership = new Set(this.shelfMembership());
+      membership.add(created.id);
+      this.shelfMembership.set(membership);
+      this.newShelfName = '';
+    }
+    this.shelfBusy.set(false);
   }
 }

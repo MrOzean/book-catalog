@@ -115,3 +115,6 @@
     <router-outlet />
   </main>
 </div>
+@defer (when shelfDrawer.open()) {
+  <bc-add-to-shelf-drawer />
+}

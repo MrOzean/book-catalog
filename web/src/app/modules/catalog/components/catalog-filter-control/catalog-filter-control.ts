@@ -172,4 +172,8 @@ export class CatalogFilterControl {
   protected onHideReadChange(checked: boolean): void {
     this.emit({ hideRead: checked ? true : null });
   }
+
+  protected onReadingStatusChange(values: string[]): void {
+    this.updateListParam('readingStatus', values ?? [], this.query().readingStatuses);
+  }
 }

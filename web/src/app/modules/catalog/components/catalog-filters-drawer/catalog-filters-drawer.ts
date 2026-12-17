@@ -51,6 +51,7 @@ export class CatalogFiltersDrawer {
     'format',
     'hideDuplicates',
     'hideRead',
+    'readingStatus',
   ];
   protected readonly metadataFilters: readonly QuickFilterKey[] = [
     'author',

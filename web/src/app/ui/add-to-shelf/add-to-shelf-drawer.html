@@ -1,0 +1,46 @@
+<nz-drawer
+  [nzVisible]="state.open()"
+  nzPlacement="right"
+  [nzWidth]="320"
+  [nzTitle]="'reading.personalShelves.addToShelf' | transloco"
+  (nzOnClose)="closeDrawer()"
+>
+  <ng-container *nzDrawerContent>
+    <div class="add-shelf-drawer">
+      <form class="add-shelf-drawer__create" (ngSubmit)="createAndAdd()">
+        <input
+          nz-input
+          name="newShelfName"
+          [ngModel]="newName"
+          (ngModelChange)="newName = $event"
+          [placeholder]="'reading.personalShelves.newPlaceholder' | transloco"
+          [attr.aria-label]="'reading.personalShelves.newPlaceholder' | transloco"
+        />
+        <button
+          nz-button
+          nzType="primary"
+          type="submit"
+          [disabled]="!newName.trim() || busy()"
+        >
+          {{ 'reading.personalShelves.createAndAdd' | transloco }}
+        </button>
+      </form>
+      @if (shelves().length === 0) {
+        <p class="add-shelf-drawer__empty">{{ 'reading.personalShelves.empty' | transloco }}</p>
+      } @else {
+        <div class="add-shelf-drawer__list">
+          @for (shelf of shelves(); track shelf.id) {
+            <label
+              nz-checkbox
+              [ngModel]="membership().has(shelf.id)"
+              [nzDisabled]="busy()"
+              (ngModelChange)="toggle(shelf.id, $event)"
+            >
+              {{ shelf.name }}
+            </label>
+          }
+        </div>
+      }
+    </div>
+  </ng-container>
+</nz-drawer>

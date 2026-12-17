@@ -16,6 +16,7 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { CatalogQuery } from '../../catalog-query';
 
@@ -36,6 +37,7 @@ export type CatalogError = 'search' | 'load' | '';
     NzEmptyComponent,
     NzSpinComponent,
     PublicationCard,
+    AddToShelf,
   ],
   templateUrl: './catalog-results.html',
   styleUrl: './catalog-results.scss',

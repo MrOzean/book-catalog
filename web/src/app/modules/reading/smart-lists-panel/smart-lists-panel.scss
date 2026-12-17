@@ -1,0 +1,128 @@
+.smart-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.smart-lists__bar {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.smart-lists__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+}
+
+.smart-lists__form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.smart-lists__lists {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.smart-lists__card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+
+  &--active {
+    border-color: var(--color-accent);
+  }
+}
+
+.smart-lists__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.smart-lists__name {
+  flex: 1;
+  min-width: 120px;
+  text-align: left;
+  font-weight: 600;
+}
+
+.smart-lists__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.smart-lists__chip {
+  padding: 2px 8px;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  background: var(--color-code);
+  border-radius: 10px;
+}
+
+.smart-lists__cache-note {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  background: var(--color-code);
+  border-radius: 6px;
+}
+
+.smart-lists__items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.smart-lists__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+
+  a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+      color: var(--color-accent);
+    }
+  }
+}
+
+.smart-lists__item-authors {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.smart-lists__pager {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}

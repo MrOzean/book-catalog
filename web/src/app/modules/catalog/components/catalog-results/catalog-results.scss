@@ -17,6 +17,16 @@
   gap: 12px;
 }
 
+.results__item {
+  position: relative;
+}
+
+.results__shelf {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
 nz-spin {
   display: block;
   min-height: 200px;

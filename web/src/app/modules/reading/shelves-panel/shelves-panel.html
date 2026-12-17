@@ -1,0 +1,194 @@
+@if (!enabled()) {
+  <nz-empty [nzNotFoundContent]="'reading.personalShelves.loginRequired' | transloco" />
+} @else {
+  <nz-spin [nzSpinning]="loading()">
+    <div class="shelves-panel">
+      <aside class="shelves-panel__side">
+        <div class="shelves-panel__create">
+          <input
+            nz-input
+            [ngModel]="newName"
+            (ngModelChange)="newName = $event"
+            [placeholder]="'reading.personalShelves.namePlaceholder' | transloco"
+            [attr.aria-label]="'reading.personalShelves.namePlaceholder' | transloco"
+            (keydown.enter)="createShelf()"
+          />
+          <button
+            nz-button
+            nzType="primary"
+            type="button"
+            [disabled]="!newName.trim()"
+            [attr.aria-label]="'reading.personalShelves.create' | transloco"
+            (click)="createShelf()"
+          >
+            <span nz-icon nzType="plus"></span>
+          </button>
+        </div>
+        @if (shelves().length === 0) {
+          <p class="shelves-panel__empty">{{ 'reading.personalShelves.empty' | transloco }}</p>
+        } @else {
+          <ul class="shelves-panel__shelves">
+            @for (shelf of shelves(); track shelf.id) {
+              <li
+                class="shelves-panel__shelf"
+                [class.shelves-panel__shelf--active]="shelf.id === selectedId()"
+              >
+                @if (editingId() === shelf.id) {
+                  <input
+                    nz-input
+                    [ngModel]="editName"
+                    (ngModelChange)="editName = $event"
+                    (keydown.enter)="saveRename()"
+                    [attr.aria-label]="'reading.personalShelves.rename' | transloco"
+                  />
+                  <button nz-button nzSize="small" type="button" (click)="saveRename()">
+                    {{ 'common.save' | transloco }}
+                  </button>
+                } @else {
+                  <button
+                    nz-button
+                    nzType="text"
+                    type="button"
+                    class="shelves-panel__shelf-name"
+                    (click)="selectShelf(shelf.id)"
+                  >
+                    {{ shelf.name }}
+                  </button>
+                  <button
+                    nz-button
+                    nzType="text"
+                    nzSize="small"
+                    type="button"
+                    [attr.aria-label]="'common.edit' | transloco"
+                    [title]="'common.edit' | transloco"
+                    (click)="startRename(shelf)"
+                  >
+                    <span nz-icon nzType="edit"></span>
+                  </button>
+                  <button
+                    nz-button
+                    nzType="text"
+                    nzSize="small"
+                    type="button"
+                    (click)="askDeleteShelf(shelf)"
+                    [attr.aria-label]="'common.delete' | transloco"
+                    [title]="'common.delete' | transloco"
+                  >
+                    <span nz-icon nzType="delete"></span>
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        }
+      </aside>
+
+      <div class="shelves-panel__content">
+        @if (!selectedShelf()) {
+          <nz-empty [nzNotFoundContent]="'reading.personalShelves.selectHint' | transloco" />
+        } @else if (rows().length === 0) {
+          <nz-empty [nzNotFoundContent]="'reading.emptyShelf' | transloco" />
+        } @else {
+          <ul
+            class="shelves-panel__list"
+            cdkDropList
+            [cdkDropListData]="rows()"
+            (cdkDropListDropped)="drop($event)"
+          >
+            @for (row of rows(); track row.item.id; let index = $index) {
+              <li class="shelves-panel__row" cdkDrag>
+                <div class="shelves-panel__order">
+                  <button
+                    nz-button
+                    nzType="text"
+                    nzSize="small"
+                    type="button"
+                    class="shelves-panel__move"
+                    [disabled]="index === 0"
+                    [attr.aria-label]="'reading.personalShelves.moveUp' | transloco"
+                    (click)="move(index, -1)"
+                  >
+                    <span nz-icon nzType="up"></span>
+                  </button>
+                  <span
+                    class="shelves-panel__grip"
+                    cdkDragHandle
+                    role="img"
+                    [attr.aria-label]="'reading.personalShelves.dragHandle' | transloco"
+                    [title]="'reading.personalShelves.dragHandle' | transloco"
+                  ></span>
+                  <button
+                    nz-button
+                    nzType="text"
+                    nzSize="small"
+                    type="button"
+                    class="shelves-panel__move"
+                    [disabled]="index === rows().length - 1"
+                    [attr.aria-label]="'reading.personalShelves.moveDown' | transloco"
+                    (click)="move(index, 1)"
+                  >
+                    <span nz-icon nzType="down"></span>
+                  </button>
+                </div>
+                @if (row.publication; as publication) {
+                  <bc-cover
+                    class="shelves-panel__cover"
+                    [fileId]="publication.file?.id"
+                    [alt]="'publication.coverAlt' | transloco: { title: publication.title ?? '' }"
+                  >
+                    <div class="shelves-panel__cover-placeholder" aria-hidden="true">
+                      {{ 'publication.noCover' | transloco }}
+                    </div>
+                  </bc-cover>
+                  <div class="shelves-panel__info">
+                    <a class="shelves-panel__title" [routerLink]="['/catalog', publication.id]">
+                      {{ publication.title || ('publication.noTitle' | transloco) }}
+                    </a>
+                    <span class="shelves-panel__authors">{{ authorsLine(publication) }}</span>
+                  </div>
+                } @else {
+                  <div class="shelves-panel__info shelves-panel__info--missing">
+                    {{ 'reading.personalShelves.missing' | transloco }}
+                  </div>
+                }
+                <button
+                  nz-button
+                  nzType="text"
+                  type="button"
+                  [attr.aria-label]="'reading.personalShelves.remove' | transloco"
+                  [title]="'reading.personalShelves.remove' | transloco"
+                  (click)="removeItem(row)"
+                >
+                  <span nz-icon nzType="delete"></span>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    </div>
+  </nz-spin>
+
+  <nz-modal
+    [nzVisible]="deleteTarget() !== null"
+    [nzTitle]="'common.deleteConfirmation' | transloco"
+    nzCentered
+    (nzOnCancel)="cancelDeleteShelf()"
+  >
+    <ng-container *nzModalContent>
+      @if (deleteTarget(); as shelf) {
+        <p class="shelves-panel__confirm-text">
+          {{ 'reading.personalShelves.deleteConfirm' | transloco: { name: shelf.name } }}
+        </p>
+      }
+    </ng-container>
+    <ng-container *nzModalFooter>
+      <button nz-button type="button" (click)="cancelDeleteShelf()">
+        {{ 'common.cancel' | transloco }}
+      </button>
+      <button nz-button nzType="primary" nzDanger type="button" (click)="confirmDeleteShelf()">
+        {{ 'common.delete' | transloco }}
+      </button>
+    </ng-container>
+  </nz-modal>
+}

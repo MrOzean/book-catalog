@@ -14,6 +14,7 @@ export const OFFLINE_UNSUPPORTED_PARAMS = [
   'availability',
   'hideDuplicates',
   'hideRead',
+  'readingStatus',
   'series',
   'keyword',
   'isbn',
@@ -42,6 +43,9 @@ export function offlineFilterResetPatch(query: CatalogQuery): Record<string, nul
   }
   if (query.hideRead) {
     patch['hideRead'] = null;
+  }
+  if (query.readingStatuses.length) {
+    patch['readingStatus'] = null;
   }
   if (query.series.length) {
     patch['series'] = null;

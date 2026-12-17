@@ -40,16 +40,27 @@ import { ReadingStateService, ShelfStatus } from '@app/services/reading/reading.
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { SyncClock } from '@app/services/sync/sync-clock.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Cover } from '@app/ui/cover/cover';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
 import { DownloadsPanel } from '../../downloads-panel/downloads-panel';
 import { ReadingPrefs } from '../../reading-prefs';
+import { ShelvesPanel } from '../../shelves-panel/shelves-panel';
+import { SmartListsPanel } from '../../smart-lists-panel/smart-lists-panel';
 
-/** Вкладки «Моего чтения»: полки по статусам, история и скачанные книги. */
-export type ReadingTab = ShelfStatus | 'history' | 'downloads';
+/** Вкладки «Моего чтения»: полки по статусам, личные полки, умные списки, история и скачанные книги. */
+export type ReadingTab = ShelfStatus | 'shelves' | 'smartLists' | 'history' | 'downloads';
 
-export const READING_TABS: readonly ReadingTab[] = ['reading', 'want', 'done', 'history', 'downloads'];
+export const READING_TABS: readonly ReadingTab[] = [
+  'reading',
+  'want',
+  'done',
+  'shelves',
+  'smartLists',
+  'history',
+  'downloads'
+];
 
 const PAGE_SIZE = 20;
 /** Запас сентинела ленты до нижней кромки: догрузка начинается заранее. */
@@ -133,7 +144,10 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
     Cover,
     RadioGroup,
     SaveOfflineButton,
-    DownloadsPanel
+    AddToShelf,
+    DownloadsPanel,
+    ShelvesPanel,
+    SmartListsPanel
   ],
   templateUrl: './reading.html',
   styleUrl: './reading.scss'
@@ -260,7 +274,7 @@ export class ReadingPage {
     });
 
     effect((onCleanup) => {
-      if (!this.infinite() || this.tab() === 'downloads') {
+      if (!this.infinite() || this.tab() === 'downloads' || this.tab() === 'shelves' || this.tab() === 'smartLists') {
         return;
       }
       const el = this.sentinel()?.nativeElement;
@@ -372,7 +386,7 @@ export class ReadingPage {
     this.error.set(false);
     this.nextCursor = '';
     this.loadedPages = 1;
-    if (this.tab() === 'downloads') {
+    if (this.tab() === 'downloads' || this.tab() === 'shelves' || this.tab() === 'smartLists') {
       this.loading.set(false);
       this.pageRows.set([]);
       this.accumulated.set([]);
@@ -392,7 +406,7 @@ export class ReadingPage {
   }
 
   protected loadMore(): void {
-    if (!this.infinite() || this.tab() === 'downloads' || this.loading() || this.loadingMore() || !this.hasMore()) {
+    if (!this.infinite() || this.tab() === 'downloads' || this.tab() === 'shelves' || this.tab() === 'smartLists' || this.loading() || this.loadingMore() || !this.hasMore()) {
       return;
     }
     this.moreError.set(false);
@@ -402,7 +416,7 @@ export class ReadingPage {
 
   private request(page: number, cursor: string): void {
     const tab = this.tab();
-    if (tab === 'downloads') {
+    if (tab === 'downloads' || tab === 'shelves' || tab === 'smartLists') {
       return;
     }
     const onError = (err: unknown) => {
@@ -480,7 +494,7 @@ export class ReadingPage {
 
   private async loadFromCache(): Promise<void> {
     const tab = this.tab();
-    if (tab === 'downloads') {
+    if (tab === 'downloads' || tab === 'shelves' || tab === 'smartLists') {
       return;
     }
     const snapshot = await this.cache.get(this.userId(), tab);

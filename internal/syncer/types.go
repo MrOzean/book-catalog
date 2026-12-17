@@ -18,12 +18,16 @@ const (
 	EntityStatus     EntityType = "status"
 	EntityAnnotation EntityType = "annotation"
 	EntitySettings   EntityType = "settings"
+	EntityShelf      EntityType = "shelf"
+	EntityShelfItem  EntityType = "shelfItem"
+	EntitySmartList  EntityType = "smartList"
 )
 
 // valid проверяет допустимость типа сущности.
 func (entityType EntityType) valid() bool {
 	switch entityType {
-	case EntityProgress, EntityStatus, EntityAnnotation, EntitySettings:
+	case EntityProgress, EntityStatus, EntityAnnotation, EntitySettings,
+		EntityShelf, EntityShelfItem, EntitySmartList:
 		return true
 	default:
 		return false

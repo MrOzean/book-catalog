@@ -103,6 +103,7 @@ func availableBrowseQuery(query catalog.PublicationQuery) (catalog.AvailableBrow
 		Order:      query.Order,
 		PageSize:   query.PageSize,
 		Offset:     query.Offset,
+		FilterIDs:  query.FilterIDs,
 		ExcludeIDs: query.ExcludeIDs,
 	}
 	// isDefaultBrowseQuery допускает не больше одного формата и одной

@@ -102,6 +102,20 @@
     }
   }
 
+  @if (canSaveList()) {
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      class="toolbar__save-list"
+      [attr.aria-label]="'reading.smartLists.saveSearch' | transloco"
+      [title]="'reading.smartLists.saveSearch' | transloco"
+      (click)="openSaveList()"
+    >
+      <span nz-icon nzType="flag"></span>
+    </button>
+  }
+
   <nz-badge
     [nzCount]="activeFilterCount()"
     [nzShowZero]="false"
@@ -154,5 +168,29 @@
         </button>
       }
     </div>
+  </ng-container>
+</nz-modal>
+
+<!-- Сохранение текущих фильтров каталога как умного списка. -->
+<nz-modal
+  [nzVisible]="saveOpen()"
+  [nzTitle]="'reading.smartLists.saveSearch' | transloco"
+  nzCentered
+  (nzOnCancel)="saveOpen.set(false)"
+>
+  <ng-container *nzModalContent>
+    <input
+      nz-input
+      [ngModel]="saveName"
+      (ngModelChange)="saveName = $event"
+      [placeholder]="'reading.smartLists.namePlaceholder' | transloco"
+      [attr.aria-label]="'reading.smartLists.namePlaceholder' | transloco"
+    />
+  </ng-container>
+  <ng-container *nzModalFooter>
+    <button nz-button type="button" (click)="saveOpen.set(false)">{{ 'common.cancel' | transloco }}</button>
+    <button nz-button nzType="primary" type="button" [disabled]="savingList()" (click)="saveList()">
+      {{ 'common.save' | transloco }}
+    </button>
   </ng-container>
 </nz-modal>

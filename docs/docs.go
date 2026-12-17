@@ -2311,6 +2311,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/publications/batch": {
+            "post": {
+                "description": "Возвращает карточки публикаций по списку UUID (до 200). Ненайденные ID пропускаются.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Публикации пакетом",
+                "parameters": [
+                    {
+                        "description": "Список UUID публикаций",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.GetPublicationsBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.GetPublicationsBatchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/publications/cover": {
             "get": {
                 "description": "Возвращает обложку по UUID media-файла. Сначала проверяется внешний каталог обложек библиотеки (если настроен), затем извлекается встроенная обложка FB2/EPUB. Если обложки нет — 204 без тела (штатная ситуация, чтобы \u003cimg\u003e в браузере не логировал ошибки).",
@@ -3019,6 +3059,81 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/reading/smart-lists/publications": {
+            "get": {
+                "description": "Вычисляет сохранённое правило умного списка текущего пользователя через поисковый индекс/каталог с персональными фильтрами (статус чтения, скрыть прочитанное).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Публикации умного списка",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID умного списка",
+                        "name": "smartListId",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы; нельзя сочетать с cursor",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Cursor из nextCursor",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.PublicationPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/reading/status": {
             "get": {
                 "description": "Возвращает статус чтения публикации текущего пользователя; если статус не задан — status \"none\".",
@@ -3501,6 +3616,16 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)",
                         "name": "hideRead",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Эффективный статус чтения (notstarted/want/reading/done); параметр повторяется (OR)",
+                        "name": "readingStatus",
                         "in": "query"
                     }
                 ],
@@ -5560,6 +5685,28 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.GetPublicationsBatchRequest": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "httpserver.GetPublicationsBatchResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.Publication"
+                    }
+                }
+            }
+        },
         "httpserver.HealthResponse": {
             "type": "object",
             "properties": {
@@ -6246,13 +6393,19 @@ const docTemplate = `{
                 "progress",
                 "status",
                 "annotation",
-                "settings"
+                "settings",
+                "shelf",
+                "shelfItem",
+                "smartList"
             ],
             "x-enum-varnames": [
                 "EntityProgress",
                 "EntityStatus",
                 "EntityAnnotation",
-                "EntitySettings"
+                "EntitySettings",
+                "EntityShelf",
+                "EntityShelfItem",
+                "EntitySmartList"
             ]
         },
         "syncer.Entry": {

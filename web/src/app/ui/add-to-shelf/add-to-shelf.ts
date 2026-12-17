@@ -1,0 +1,33 @@
+import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+
+import { TranslocoPipe } from '@jsverse/transloco';
+
+import { ReadingStateService } from '@app/services/reading/reading.service';
+import { AddToShelfDrawerState } from './add-to-shelf-state';
+
+/**
+ * Компактная кнопка «Добавить на полку». Сам дровер один на приложение
+ * (bc-add-to-shelf-drawer в корне), поэтому карточки каталога не тащат
+ * собственные overlay-компоненты и не дёргают IndexedDB на каждую строку.
+ */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'bc-add-to-shelf',
+  imports: [TranslocoPipe],
+  templateUrl: './add-to-shelf.html',
+  styleUrl: './add-to-shelf.scss',
+})
+export class AddToShelf {
+  readonly publicationId = input.required<string>();
+
+  private readonly reading = inject(ReadingStateService);
+  private readonly drawer = inject(AddToShelfDrawerState);
+
+  protected readonly enabled = this.reading.enabled;
+
+  protected openDrawer(): void {
+    const publicationId = this.publicationId();
+    if (!publicationId) return;
+    this.drawer.openFor(publicationId);
+  }
+}

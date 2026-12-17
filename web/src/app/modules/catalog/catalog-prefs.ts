@@ -16,7 +16,8 @@ export const QUICK_FILTER_KEYS = [
   'year',
   'rating',
   'hideDuplicates',
-  'hideRead'
+  'hideRead',
+  'readingStatus'
 ] as const;
 
 export type QuickFilterKey = (typeof QUICK_FILTER_KEYS)[number];

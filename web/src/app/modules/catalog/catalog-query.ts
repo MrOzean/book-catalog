@@ -31,6 +31,8 @@ export interface CatalogQuery {
   hideDuplicates: boolean;
   /** Скрыть прочитанное текущим пользователем (статус done или fraction ≥ 0.98). */
   hideRead: boolean;
+  /** Эффективный статус чтения (OR): notstarted/want/reading/done. */
+  readingStatuses: string[];
 }
 
 export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
@@ -52,6 +54,7 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   page: 1,
   hideDuplicates: false,
   hideRead: false,
+  readingStatuses: [],
 };
 
 /** Повторяемый query-параметр → список непустых значений (API принимает OR-списки). */
@@ -112,6 +115,11 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
     page: Number.isInteger(page) && page > 1 ? page : 1,
     hideDuplicates: params.get('hideDuplicates') === 'true',
     hideRead: params.get('hideRead') === 'true',
+    readingStatuses: parseList(params, 'readingStatus')
+      .map((value) => value.toLowerCase())
+      .filter((value) =>
+        value === 'notstarted' || value === 'want' || value === 'reading' || value === 'done',
+      ),
   };
 }
 
@@ -175,6 +183,9 @@ export function catalogQueryToParams(query: CatalogQuery): Record<string, string
   if (query.hideRead) {
     params['hideRead'] = 'true';
   }
+  if (query.readingStatuses.length) {
+    params['readingStatus'] = [...query.readingStatuses];
+  }
   return params;
 }
 
@@ -199,6 +210,7 @@ export type FilterChipKey =
   | 'availability'
   | 'hideDuplicates'
   | 'hideRead'
+  | 'readingStatus'
   | 'author'
   | 'series'
   | 'genre'
@@ -241,6 +253,7 @@ export function activeFilterChips(query: CatalogQuery): FilterChip[] {
   if (query.hideRead) {
     chips.push({ id: 'hideRead', key: 'hideRead', value: '' });
   }
+  list('readingStatus', query.readingStatuses);
   list('author', query.authors);
   list('series', query.series);
   list('genre', query.genres);
@@ -283,6 +296,7 @@ export const RESET_CATALOG_FILTERS_PATCH: CatalogParamsPatch = {
   ratingMin: null,
   hideDuplicates: null,
   hideRead: null,
+  readingStatus: null,
   page: null,
 };
 
@@ -309,6 +323,7 @@ export function removeCatalogFilterChip(query: CatalogQuery, id: string): Catalo
     language: query.languages,
     keyword: query.keywords,
     isbn: query.isbns,
+    readingStatus: query.readingStatuses,
   };
   const next = (lists[key] ?? []).filter((item) => item !== value);
   return { [key]: next.length ? next : null, page: null };

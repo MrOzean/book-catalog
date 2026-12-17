@@ -27,10 +27,47 @@
     "notOnDeviceHint": "This book is not downloaded on this device. Connect to the network to read or download it.",
     "lastRead": "Last read: {{date}}",
     "statusSince": "On the shelf since {{date}}",
+    "filterStatus": {
+      "notstarted": "Not started"
+    },
+    "personalShelves": {
+      "title": "My shelves",
+      "addToShelf": "Add to shelf",
+      "namePlaceholder": "Shelf name",
+      "newPlaceholder": "New shelf name",
+      "create": "Create shelf",
+      "createAndAdd": "Create and add",
+      "rename": "Rename shelf",
+      "empty": "No personal shelves yet. Create the first one.",
+      "selectHint": "Select a shelf on the left.",
+      "deleteConfirm": "Delete the shelf “{{name}}” together with all its books?",
+      "loginRequired": "Sign in to keep personal shelves.",
+      "remove": "Remove from shelf",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "dragHandle": "Drag to reorder",
+      "missing": "Book is unavailable offline"
+    },
+    "smartLists": {
+      "create": "New smart list",
+      "edit": "Edit smart list",
+      "saveSearch": "Save as list",
+      "saved": "Smart list saved",
+      "namePlaceholder": "List name",
+      "queryPlaceholder": "Text query",
+      "authorsPlaceholder": "Authors, comma separated",
+      "genresPlaceholder": "Genres, comma separated",
+      "openInCatalog": "In catalog",
+      "empty": "No smart lists yet. Create one or save a search from the catalog.",
+      "offlineCache": "Offline: showing the last saved result, the data may be stale.",
+      "noResults": "Nothing matches this list yet."
+    },
     "tabs": {
       "reading": "Reading",
       "want": "Want to read",
       "done": "Finished",
+      "shelves": "My shelves",
+      "smartLists": "My lists",
       "history": "History",
       "downloads": "On device"
     }
@@ -41,6 +78,7 @@
   },
   "common": {
     "refresh": "Refresh",
+    "deleteConfirmation": "Confirm deletion",
     "retry": "Try again",
     "cancel": "Cancel",
     "loadError": "Failed to load data.",
@@ -167,6 +205,8 @@
     "availability": "Availability",
     "hideDuplicates": "Hide duplicates",
     "hideRead": "Hide finished books",
+    "readingStatus": "Reading status",
+    "query": "Query",
     "author": "Author",
     "series": "Series",
     "genre": "Genre",

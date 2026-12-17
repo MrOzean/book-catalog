@@ -717,6 +717,61 @@ func (s *Server) handleListReadingHistory(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// handleListSmartListPublications возвращает выдачу умного списка: сохранённое
+// правило владельца вычисляется серверным поиском с подстановкой ReaderID.
+//
+//	@Summary		Публикации умного списка
+//	@Description	Вычисляет сохранённое правило умного списка текущего пользователя через поисковый индекс/каталог с персональными фильтрами (статус чтения, скрыть прочитанное).
+//	@Tags			reading
+//	@Produce		json
+//	@Param			smartListId	query		string	true	"UUID умного списка"
+//	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
+//	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
+//	@Param			cursor		query		string	false	"Cursor из nextCursor"
+//	@Success		200			{object}	catalog.PublicationPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		401			{object}	ErrorResponse
+//	@Failure		404			{object}	ErrorResponse
+//	@Failure		409			{object}	ErrorResponse
+//	@Router			/api/v1/reading/smart-lists/publications [get]
+func (s *Server) handleListSmartListPublications(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFromContext(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	listID, err := uuid.Parse(r.URL.Query().Get("smartListId"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "smartListId must be a valid UUID"})
+		return
+	}
+	list, err := s.deps.ReadingState.GetSmartList(r.Context(), user.ID, listID)
+	if err != nil {
+		s.writeReadingError(w, err, "load smart list")
+		return
+	}
+	query, err := catalog.ParseSmartListRule(list.Rule)
+	if err != nil {
+		s.logger.Error("stored smart list rule is invalid", "smart_list_id", listID, "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "stored smart list rule is invalid"})
+		return
+	}
+	page, ok := parseReadingPage(w, r)
+	if !ok {
+		return
+	}
+	query.ReaderID = user.ID
+	query.Page = page.Page
+	query.PageSize = page.PageSize
+	query.Cursor = page.Cursor
+	result, err := s.deps.Search.Search(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "evaluate smart list")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // parseReadingPage разбирает общие параметры пагинации списков чтения:
 // page/pageSize XOR cursor. При ошибке пишет 400 и возвращает ok=false.
 func parseReadingPage(w http.ResponseWriter, r *http.Request) (reading.PageRequest, bool) {
@@ -783,6 +838,12 @@ func (s *Server) writeReadingError(w http.ResponseWriter, err error, operation s
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading status not found"})
 	case errors.Is(err, reading.ErrAnnotationNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "reading annotation not found"})
+	case errors.Is(err, reading.ErrShelfNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "shelf not found"})
+	case errors.Is(err, reading.ErrShelfItemNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "shelf item not found"})
+	case errors.Is(err, reading.ErrSmartListNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "smart list not found"})
 	case errors.Is(err, catalog.ErrMediaFileNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "file not found"})
 	case errors.Is(err, catalog.ErrPublicationNotFound):

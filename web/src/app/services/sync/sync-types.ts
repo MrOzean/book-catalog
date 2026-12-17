@@ -1,6 +1,13 @@
 /** Типы клиентского outbox и курсора синхронизации (M3). */
 
-export type SyncEntityType = 'progress' | 'status' | 'annotation' | 'settings';
+export type SyncEntityType =
+  | 'progress'
+  | 'status'
+  | 'annotation'
+  | 'settings'
+  | 'shelf'
+  | 'shelfItem'
+  | 'smartList';
 export type SyncOperationKind = 'upsert' | 'delete';
 
 /** Документ очереди исходящих операций (одна отложенная операция на сущность). */

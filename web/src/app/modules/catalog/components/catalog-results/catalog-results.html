@@ -26,11 +26,14 @@
     } @else {
       <ul class="results__grid" [class.results__grid--list]="listView()">
         @for (publication of items(); track publication.id) {
-          <li [attr.data-publication-id]="publication.id">
+          <li class="results__item" [attr.data-publication-id]="publication.id">
             <bc-publication-card
               [publication]="publication"
               [layout]="listView() ? 'list' : 'grid'"
             />
+            @if (publication.id) {
+              <bc-add-to-shelf class="results__shelf" [publicationId]="publication.id" />
+            }
           </li>
         }
       </ul>

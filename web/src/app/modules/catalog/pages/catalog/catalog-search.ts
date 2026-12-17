@@ -37,6 +37,7 @@ export function catalogSearchParams(
     query: query.q || undefined,
     hideDuplicates: query.hideDuplicates || undefined,
     hideRead: query.hideRead || undefined,
+    readingStatus: list(query.readingStatuses),
   };
 }
 

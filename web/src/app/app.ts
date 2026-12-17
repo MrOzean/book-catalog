@@ -10,6 +10,8 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { AuthStore } from './services/auth/auth-store';
+import { AddToShelfDrawer } from './ui/add-to-shelf/add-to-shelf-drawer';
+import { AddToShelfDrawerState } from './ui/add-to-shelf/add-to-shelf-state';
 
 /** Страница читалки — роут /read/:fileId; '/reading' («Моё чтение») сюда не входит. */
 export function isReaderUrl(url: string): boolean {
@@ -35,7 +37,8 @@ import { VersionCheckService } from './services/version-check.service';
     NzButtonComponent,
     NzIconDirective,
     NzSelectComponent,
-    NzOptionComponent
+    NzOptionComponent,
+    AddToShelfDrawer
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss'
@@ -51,6 +54,7 @@ export class App {
   private readonly viewState = inject(ViewStateService);
   private readonly sync = inject(SyncGateway);
   protected readonly versionCheck = inject(VersionCheckService);
+  protected readonly shelfDrawer = inject(AddToShelfDrawerState);
   private readonly router = inject(Router);
 
   /** На странице входа кнопка «Войти» бессмысленна — прячем её. */

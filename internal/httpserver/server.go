@@ -317,6 +317,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
+		s.mux.HandleFunc("POST /api/v1/publications/batch", s.requireAuth(s.handleGetPublicationsBatch))
 	}
 	if s.deps.Enricher != nil && s.deps.Jobs != nil {
 		s.mux.HandleFunc("POST /api/v1/libraries/enrich", s.requireAdmin(s.handleEnrichLibrary))
@@ -337,6 +338,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/reading/annotations", s.requireAuth(s.handleCreateReadingAnnotation))
 		s.mux.HandleFunc("PATCH /api/v1/reading/annotations", s.requireAuth(s.handlePatchReadingAnnotation))
 		s.mux.HandleFunc("POST /api/v1/reading/annotations/delete", s.requireAuth(s.handleDeleteReadingAnnotation))
+	}
+	if s.deps.ReadingState != nil && s.deps.Search != nil && s.deps.Users != nil {
+		s.mux.HandleFunc("GET /api/v1/reading/smart-lists/publications", s.requireAuth(s.handleListSmartListPublications))
 	}
 	if s.deps.Sync != nil && s.deps.Users != nil {
 		s.mux.HandleFunc("GET /api/v1/sync/pull", s.requireAuth(s.handleSyncPull))
@@ -849,7 +853,8 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			sort		query		string		false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
 //	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
-//	@Param			hideRead	query		bool	false	"Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)"
+//	@Param			hideRead	query		bool		false	"Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)"
+//	@Param			readingStatus	query		[]string	false	"Эффективный статус чтения (notstarted/want/reading/done); параметр повторяется (OR)"	collectionFormat(multi)
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
 //	@Failure		409			{object}	ErrorResponse
@@ -872,14 +877,19 @@ func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if hideRead {
-		// Персональный фильтр: «прочитано» (статус done или fraction ≥
-		// порога) текущего пользователя. В open mode — синтетический
-		// пользователь с Nil UUID, его отметки тоже работают.
+	if hideRead || len(query.ReadingStatuses) > 0 {
+		// Персональные фильтры текущего пользователя: «скрыть прочитанное»
+		// и статус чтения. В open mode — синтетический пользователь с Nil
+		// UUID, его отметки тоже работают.
 		user, hasUser := userFromContext(r.Context())
 		if hasUser {
-			query.HideRead = true
+			if hideRead {
+				query.HideRead = true
+			}
 			query.ReaderID = user.ID
+		} else {
+			query.HideRead = false
+			query.ReadingStatuses = nil
 		}
 	}
 	pageResult, err := s.deps.Search.Search(r.Context(), query)
@@ -1307,6 +1317,7 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 		GenreOperation:   catalog.FilterOperation(queryValues.Get("genreOperation")),
 		KeywordOperation: catalog.FilterOperation(queryValues.Get("keywordOperation")),
 		Availability:     queryValues.Get("availability"),
+		ReadingStatuses:  queryValues["readingStatus"],
 		Year:             year,
 		YearMin:          yearMin,
 		YearMax:          yearMax,

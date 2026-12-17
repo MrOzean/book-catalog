@@ -199,7 +199,7 @@ describe('ReadingPage', () => {
     const router = TestBed.inject(Router);
     const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
-    (fixture.componentInstance as unknown as { selectTab: (i: number) => void }).selectTab(3);
+    (fixture.componentInstance as unknown as { selectTab: (i: number) => void }).selectTab(5);
     expect(navigate).toHaveBeenCalledWith(['/reading'], { queryParams: { tab: 'history', page: null } });
 
     (fixture.componentInstance as unknown as { selectPage: (p: number) => void }).selectPage(2);

@@ -204,6 +204,12 @@ export class CatalogPage {
         // Значение доступности локализуем через valueKey, а не сырую строку.
         item.valueKey = `catalog.availability.${chip.value}`;
       }
+      if (chip.key === 'readingStatus') {
+        item.valueKey =
+          chip.value === 'notstarted'
+            ? 'reading.filterStatus.notstarted'
+            : `reading.status.${chip.value}`;
+      }
       return item;
     }),
   );

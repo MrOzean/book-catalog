@@ -57,6 +57,7 @@ describe('parseCatalogQuery', () => {
       page: 3,
       hideDuplicates: true,
       hideRead: true,
+      readingStatuses: [],
     });
   });
 

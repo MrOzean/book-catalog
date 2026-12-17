@@ -1715,6 +1715,7 @@ func (store *PublicationStore) ListPublications(
 		where.WriteString(" AND p.rating >= ?")
 		args = append(args, query.RatingMin)
 	}
+	args = appendFilterIDs(&where, args, query.FilterIDs)
 	args = appendExcludeIDs(&where, args, query.ExcludeIDs)
 
 	var cursor *publicationCursor
@@ -1880,6 +1881,7 @@ func (store *PublicationStore) ListAvailableBrowseIDs(
 		where.WriteString(" AND p.available_format = ?")
 		args = append(args, query.Format)
 	}
+	args = appendFilterIDs(&where, args, query.FilterIDs)
 	args = appendExcludeIDs(&where, args, query.ExcludeIDs)
 	if query.HasCursor {
 		if query.Sort == catalog.PublicationSortID {
@@ -2840,6 +2842,28 @@ func appendExcludeIDs(where *strings.Builder, args []any, ids []uuid.UUID) []any
 			args = append(args, encodeUUID(id))
 		}
 	}
+	return args
+}
+
+// appendFilterIDs добавляет ограничение выдачи списком публикаций (pushdown
+// IN для выбранных статусов чтения; список режется на чанки и объединяется
+// OR-условиями по чанкам).
+func appendFilterIDs(where *strings.Builder, args []any, ids []uuid.UUID) []any {
+	if len(ids) == 0 {
+		return args
+	}
+	where.WriteString(" AND (")
+	for start := 0; start < len(ids); start += excludeIDsChunkSize {
+		chunk := ids[start:min(start+excludeIDsChunkSize, len(ids))]
+		if start > 0 {
+			where.WriteString(" OR ")
+		}
+		where.WriteString("p.id IN (" + sqlPlaceholders(len(chunk)) + ")")
+		for _, id := range chunk {
+			args = append(args, encodeUUID(id))
+		}
+	}
+	where.WriteString(")")
 	return args
 }
 

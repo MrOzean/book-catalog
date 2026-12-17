@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/reading"
 )
 
 // fakeReadSetProvider — проекция «прочитано» в памяти.
@@ -36,6 +37,25 @@ func (provider *fakeReadSetProvider) ReadUsersByPublications(
 		}
 	}
 	return result, nil
+}
+
+func (provider *fakeReadSetProvider) ReadStatusSets(
+	_ context.Context,
+	userID uuid.UUID,
+) (map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, error) {
+	return nil, nil, provider.readSet[userID], nil
+}
+
+func (provider *fakeReadSetProvider) ReadStatusUsersByPublications(
+	_ context.Context,
+	publicationIDs []uuid.UUID,
+) (map[uuid.UUID]reading.StatusUsers, error) {
+	users := make(map[uuid.UUID]reading.StatusUsers)
+	readUsers, _ := provider.ReadUsersByPublications(context.Background(), publicationIDs)
+	for publicationID, list := range readUsers {
+		users[publicationID] = reading.StatusUsers{Done: list}
+	}
+	return users, nil
 }
 
 func (provider *fakeReadSetProvider) markRead(userID, publicationID uuid.UUID) {

@@ -84,6 +84,14 @@ func (store *fakeStore) ReadUsersByPublications(context.Context, []uuid.UUID) (m
 	return nil, nil
 }
 
+func (store *fakeStore) ReadStatusSets(context.Context, uuid.UUID) (map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, error) {
+	return nil, nil, nil, nil
+}
+
+func (store *fakeStore) ReadStatusUsersByPublications(context.Context, []uuid.UUID) (map[uuid.UUID]StatusUsers, error) {
+	return nil, nil
+}
+
 // fakeNotifier фиксирует уведомления об изменении read_marks.
 type fakeNotifier struct {
 	publications []uuid.UUID

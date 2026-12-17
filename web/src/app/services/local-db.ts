@@ -13,7 +13,7 @@ import prepareIndexedDB from '@signaldb/indexeddb';
  * Добавление стора или индекса = bump LOCAL_DB_VERSION.
  */
 export const LOCAL_DB_NAME = 'bookcatalog';
-export const LOCAL_DB_VERSION = 6;
+export const LOCAL_DB_VERSION = 7;
 
 /** Реестр сторов: имя → индексируемые поля (кроме id, он keyPath). */
 const LOCAL_DB_SCHEMA = {
@@ -32,7 +32,15 @@ const LOCAL_DB_SCHEMA = {
   /** Манифесты явно скачанных книг в OPFS (download-manager.service). */
   downloads: ['userId'] as string[],
   /** Снимки полок и «Продолжить чтение» для живого офлайн-режима. */
-  readingCache: ['userId'] as string[]
+  readingCache: ['userId'] as string[],
+  /** Личные полки (M2): метаданные, sync через outbox. */
+  shelves: ['userId'] as string[],
+  /** Элементы личных полок: ручной порядок position. */
+  shelfItems: ['userId', 'shelfId'] as string[],
+  /** Умные списки: сохранённые правила фильтров каталога. */
+  smartLists: ['userId'] as string[],
+  /** Кэш последней выдачи умных списков для офлайна. */
+  smartListCache: ['userId', 'listId'] as string[]
 };
 
 export type LocalStoreName = keyof typeof LOCAL_DB_SCHEMA;

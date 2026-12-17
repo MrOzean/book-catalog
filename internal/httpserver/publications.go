@@ -48,6 +48,57 @@ func (s *Server) handleGetPublication(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, publication)
 }
 
+// GetPublicationsBatchRequest — тело пакетной загрузки карточек публикаций.
+type GetPublicationsBatchRequest struct {
+	IDs []uuid.UUID `json:"ids"`
+}
+
+// GetPublicationsBatchResponse — карточки найденных публикаций.
+type GetPublicationsBatchResponse struct {
+	Items []catalog.Publication `json:"items"`
+}
+
+const maxPublicationsBatch = 200
+
+// handleGetPublicationsBatch возвращает карточки публикаций по списку ID
+// (локальные элементы личных полок и офлайн-кэша). Отсутствующие пропускаются,
+// порядок восстанавливает клиент.
+//
+//	@Summary		Публикации пакетом
+//	@Description	Возвращает карточки публикаций по списку UUID (до 200). Ненайденные ID пропускаются.
+//	@Tags			publications
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		GetPublicationsBatchRequest	true	"Список UUID публикаций"
+//	@Success		200		{object}	GetPublicationsBatchResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Router			/api/v1/publications/batch [post]
+func (s *Server) handleGetPublicationsBatch(w http.ResponseWriter, r *http.Request) {
+	var request GetPublicationsBatchRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(request.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ids is required"})
+		return
+	}
+	if len(request.IDs) > maxPublicationsBatch {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many ids (max 200)"})
+		return
+	}
+	publications, err := s.deps.Importer.ListPublicationsByIDs(r.Context(), request.IDs)
+	if err != nil {
+		s.logger.Error("batch load publications failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load publications"})
+		return
+	}
+	if publications == nil {
+		publications = []catalog.Publication{}
+	}
+	writeJSON(w, http.StatusOK, GetPublicationsBatchResponse{Items: publications})
+}
+
 // parseRequiredUUIDQuery читает обязательный UUID из query-параметра.
 func parseRequiredUUIDQuery(w http.ResponseWriter, r *http.Request, name string) (uuid.UUID, error) {
 	raw := r.URL.Query().Get(name)

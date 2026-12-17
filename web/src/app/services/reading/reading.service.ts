@@ -7,6 +7,7 @@ import type { httpserver_ReadingContinueResponse } from '@app/api/generated/mode
 import type { httpserver_ReadingProgressResponse } from '@app/api/generated/models/httpserver_ReadingProgressResponse';
 import type { httpserver_ReadingHistoryResponse } from '@app/api/generated/models/httpserver_ReadingHistoryResponse';
 import type { httpserver_ReadingStatusShelfResponse } from '@app/api/generated/models/httpserver_ReadingStatusShelfResponse';
+import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { reading_Annotation } from '@app/api/generated/models/reading_Annotation';
 import type { reading_AnnotationKind } from '@app/api/generated/models/reading_AnnotationKind';
 import type { reading_Progress } from '@app/api/generated/models/reading_Progress';
@@ -224,6 +225,19 @@ export class ReadingStateService {
     cursor?: string,
   ): Observable<httpserver_ReadingHistoryResponse> {
     return this.api.getApiV1ReadingHistory({ page: cursor ? undefined : page, pageSize, cursor });
+  }
+
+  /** Выдача умного списка: сохранённое правило вычисляется сервером. */
+  smartListPublications(
+    smartListId: string,
+    page = 1,
+    pageSize = 20,
+  ): Observable<catalog_PublicationPage> {
+    return this.api.getApiV1ReadingSmartListsPublications({
+      smartListId,
+      page,
+      pageSize,
+    });
   }
 
   /** Аннотации файла книги (закладки/выделения/заметки) в порядке создания. cursor (keyset) несовместим с page. */

@@ -10,6 +10,10 @@
 
   @if (tab() === 'downloads') {
     <bc-downloads-panel />
+  } @else if (tab() === 'shelves') {
+    <bc-shelves-panel />
+  } @else if (tab() === 'smartLists') {
+    <bc-smart-lists-panel />
   } @else if (error()) {
     <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
       <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
@@ -105,6 +109,7 @@
                     [ngModel]="row.status"
                     (ngModelChange)="setStatus(row, $event)"
                   />
+                  <bc-add-to-shelf [publicationId]="row.publication.id ?? ''" />
                 }
               </div>
             </li>

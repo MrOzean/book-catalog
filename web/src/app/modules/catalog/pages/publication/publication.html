@@ -202,6 +202,35 @@
                   </span>
                 }
               </div>
+              <div class="publication__shelves">
+                <h3>{{ 'reading.personalShelves.title' | transloco }}</h3>
+                @for (shelf of shelves(); track shelf.id) {
+                  <label
+                    nz-checkbox
+                    [ngModel]="shelfMembership().has(shelf.id)"
+                    (ngModelChange)="toggleShelf(shelf.id, $event)"
+                  >
+                    {{ shelf.name }}
+                  </label>
+                }
+                <div class="publication__shelf-add">
+                  <input
+                    nz-input
+                    [ngModel]="newShelfName"
+                    (ngModelChange)="newShelfName = $event"
+                    [placeholder]="'reading.personalShelves.newPlaceholder' | transloco"
+                    [attr.aria-label]="'reading.personalShelves.newPlaceholder' | transloco"
+                  />
+                  <button
+                    nz-button
+                    type="button"
+                    [disabled]="!newShelfName.trim() || shelfBusy()"
+                    (click)="createShelfAndAdd()"
+                  >
+                    {{ 'reading.personalShelves.createAndAdd' | transloco }}
+                  </button>
+                </div>
+              </div>
             </div>
           }
         </div>

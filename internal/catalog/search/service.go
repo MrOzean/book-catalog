@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/reading"
 )
 
 const (
@@ -42,6 +43,8 @@ type LibraryRepository interface {
 type ReadSetProvider interface {
 	ReadSet(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]struct{}, error)
 	ReadUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error)
+	ReadStatusSets(ctx context.Context, userID uuid.UUID) (want, reading, done map[uuid.UUID]struct{}, err error)
+	ReadStatusUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID]reading.StatusUsers, error)
 }
 
 // maxReadSetPushdown — предел размера read-set для pushdown NOT IN в
@@ -150,9 +153,9 @@ func (service *Service) SyncLibrary(ctx context.Context, libraryID uuid.UUID) er
 		// Декорация readUsers (проекция «прочитано» users.sqlite) — одним
 		// батч-запросом на страницу: источник истины персистентен, поэтому
 		// полное пересоздание индекса не теряет персональные отметки.
-		readUsers := service.readUsersForPage(ctx, page.Items)
+		readUsers := service.readStatusUsersForPage(ctx, page.Items)
 		for _, publication := range page.Items {
-			if err := service.engine.IndexPublicationWithReaders(publication, readUsers[publication.ID]); err != nil {
+			if err := service.engine.IndexPublicationWithStatusUsers(publication, readUsers[publication.ID]); err != nil {
 				_ = service.engine.EndLibrarySync()
 				logger().ErrorContext(ctx, "library sync failed",
 					"library_id", libraryID, "indexed", indexed, "error", err)
@@ -203,17 +206,17 @@ func (service *Service) Search(
 	// MustNot-фильтром readUsers в самом запросе. Слишком большой read-set
 	// для NOT IN переводит и browse-запрос на Bleve-путь.
 	forceBleve := false
+	isSQLitePath := isBrowseQuery(query) || isDefaultBrowseQuery(query)
 	if query.HideRead {
 		if service.readSet == nil {
 			logger().WarnContext(ctx, "hideRead requested but no read set provider is configured; ignoring")
 			query.HideRead = false
-		} else if isBrowseQuery(query) || isDefaultBrowseQuery(query) {
+		} else if isSQLitePath {
 			readSet, err := service.readSet.ReadSet(ctx, query.ReaderID)
 			if err != nil {
 				return catalog.PublicationPage{}, err
 			}
 			if len(readSet) <= maxReadSetPushdown {
-				query.ExcludeIDs = make([]uuid.UUID, 0, len(readSet))
 				for id := range readSet {
 					query.ExcludeIDs = append(query.ExcludeIDs, id)
 				}
@@ -221,6 +224,24 @@ func (service *Service) Search(
 				forceBleve = true
 			}
 		}
+	}
+	if len(query.ReadingStatuses) > 0 {
+		if service.readSet == nil {
+			logger().WarnContext(ctx, "readingStatus requested but no read set provider is configured; ignoring")
+			query.ReadingStatuses = nil
+		} else if isSQLitePath && !forceBleve {
+			statusForceBleve, err := service.applyReadingStatusPushdown(ctx, &query)
+			if err != nil {
+				return catalog.PublicationPage{}, err
+			}
+			forceBleve = forceBleve || statusForceBleve
+		}
+	}
+	if forceBleve {
+		// SQLite-pushdown не помещается в лимит переменных: Bleve обработает
+		// фильтр статусов/скрытия прочитанного MustNot/термами без списка ID.
+		query.FilterIDs = nil
+		query.ExcludeIDs = nil
 	}
 
 	// Пустой запрос без фильтров Bleve выполняет как полный обход всех
@@ -317,10 +338,10 @@ func (service *Service) hydratePublications(
 // readUsersForPage загружает читателей страницы публикаций для декорации
 // readUsers. Ошибка не прерывает синхронизацию: документы индексируются без
 // декорации, а расхождение лечится точечными обновлениями и следующим sync.
-func (service *Service) readUsersForPage(
+func (service *Service) readStatusUsersForPage(
 	ctx context.Context,
 	publications []catalog.Publication,
-) map[uuid.UUID][]uuid.UUID {
+) map[uuid.UUID]reading.StatusUsers {
 	if service.readSet == nil || len(publications) == 0 {
 		return nil
 	}
@@ -328,12 +349,64 @@ func (service *Service) readUsersForPage(
 	for _, publication := range publications {
 		ids = append(ids, publication.ID)
 	}
-	readUsers, err := service.readSet.ReadUsersByPublications(ctx, ids)
+	statusUsers, err := service.readSet.ReadStatusUsersByPublications(ctx, ids)
 	if err != nil {
 		logger().WarnContext(ctx, "load read users for index decoration failed", "error", err)
 		return nil
 	}
-	return readUsers
+	return statusUsers
+}
+
+// applyReadingStatusPushdown переводит фильтр эффективного статуса чтения
+// в IN/NOT IN списки ID для SQLite-путей. Возвращает true, если множества
+// слишком велики для pushdown и запрос нужно отправить в Bleve.
+func (service *Service) applyReadingStatusPushdown(
+	ctx context.Context,
+	query *catalog.PublicationQuery,
+) (bool, error) {
+	want, readingSet, done, err := service.readSet.ReadStatusSets(ctx, query.ReaderID)
+	if err != nil {
+		return false, err
+	}
+	requested := make(map[string]bool, len(query.ReadingStatuses))
+	for _, status := range query.ReadingStatuses {
+		requested[status] = true
+	}
+	sets := map[string]map[uuid.UUID]struct{}{
+		catalog.ReadingStatusWant:    want,
+		catalog.ReadingStatusReading: readingSet,
+		catalog.ReadingStatusDone:    done,
+	}
+	if requested[catalog.ReadingStatusNotStarted] {
+		// Исключаем только невыбранные явные статусы: notStarted не имеет
+		// записи в users.sqlite и является дополнением объединения.
+		for status, set := range sets {
+			if requested[status] {
+				continue
+			}
+			if len(query.ExcludeIDs)+len(set) > maxReadSetPushdown {
+				return true, nil
+			}
+			for id := range set {
+				query.ExcludeIDs = append(query.ExcludeIDs, id)
+			}
+		}
+		return false, nil
+	}
+	var include []uuid.UUID
+	for status, set := range sets {
+		if !requested[status] {
+			continue
+		}
+		if len(include)+len(set) > maxReadSetPushdown {
+			return true, nil
+		}
+		for id := range set {
+			include = append(include, id)
+		}
+	}
+	query.FilterIDs = include
+	return false, nil
 }
 
 // ReadUsersChanged — точечное обновление поискового документа при изменении
@@ -355,13 +428,13 @@ func (service *Service) ReadUsersChanged(ctx context.Context, publicationID uuid
 		// удалится ближайшей синхронизацией библиотеки.
 		return
 	}
-	readUsers, err := service.readSet.ReadUsersByPublications(ctx, []uuid.UUID{publicationID})
+	statusUsers, err := service.readSet.ReadStatusUsersByPublications(ctx, []uuid.UUID{publicationID})
 	if err != nil {
 		logger().WarnContext(ctx, "load read users for document update failed",
 			"publication_id", publicationID, "error", err)
 		return
 	}
-	if err := service.engine.UpdatePublication(publications[0], readUsers[publicationID]); err != nil {
+	if err := service.engine.UpdatePublicationWithStatusUsers(publications[0], statusUsers[publicationID]); err != nil {
 		logger().WarnContext(ctx, "update publication read users failed",
 			"publication_id", publicationID, "error", err)
 	}
@@ -378,9 +451,9 @@ func (service *Service) PublicationsChanged(ctx context.Context, publicationIDs 
 	if err != nil {
 		return fmt.Errorf("reload publications after genre remap: %w", err)
 	}
-	readUsers := service.readUsersForPage(ctx, publications)
+	readUsers := service.readStatusUsersForPage(ctx, publications)
 	for _, publication := range publications {
-		if err := service.engine.UpdatePublication(publication, readUsers[publication.ID]); err != nil {
+		if err := service.engine.UpdatePublicationWithStatusUsers(publication, readUsers[publication.ID]); err != nil {
 			return fmt.Errorf("update publication %s after genre remap: %w", publication.ID, err)
 		}
 	}

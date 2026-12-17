@@ -12,16 +12,21 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzBadgeComponent } from 'ng-zorro-antd/badge';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzInputModule } from 'ng-zorro-antd/input';
+import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import type { NzTreeNodeOptions } from 'ng-zorro-antd/tree';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { AuthStore } from '@app/services/auth/auth-store';
 import { DeviceService } from '@app/services/device/device.service';
+import { SmartListsStore } from '@app/services/reading/shelves.service';
+import { ruleFromCatalogQuery } from '@app/services/reading/smart-list-rule';
 import { SearchInput } from '@app/ui/search-input/search-input';
 import { Select } from '@app/ui/select/select';
 import { CatalogParamsPatch, CatalogQuery } from '../../catalog-query';
@@ -49,6 +54,7 @@ const SORT_OPTIONS = [
     NzBadgeComponent,
     NzButtonComponent,
     NzIconDirective,
+    NzInputModule,
     NzModalModule,
     NzOptionComponent,
     NzSelectComponent,
@@ -62,6 +68,14 @@ const SORT_OPTIONS = [
 export class CatalogToolbar {
   private readonly prefs = inject(CatalogPrefs);
   private readonly device = inject(DeviceService);
+  private readonly auth = inject(AuthStore);
+  private readonly smartLists = inject(SmartListsStore);
+  private readonly message = inject(NzMessageService);
+
+  protected readonly canSaveList = computed(() => this.auth.state() === 'authenticated');
+  protected readonly saveOpen = signal(false);
+  protected readonly savingList = signal(false);
+  protected saveName = '';
 
   readonly query = input.required<CatalogQuery>();
   readonly activeFilterCount = input(0);
@@ -107,7 +121,7 @@ export class CatalogToolbar {
   }
 
   protected isSelectFilter(key: QuickFilterKey): boolean {
-    return ['library', 'format', 'availability', 'language', 'genre', 'rating'].includes(key);
+    return ['library', 'format', 'availability', 'language', 'genre', 'rating', 'readingStatus'].includes(key);
   }
 
   protected isSuggestFilter(key: QuickFilterKey): boolean {
@@ -131,4 +145,24 @@ export class CatalogToolbar {
       this.onSortChange(value);
     }
   }
+
+  protected openSaveList(): void {
+    if (!this.canSaveList()) return;
+    this.saveName = this.query().q || '';
+    this.saveOpen.set(true);
+  }
+
+  protected async saveList(): Promise<void> {
+    const name = this.saveName.trim() || this.query().q.trim();
+    if (!name || this.savingList()) return;
+    this.savingList.set(true);
+    const created = await this.smartLists.create(name, ruleFromCatalogQuery(this.query()));
+    this.savingList.set(false);
+    this.saveOpen.set(false);
+    if (created) {
+      this.message.success(this.transloco.translate('reading.smartLists.saved'));
+    }
+  }
+
+  private readonly transloco = inject(TranslocoService);
 }

@@ -302,12 +302,28 @@ type Store interface {
 	// ReadUsersByPublications возвращает пользователей, прочитавших каждую
 	// из публикаций, — декорация поисковых документов при индексации.
 	ReadUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error)
+	// ReadStatusSets возвращает множества публикаций пользователя по
+	// эффективному статусу чтения (want, reading, done) для pushdown-фильтра
+	// readingStatus в SQLite-путях поиска. notStarted — дополнение объединения.
+	ReadStatusSets(ctx context.Context, userID uuid.UUID) (want, reading, done map[uuid.UUID]struct{}, err error)
+	// ReadStatusUsersByPublications возвращает пользователей по эффективным
+	// статусам для декорации поисковых документов при индексации.
+	ReadStatusUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID]StatusUsers, error)
+}
+
+// StatusUsers — пользователи публикации по эффективным статусам чтения
+// (декодируются в keyword-поля wantUsers/readingUsers/readUsers индекса).
+type StatusUsers struct {
+	Want    []uuid.UUID
+	Reading []uuid.UUID
+	Done    []uuid.UUID
 }
 
 // Service — доменная логика личных данных чтения: валидация входа,
 // серверное время, нотификация поискового индекса об изменениях read_marks.
 type Service struct {
 	store       Store
+	shelves     shelfStore
 	annotations AnnotationStore
 	notifier    ReadChangeNotifier
 	sessionGap  time.Duration
@@ -320,8 +336,10 @@ func NewService(store Store, annotations AnnotationStore, notifier ReadChangeNot
 	if sessionGap <= 0 {
 		sessionGap = DefaultSessionGap
 	}
+	shelves, _ := store.(shelfStore)
 	return &Service{
 		store:       store,
+		shelves:     shelves,
 		annotations: annotations,
 		notifier:    notifier,
 		sessionGap:  sessionGap,
@@ -374,7 +392,9 @@ func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input
 	if err != nil {
 		return Progress{}, false, err
 	}
-	if result.MarkChanged {
+	// Принятая запись прогресса меняет и эффективный статус (reading/done),
+	// поэтому поисковый документ обновляется даже без изменения read_marks.
+	if result.Applied {
 		service.notifyReadChange(ctx, input.PublicationID)
 	}
 	return result.Progress, result.Applied, nil
@@ -405,9 +425,7 @@ func (service *Service) DeleteProgress(ctx context.Context, userID, fileID uuid.
 	if err != nil {
 		return err
 	}
-	if change.MarkChanged {
-		service.notifyReadChange(ctx, change.PublicationID)
-	}
+	service.notifyReadChange(ctx, change.PublicationID)
 	return nil
 }
 
@@ -434,7 +452,7 @@ func (service *Service) DeleteProgressSync(
 	if err != nil {
 		return DeleteProgressResult{}, err
 	}
-	if result.MarkChanged {
+	if result.Applied && result.Existed {
 		service.notifyReadChange(ctx, result.Progress.PublicationID)
 	}
 	return result, nil
@@ -496,13 +514,10 @@ func (service *Service) PutStatus(ctx context.Context, userID uuid.UUID, input S
 		ContentHash:   input.ContentHash,
 		ServerTime:    now,
 	}
-	change, err := service.store.SetStatus(ctx, userID, record)
-	if err != nil {
+	if _, err := service.store.SetStatus(ctx, userID, record); err != nil {
 		return StatusRecord{}, err
 	}
-	if change.MarkChanged {
-		service.notifyReadChange(ctx, input.PublicationID)
-	}
+	service.notifyReadChange(ctx, input.PublicationID)
 	if input.Status == StatusNone {
 		// Ответ согласован по форме с записанными статусами; времени у
 		// удалённого статуса нет.
@@ -548,6 +563,17 @@ func (service *Service) ReadSet(ctx context.Context, userID uuid.UUID) (map[uuid
 // поисковых документов.
 func (service *Service) ReadUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID][]uuid.UUID, error) {
 	return service.store.ReadUsersByPublications(ctx, publicationIDs)
+}
+
+// ReadStatusSets возвращает множества публикаций по эффективному статусу.
+func (service *Service) ReadStatusSets(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, map[uuid.UUID]struct{}, error) {
+	return service.store.ReadStatusSets(ctx, userID)
+}
+
+// ReadStatusUsersByPublications возвращает пользователей по эффективным
+// статусам для декорации поисковых документов.
+func (service *Service) ReadStatusUsersByPublications(ctx context.Context, publicationIDs []uuid.UUID) (map[uuid.UUID]StatusUsers, error) {
+	return service.store.ReadStatusUsersByPublications(ctx, publicationIDs)
 }
 
 // notifyReadChange уведомляет поисковый индекс об изменении read_marks.

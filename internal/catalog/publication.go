@@ -160,6 +160,14 @@ type Contributor struct {
 	Role     string    `json:"role"`
 }
 
+// Значения эффективного статуса чтения для фильтра каталога и умных списков.
+const (
+	ReadingStatusNotStarted = "notstarted"
+	ReadingStatusWant       = "want"
+	ReadingStatusReading    = "reading"
+	ReadingStatusDone       = "done"
+)
+
 // Publication — книга или выпуск комикса. SourceItemKey — стабильный ключ
 // записи в источнике, по нему выполняется upsert при импорте.
 type Publication struct {
@@ -230,7 +238,15 @@ type PublicationQuery struct {
 	// (статус done или fraction ≥ порога; проекция read_marks). Только
 	// поисковый endpoint; ReaderID заполняется HTTP-слоем из сессии.
 	HideRead bool
-	ReaderID uuid.UUID
+	// ReadingStatuses — фильтр по эффективному статусу чтения текущего
+	// пользователя (notStarted/want/reading/done), OR внутри списка.
+	// Пустой список — без фильтра.
+	ReadingStatuses []string
+	ReaderID        uuid.UUID
+	// FilterIDs — персональное ограничение выдачи (IN) для SQLite-путей
+	// поиска: pushdown выбранных статусов чтения. Заполняется search-сервисом,
+	// из query-параметров не разбирается.
+	FilterIDs []uuid.UUID
 	// ExcludeIDs — персональное исключение публикаций из выдачи: read-set
 	// пользователя для SQLite-путей поиска (pushdown NOT IN). Заполняется
 	// search-сервисом, из query-параметров не разбирается.
@@ -306,6 +322,27 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	case "", "available", "missing":
 	default:
 		return ValidationError("availability must be \"available\" or \"missing\"")
+	}
+	if len(query.ReadingStatuses) > 0 {
+		seen := make(map[string]struct{}, len(query.ReadingStatuses))
+		normalized := make([]string, 0, len(query.ReadingStatuses))
+		for _, rawStatus := range query.ReadingStatuses {
+			status := lowerValue(rawStatus)
+			if status == "" {
+				continue
+			}
+			switch status {
+			case ReadingStatusNotStarted, ReadingStatusWant, ReadingStatusReading, ReadingStatusDone:
+			default:
+				return ValidationError("readingStatus must be \"notStarted\", \"want\", \"reading\" or \"done\"")
+			}
+			if _, exists := seen[status]; exists {
+				continue
+			}
+			seen[status] = struct{}{}
+			normalized = append(normalized, status)
+		}
+		query.ReadingStatuses = normalized
 	}
 	if query.Year < 0 {
 		return ValidationError("year must be greater than or equal to 0")
@@ -553,6 +590,9 @@ type AvailableBrowseQuery struct {
 	LibraryID uuid.UUID
 	PageSize  int
 	Offset    int
+	// FilterIDs — персональное ограничение выдачи (pushdown IN фильтра
+	// readingStatus): список подходит по выбранным статусам чтения.
+	FilterIDs []uuid.UUID
 	// ExcludeIDs — персональное исключение публикаций (read-set фильтра
 	// hideRead): pushdown NOT IN чанками.
 	ExcludeIDs []uuid.UUID

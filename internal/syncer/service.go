@@ -231,7 +231,7 @@ func (service *Service) applyIdempotent(
 		return OperationResult{}, ValidationError("operationId is required (max 128 characters)")
 	}
 	if !op.EntityType.valid() {
-		return OperationResult{}, ValidationError("entityType must be progress, status, annotation or settings")
+		return OperationResult{}, ValidationError("entityType must be progress, status, annotation, settings, shelf, shelfItem or smartList")
 	}
 	if op.EntityID == uuid.Nil && op.EntityType != EntitySettings {
 		return OperationResult{}, ValidationError("entityId is required")
@@ -294,6 +294,12 @@ func (service *Service) apply(ctx context.Context, userID uuid.UUID, op PushOper
 		return service.applyAnnotation(ctx, userID, op, deviceID)
 	case EntitySettings:
 		return service.applySettings(ctx, userID, op, deviceID)
+	case EntityShelf:
+		return service.applyShelf(ctx, userID, op, deviceID)
+	case EntityShelfItem:
+		return service.applyShelfItem(ctx, userID, op, deviceID)
+	case EntitySmartList:
+		return service.applySmartList(ctx, userID, op, deviceID)
 	default:
 		return OperationResult{}, ValidationError("unsupported entityType")
 	}
