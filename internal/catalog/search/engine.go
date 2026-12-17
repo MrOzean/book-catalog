@@ -19,11 +19,15 @@ import (
 	"unicode"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/analysis"
+	"github.com/blevesearch/bleve/v2/analysis/analyzer/custom"
 	"github.com/blevesearch/bleve/v2/analysis/lang/cjk"
 	"github.com/blevesearch/bleve/v2/analysis/lang/de"
 	"github.com/blevesearch/bleve/v2/analysis/lang/en"
 	"github.com/blevesearch/bleve/v2/analysis/lang/es"
 	"github.com/blevesearch/bleve/v2/analysis/lang/ru"
+	"github.com/blevesearch/bleve/v2/analysis/token/lowercase"
+	bleveunicode "github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/blevesearch/bleve/v2/search"
 	"github.com/blevesearch/bleve/v2/search/query"
@@ -63,6 +67,15 @@ const (
 	readUsersField    = "readUsers"
 	wantUsersField    = "wantUsers"
 	readingUsersField = "readingUsers"
+	// searchExactAnalyzerName — Unicode-токенайзер + lowercase без стеммера
+	// и стоп-фильтра: хранит исходные словоформы для точного совпадения.
+	searchExactAnalyzerName = "search_exact_lowercase"
+	// titleKeyField — keyword-поле с нормализованным полным названием: буст за
+	// точное совпадение названия без зависимости от длины и BM25-норм.
+	titleKeyField = "title_key"
+	// titleKeyBoost — вес точного совпадения полного названия: должен
+	// перекрывать сумму BM25-скоров остальных полей.
+	titleKeyBoost = 100.0
 )
 
 // ErrIndexSchemaMismatch возвращается при hideDuplicates=true на индексе,
@@ -107,11 +120,12 @@ type Engine struct {
 	// indexMu защищает index и schemaHasDuplicateKey. Чтение (поиск,
 	// фильтры, синхронизация библиотеки) выполняется под RLock, поэтому
 	// Recreate под Lock не закроет Bleve-экземпляр, пока идёт запрос.
-	indexMu               sync.RWMutex
-	index                 bleve.Index
+	indexMu                sync.RWMutex
+	index                  bleve.Index
 	schemaHasDuplicateKey  bool
 	schemaHasReadUsers     bool
 	schemaHasReadingStatus bool
+	schemaHasExactSearch   bool
 
 	// dictSnapshots — кэш снимков словарей термов display-полей для глобальных
 	// подсказок значений фильтров: полный перебор словаря Bleve стоит около
@@ -159,13 +173,13 @@ type searchDocument struct {
 	ReadUsers []string `json:"readUsers,omitempty"`
 	// WantUsers/ReadingUsers — пользователи с эффективным статусом want/reading
 	// (проекция users.sqlite). notStarted — отсутствие всех трёх меток.
-	WantUsers    []string `json:"wantUsers,omitempty"`
-	ReadingUsers []string `json:"readingUsers,omitempty"`
-	SortTitle    string   `json:"sortTitle"`
-	Year      int       `json:"year,omitempty"`
-	Rating    int       `json:"rating,omitempty"`
-	ISBN      string    `json:"isbn,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	WantUsers    []string  `json:"wantUsers,omitempty"`
+	ReadingUsers []string  `json:"readingUsers,omitempty"`
+	SortTitle    string    `json:"sortTitle"`
+	Year         int       `json:"year,omitempty"`
+	Rating       int       `json:"rating,omitempty"`
+	ISBN         string    `json:"isbn,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
 
 	AuthorsRaw      []string `json:"authors_raw,omitempty"`
 	SeriesRaw       string   `json:"series_raw,omitempty"`
@@ -181,6 +195,14 @@ type searchDocument struct {
 	Series   string   `json:"series,omitempty"`
 	Genres   []string `json:"genres,omitempty"`
 	Keywords []string `json:"keywords,omitempty"`
+
+	// Нестеммированные lowercase-поля для точных совпадений и prefix-поиска:
+	// заполняются для всех языков, в отличие от языковых групп ниже.
+	TitleExact    string   `json:"title_exact,omitempty"`
+	AuthorsExact  []string `json:"authors_exact,omitempty"`
+	SeriesExact   string   `json:"series_exact,omitempty"`
+	KeywordsExact []string `json:"keywords_exact,omitempty"`
+	TitleKey      string   `json:"title_key,omitempty"`
 
 	TitleRu     string   `json:"title_ru,omitempty"`
 	TitleEn     string   `json:"title_en,omitempty"`
@@ -215,7 +237,10 @@ func Open(path string) (*Engine, error) {
 		return nil, fmt.Errorf("create search index directory: %w", err)
 	}
 
-	indexMapping := buildIndexMapping()
+	indexMapping, err := buildIndexMapping()
+	if err != nil {
+		return nil, fmt.Errorf("build search index mapping: %w", err)
+	}
 	index, err := bleve.Open(path)
 	created := false
 	if err != nil {
@@ -226,11 +251,12 @@ func Open(path string) (*Engine, error) {
 		return nil, fmt.Errorf("open Bleve index %q: %w", path, err)
 	}
 	engine := &Engine{
-		path:                  path,
-		index:                 index,
+		path:                   path,
+		index:                  index,
 		schemaHasDuplicateKey:  indexMappingHasField(index, duplicateKeyField),
 		schemaHasReadUsers:     indexMappingHasField(index, readUsersField),
 		schemaHasReadingStatus: indexMappingHasField(index, wantUsersField) && indexMappingHasField(index, readingUsersField),
+		schemaHasExactSearch:   indexMappingHasField(index, "title_exact") && indexMappingHasField(index, titleKeyField),
 	}
 	logger().Info("search index opened",
 		"path", path,
@@ -238,8 +264,17 @@ func Open(path string) (*Engine, error) {
 		"schema_has_duplicate_key", engine.schemaHasDuplicateKey,
 		"schema_has_read_users", engine.schemaHasReadUsers,
 		"schema_has_reading_status", engine.schemaHasReadingStatus,
+		"schema_has_exact_search", engine.schemaHasExactSearch,
 	)
 	return engine, nil
+}
+
+// NeedsReindex сообщает, что индекс создан старой схемой без точных полей
+// полнотекстового поиска и требует полного пересоздания (Reindex без libraryId).
+func (engine *Engine) NeedsReindex() bool {
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+	return !engine.schemaHasExactSearch
 }
 
 // indexMappingHasField проверяет наличие поля в сохранённой в индексе схеме.
@@ -258,8 +293,15 @@ func indexMappingHasField(index bleve.Index, name string) bool {
 // индексируются только явно перечисленные поля — лишние поля документа
 // (например, жанры без языкового анализатора в нерусской публикации)
 // просто игнорируются.
-func buildIndexMapping() *mapping.IndexMappingImpl {
+func buildIndexMapping() (*mapping.IndexMappingImpl, error) {
 	indexMapping := bleve.NewIndexMapping()
+	if err := indexMapping.AddCustomAnalyzer(searchExactAnalyzerName, map[string]interface{}{
+		"type":          custom.Name,
+		"tokenizer":     bleveunicode.Name,
+		"token_filters": []string{lowercase.Name},
+	}); err != nil {
+		return nil, fmt.Errorf("define exact search analyzer: %w", err)
+	}
 	indexMapping.DefaultMapping.Dynamic = false
 
 	documentMapping := bleve.NewDocumentMapping()
@@ -294,6 +336,14 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	documentMapping.AddFieldMappingsAt("keywords_display", keywordField(true))
 	documentMapping.AddFieldMappingsAt("createdAt", datetimeField(true))
 
+	// Точные нестеммированные поля и нормализованный ключ названия для
+	// ранжирования и различения словоформ («кальи» vs «кали/калу»).
+	documentMapping.AddFieldMappingsAt("title_exact", textField(searchExactAnalyzerName))
+	documentMapping.AddFieldMappingsAt("authors_exact", textField(searchExactAnalyzerName))
+	documentMapping.AddFieldMappingsAt("series_exact", textField(searchExactAnalyzerName))
+	documentMapping.AddFieldMappingsAt("keywords_exact", textField(searchExactAnalyzerName))
+	documentMapping.AddFieldMappingsAt(titleKeyField, keywordField(false))
+
 	documentMapping.AddFieldMappingsAt("title", textField(""))
 	documentMapping.AddFieldMappingsAt("authors", textField(""))
 	documentMapping.AddFieldMappingsAt("series", textField(""))
@@ -321,7 +371,7 @@ func buildIndexMapping() *mapping.IndexMappingImpl {
 	documentMapping.AddFieldMappingsAt("keywords_cjk", textField(cjk.AnalyzerName))
 
 	indexMapping.DefaultMapping = documentMapping
-	return indexMapping
+	return indexMapping, nil
 }
 
 // keywordField создаёт keyword-поле: значение индексируется одним термом без
@@ -403,7 +453,11 @@ func (engine *Engine) Recreate() error {
 	if err := os.RemoveAll(engine.path); err != nil {
 		return fmt.Errorf("remove Bleve index %q: %w", engine.path, err)
 	}
-	index, err := bleve.New(engine.path, buildIndexMapping())
+	indexMapping, err := buildIndexMapping()
+	if err != nil {
+		return fmt.Errorf("build search index mapping: %w", err)
+	}
+	index, err := bleve.New(engine.path, indexMapping)
 	if err != nil {
 		return fmt.Errorf("create Bleve index %q: %w", engine.path, err)
 	}
@@ -411,6 +465,7 @@ func (engine *Engine) Recreate() error {
 	engine.schemaHasDuplicateKey = true
 	engine.schemaHasReadUsers = true
 	engine.schemaHasReadingStatus = true
+	engine.schemaHasExactSearch = true
 	engine.invalidateDictSnapshots()
 	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
@@ -612,6 +667,11 @@ func documentFromPublicationWithStatus(publication catalog.Publication, statusUs
 	for _, author := range publication.Authors {
 		authors = append(authors, author.Name)
 	}
+	document.TitleExact = publication.Title
+	document.AuthorsExact = authorNames(publication.Authors)
+	document.SeriesExact = publication.SeriesName
+	document.KeywordsExact = publication.Keywords
+	document.TitleKey = normalizeTitleKey(publication.Title)
 
 	switch analyzerKeyForLanguage(document.Language) {
 	case ru.AnalyzerName:
@@ -827,36 +887,51 @@ func analyzerKeyForLanguage(language string) string {
 	}
 }
 
-// searchTextFields — все текстовые поля, по которым выполняется
-// полнотекстовый поиск. Текст публикации живёт только в языковой группе полей
-// её языка, поэтому запрос ищет по всем полям сразу (disjunction): термы
-// несовпадающих языков просто не найдутся.
-var searchTextFields = []string{
-	"title",
-	"authors",
-	"series",
-	"keywords",
-	"title_ru",
-	"title_en",
-	"title_de",
-	"title_es",
-	"title_cjk",
-	"authors_ru",
-	"authors_en",
-	"authors_de",
-	"authors_es",
-	"authors_cjk",
-	"series_ru",
-	"series_en",
-	"series_de",
-	"series_es",
-	"series_cjk",
-	"genres",
-	"keywords_ru",
-	"keywords_en",
-	"keywords_de",
-	"keywords_es",
-	"keywords_cjk",
+// searchFieldSpec — поле полнотекстового поиска и его вес в ранжировании.
+type searchFieldSpec struct {
+	field string
+	boost float64
+}
+
+// searchExactFields — нестеммированные lowercase-поля (точная словоформа):
+// различают «кальи» и «кали/калу», а также служат для prefix-поиска.
+var searchExactFields = []searchFieldSpec{
+	{"title_exact", 20},
+	{"authors_exact", 5},
+	{"series_exact", 2},
+	{"keywords_exact", 1},
+}
+
+// searchTextFields — стеммированные и общие текстовые поля. Текст публикации
+// живёт только в языковой группе её языка, поэтому запрос ищет по всем полям
+// сразу: термы несовпадающих языков просто не найдутся. Веса задают
+// приоритет: название важнее автора, серии и ключевых слов.
+var searchTextFields = []searchFieldSpec{
+	{"title", 5},
+	{"authors", 1.2},
+	{"series", 0.8},
+	{"keywords", 0.5},
+	{"title_ru", 5},
+	{"title_en", 5},
+	{"title_de", 5},
+	{"title_es", 5},
+	{"title_cjk", 5},
+	{"authors_ru", 1.2},
+	{"authors_en", 1.2},
+	{"authors_de", 1.2},
+	{"authors_es", 1.2},
+	{"authors_cjk", 1.2},
+	{"series_ru", 0.8},
+	{"series_en", 0.8},
+	{"series_de", 0.8},
+	{"series_es", 0.8},
+	{"series_cjk", 0.8},
+	{"genres", 0.2},
+	{"keywords_ru", 0.5},
+	{"keywords_en", 0.5},
+	{"keywords_de", 0.5},
+	{"keywords_es", 0.5},
+	{"keywords_cjk", 0.5},
 }
 
 // Search выполняет полнотекстовый поиск по индексу без дедупликации.
@@ -1456,32 +1531,15 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	}
 
 	var textQuery query.Query
+	var should []query.Query
 	if strings.TrimSpace(publicationQuery.Search) == "" {
 		textQuery = bleve.NewMatchAllQuery()
 	} else {
-		head, prefix := splitSearchHeadAndPrefix(publicationQuery.Search)
-		disjuncts := make([]query.Query, 0, len(searchTextFields)*2)
-		for _, field := range searchTextFields {
-			matchQuery := bleve.NewMatchQuery(publicationQuery.Search)
-			matchQuery.SetField(field)
-			disjuncts = append(disjuncts, matchQuery)
-			if prefix == "" {
-				continue
-			}
-			prefixQuery := bleve.NewPrefixQuery(prefix)
-			prefixQuery.SetField(field)
-			if head == "" {
-				disjuncts = append(disjuncts, prefixQuery)
-				continue
-			}
-			// Многсловный запрос: префикс последнего слова работает только
-			// вместе с совпадением «головы» («harry pot» — «harry» + «pot*»),
-			// иначе префикс последнего слова сам по себе дал бы шум.
-			headQuery := bleve.NewMatchQuery(head)
-			headQuery.SetField(field)
-			disjuncts = append(disjuncts, query.NewBooleanQuery([]query.Query{headQuery, prefixQuery}, nil, nil))
+		var titleBoost query.Query
+		textQuery, titleBoost = buildTextSearchQuery(publicationQuery.Search)
+		if titleBoost != nil {
+			should = append(should, titleBoost)
 		}
-		textQuery = query.NewDisjunctionQuery(disjuncts)
 	}
 	must = append(must, textQuery)
 
@@ -1526,7 +1584,7 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 			}
 		}
 	}
-	return query.NewBooleanQuery(must, nil, mustNot)
+	return query.NewBooleanQuery(must, should, mustNot)
 }
 
 // searchPrefixMinLength — минимальная длина последнего слова запроса, при
@@ -1534,24 +1592,134 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 // много термов словаря и превращает запрос в обход индекса.
 const searchPrefixMinLength = 2
 
-// splitSearchHeadAndPrefix разбивает поисковую строку на «голову» (все слова,
-// кроме последнего) и последнее слово для prefix-match. Возвращает пустой
-// префикс, если последнее слово короче searchPrefixMinLength. Префикс
-// приводится к нижнему регистру и очищается от краевой пунктуации:
-// PrefixQuery сравнивает терм как есть, без анализатора, а анализаторы
-// индекса термы lowercase'ят.
-func splitSearchHeadAndPrefix(search string) (head string, prefix string) {
-	words := strings.Fields(strings.ToLower(search))
-	if len(words) == 0 {
-		return "", ""
+// searchStopWords — объединённый список стоп-слов поддерживаемых языковых
+// анализаторов. Такие слова не индексируются в стеммированных полях и не
+// должны становиться обязательными условиями AND-запроса («война и мир»).
+var searchStopWords = buildSearchStopWords()
+
+func buildSearchStopWords() analysis.TokenMap {
+	words := analysis.NewTokenMap()
+	for _, data := range [][]byte{
+		ru.RussianStopWords,
+		en.EnglishStopWords,
+		de.GermanStopWords,
+		es.SpanishStopWords,
+	} {
+		if err := words.LoadBytes(data); err != nil {
+			panic(fmt.Sprintf("load search stop words: %v", err))
+		}
 	}
-	last := strings.TrimFunc(words[len(words)-1], func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	if len([]rune(last)) < searchPrefixMinLength {
-		return "", ""
+	return words
+}
+
+// buildTextSearchQuery строит полнотекстовую часть запроса: все значимые
+// слова обязательны (AND), но каждое может совпасть в любом поле (название,
+// автор, серия, ключевые слова). Последнее слово ищется ещё и по префиксу
+// нестеммированных полей — для поиска по мере ввода. Второй результат —
+// необязательный should-буст за точное совпадение полного названия.
+func buildTextSearchQuery(search string) (query.Query, query.Query) {
+	tokens := searchQueryTokens(search)
+	if len(tokens) == 0 {
+		return bleve.NewMatchNoneQuery(), nil
 	}
-	return strings.Join(words[:len(words)-1], " "), last
+	conjuncts := make([]query.Query, 0, len(tokens))
+	for index, token := range tokens {
+		conjuncts = append(conjuncts, buildSearchTokenQuery(token, index == len(tokens)-1))
+	}
+	var textQuery query.Query
+	if len(conjuncts) == 1 {
+		textQuery = conjuncts[0]
+	} else {
+		textQuery = query.NewConjunctionQuery(conjuncts)
+	}
+
+	var titleBoost query.Query
+	if key := normalizeTitleKey(search); key != "" {
+		term := bleve.NewTermQuery(key)
+		term.SetField(titleKeyField)
+		term.SetBoost(titleKeyBoost)
+		titleBoost = term
+	}
+	return textQuery, titleBoost
+}
+
+// buildSearchTokenQuery строит дизъюнкцию по всем полям для одного слова.
+// Точные поля ищут исходную словоформу (с prefix для последнего слова),
+// стеммированные — морфологически близкие формы с меньшим весом.
+func buildSearchTokenQuery(token string, last bool) query.Query {
+	prefix := last && len([]rune(token)) >= searchPrefixMinLength
+	disjuncts := make([]query.Query, 0, len(searchExactFields)+len(searchTextFields))
+	for _, spec := range searchExactFields {
+		var fieldQuery query.Query
+		if prefix {
+			prefixQuery := bleve.NewPrefixQuery(token)
+			prefixQuery.SetField(spec.field)
+			prefixQuery.SetBoost(spec.boost)
+			fieldQuery = prefixQuery
+		} else {
+			termQuery := bleve.NewTermQuery(token)
+			termQuery.SetField(spec.field)
+			termQuery.SetBoost(spec.boost)
+			fieldQuery = termQuery
+		}
+		disjuncts = append(disjuncts, fieldQuery)
+	}
+	for _, spec := range searchTextFields {
+		matchQuery := bleve.NewMatchQuery(token)
+		matchQuery.SetField(spec.field)
+		matchQuery.SetBoost(spec.boost)
+		disjuncts = append(disjuncts, matchQuery)
+	}
+	return query.NewDisjunctionQuery(disjuncts)
+}
+
+// searchQueryTokens разбивает поисковую строку на нормализованные токены:
+// NFKC, lowercase, только буквы и цифры (как Unicode-токенайзер), без
+// стоп-слов. Порядок сохраняется, последний токен используется для prefix.
+func searchQueryTokens(search string) []string {
+	normalized := norm.NFKC.String(search)
+	tokens := make([]string, 0, 4)
+	var current strings.Builder
+	flush := func() {
+		if current.Len() == 0 {
+			return
+		}
+		token := strings.ToLower(current.String())
+		current.Reset()
+		if searchStopWords[token] {
+			return
+		}
+		tokens = append(tokens, token)
+	}
+	for _, r := range normalized {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			current.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return tokens
+}
+
+// normalizeTitleKey приводит название к ключу точного совпадения: NFKC,
+// lowercase, всё небуквенное/нецифровое становится одним пробелом.
+func normalizeTitleKey(value string) string {
+	normalized := norm.NFKC.String(value)
+	var builder strings.Builder
+	pendingSpace := false
+	for _, r := range normalized {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if pendingSpace && builder.Len() > 0 {
+				builder.WriteByte(' ')
+			}
+			builder.WriteRune(unicode.ToLower(r))
+			pendingSpace = false
+			continue
+		}
+		pendingSpace = true
+	}
+	return builder.String()
 }
 
 // termFilter создаёт точный term-запрос по полю (keyword-поля индекса).

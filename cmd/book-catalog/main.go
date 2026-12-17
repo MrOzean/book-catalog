@@ -287,10 +287,16 @@ func run() error {
 	logger.Info("search index opened", "path", filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
 	genresService.SetIndexUpdater(searchService.PublicationsChanged)
-	if backfilledGenres > 0 {
+	// Старый индекс без точных полей ранжирования требует полного пересоздания
+	// (как и backfill жанров): запускаем один фоновый reindex.
+	searchNeedsReindex := searchEngine.NeedsReindex()
+	if searchNeedsReindex {
+		logger.Info("search index schema is outdated; starting background full reindex")
+	}
+	if backfilledGenres > 0 || searchNeedsReindex {
 		go func() {
 			if _, err := searchService.Reindex(context.Background(), search.ReindexRequest{}); err != nil {
-				logger.Error("reindex after genre backfill failed", "error", err)
+				logger.Error("background full search reindex failed", "error", err)
 			}
 		}()
 	}

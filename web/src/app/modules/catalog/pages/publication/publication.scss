@@ -137,6 +137,11 @@ nz-spin {
   font-size: 0.9rem;
 }
 
+.publication__shelf-add {
+  display: flex;
+  gap: 12px;
+}
+
 @media (max-width: 720px) {
   .publication__layout {
     grid-template-columns: 1fr;

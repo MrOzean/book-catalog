@@ -63,6 +63,25 @@ describe('parseJobsFilters', () => {
 describe('AdminJobsPage', () => {
   let params$: BehaviorSubject<ParamMap>;
 
+  beforeEach(() => {
+    // Изолируем снимки ViewState между тестами: иначе сохранённые фильтры
+    // прошлого теста восстанавливаются в следующем как query-параметры.
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+      clear: () => store.clear(),
+      key: (index: number) => [...store.keys()][index] ?? null,
+      length: 0
+    } as Storage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   async function setup(initialParams: Record<string, string> = {}) {
     OpenAPI.BASE = '';
     params$ = new BehaviorSubject(convertToParamMap(initialParams));

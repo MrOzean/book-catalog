@@ -9,6 +9,7 @@ import { SearchOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
+import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { FacetsPage, parseFacetQuery } from './facets';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -31,6 +32,26 @@ describe('parseFacetQuery', () => {
 
 describe('FacetsPage', () => {
   let params$: BehaviorSubject<ParamMap>;
+
+  beforeEach(() => {
+    resetLocalCollectionsForTests();
+    // Изолируем снимки ViewState между тестами: иначе сохранённый q/letter
+    // прошлого теста восстанавливается в следующем и ломает выдачу.
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, String(value)),
+      removeItem: (key: string) => void store.delete(key),
+      clear: () => store.clear(),
+      key: (index: number) => [...store.keys()][index] ?? null,
+      length: 0
+    } as Storage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   async function setup(facet: 'authors' | 'series', initialParams: Record<string, string> = {}) {
     OpenAPI.BASE = '';
@@ -121,10 +142,8 @@ describe('FacetsPage', () => {
     await tick();
 
     const { AuthStore } = await import('@app/services/auth/auth-store');
-    const { resetLocalCollectionsForTests } = await import('@app/services/local-db');
     const { DownloadManager } = await import('@app/services/books/download-manager.service');
     const { NetworkStatus } = await import('@app/services/network-status.service');
-    resetLocalCollectionsForTests();
     const auth = TestBed.inject(AuthStore);
     auth.state.set('authenticated');
     auth.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
