@@ -170,6 +170,15 @@
   gap: 8px;
 }
 
+.smart-lists__sentinel {
+  height: 1px;
+}
+
+.smart-lists__more-spin {
+  display: block;
+  min-height: 40px;
+}
+
 @media (max-width: 576px) {
   .smart-lists__items--grid {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));

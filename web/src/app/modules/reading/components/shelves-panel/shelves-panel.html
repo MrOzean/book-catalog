@@ -109,7 +109,11 @@
             (cdkDropListDropped)="drop($event)"
           >
             @for (row of rows(); track row.item.id; let index = $index) {
-              <li class="shelves-panel__row" cdkDrag>
+              <li
+                class="shelves-panel__row"
+                cdkDrag
+                [attr.data-publication-id]="row.publication?.id ?? null"
+              >
                 <label
                   nz-checkbox
                   class="shelves-panel__check"

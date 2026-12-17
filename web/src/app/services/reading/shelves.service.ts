@@ -388,16 +388,27 @@ export class SmartListsStore {
   private readonly clock = inject(SyncClock);
   private readonly lists = createLocalCollection<SmartListDoc>('smartLists');
   private readonly cache = createLocalCollection<SmartListCacheDoc>('smartListCache');
+  /** Последний загруженный снимок списков пользователя (синхронно, для возврата на страницу). */
+  private readonly listSnapshots = new Map<string, SmartListDoc[]>();
 
   private userId(): string {
     return this.authStore.user()?.id || 'guest';
+  }
+
+  /** Синхронный снимок последнего list() — чтобы панель не ждала IndexedDB при возврате. */
+  cachedLists(): SmartListDoc[] | null {
+    if (!this.reading.enabled()) return [];
+    const cached = this.listSnapshots.get(this.userId());
+    return cached ? cached.slice() : null;
   }
 
   async list(): Promise<SmartListDoc[]> {
     if (!this.reading.enabled()) return [];
     await this.lists.ready();
     const docs = await this.lists.find({ userId: this.userId() }, { async: true }).fetch();
-    return docs.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const sorted = docs.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    this.listSnapshots.set(this.userId(), sorted);
+    return sorted;
   }
 
   async get(id: string): Promise<SmartListDoc | null> {
@@ -475,11 +486,16 @@ export class SmartListsStore {
     });
   }
 
-  /** Выдача списка: онлайн — сервер, офлайн — последний кэш с пометкой. */
+  /**
+   * Выдача списка: онлайн — сервер, офлайн — последний кэш с пометкой.
+   * cursor (keyset) несовместим с page; догрузка ленты не перезаписывает
+   * кэш первой порции, чтобы офлайн-режим показывал начало списка.
+   */
   async loadResults(
     listId: string,
     page = 1,
     pageSize = 20,
+    cursor?: string,
   ): Promise<{
     items: catalog_Publication[];
     hasMore: boolean;
@@ -491,25 +507,27 @@ export class SmartListsStore {
     if (this.reading.enabled() && this.network.online()) {
       try {
         const result = await firstValueFrom(
-          this.reading.smartListPublications(listId, page, pageSize),
+          this.reading.smartListPublications(listId, page, pageSize, cursor),
         );
         const items = result.items ?? [];
-        const cached: SmartListCacheDoc = {
-          id: cacheId,
-          userId,
-          listId,
-          items,
-          page,
-          pageSize,
-          hasMore: result.hasMore ?? false,
-          ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
-          cachedAt: new Date().toISOString(),
-        };
-        await this.putCache(cached);
+        if (!cursor) {
+          const cached: SmartListCacheDoc = {
+            id: cacheId,
+            userId,
+            listId,
+            items,
+            page,
+            pageSize,
+            hasMore: result.hasMore ?? false,
+            ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
+            cachedAt: new Date().toISOString(),
+          };
+          await this.putCache(cached);
+        }
         return {
           items,
-          hasMore: cached.hasMore,
-          ...(cached.nextCursor ? { nextCursor: cached.nextCursor } : {}),
+          hasMore: result.hasMore ?? false,
+          ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
           fromCache: false,
         };
       } catch {

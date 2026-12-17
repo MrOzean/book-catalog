@@ -74,7 +74,9 @@ services/                    — публичные сервисы прилож�
                                LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
                                в SignalDB + outbox (shelf/shelfItem/smartList),
                                гидратация карточек полок батчем, выдача умного списка
-                               с сервера + кэш последней выдачи для офлайна;
+                               с сервера (page/pageSize или cursor) + кэш последней
+                               выдачи для офлайна (догрузка курсором кэш первой
+                               порции не затирает);
                                smart-list-rule.ts — SmartListRule и маппинг фильтров
                                каталога ↔ правило ↔ query-параметры ссылки.
                                reading.service (ReadingStateService): фасад личных данных

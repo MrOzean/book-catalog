@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   computed,
   inject,
   signal
@@ -39,6 +40,11 @@ export {
   type ReadingTab
 };
 
+/** Страница умного списка в режиме бесконечной ленты по умолчанию (для старых снимков). */
+const SMART_LIST_PAGE_SIZE = 20;
+/** Сколько кадров ждём появления карточки-якоря после обновления сигналов списка. */
+const ANCHOR_WAIT_MAX_FRAMES = 15;
+
 /**
  * «Моё чтение» (/reading): агрегатор вкладок. Держит только состояние URL и
  * восстановление позиции, а содержимое вкладок отдают самостоятельные панели.
@@ -59,6 +65,7 @@ export {
   styleUrl: './reading.scss'
 })
 export class ReadingPage {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly prefs = inject(ReadingPrefs);
@@ -81,10 +88,16 @@ export class ReadingPage {
   /** Восстановление сохранённого состояния страницы (query/прокрутка/порции ленты). */
   private readonly locator: ViewStateLocator<ReadingQuery>;
   private readonly restorePagesTarget = signal(0);
+  private readonly restoreItemsTarget = signal(0);
   /** Сколько порций бесконечной ленты нужно догрузить при возврате. */
   protected readonly restorePages = computed(() => Math.max(1, this.restorePagesTarget()));
+  /** Сколько элементов выдачи умного списка нужно восстановить при возврате. */
+  protected readonly restoreItems = computed(() => Math.max(1, this.restoreItemsTarget()));
   private restoreQueryKey = '';
+  private restoreAnchor: { id: string; offset: number } | null = null;
   private loadedPages = 1;
+  private loadedItems = 1;
+  private loadedKey = '';
 
   constructor() {
     this.locator = new ViewStateLocator<ReadingQuery>(
@@ -108,9 +121,19 @@ export class ReadingPage {
     if (this.locator.restoreKey) {
       this.restoreQueryKey = this.locator.restoreKey;
       if (this.infinite()) {
-        this.restorePagesTarget.set(
-          Math.max(1, Number(this.locator.extra('infinitePages')) || 1)
-        );
+        const savedPages = Number(this.locator.extra('infinitePages')) || 1;
+        this.restorePagesTarget.set(Math.max(1, savedPages));
+        const savedItems = Number(this.locator.extra('infiniteItems'));
+        const targetItems =
+          Number.isFinite(savedItems) && savedItems > 0
+            ? savedItems
+            : Math.max(1, savedPages) * SMART_LIST_PAGE_SIZE;
+        this.restoreItemsTarget.set(Math.max(1, Math.round(targetItems)));
+      }
+      const anchorId = this.locator.extra<string>('anchorId');
+      const anchorOffset = this.locator.extra<number>('anchorOffset');
+      if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+        this.restoreAnchor = { id: anchorId, offset: anchorOffset };
       }
     }
 
@@ -155,8 +178,12 @@ export class ReadingPage {
     if (key !== this.restoreQueryKey) {
       this.locator.cancelScrollRestore();
       this.restorePagesTarget.set(0);
+      this.restoreItemsTarget.set(0);
       this.restoreQueryKey = '';
+      this.restoreAnchor = null;
       this.loadedPages = 1;
+      this.loadedItems = 1;
+      this.loadedKey = '';
     }
     this.tab.set(query.tab);
     this.page.set(query.page);
@@ -173,15 +200,165 @@ export class ReadingPage {
   private snapshotExtras(query: ReadingQuery, existing: ViewStateSnapshot | null): Record<string, unknown> {
     const key = this.viewStateKey(query);
     const same = existing?.['queryKey'] === key;
-    const infinitePages =
-      this.infinite() && isFeedTab(query.tab)
-        ? this.locator.ready
-          ? Math.max(this.loadedPages, this.restorePagesTarget() || 1)
-          : same
-            ? existing?.['infinitePages']
-            : undefined
-        : undefined;
-    return { infinitePages };
+    const loaded = this.loadedKey === key;
+    const feedInfinite = this.infinite() && isFeedTab(query.tab);
+    const smartListInfinite =
+      this.infinite() && query.tab === 'smartLists' && !!query.list;
+    const extras: Record<string, unknown> = {};
+    if (feedInfinite) {
+      extras['infinitePages'] = this.locator.ready
+        ? Math.max(this.loadedPages, this.restorePagesTarget() || 1)
+        : same
+          ? existing?.['infinitePages']
+          : undefined;
+    } else if (smartListInfinite) {
+      const existingItems =
+        typeof existing?.['infiniteItems'] === 'number'
+          ? existing['infiniteItems']
+          : typeof existing?.['infinitePages'] === 'number'
+            ? existing['infinitePages'] * SMART_LIST_PAGE_SIZE
+            : undefined;
+      const infiniteItems = this.locator.ready
+        ? Math.max(1, this.loadedItems, this.restoreItemsTarget() || 0)
+        : same
+          ? existingItems
+          : undefined;
+      extras['infiniteItems'] = infiniteItems;
+      if (typeof infiniteItems === 'number') {
+        extras['infinitePages'] = Math.max(
+          1,
+          Math.ceil(infiniteItems / SMART_LIST_PAGE_SIZE)
+        );
+      }
+    } else {
+      extras['infinitePages'] = undefined;
+    }
+
+    let anchorId = same ? existing?.['anchorId'] : undefined;
+    let anchorOffset = same ? existing?.['anchorOffset'] : undefined;
+    if (loaded && !this.locator.restoring) {
+      const captured = this.captureAnchor();
+      if (captured) {
+        anchorId = captured.id;
+        anchorOffset = captured.offset;
+      }
+    }
+    if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+      extras['anchorId'] = anchorId;
+      extras['anchorOffset'] = anchorOffset;
+    }
+    return extras;
+  }
+
+  /** Первая видимая карточка активной выдачи и её top относительно вьюпорта. */
+  private captureAnchor(): { id: string; offset: number } | null {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-publication-id]');
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < window.innerHeight) {
+        const id = node.dataset['publicationId'];
+        if (id) {
+          return { id, offset: Math.round(rect.top) };
+        }
+      }
+    }
+    return null;
+  }
+
+  private findAnchorElement(id: string): HTMLElement | null {
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-publication-id]');
+    for (const node of nodes) {
+      if (node.dataset['publicationId'] === id) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /** Ждёт отрисовки карточки-якоря после обновления списка сигналами. */
+  private waitForAnchorElement(id: string, signal: AbortSignal): Promise<HTMLElement | null> {
+    const immediate = this.findAnchorElement(id);
+    if (immediate) {
+      return Promise.resolve(immediate);
+    }
+    return new Promise<HTMLElement | null>((resolve) => {
+      let done = false;
+      let frames = 0;
+      let frameId: number | ReturnType<typeof setTimeout> | null = null;
+      const clearFrame = (): void => {
+        if (frameId === null) {
+          return;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          cancelAnimationFrame(frameId as number);
+        } else {
+          clearTimeout(frameId as ReturnType<typeof setTimeout>);
+        }
+        frameId = null;
+      };
+      const finish = (element: HTMLElement | null): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        clearFrame();
+        signal.removeEventListener('abort', onAbort);
+        resolve(element);
+      };
+      const onAbort = (): void => finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      const schedule = (): void => {
+        if (typeof requestAnimationFrame === 'function') {
+          frameId = requestAnimationFrame(check);
+        } else {
+          frameId = setTimeout(check, 0);
+        }
+      };
+      const check = (): void => {
+        frameId = null;
+        if (signal.aborted) {
+          finish(null);
+          return;
+        }
+        const element = this.findAnchorElement(id);
+        if (element || frames >= ANCHOR_WAIT_MAX_FRAMES) {
+          finish(element);
+          return;
+        }
+        frames += 1;
+        schedule();
+      };
+      schedule();
+    });
+  }
+
+  /** Запускает восстановление прокрутки (по якорю, с откатом к scrollY). */
+  private finishScrollRestore(): void {
+    this.locator.finishScrollRestore((y, options) => this.restoreScrollWithAnchor(y, options));
+  }
+
+  private async restoreScrollWithAnchor(
+    y: number,
+    options: { key: string; signal: AbortSignal }
+  ): Promise<unknown> {
+    const anchor = this.restoreAnchor;
+    this.restoreAnchor = null;
+    if (anchor) {
+      const element = await this.waitForAnchorElement(anchor.id, options.signal);
+      if (options.signal.aborted) {
+        return false;
+      }
+      if (element) {
+        const currentScroll = window.scrollY || window.pageYOffset || 0;
+        const absoluteTop = element.getBoundingClientRect().top + currentScroll;
+        const target = Math.max(0, Math.round(absoluteTop - anchor.offset));
+        return this.viewState.restoreScroll(target, options);
+      }
+    }
+    return this.viewState.restoreScroll(y, options);
   }
 
   private savedSnapshot(): ViewStateSnapshot | null {
@@ -226,12 +403,14 @@ export class ReadingPage {
   /** Содержимое полки/списка отрисовано — можно применять сохранённую прокрутку. */
   protected onPanelReady(): void {
     this.locator.markReady();
-    this.locator.finishScrollRestore();
+    this.loadedKey = this.viewStateKey(this.currentQuery());
+    this.finishScrollRestore();
     this.saveState();
   }
 
   protected onFeedFirstPageReady(): void {
     this.locator.markReady();
+    this.loadedKey = this.viewStateKey(this.currentQuery());
     this.saveState();
   }
 
@@ -240,11 +419,18 @@ export class ReadingPage {
     this.saveState();
   }
 
-  /** Лента отрисовала первую порцию (или все восстановленные) — можно вернуть прокрутку. */
+  protected onSmartListLoadedItems(count: number): void {
+    this.loadedItems = Math.max(1, count);
+    this.loadedKey = this.viewStateKey(this.currentQuery());
+    this.saveState();
+  }
+
+  /** Лента/выдача списка отрисовала нужные порции — можно вернуть прокрутку. */
   protected onFeedReady(): void {
     this.restorePagesTarget.set(0);
+    this.restoreItemsTarget.set(0);
     this.restoreQueryKey = '';
-    this.locator.finishScrollRestore();
+    this.finishScrollRestore();
     this.saveState();
   }
 }

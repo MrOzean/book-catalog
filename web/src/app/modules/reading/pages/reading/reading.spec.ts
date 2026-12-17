@@ -20,6 +20,7 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingFeed } from '../../components/reading-feed/reading-feed';
 import { ReadingPage, parseReadingQuery, readingQueryToParams } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
@@ -464,5 +465,76 @@ describe('ReadingPage', () => {
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush(SHELF_RESPONSE);
     await tick();
     expect(feed.rows().length).toBe(1);
+  });
+
+  it('stores loaded infinite items of a smart list in the view state snapshot', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(true);
+
+    const page = fixture.componentInstance as unknown as {
+      tab: { set: (value: string) => void };
+      list: { set: (value: string) => void };
+      onSmartListLoadedItems: (count: number) => void;
+    };
+    page.tab.set('smartLists');
+    page.list.set('list-1');
+    page.onSmartListLoadedItems(120);
+
+    const snapshot = TestBed.inject(ViewStateService).load<{
+      infiniteItems?: number;
+      infinitePages?: number;
+    }>('reading');
+    expect(snapshot?.infiniteItems).toBe(120);
+    expect(snapshot?.infinitePages).toBe(6);
+  });
+
+  it('restores reading scroll by the first visible row anchor when present', async () => {
+    await setup();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const top = this.dataset['publicationId'] === 'pub-1' ? 80 : 0;
+      return {
+        top,
+        bottom: top + 120,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 120,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+    const viewState = TestBed.inject(ViewStateService);
+    viewState.save('reading', {
+      query: {},
+      queryKey: 'reading:1::',
+      scrollY: 500,
+      anchorId: 'pub-1',
+      anchorOffset: -10,
+    });
+
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading'))
+      .flush(SHELF_RESPONSE);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    fixture.detectChanges();
+    await tick();
+    await tick();
+
+    // Строка на абсолютной высоте 80px, сохранённый top = -10px → target = 90px.
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 90);
   });
 });

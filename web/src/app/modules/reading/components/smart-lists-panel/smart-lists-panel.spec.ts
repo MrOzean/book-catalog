@@ -17,6 +17,7 @@ import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
 import { ReadingPrefs } from '../../reading-prefs';
+import { SmartListsFeedCache } from '../../smart-lists-feed-cache';
 import { SmartListsPanel } from './smart-lists-panel';
 
 const tick = async (): Promise<void> => {
@@ -51,8 +52,21 @@ describe('SmartListsPanel', () => {
     });
     const store = {
       list: vi.fn(async () => docs),
+      cachedLists: vi.fn((): SmartListDoc[] | null => null),
       remove,
-      loadResults: vi.fn(async () => ({ items: [], hasMore: false, fromCache: false })),
+      loadResults: vi.fn<
+        (
+          id: string,
+          page: number,
+          pageSize: number,
+          cursor?: string,
+        ) => Promise<{
+          items: Array<{ id: string; title: string }>;
+          hasMore: boolean;
+          nextCursor?: string;
+          fromCache: boolean;
+        }>
+      >(async () => ({ items: [], hasMore: false, fromCache: false })),
     };
 
     TestBed.configureTestingModule({
@@ -79,6 +93,7 @@ describe('SmartListsPanel', () => {
         { provide: GenreDictionary, useValue: { nodes: signal([]) } },
       ],
     });
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(false);
     return { store };
   }
 
@@ -216,5 +231,155 @@ describe('SmartListsPanel', () => {
     expect(element.querySelector('.card--compact')).toBeNull();
     expect(element.querySelector('.smart-lists__item bc-publication-card')).not.toBeNull();
     expect(element.querySelector('.smart-lists__item bc-add-to-shelf')).not.toBeNull();
+  });
+
+  it('accumulates smart list results by cursor in the infinite feed mode', async () => {
+    const { store } = await setup();
+    const first = { id: 'pub-1', title: 'Солярис' };
+    const second = { id: 'pub-2', title: 'Пикник на обочине' };
+    store.loadResults.mockImplementation(async (_id, _page, _size, cursor) => {
+      if (cursor === 'cursor-1') {
+        return { items: [second], hasMore: false, fromCache: false };
+      }
+      return { items: [first], hasMore: true, nextCursor: 'cursor-1', fromCache: false };
+    });
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(true);
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    const counted: number[] = [];
+    fixture.componentInstance.loadedItemsChange.subscribe((count) => counted.push(count));
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    fixture.componentRef.setInput('listId', 'list-1');
+    // В бесконечном режиме номер страницы из URL не используется.
+    fixture.componentRef.setInput('listPage', 3);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(store.loadResults).toHaveBeenCalledWith('list-1', 1, 20);
+    expect(fixture.componentInstance['items']()).toHaveLength(1);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.smart-lists__pager')).toBeNull();
+    expect(element.querySelector('.smart-lists__sentinel')).not.toBeNull();
+
+    fixture.componentInstance['loadMore']();
+    await tick();
+    fixture.detectChanges();
+
+    expect(store.loadResults).toHaveBeenCalledWith('list-1', 1, 20, 'cursor-1');
+    expect(fixture.componentInstance['items']()).toHaveLength(2);
+    expect(fixture.componentInstance['hasMore']()).toBe(false);
+    expect(counted).toEqual([1, 2]);
+  });
+
+  it('restores loaded infinite items in large chunks before reporting contentReady', async () => {
+    const { store } = await setup();
+    const first = Array.from({ length: 100 }, (_, index) => ({
+      id: `pub-${index + 1}`,
+      title: `Книга ${index + 1}`,
+    }));
+    const second = Array.from({ length: 20 }, (_, index) => ({
+      id: `pub-${index + 101}`,
+      title: `Книга ${index + 101}`,
+    }));
+    store.loadResults
+      .mockResolvedValueOnce({
+        items: first,
+        hasMore: true,
+        nextCursor: 'c100',
+        fromCache: false,
+      })
+      .mockResolvedValueOnce({
+        items: second,
+        hasMore: false,
+        nextCursor: '',
+        fromCache: false,
+      });
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(true);
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    let ready = 0;
+    const counted: number[] = [];
+    fixture.componentInstance.loadedItemsChange.subscribe((count) => counted.push(count));
+    fixture.componentInstance.contentReady.subscribe(() => {
+      ready += 1;
+    });
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    ready = 0;
+    counted.length = 0;
+    fixture.componentRef.setInput('listId', 'list-1');
+    fixture.componentRef.setInput('restoreItems', 120);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(store.loadResults).toHaveBeenNthCalledWith(1, 'list-1', 1, 100);
+    expect(store.loadResults).toHaveBeenNthCalledWith(2, 'list-1', 1, 20, 'c100');
+    expect(fixture.componentInstance['items']()).toHaveLength(120);
+    expect(counted).toEqual([100, 120]);
+    expect(ready).toBe(1);
+    const cache = TestBed.inject(SmartListsFeedCache);
+    expect(cache.getFeed('list-1')?.items).toHaveLength(120);
+  });
+
+  it('renders cached lists and results immediately while lists reload is pending', async () => {
+    const { store } = await setup();
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(true);
+    store.cachedLists.mockReturnValue([listDoc('list-1', 'Фантастика')]);
+    store.list.mockReturnValue(new Promise(() => undefined));
+    TestBed.inject(SmartListsFeedCache).appendFeedChunk('list-1', {
+      requestedSize: 100,
+      items: [{ id: 'pub-1', title: 'Солярис' }],
+      hasMore: false,
+      nextCursor: '',
+    });
+
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.componentRef.setInput('listId', 'list-1');
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.smart-lists__card--active')?.textContent).toContain('Фантастика');
+    expect(element.querySelector('.smart-lists__items')?.textContent).toContain('Солярис');
+    expect(store.loadResults).not.toHaveBeenCalled();
+  });
+
+  it('restores smart list results from memory cache without network requests', async () => {
+    const { store } = await setup();
+    TestBed.inject(ReadingPrefs).setInfiniteScroll(true);
+    TestBed.inject(SmartListsFeedCache).appendFeedChunk('list-1', {
+      requestedSize: 100,
+      items: [
+        { id: 'pub-1', title: 'Солярис' },
+        { id: 'pub-2', title: 'Пикник на обочине' },
+      ],
+      hasMore: false,
+      nextCursor: '',
+    });
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    let ready = 0;
+    fixture.componentInstance.contentReady.subscribe(() => {
+      ready += 1;
+    });
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    ready = 0;
+    fixture.componentRef.setInput('listId', 'list-1');
+    fixture.componentRef.setInput('restoreItems', 2);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(store.loadResults).not.toHaveBeenCalled();
+    expect(fixture.componentInstance['items']()).toHaveLength(2);
+    expect(ready).toBe(1);
   });
 });

@@ -3,9 +3,15 @@
 Страница /reading: полки по статусам, история, «Мои полки», «Мои списки», «На устройстве». Серверные контракты — [docs/agents/reading.md](../../../../../docs/agents/reading.md), [docs/agents/shelves.md](../../../../../docs/agents/shelves.md).
 
 ```text
-  reading/ reading.routes.ts + reading-prefs.ts + reading-query.ts
+  reading/ reading.routes.ts + reading-prefs.ts + reading-query.ts + smart-lists-feed-cache.ts
            — reading-query.ts: ReadingTab/ReadingFeedTab, READING_TABS, isFeedTab,
            ReadingQuery, parseReadingQuery/readingQueryToParams (чистые функции URL).
+           smart-lists-feed-cache.ts: in-memory LRU-кеш порций/страниц выдачи
+           умных списков (TTL, лимит записей/памяти, ключ с userId, clearList
+           при правке/удалении списка) — возврат из карточки восстанавливает
+           выдачу без сети. SmartListsStore отдаёт синхронный cachedLists()
+           (последний снимок списков), чтобы панель не показывала пустой экран,
+           пока перечитываются списки из IndexedDB.
   reading/pages/reading/reading.*
            — страница-агрегатор (/reading): только nz-tabs, состояние из URL
            (?tab=&page=&shelf=&list=), ViewStateLocator/прокрутка и @switch по
@@ -15,8 +21,11 @@
            bc-downloads-panel. Панели управляются inputs из URL и сообщают об
            изменениях outputs, поэтому выбор/страница восстанавливаются кнопкой
            «Назад» и по ссылке. Лента сообщает firstPageReady/loadedPagesChange/
-           contentReady: страница сохраняет infinitePages и возвращает прокрутку,
-           сама данные не грузит.
+           contentReady (infinitePages), выдача умных списков —
+           firstPageReady/loadedItemsChange/contentReady (infiniteItems + крупные
+           порции restoreItems); страница сохраняет снимок и возвращает прокрутку
+           по якорю data-publication-id (первая видимая карточка + offset),
+           с откатом к scrollY, сама данные не грузит.
   reading/components/
     reading-feed/         — лента полок «Читаю/Хочу прочитать/Прочитано» и истории:
                             загрузка, офлайн-кэш ReadingCacheService, пейджер
@@ -59,7 +68,13 @@
     smart-lists-panel/    — «Мои списки»: CRUD умных списков и формы правила,
                             удаление/массовое удаление через bc-confirm, выдача
                             bc-publication-card («Список» 56px или «Сетка»,
-                            ReadingPrefs.smartListsView, только профиль), офлайн-
+                            ReadingPrefs.smartListsView, только профиль), вид
+                            ленты из ReadingPrefs.infiniteScroll (пейджер по
+                            page или бесконечная лента по cursor с накоплением
+                            и сентинелом), SmartListsFeedCache для мгновенного
+                            возврата из карточки и крупные порции до 100 при
+                            восстановлении (restoreItems), элементы с
+                            data-publication-id для якоря прокрутки, офлайн-
                             баннер кэша, ссылка в каталог, bc-add-to-shelf.
 
   Пункт топбара виден всем аутентифицированным (включая open mode).

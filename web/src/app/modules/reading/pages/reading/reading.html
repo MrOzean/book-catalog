@@ -23,8 +23,11 @@
       <bc-smart-lists-panel
         [listId]="list()"
         [listPage]="page()"
+        [restoreItems]="restoreItems()"
         (queryChange)="onSmartListChange($event)"
-        (contentReady)="onPanelReady()"
+        (firstPageReady)="onFeedFirstPageReady()"
+        (loadedItemsChange)="onSmartListLoadedItems($event)"
+        (contentReady)="onFeedReady()"
       />
     }
     @default {

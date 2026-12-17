@@ -228,16 +228,18 @@ export class ReadingStateService {
     return this.api.getApiV1ReadingHistory({ page: cursor ? undefined : page, pageSize, cursor });
   }
 
-  /** Выдача умного списка: сохранённое правило вычисляется сервером. */
+  /** Выдача умного списка: сохранённое правило вычисляется сервером. cursor (keyset) несовместим с page. */
   smartListPublications(
     smartListId: string,
     page = 1,
     pageSize = 20,
+    cursor?: string,
   ): Observable<catalog_PublicationPage> {
     return this.api.getApiV1ReadingSmartListsPublications({
       smartListId,
-      page,
+      page: cursor ? undefined : page,
       pageSize,
+      cursor,
     });
   }
 

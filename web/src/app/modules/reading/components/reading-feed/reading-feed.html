@@ -15,6 +15,7 @@
       <div class="feed__list" role="list">
         @for (row of rows(); track row.key) {
           <bc-reading-row
+            [attr.data-publication-id]="row.publication.id ?? null"
             [row]="row"
             [history]="tab() === 'history'"
             [online]="online()"

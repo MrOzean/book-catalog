@@ -165,7 +165,7 @@
               } @else {
                 <ul class="smart-lists__items" [class.smart-lists__items--grid]="view() === 'grid'">
                   @for (publication of items(); track publication.id) {
-                    <li class="smart-lists__item">
+                    <li class="smart-lists__item" [attr.data-publication-id]="publication.id ?? null">
                       <bc-publication-card
                         [publication]="publication"
                         [layout]="view() === 'grid' ? 'grid' : 'compact'"
@@ -178,24 +178,38 @@
                 </ul>
               }
             </nz-spin>
-            <div class="smart-lists__pager">
-              <button
-                nz-button
-                type="button"
-                [disabled]="page() <= 1 || resultsLoading()"
-                (click)="openList(list, page() - 1)"
-              >
-                {{ 'common.prevPage' | transloco }}
-              </button>
-              <button
-                nz-button
-                type="button"
-                [disabled]="!hasMore() || resultsLoading()"
-                (click)="openList(list, page() + 1)"
-              >
-                {{ 'common.nextPage' | transloco }}
-              </button>
-            </div>
+            @if (!infinite()) {
+              <div class="smart-lists__pager">
+                <button
+                  nz-button
+                  type="button"
+                  [disabled]="page() <= 1 || resultsLoading()"
+                  (click)="openList(list, page() - 1)"
+                >
+                  {{ 'common.prevPage' | transloco }}
+                </button>
+                <button
+                  nz-button
+                  type="button"
+                  [disabled]="!hasMore() || resultsLoading()"
+                  (click)="openList(list, page() + 1)"
+                >
+                  {{ 'common.nextPage' | transloco }}
+                </button>
+              </div>
+            } @else {
+              @if (moreError()) {
+                <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+                  <button nz-alert-action nz-button nzSize="small" type="button" (click)="retryMore()">
+                    {{ 'common.retry' | transloco }}
+                  </button>
+                </nz-alert>
+              }
+              @if (loadingMore()) {
+                <nz-spin [nzSpinning]="true" class="smart-lists__more-spin" />
+              }
+              <div #sentinel class="smart-lists__sentinel" aria-hidden="true"></div>
+            }
           </section>
         } @else {
           <nz-empty [nzNotFoundContent]="'reading.smartLists.selectHint' | transloco" />
