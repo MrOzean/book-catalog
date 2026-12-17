@@ -1,0 +1,28 @@
+:host {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.status-control__mobile {
+  display: none;
+}
+
+.status-control__select {
+  width: 112px;
+}
+
+@media (max-width: 968px) {
+  .status-control__desktop {
+    display: none;
+  }
+
+  .status-control__mobile {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 576px) {
+  .status-control__select {
+    width: 100px;
+  }
+}

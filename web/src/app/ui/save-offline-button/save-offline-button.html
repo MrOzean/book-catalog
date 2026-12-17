@@ -3,44 +3,73 @@
     nz-button
     nzType="default"
     class="save-offline-button save-offline-button--saved"
+    [class.save-offline-button--compact]="compact()"
     routerLink="/reading"
     [queryParams]="{ tab: 'downloads' }"
+    [attr.aria-label]="compact() ? ('publication.offlineSaved' | transloco) : null"
+    [title]="compact() ? ('publication.offlineSaved' | transloco) : null"
   >
     <span nz-icon nzType="download"></span>
-    {{ 'publication.offlineSaved' | transloco }}
+    @if (!compact()) {
+      {{ 'publication.offlineSaved' | transloco }}
+    }
   </a>
 } @else if (doc()?.state === 'downloading') {
   <button
     nz-button
     nzType="default"
     class="save-offline-button save-offline-button--downloading"
+    [class.save-offline-button--compact]="compact()"
     type="button"
     disabled
+    [attr.aria-label]="
+      (percent() !== null
+        ? 'publication.savingProgress'
+        : 'publication.saving') | transloco: { percent: percent() ?? 0 }
+    "
+    [title]="
+      (percent() !== null
+        ? 'publication.savingProgress'
+        : 'publication.saving') | transloco: { percent: percent() ?? 0 }
+    "
   >
     @if (percent(); as value) {
       <span class="save-offline-button__fill" [style.width.%]="value"></span>
     }
     <span nz-icon nzType="loading" class="save-offline-button__spin"></span>
-    <span class="save-offline-button__label">
-      @if (percent(); as value) {
-        {{ 'publication.savingProgress' | transloco: { percent: value } }}
-      } @else {
-        {{ 'publication.saving' | transloco }}
-      }
-    </span>
+    @if (!compact()) {
+      <span class="save-offline-button__label">
+        @if (percent(); as value) {
+          {{ 'publication.savingProgress' | transloco: { percent: value } }}
+        } @else {
+          {{ 'publication.saving' | transloco }}
+        }
+      </span>
+    }
   </button>
 } @else {
   <button
     nz-button
     nzType="default"
     class="save-offline-button"
+    [class.save-offline-button--compact]="compact()"
     type="button"
     [disabled]="!online()"
     [nzTooltipTitle]="online() ? '' : ('publication.offlineSaveHint' | transloco)"
     nz-tooltip
+    [attr.aria-label]="compact() ? ('publication.saveOffline' | transloco) : null"
+    [title]="
+      compact()
+        ? (online()
+            ? ('publication.saveOffline' | transloco)
+            : ('publication.offlineSaveHint' | transloco))
+        : null
+    "
     (click)="save()"
   >
     <span nz-icon nzType="download"></span>
-    {{ 'publication.saveOffline' | transloco }}
+    @if (!compact()) {
+      {{ 'publication.saveOffline' | transloco }}
+    }
   </button>
 }

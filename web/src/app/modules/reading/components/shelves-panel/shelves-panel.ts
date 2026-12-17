@@ -23,7 +23,7 @@ import { internalReturnTo } from '@app/services/navigation/return-url';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { Cover } from '@app/ui/cover/cover';
-import { ReadingSplit } from '../components/reading-split/reading-split';
+import { ReadingSplit } from '../reading-split/reading-split';
 
 interface ShelfRow {
   item: ShelfItemDoc;

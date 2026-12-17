@@ -1,0 +1,55 @@
+@if (error()) {
+  <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+    <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
+      {{ 'common.retry' | transloco }}
+    </button>
+  </nz-alert>
+} @else {
+  @if (fromCache()) {
+    <nz-alert nzType="info" nzShowIcon [nzMessage]="'reading.offlineCacheBanner' | transloco" />
+  }
+  <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
+    @if (!loading() && rows().length === 0) {
+      <nz-empty [nzNotFoundContent]="emptyMessageKey() | transloco" />
+    } @else {
+      <div class="feed__list" role="list">
+        @for (row of rows(); track row.key) {
+          <bc-reading-row
+            [row]="row"
+            [history]="tab() === 'history'"
+            [online]="online()"
+            [local]="isLocal(row)"
+            [readLabelKey]="readLabelKey()"
+            (statusChange)="setStatus(row, $event)"
+            (availabilityChange)="refreshAvailability()"
+          />
+        }
+      </div>
+
+      @if (!infinite() && total() > pageSize) {
+        <nz-pagination
+          [nzTotal]="total()"
+          [nzPageIndex]="page()"
+          [nzPageSize]="pageSize"
+          [nzShowSizeChanger]="false"
+          (nzPageIndexChange)="selectPage($event)"
+          [attr.aria-label]="'common.paginationAria' | transloco"
+        />
+      }
+
+      @if (infinite()) {
+        @if (moreError()) {
+          <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
+            <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadMore()">
+              {{ 'common.retry' | transloco }}
+            </button>
+          </nz-alert>
+        }
+        @if (loadingMore()) {
+          <nz-spin [nzSpinning]="true" class="feed__more-spin" />
+        }
+        <div #sentinel class="feed__sentinel" aria-hidden="true"></div>
+      }
+    }
+  </nz-spin>
+}

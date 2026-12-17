@@ -4,6 +4,8 @@ import { TranslocoPipe } from '@jsverse/transloco';
 
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { AddToShelfDrawerState } from './add-to-shelf-state';
+import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
 
 /**
  * Компактная кнопка «Добавить на полку». Сам дровер один на приложение
@@ -13,7 +15,7 @@ import { AddToShelfDrawerState } from './add-to-shelf-state';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-add-to-shelf',
-  imports: [TranslocoPipe],
+  imports: [TranslocoPipe, NzButtonComponent, NzIconDirective ],
   templateUrl: './add-to-shelf.html',
   styleUrl: './add-to-shelf.scss',
 })

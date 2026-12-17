@@ -1,16 +1,26 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { DownloadOutline, LoadingOutline, MenuOutline, ReadOutline, TableOutline } from '@ant-design/icons-angular/icons';
+import {
+  DownOutline,
+  DownloadOutline,
+  LoadingOutline,
+  MenuOutline,
+  PlusOutline,
+  ReadOutline,
+  TableOutline
+} from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { ReadingFeed } from '../../components/reading-feed/reading-feed';
 import { ReadingPage, parseReadingQuery, readingQueryToParams } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
 
@@ -139,7 +149,15 @@ describe('ReadingPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([DownloadOutline, LoadingOutline, MenuOutline, ReadOutline, TableOutline]),
+        provideNzIcons([
+          DownOutline,
+          DownloadOutline,
+          LoadingOutline,
+          MenuOutline,
+          PlusOutline,
+          ReadOutline,
+          TableOutline
+        ]),
         { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } }
       ]
     }).compileComponents();
@@ -149,6 +167,10 @@ describe('ReadingPage', () => {
     authStore.applyUser({ id: 'user-1', login: 'reader', role: 'reader' });
     // Режим листания — per-test, localStorage в тестах может отсутствовать.
     TestBed.inject(ReadingPrefs).setInfiniteScroll(false);
+  }
+
+  function feedOf(fixture: ComponentFixture<ReadingPage>): ReadingFeed {
+    return fixture.debugElement.query(By.directive(ReadingFeed)).componentInstance as ReadingFeed;
   }
 
   /** Загружает полку «Читаю» по умолчанию. */
@@ -173,14 +195,14 @@ describe('ReadingPage', () => {
     // Заголовка «Моё чтение» нет — только вкладки.
     expect(element.querySelector('h1')).toBeNull();
 
-    const rows = element.querySelectorAll('.reading__row');
+    const rows = element.querySelectorAll('.reading-row');
     expect(rows.length).toBe(1);
     expect(rows[0].textContent).toContain('Война и мир');
     expect(rows[0].textContent).toContain('Толстой Лев');
     // Прогресс полки рендерится прогресс-баром.
     expect(rows[0].querySelector('nz-progress')).not.toBeNull();
     // Кнопка «Продолжить чтение» ведёт в файл последней позиции.
-    const readLink = rows[0].querySelector('a.reading__read');
+    const readLink = rows[0].querySelector('a.reading-row__read');
     expect(readLink?.getAttribute('href')).toContain('/read/file-1');
     expect(readLink?.textContent).toContain('reading.continueTitle');
   });
@@ -209,7 +231,7 @@ describe('ReadingPage', () => {
     fixture.detectChanges();
 
     const element = fixture.nativeElement as HTMLElement;
-    const readLink = element.querySelector('a.reading__read');
+    const readLink = element.querySelector('a.reading-row__read');
     expect(readLink?.textContent).toContain('publication.read');
     // Без позиции прогресс-бара нет.
     expect(element.querySelector('nz-progress')).toBeNull();
@@ -244,15 +266,15 @@ describe('ReadingPage', () => {
     await tick();
     fixture.detectChanges();
 
-    const row = (fixture.nativeElement as HTMLElement).querySelector('.reading__row');
+    const row = (fixture.nativeElement as HTMLElement).querySelector('.reading-row');
     expect(row?.textContent).toContain('Война и мир');
-    const page = fixture.componentInstance as unknown as {
+    const feed = feedOf(fixture) as unknown as {
       rows: () => { sessionFraction?: number }[];
-      rowPercent: (row: { sessionFraction?: number }) => number;
     };
-    expect(page.rows()[0].sessionFraction).toBe(0.45);
-    expect(page.rowPercent(page.rows()[0])).toBe(45);
-    // На истории нет радиогруппы статусов.
+    expect(feed.rows()[0].sessionFraction).toBe(0.45);
+    expect(row?.querySelector('.reading-row__percent')?.textContent).toContain('45%');
+    // На истории нет переключателя статусов.
+    expect(row?.querySelector('bc-reading-status-control')).toBeNull();
     expect(row?.querySelector('bc-radio-group')).toBeNull();
   });
 
@@ -305,20 +327,20 @@ describe('ReadingPage', () => {
     fixture.detectChanges();
     await flushShelf();
 
-    const page = fixture.componentInstance as unknown as {
+    const feed = feedOf(fixture) as unknown as {
       rows: () => { key: string }[];
       total: () => number;
       setStatus: (row: unknown, status: string) => void;
     };
-    const row = page.rows()[0];
-    page.setStatus(row, 'done');
+    const row = feed.rows()[0];
+    feed.setStatus(row, 'done');
     await tick();
     const put = http.expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT');
     put.flush({ status: { publicationId: 'pub-1', status: 'done' } });
     await tick();
 
-    expect(page.rows().length).toBe(0);
-    expect(page.total()).toBe(1);
+    expect(feed.rows().length).toBe(0);
+    expect(feed.total()).toBe(1);
   });
 
   it('keeps the row when the status change fails', async () => {
@@ -327,18 +349,18 @@ describe('ReadingPage', () => {
     fixture.detectChanges();
     await flushShelf();
 
-    const page = fixture.componentInstance as unknown as {
+    const feed = feedOf(fixture) as unknown as {
       rows: () => { key: string }[];
       setStatus: (row: unknown, status: string) => void;
     };
-    page.setStatus(page.rows()[0], 'done');
+    feed.setStatus(feed.rows()[0], 'done');
     await tick();
     http
       .expectOne((r) => r.url.startsWith('/api/v1/reading/status') && r.method === 'PUT')
       .flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
     await tick();
 
-    expect(page.rows().length).toBe(1);
+    expect(feed.rows().length).toBe(1);
   });
 
   it('keeps the cached shelf alive offline and disables books missing on the device', async () => {
@@ -350,20 +372,20 @@ describe('ReadingPage', () => {
     const { NetworkStatus } = await import('@app/services/network-status.service');
     const network = TestBed.inject(NetworkStatus);
     network.online.set(false);
-    const page = fixture.componentInstance as unknown as {
+    const feed = feedOf(fixture) as unknown as {
       load: () => void;
       fromCache: () => boolean;
       rows: () => unknown[];
     };
-    page.load();
+    feed.load();
     fixture.detectChanges();
     await tick();
 
-    expect(page.fromCache()).toBe(true);
-    expect(page.rows()).toHaveLength(1);
+    expect(feed.fromCache()).toBe(true);
+    expect(feed.rows()).toHaveLength(1);
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.querySelector('button.reading__read')?.hasAttribute('disabled')).toBe(true);
-    expect(element.querySelector('a.reading__read')).toBeNull();
+    expect(element.querySelector('button.reading-row__read')?.hasAttribute('disabled')).toBe(true);
+    expect(element.querySelector('a.reading-row__read')).toBeNull();
   });
 
   it('shows an error state with retry when loading fails', async () => {
@@ -377,7 +399,7 @@ describe('ReadingPage', () => {
     await tick();
     fixture.detectChanges();
 
-    expect((fixture.componentInstance as unknown as { error: () => boolean }).error()).toBe(true);
+    expect((feedOf(fixture) as unknown as { error: () => boolean }).error()).toBe(true);
     expect((fixture.nativeElement as HTMLElement).querySelector('nz-alert')).not.toBeNull();
   });
 
@@ -387,7 +409,7 @@ describe('ReadingPage', () => {
     fixture.detectChanges();
     await flushShelf();
 
-    const page = fixture.componentInstance as unknown as {
+    const feed = feedOf(fixture) as unknown as {
       rows: () => { key: string }[];
       hasMore: () => boolean;
       load: () => void;
@@ -397,7 +419,7 @@ describe('ReadingPage', () => {
 
     // Включаем ленту (настройка в профиле): список перезагружается первой порцией с курсором.
     prefs.setInfiniteScroll(true);
-    page.load();
+    feed.load();
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush({
       ...SHELF_RESPONSE,
@@ -408,11 +430,11 @@ describe('ReadingPage', () => {
     // Список пересоздан — обложка запрошена заново новым компонентом.
     http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
     await tick();
-    expect(page.rows().length).toBe(1);
-    expect(page.hasMore()).toBe(true);
+    expect(feed.rows().length).toBe(1);
+    expect(feed.hasMore()).toBe(true);
 
     // Догрузка идёт курсором без номера страницы и накапливает строки.
-    page.loadMore();
+    feed.loadMore();
     await tick();
     const more = http.expectOne((r) => r.url.includes('cursor=cursor-1'));
     expect(more.request.url).not.toContain('page=');
@@ -431,16 +453,16 @@ describe('ReadingPage', () => {
     http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
     await tick();
 
-    expect(page.rows().length).toBe(2);
-    expect(page.hasMore()).toBe(false);
+    expect(feed.rows().length).toBe(2);
+    expect(feed.hasMore()).toBe(false);
 
     // Обратно в пейджер: снова page-режим (строка pub-1 переиспользуется
     // по track-ключу, обложка не перезапрашивается).
     prefs.setInfiniteScroll(false);
-    page.load();
+    feed.load();
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/reading/statuses?status=reading&page=1')).flush(SHELF_RESPONSE);
     await tick();
-    expect(page.rows().length).toBe(1);
+    expect(feed.rows().length).toBe(1);
   });
 });

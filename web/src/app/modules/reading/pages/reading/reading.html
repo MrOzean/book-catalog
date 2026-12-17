@@ -8,152 +8,35 @@
     </nz-tabs>
   </div>
 
-  @if (tab() === 'downloads') {
-    <bc-downloads-panel />
-  } @else if (tab() === 'shelves') {
-    <bc-shelves-panel
-      [shelfId]="shelf()"
-      (selectionChange)="onShelfChange($event)"
-      (contentReady)="onPanelReady()"
-    />
-  } @else if (tab() === 'smartLists') {
-    <bc-smart-lists-panel
-      [listId]="list()"
-      [listPage]="page()"
-      (queryChange)="onSmartListChange($event)"
-      (contentReady)="onPanelReady()"
-    />
-  } @else if (error()) {
-    <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
-      <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
-        {{ 'common.retry' | transloco }}
-      </button>
-    </nz-alert>
-  } @else {
-    @if (fromCache()) {
-      <nz-alert nzType="info" nzShowIcon [nzMessage]="'reading.offlineCacheBanner' | transloco" />
+  @switch (tab()) {
+    @case ('downloads') {
+      <bc-downloads-panel />
     }
-    <nz-spin [nzSpinning]="loading()" [nzTip]="'catalog.loading' | transloco">
-      @if (!loading() && rows().length === 0) {
-        <nz-empty
-          [nzNotFoundContent]="
-            (tab() === 'history' ? 'reading.emptyHistory' : fromCache() ? 'reading.emptyCache' : 'reading.emptyShelf') | transloco
-          "
-        />
-      } @else {
-        <ul class="reading__list">
-          @for (row of rows(); track row.key) {
-            <li class="reading__row">
-              <bc-cover
-                class="reading__cover"
-                [fileId]="row.publication.file?.id"
-                [alt]="'publication.coverAlt' | transloco: { title: row.publication.title ?? '' }"
-              >
-                <div class="reading__cover-placeholder" aria-hidden="true">
-                  {{ 'publication.noCover' | transloco }}
-                </div>
-              </bc-cover>
-
-              <div class="reading__info">
-                <a
-                  class="reading__title"
-                  [routerLink]="['/catalog', row.publication.id]"
-                  [queryParams]="returnQueryParams()"
-                >
-                  {{ row.publication.title || ('publication.noTitle' | transloco) }}
-                </a>
-                @if (authorsLine(row)) {
-                  <p class="reading__authors">{{ authorsLine(row) }}</p>
-                }
-                <p class="reading__meta">
-                  @if (row.statusUpdatedAt) {
-                    {{ 'reading.statusSince' | transloco: { date: row.statusUpdatedAt | date: 'dd.MM.yyyy' } }}
-                  }
-                  @if (row.sessionAt) {
-                    {{ 'reading.lastRead' | transloco: { date: row.sessionAt | date: 'dd.MM.yyyy HH:mm' } }}
-                  }
-                </p>
-                @if (row.fraction !== undefined || row.sessionFraction !== undefined) {
-                  <nz-progress [nzPercent]="rowPercent(row)" nzSize="small" />
-                }
-              </div>
-
-              <div class="reading__actions">
-                @if (readLink(row); as link) {
-                  @if (!online() && !isLocal(row)) {
-                    <button
-                      nz-button
-                      nzType="primary"
-                      class="reading__read"
-                      type="button"
-                      disabled
-                      nz-tooltip
-                      [nzTooltipTitle]="'reading.notOnDeviceHint' | transloco"
-                    >
-                      <span nz-icon nzType="read"></span>
-                      {{ readLabelKey() | transloco }}
-                    </button>
-                  } @else {
-                    <a
-                      nz-button
-                      nzType="primary"
-                      class="reading__read"
-                      [routerLink]="link.commands"
-                      [queryParams]="link.queryParams"
-                    >
-                      <span nz-icon nzType="read"></span>
-                      {{ readLabelKey() | transloco }}
-                    </a>
-                  }
-                }
-                <bc-save-offline-button
-                  class="reading__read"
-                  [publication]="row.publication"
-                  (finished)="refreshAvailability()"
-                />
-                @if (tab() !== 'history') {
-                  <bc-radio-group
-                    size="small"
-                    [options]="[
-                      { value: 'want', label: 'reading.status.want' | transloco },
-                      { value: 'reading', label: 'reading.status.reading' | transloco },
-                      { value: 'done', label: 'reading.status.done' | transloco }
-                    ]"
-                    [ngModel]="row.status"
-                    (ngModelChange)="setStatus(row, $event)"
-                  />
-                  <bc-add-to-shelf [publicationId]="row.publication.id ?? ''" />
-                }
-              </div>
-            </li>
-          }
-        </ul>
-
-        @if (!infinite() && total() > pageSize) {
-          <nz-pagination
-            [nzTotal]="total()"
-            [nzPageIndex]="page()"
-            [nzPageSize]="pageSize"
-            [nzShowSizeChanger]="false"
-            (nzPageIndexChange)="selectPage($event)"
-            [attr.aria-label]="'common.paginationAria' | transloco"
-          />
-        }
-
-        @if (infinite()) {
-          @if (moreError()) {
-            <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
-              <button nz-alert-action nz-button nzSize="small" type="button" (click)="loadMore()">
-                {{ 'common.retry' | transloco }}
-              </button>
-            </nz-alert>
-          }
-          @if (loadingMore()) {
-            <nz-spin [nzSpinning]="true" class="reading__more-spin" />
-          }
-          <div #sentinel class="reading__sentinel" aria-hidden="true"></div>
-        }
-      }
-    </nz-spin>
+    @case ('shelves') {
+      <bc-shelves-panel
+        [shelfId]="shelf()"
+        (selectionChange)="onShelfChange($event)"
+        (contentReady)="onPanelReady()"
+      />
+    }
+    @case ('smartLists') {
+      <bc-smart-lists-panel
+        [listId]="list()"
+        [listPage]="page()"
+        (queryChange)="onSmartListChange($event)"
+        (contentReady)="onPanelReady()"
+      />
+    }
+    @default {
+      <bc-reading-feed
+        [tab]="feedTab()"
+        [page]="page()"
+        [restorePages]="restorePages()"
+        (pageChange)="selectPage($event)"
+        (firstPageReady)="onFeedFirstPageReady()"
+        (loadedPagesChange)="onFeedLoadedPages($event)"
+        (contentReady)="onFeedReady()"
+      />
+    }
   }
 </section>

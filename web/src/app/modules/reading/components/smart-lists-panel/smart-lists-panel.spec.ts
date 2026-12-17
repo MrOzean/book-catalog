@@ -16,7 +16,7 @@ import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
-import { ReadingPrefs } from '../reading-prefs';
+import { ReadingPrefs } from '../../reading-prefs';
 import { SmartListsPanel } from './smart-lists-panel';
 
 const tick = async (): Promise<void> => {

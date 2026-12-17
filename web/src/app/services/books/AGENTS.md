@@ -23,7 +23,7 @@ book-source-resolver, OPFS/BookFileStore, DownloadManager, PWA-кэш, readingCa
                                в localStorage для офлайн-входа PWA (сетевая ошибка
                                /auth/me, но не 401). Страница /downloads —
                                вкладка «На устройстве» в /reading
-                               (modules/reading/downloads-panel: локальный поиск,
+                               (modules/reading/components/downloads-panel: локальный поиск,
                                квота, прогресс; /downloads — редирект туда).
                                reading-cache.service (LOCAL_DB_VERSION 6,
                                коллекция readingCache) хранит снимки полок и

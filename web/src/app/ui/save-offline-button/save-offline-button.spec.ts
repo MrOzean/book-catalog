@@ -115,4 +115,16 @@ describe('SaveOfflineButton', () => {
     const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.save-offline-button')!;
     expect(button.disabled).toBe(true);
   });
+
+  it('renders an icon-only compact button with an accessible label', async () => {
+    const fixture = await setup();
+    fixture.componentRef.setInput('compact', true);
+    fixture.detectChanges();
+
+    const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.save-offline-button')!;
+    expect(button.classList.contains('save-offline-button--compact')).toBe(true);
+    expect(button.textContent?.trim()).toBe('');
+    expect(button.getAttribute('aria-label')).toBe('publication.saveOffline');
+    expect(button.getAttribute('title')).toBe('publication.saveOffline');
+  });
 });

@@ -12,6 +12,13 @@
   text-decoration: none;
 }
 
+.save-offline-button--compact {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
 // Полоса прогресса заполняет фон прямо в кнопке, текст и иконка — поверх неё.
 .save-offline-button--downloading:disabled {
   position: relative;

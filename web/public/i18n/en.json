@@ -14,7 +14,8 @@
       "want": "Want to read",
       "reading": "Reading",
       "done": "Finished",
-      "clear": "Clear status"
+      "clear": "Clear status",
+      "select": "Reading status"
     },
     "continueTitle": "Continue reading",
     "continueError": "Could not load the continue reading list.",

@@ -1,0 +1,25 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+nz-spin {
+  display: block;
+  min-height: 160px;
+}
+
+.feed__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.feed__sentinel {
+  height: 1px;
+}
+
+.feed__more-spin {
+  min-height: 40px;
+}

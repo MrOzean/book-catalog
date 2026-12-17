@@ -1,11 +1,8 @@
 @if (enabled()) {
-  <button
-    type="button"
-    class="add-shelf__toggle"
-    [attr.aria-label]="'reading.personalShelves.addToShelf' | transloco"
-    [title]="'reading.personalShelves.addToShelf' | transloco"
-    (click)="openDrawer()"
-  >
-    +
-  </button>
+<a nz-button nzType="default" class="add-shelf__toggle"
+  [attr.aria-label]="'reading.personalShelves.addToShelf' | transloco"
+  [title]="'reading.personalShelves.addToShelf' | transloco" (click)="openDrawer()">
+  <span nz-icon nzType="plus"></span>
+</a>
+
 }

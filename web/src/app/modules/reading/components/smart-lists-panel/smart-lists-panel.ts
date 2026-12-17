@@ -27,8 +27,8 @@ import { Confirm } from '@app/ui/confirm/confirm';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { Select } from '@app/ui/select/select';
 import { SuggestInput } from '@app/ui/suggest-input/suggest-input';
-import { ReadingSplit } from '../components/reading-split/reading-split';
-import { ReadingPrefs } from '../reading-prefs';
+import { ReadingSplit } from '../reading-split/reading-split';
+import { ReadingPrefs } from '../../reading-prefs';
 
 /** Вкладка «Мои списки»: умные списки, их правила, выдача и офлайн-кэш. */
 @Component({

@@ -1,0 +1,76 @@
+<article class="reading-row">
+  <bc-cover class="reading-row__cover" [fileId]="row().publication.file?.id"
+    [alt]="'publication.coverAlt' | transloco: { title: row().publication.title ?? '' }">
+    <div class="reading-row__cover-placeholder" aria-hidden="true">
+      {{ 'publication.noCover' | transloco }}
+    </div>
+  </bc-cover>
+
+  <div class="reading-row__info">
+    <a class="reading-row__title" [routerLink]="['/catalog', row().publication.id]" [queryParams]="returnQueryParams()">
+      {{ row().publication.title || ('publication.noTitle' | transloco) }}
+    </a>
+    @if (authorsLine()) {
+    <p class="reading-row__authors">{{ authorsLine() }}</p>
+    }
+    <p class="reading-row__meta">
+      @if (row().statusUpdatedAt) {
+      {{ 'reading.statusSince' | transloco: { date: row().statusUpdatedAt | date: 'dd.MM.yyyy' } }}
+      }
+      @if (row().sessionAt) {
+      {{ 'reading.lastRead' | transloco: { date: row().sessionAt | date: 'dd.MM.yyyy HH:mm' } }}
+      }
+    </p>
+    @if (row().fraction !== undefined || row().sessionFraction !== undefined) {
+    <div class="reading-row__progress">
+      <nz-progress [nzPercent]="rowPercent()" nzSize="small" [nzShowInfo]="false" [nzStrokeWidth]="4" />
+      <span class="reading-row__percent">{{ rowPercent() }}%</span>
+    </div>
+    }
+  </div>
+
+  <div class="reading-row__actions">
+    <div class="reading-row__primary">
+      @if (readLink(); as link) {
+      @if (!online() && !local()) {
+      <button nz-button nzType="primary" class="reading-row__read" type="button" disabled nz-tooltip
+        [nzTooltipTitle]="'reading.notOnDeviceHint' | transloco">
+        <span nz-icon nzType="read"></span>
+        <span class="reading-row__label reading-row__label--full">
+          {{ readLabelKey() | transloco }}
+        </span>
+        <span class="reading-row__label reading-row__label--short">
+          {{ 'publication.read' | transloco }}
+        </span>
+      </button>
+      } @else {
+      <a nz-button nzType="primary" class="reading-row__read" [routerLink]="link.commands"
+        [queryParams]="link.queryParams">
+        <span nz-icon nzType="read"></span>
+        <span class="reading-row__label reading-row__label--full">
+          {{ readLabelKey() | transloco }}
+        </span>
+        <span class="reading-row__label reading-row__label--short">
+          {{ 'publication.read' | transloco }}
+        </span>
+      </a>
+      }
+      }
+
+      @if (!history()) {
+      <bc-reading-status-control [value]="row().status" (valueChange)="statusChange.emit($event)" />
+      }
+    </div>
+
+    <div class="reading-row__secondary">
+      @if (!history()) {
+      <bc-add-to-shelf [publicationId]="row().publication.id ?? ''" />
+      }
+      <bc-save-offline-button class="reading-row__offline reading-row__offline--desktop"
+        [publication]="row().publication" (finished)="availabilityChange.emit()" />
+      <bc-save-offline-button class="reading-row__offline reading-row__offline--mobile" [compact]="true"
+        [publication]="row().publication" (finished)="availabilityChange.emit()" />
+
+    </div>
+  </div>
+</article>

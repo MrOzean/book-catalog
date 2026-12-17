@@ -1,0 +1,215 @@
+:host {
+  display: block;
+}
+
+.reading-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.reading-row__cover {
+  // display не задаём: он приходит из класса компонента с _ngcontent и ломает
+  // flex-центровку :host bc-cover (спиннер/плейсхолдер уезжает верх).
+  width: 56px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  background: var(--color-code);
+  overflow: hidden;
+}
+
+.reading-row__cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--color-muted);
+  font-size: 0.65rem;
+  text-align: center;
+}
+
+.reading-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reading-row__title {
+  overflow: hidden;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--color-accent);
+  }
+}
+
+.reading-row__authors,
+.reading-row__meta {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-row__authors {
+  font-size: 0.88rem;
+}
+
+.reading-row__meta {
+  font-size: 0.78rem;
+}
+
+.reading-row__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 360px;
+
+  nz-progress {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.reading-row__percent {
+  flex: none;
+  min-width: 34px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+// Действия на десктопе — две строки: чтение + статус, ниже полная кнопка
+// сохранения и добавление на полку. Высота блока близка к высоте обложки.
+.reading-row__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.reading-row__primary,
+.reading-row__secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.reading-row__read {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  text-decoration: none;
+}
+
+.reading-row__label--short {
+  display: none;
+}
+
+.reading-row__offline--mobile {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .reading-row {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 6px 12px;
+    align-items: start;
+    padding: 9px 10px;
+  }
+
+  .reading-row__cover {
+    width: 48px;
+  }
+
+  .reading-row__info {
+    grid-column: 2;
+  }
+
+  // На мобильном действия — общая нижняя строка на всю ширину карточки:
+  // слева чтение и статус, справа компактные загрузка и полка.
+  .reading-row__actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .reading-row__primary,
+  .reading-row__secondary {
+    flex-wrap: nowrap;
+  }
+
+  .reading-row__secondary {
+    margin-left: auto;
+  }
+
+  .reading-row__offline--desktop {
+    display: none;
+  }
+
+  .reading-row__offline--mobile {
+    display: inline-flex;
+  }
+
+  .reading-row__progress {
+    max-width: 240px;
+  }
+}
+
+@media (max-width: 576px) {
+  .reading-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 5px 10px;
+    padding: 8px;
+  }
+
+  .reading-row__cover {
+    width: 44px;
+  }
+
+  .reading-row__title {
+    font-size: 0.95rem;
+  }
+
+  .reading-row__authors {
+    font-size: 0.82rem;
+  }
+
+  .reading-row__meta {
+    font-size: 0.75rem;
+  }
+
+  .reading-row__progress {
+    max-width: 190px;
+  }
+
+  .reading-row__label--full {
+    display: none;
+  }
+
+  .reading-row__label--short {
+    display: inline;
+  }
+
+  .reading-row__read {
+    padding: 0 9px;
+    font-size: 0.85rem;
+  }
+}

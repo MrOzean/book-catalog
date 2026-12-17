@@ -25,6 +25,8 @@ import { NetworkStatus } from '@app/services/network-status.service';
 })
 export class SaveOfflineButton {
   readonly publication = input.required<catalog_Publication>();
+  /** Компактный режим для плотных строк: только иконка, подпись — в tooltip/aria-label. */
+  readonly compact = input(false);
   /** Загрузка завершилась (успешно или с ошибкой) — потребитель может перепроверить OPFS. */
   readonly finished = output<void>();
 

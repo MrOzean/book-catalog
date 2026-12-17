@@ -43,7 +43,9 @@ ui/                          — переиспользуемые компоне
                                (ссылка на /reading?tab=downloads); состояние из
                                DownloadManager, без сети новая загрузка disabled;
                                выход finished — для перепроверки OPFS. Используется
-                               на странице публикации и в строках полок /reading
+                               на странице публикации и в строках полок /reading;
+                               compact — icon-only 32×32 с подписью в aria-label/title
+                               для плотных строк (полоса прогресса остаётся внутри)
   publication-card/          — карточка книги (обложка, авторы, серия, жанры,
                                аннотация — publication.annotation, бейджи);
                                input layout: 'grid' (плитка) | 'list' (широкая
