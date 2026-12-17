@@ -12,14 +12,14 @@ const USER_B = { id: 'user-b', login: 'other', role: 'reader' as const };
 
 function stubLocalStorage(): void {
   const store = new Map<string, string>();
-  (globalThis as Record<string, unknown>)['localStorage'] = {
+  vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => void store.set(key, String(value)),
     removeItem: (key: string) => void store.delete(key),
     clear: () => store.clear(),
     key: (index: number) => [...store.keys()][index] ?? null,
     length: 0
-  } as Storage;
+  });
 }
 
 describe('ViewStateService', () => {

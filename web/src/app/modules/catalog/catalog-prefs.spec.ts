@@ -11,12 +11,16 @@ function stubLocalStorage(): void {
     key: (index: number) => [...store.keys()][index] ?? null,
     length: 0
   } as Storage;
-  (globalThis as Record<string, unknown>)['localStorage'] = storage;
+  vi.stubGlobal('localStorage', storage);
 }
 
 describe('CatalogPrefs', () => {
   beforeEach(() => {
     stubLocalStorage();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('defaults to language and availability quick filters and pager mode', () => {

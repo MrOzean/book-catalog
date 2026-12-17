@@ -17,13 +17,17 @@ function stubLocalStorage(): void {
     key: (index: number) => [...store.keys()][index] ?? null,
     length: 0
   } as Storage;
-  (globalThis as Record<string, unknown>)['localStorage'] = storage;
+  vi.stubGlobal('localStorage', storage);
 }
 
 describe('ThemeService', () => {
   beforeEach(() => {
     stubLocalStorage();
     document.documentElement.removeAttribute('style');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('defaults to the white theme and applies data attributes', () => {

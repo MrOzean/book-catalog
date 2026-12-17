@@ -138,6 +138,7 @@ describe('PublicationPage', () => {
   });
 
   it('ignores external returnTo and falls back to the catalog', async () => {
+    stubStorage();
     await setup({ returnTo: 'https://evil.example/steal' });
     const fixture = await openPage();
     const back = (fixture.nativeElement as HTMLElement).querySelector('.publication__back');
