@@ -203,6 +203,31 @@ describe('AdminLibrariesPage', () => {
     http.verify();
   });
 
+  it('queues a full reindex for all sources', async () => {
+    const fixture = await setup();
+    const http = TestBed.inject(HttpTestingController);
+    const message = TestBed.inject(NzMessageService);
+    const success = vi.spyOn(message, 'success').mockImplementation(() => ({}) as never);
+
+    await tick();
+    flushLibraries(http);
+    await tick();
+
+    fixture.componentInstance['startFullReindex']();
+    await tick();
+    const reindex = http.expectOne((r) => r.url === '/api/v1/search/reindex' && r.method === 'POST');
+    expect(JSON.parse(reindex.request.body as string)).toEqual({});
+    reindex.flush(
+      { id: 'job-1', kind: 'search.reindex', status: 'queued' },
+      { status: 202, statusText: 'Accepted' }
+    );
+    await tick();
+
+    expect(success).toHaveBeenCalledWith('admin.libraries.fullReindexQueued');
+    expect(fixture.componentInstance['launcher'].isLaunching('all:reindex')).toBe(false);
+    http.verify();
+  });
+
   it('toggles the enabled flag via PATCH', async () => {
     const fixture = await setup();
     const http = TestBed.inject(HttpTestingController);

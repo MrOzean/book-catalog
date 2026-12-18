@@ -213,6 +213,18 @@ export class AdminLibrariesPage {
     this.launcher.launch(`${library.id}:reindex`, () => this.searchService.postApiV1SearchReindex({ request: { libraryId: library.id } }), 'admin.libraries.reindexQueued');
   }
 
+  /** Полный reindex без libraryId: backend пересоздаёт индекс и обходит все источники. */
+  protected startFullReindex(): void {
+    if (!this.online()) {
+      return;
+    }
+    this.launcher.launch(
+      'all:reindex',
+      () => this.searchService.postApiV1SearchReindex({ request: {} }),
+      'admin.libraries.fullReindexQueued'
+    );
+  }
+
   protected isLaunching(library: catalog_Library, action: string): boolean {
     return this.launcher.isLaunching(`${library.id}:${action}`);
   }

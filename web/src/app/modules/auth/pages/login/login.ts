@@ -13,6 +13,7 @@ import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { Input } from '@app/ui/input/input';
+import { PasswordInput } from '@app/ui/password-input/password-input';
 
 type LoginError =
   | 'login.errorCredentials'
@@ -31,7 +32,8 @@ type LoginError =
     NzButtonComponent,
     NzCardComponent,
     NzInputDirective,
-    Input
+    Input,
+    PasswordInput
   ],
   templateUrl: './login.html',
   styleUrl: './login.scss'

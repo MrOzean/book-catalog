@@ -112,17 +112,103 @@
       </div>
     </nz-card>
 
-    @if (opdsEnabled()) {
-      <nz-card class="profile__card" [nzTitle]="'profile.opdsTitle' | transloco">
-        <div class="profile__methods-body">
-          <p class="profile__interface-hint">{{ 'profile.opdsHint' | transloco }}</p>
-          <div class="profile__opds-address">
-            <span class="profile__setting-label">{{ 'profile.opdsAddressV1' | transloco }}</span>
-            <code>{{ opdsAddress('v1') }}</code>
-            <span class="profile__setting-label">{{ 'profile.opdsAddressV2' | transloco }}</span>
-            <code>{{ opdsAddress('v2') }}</code>
-          </div>
+    <nz-card
+      class="profile__card"
+      [nzTitle]="(current.hasPassword ? 'profile.passwordTitle' : 'profile.passwordSetTitle') | transloco"
+    >
+      <form class="profile__form" (ngSubmit)="changePassword()">
+        @if (passwordError()) {
+          <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
+        }
 
+        @if (current.hasPassword) {
+          <bc-password-input
+            [label]="'profile.currentPassword' | transloco"
+            [required]="true"
+            name="currentPassword"
+            autocomplete="current-password"
+            [(ngModel)]="currentPassword"
+          />
+        }
+
+        <bc-password-input
+          [label]="'profile.newPassword' | transloco"
+          [required]="true"
+          name="newPassword"
+          autocomplete="new-password"
+          [(ngModel)]="newPassword"
+        />
+
+        <bc-password-input
+          [label]="'profile.confirmPassword' | transloco"
+          [required]="true"
+          name="confirmPassword"
+          autocomplete="new-password"
+          [(ngModel)]="confirmPassword"
+        />
+        @if (confirmPassword && !passwordsMatch()) {
+          <p class="profile__mismatch">{{ 'profile.passwordMismatch' | transloco }}</p>
+        }
+
+        <div class="profile__actions">
+          <button
+            nz-button
+            nzType="primary"
+            type="submit"
+            [nzLoading]="passwordSaving()"
+            [disabled]="!canChangePassword(current)"
+          >
+            {{ (current.hasPassword ? 'profile.passwordSubmit' : 'profile.passwordSetSubmit') | transloco }}
+          </button>
+        </div>
+      </form>
+    </nz-card>
+  }
+
+  <!-- Карточка OPDS видна и в open mode (там OPDS без пароля): скрываем только
+       блок именованных паролей, адреса и QR-коды доступны всегда. -->
+  @if (opdsEnabled()) {
+    <nz-card class="profile__card" [nzTitle]="'profile.opdsTitle' | transloco">
+      <div class="profile__methods-body">
+        <p class="profile__interface-hint">
+          {{ (isOpenMode() ? 'profile.opdsOpenModeHint' : 'profile.opdsHint') | transloco }}
+        </p>
+        <div class="profile__opds-address">
+          @for (version of opdsVersions; track version) {
+            <div class="profile__opds-address-row">
+              <span class="profile__setting-label">
+                {{ (version === 'v1' ? 'profile.opdsAddressV1' : 'profile.opdsAddressV2') | transloco }}
+              </span>
+              <div class="profile__opds-address-value">
+                <code>{{ opdsAddress(version) }}</code>
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  [attr.aria-label]="'common.copy' | transloco"
+                  [title]="'common.copy' | transloco"
+                  (click)="copyOPDSAddress(version)"
+                >
+                  <span nz-icon nzType="copy"></span>
+                </button>
+                <button
+                  nz-button
+                  nzType="text"
+                  nzSize="small"
+                  type="button"
+                  [attr.aria-label]="'profile.opdsQrShow' | transloco"
+                  [title]="'profile.opdsQrShow' | transloco"
+                  (click)="openOPDSQr(version)"
+                >
+                  <span nz-icon nzType="qrcode"></span>
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+
+        @if (!isOpenMode()) {
           <section class="profile__method-group">
             <h3>{{ 'profile.opdsCredentials' | transloco }}</h3>
             @if (opdsCredentials().length) {
@@ -163,17 +249,26 @@
             <bc-input [label]="'profile.opdsNameLabel' | transloco" [required]="true">
               <input nz-input [(ngModel)]="opdsName" name="opdsName" maxlength="64" required placeholder=" " />
             </bc-input>
-            <bc-input [label]="'profile.opdsPasswordLabel' | transloco" [required]="true">
-              <input
-                nz-input
-                type="password"
-                [(ngModel)]="opdsPassword"
+            <div class="profile__opds-password-row">
+              <bc-password-input
+                #opdsPasswordInput
+                [label]="'profile.opdsPasswordLabel' | transloco"
+                [required]="true"
                 name="opdsPassword"
-                required
-                placeholder=" "
                 autocomplete="new-password"
+                [(ngModel)]="opdsPassword"
               />
-            </bc-input>
+              <div class="profile__opds-generators">
+                <button nz-button nzType="default" type="button" (click)="generateOPDSPassword()">
+                  <span nz-icon nzType="reload"></span>
+                  {{ 'profile.opdsGenerate' | transloco }}
+                </button>
+                <button nz-button nzType="default" type="button" (click)="generateOPDSPassphrase()">
+                  <span nz-icon nzType="key"></span>
+                  {{ 'profile.opdsGeneratePhrase' | transloco }}
+                </button>
+              </div>
+            </div>
             <p class="profile__interface-hint">{{ opdsPolicyHintKey() | transloco }}</p>
             <div class="profile__actions">
               <button
@@ -187,74 +282,30 @@
               </button>
             </div>
           </form>
-        </div>
-      </nz-card>
-    }
-
-    <nz-card
-      class="profile__card"
-      [nzTitle]="(current.hasPassword ? 'profile.passwordTitle' : 'profile.passwordSetTitle') | transloco"
-    >
-      <form class="profile__form" (ngSubmit)="changePassword()">
-        @if (passwordError()) {
-          <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
         }
-
-        @if (current.hasPassword) {
-          <bc-input [label]="'profile.currentPassword' | transloco" [required]="true">
-            <input
-              nz-input
-              type="password"
-              name="currentPassword"
-              [(ngModel)]="currentPassword"
-              required
-              placeholder=" "
-              autocomplete="current-password"
-            />
-          </bc-input>
-        }
-
-        <bc-input [label]="'profile.newPassword' | transloco" [required]="true">
-          <input
-            nz-input
-            type="password"
-            name="newPassword"
-            [(ngModel)]="newPassword"
-            required
-            placeholder=" "
-            autocomplete="new-password"
-          />
-        </bc-input>
-
-        <bc-input [label]="'profile.confirmPassword' | transloco" [required]="true">
-          <input
-            nz-input
-            type="password"
-            name="confirmPassword"
-            [(ngModel)]="confirmPassword"
-            required
-            placeholder=" "
-            autocomplete="new-password"
-          />
-        </bc-input>
-        @if (confirmPassword && !passwordsMatch()) {
-          <p class="profile__mismatch">{{ 'profile.passwordMismatch' | transloco }}</p>
-        }
-
-        <div class="profile__actions">
-          <button
-            nz-button
-            nzType="primary"
-            type="submit"
-            [nzLoading]="passwordSaving()"
-            [disabled]="!canChangePassword(current)"
-          >
-            {{ (current.hasPassword ? 'profile.passwordSubmit' : 'profile.passwordSetSubmit') | transloco }}
-          </button>
-        </div>
-      </form>
+      </div>
     </nz-card>
   }
+
+  <nz-modal
+    [nzVisible]="opdsQrVersion() !== null"
+    [nzTitle]="'profile.opdsQrTitle' | transloco"
+    nzCentered
+    [nzWidth]="360"
+    [nzFooter]="null"
+    [nzMaskClosable]="true"
+    (nzOnCancel)="closeOPDSQr()"
+  >
+    <ng-container *nzModalContent>
+      @if (opdsQrVersion(); as version) {
+        <div class="profile__opds-qr">
+          <nz-qrcode nzType="svg" [nzValue]="opdsAddress(version)" [nzSize]="240" [nzPadding]="4" />
+          <code class="profile__opds-qr-url">{{ opdsAddress(version) }}</code>
+          <p class="profile__interface-hint">{{ 'profile.opdsQrHint' | transloco }}</p>
+        </div>
+      }
+    </ng-container>
+  </nz-modal>
 
   <!-- Настройки вида — per-device (localStorage), поэтому видны и в open mode.
        Исключение — язык: у авторизованного дополнительно сохраняется в профиль. -->

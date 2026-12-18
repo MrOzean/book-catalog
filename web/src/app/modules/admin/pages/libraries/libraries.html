@@ -26,6 +26,19 @@
         <span nz-icon nzType="plus"></span>
         {{ 'admin.libraries.add' | transloco }}
       </button>
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        [disabled]="!online()"
+        [nzLoading]="launcher.isLaunching('all:reindex')"
+        [nzTooltipTitle]="online() ? ('admin.libraries.fullReindexHint' | transloco) : ('common.offlineActionDisabled' | transloco)"
+        nz-tooltip
+        (click)="startFullReindex()"
+      >
+        <span nz-icon nzType="sync"></span>
+        {{ 'admin.libraries.fullReindex' | transloco }}
+      </button>
     </div>
 
     <ng-template #head>

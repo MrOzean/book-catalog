@@ -25,6 +25,7 @@ import { ScrollViewStateLocator } from '@app/services/navigation/view-state-loca
 import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
 import { Input } from '@app/ui/input/input';
+import { PasswordInput } from '@app/ui/password-input/password-input';
 import { Select } from '@app/ui/select/select';
 
 interface CreateUserForm {
@@ -56,6 +57,7 @@ const EMPTY_CREATE_FORM: CreateUserForm = { login: '', password: '', displayName
     Confirm,
     DataTable,
     Input,
+    PasswordInput,
     Select
   ],
   templateUrl: './users.html',

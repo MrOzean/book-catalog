@@ -95,6 +95,14 @@ ui/                          — переиспользуемые компоне
                                без него лейбл парит всегда. Стили между
                                контролами НЕ шарим (фокусы типов правим
                                независимо)
+  password-input/            — поле пароля (bc-password-input): bc-input +
+                               nz-input-password с кнопкой показа/скрытия значения,
+                               CVA (ngModel), метод show() для программного показа
+                               (после генерации пароля); в standalone-импортах
+                               обязательно включать и NzInputPasswordDirective,
+                               и NzInputWrapperComponent (у них общий селектор
+                               nz-input-password, директива одна affix-обёртку
+                               не рендерит)
   number-input/              — то же для nz-input-number: placeholder=" "
                                на внутреннем input обёртка ставит САМА
                                (ngAfterViewInit), т.к. значение выставляется

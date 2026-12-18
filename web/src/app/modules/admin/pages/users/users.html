@@ -135,16 +135,12 @@
         <input nz-input [(ngModel)]="createForm.displayName" maxlength="128" placeholder=" " autocomplete="off" />
       </bc-input>
 
-      <bc-input [label]="'admin.users.fieldPassword' | transloco" [required]="true">
-        <input
-          nz-input
-          type="password"
-          [(ngModel)]="createForm.password"
-          required
-          placeholder=" "
-          autocomplete="new-password"
-        />
-      </bc-input>
+      <bc-password-input
+        [label]="'admin.users.fieldPassword' | transloco"
+        [required]="true"
+        autocomplete="new-password"
+        [(ngModel)]="createForm.password"
+      />
       <p class="admin-users__hint">{{ 'admin.users.passwordHint' | transloco }}</p>
 
       <bc-select [label]="'admin.users.colRole' | transloco">
@@ -190,16 +186,12 @@
         <nz-alert nzType="error" nzShowIcon [nzMessage]="passwordError()" />
       }
 
-      <bc-input [label]="'admin.users.fieldPassword' | transloco" [required]="true">
-        <input
-          nz-input
-          type="password"
-          [(ngModel)]="newPassword"
-          required
-          placeholder=" "
-          autocomplete="new-password"
-        />
-      </bc-input>
+      <bc-password-input
+        [label]="'admin.users.fieldPassword' | transloco"
+        [required]="true"
+        autocomplete="new-password"
+        [(ngModel)]="newPassword"
+      />
       <p class="admin-users__hint">{{ 'admin.users.passwordResetHint' | transloco }}</p>
       @if (passwordUser(); as target) {
         @if (!target.hasPassword && target.identities?.length) {

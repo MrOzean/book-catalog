@@ -25,13 +25,19 @@
            привязка через GET /api/v1/auth/oidc/link — полная навигация, результат
            приходит редиректом ?linked=1 / ?error=oidc_link*, отвязка через
            POST /api/v1/profile/oidc/unlink, последний способ входа заблокирован),
-           карточка «OPDS» (видна при `methods.opds=true` и не в open mode):
-           адреса `/opds/` (OPDS 1.2) и `/opds/v2/` (OPDS 2.0), список именованных OPDS-паролей
+           карточка «OPDS» (видна при `methods.opds=true`, включая open mode):
+           адреса `/opds/` (OPDS 1.2) и `/opds/v2/` (OPDS 2.0) с кнопками копирования
+           (copyToClipboard с fallback для HTTP) и QR-кода (nz-modal + nz-qrcode);
+           в open mode блок именованных паролей скрыт целиком, запрос списка не делается;
+           в закрытом режиме — список именованных OPDS-паролей
            (GET /api/v1/profile/opds-credentials, без секретов), создание
-           (POST …, имя клиента + пароль, политика из `methods.opdsPasswordPolicy`)
+           (POST …, имя клиента + пароль в bc-password-input, генераторы «Сгенерировать»
+           и «Фраза из слов» вставляют пароль под политику `methods.opdsPasswordPolicy`
+           из modules/profile/opds.ts и сразу показывают его: буквенно-цифровой без
+           неоднозначных символов либо 7 слов из встроенного opds-words.ts — 512 слов,
+           63 бита энтропии; в strict фраза Capitalized + цифра для 3 классов)
            и отзыв через bc-confirm (POST …/delete); обычный пароль аккаунта
-           для OPDS не используется; для синтетического пользователя open mode
-           запрос списка не делается;
+           для OPDS не используется;
            смена пароля (POST /api/v1/profile/password, текущая сессия сохраняется,
            остальные завершаются); у OIDC-only (hasPassword=false) поле текущего
            пароля скрыто — первый пароль задаётся без него; серверные 400 мапятся

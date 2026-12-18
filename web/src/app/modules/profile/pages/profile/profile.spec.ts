@@ -4,7 +4,17 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { CloseOutline, DisconnectOutline, KeyOutline, LinkOutline } from '@ant-design/icons-angular/icons';
+import {
+  CloseOutline,
+  CopyOutline,
+  DisconnectOutline,
+  EyeInvisibleOutline,
+  EyeOutline,
+  KeyOutline,
+  LinkOutline,
+  QrcodeOutline,
+  ReloadOutline
+} from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
@@ -58,7 +68,17 @@ describe('ProfilePage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideNzIcons([CloseOutline, DisconnectOutline, KeyOutline, LinkOutline])
+        provideNzIcons([
+          CloseOutline,
+          CopyOutline,
+          DisconnectOutline,
+          EyeInvisibleOutline,
+          EyeOutline,
+          KeyOutline,
+          LinkOutline,
+          QrcodeOutline,
+          ReloadOutline
+        ])
       ]
     }).compileComponents();
 
@@ -284,6 +304,78 @@ describe('ProfilePage', () => {
     await tick();
     expect(page['opdsCredentials']().map((c) => c.name)).toEqual(['KOReader']);
     http.verify();
+  });
+
+  it('shows OPDS links and QR codes in open mode while hiding the password block', async () => {
+    const fixture = await setup(
+      {
+        id: '00000000-0000-0000-0000-000000000000',
+        login: 'open-mode',
+        role: 'admin',
+        createdAt: '2026-11-01T10:00:00Z',
+        updatedAt: '2026-11-01T10:00:00Z'
+      },
+      { password: false, oidc: false, opds: true }
+    );
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(element.textContent).toContain('profile.opdsOpenModeHint');
+    expect(element.textContent).toContain('/opds/');
+    expect(element.textContent).toContain('/opds/v2/');
+    expect(element.textContent).not.toContain('profile.opdsCredentials');
+    expect(element.querySelector('input[name="opdsName"]')).toBeNull();
+    expect(element.querySelector('input[name="opdsPassword"]')).toBeNull();
+
+    fixture.componentInstance['openOPDSQr']('v2');
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const modal = document.querySelector('.ant-modal');
+    expect(modal?.textContent).toContain('profile.opdsQrTitle');
+    expect(modal?.querySelector('nz-qrcode')).not.toBeNull();
+    expect(modal?.querySelector('.profile__opds-qr-url')?.textContent).toContain('/opds/v2/');
+
+    fixture.componentInstance['closeOPDSQr']();
+    fixture.detectChanges();
+    await tick();
+    TestBed.inject(HttpTestingController).verify();
+  });
+
+  it('copies OPDS address, generates a password and toggles its visibility', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const fixture = await setup(USER, { password: true, oidc: false, opds: true, opdsPasswordPolicy: 'strict' });
+    const element = fixture.nativeElement as HTMLElement;
+    const page = fixture.componentInstance;
+
+    await page['copyOPDSAddress']('v1');
+    expect(writeText).toHaveBeenCalledWith(page['opdsAddress']('v1'));
+
+    const generateButtons = element.querySelectorAll<HTMLButtonElement>('.profile__opds-generators button');
+    generateButtons[0]?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page['opdsPassword']).toHaveLength(20);
+    const passwordInput = element.querySelector('input[name="opdsPassword"]') as HTMLInputElement;
+    expect(passwordInput.value).toBe(page['opdsPassword']);
+    expect(passwordInput.type).toBe('text');
+
+    generateButtons[1]?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(passwordInput.value).toBe(page['opdsPassword']);
+    expect(passwordInput.value).toMatch(/^(?:[A-Z][a-z]+){7}[2-9]$/);
+
+    const toggle = element.querySelector<HTMLElement>('bc-password-input[name="opdsPassword"] .ant-input-password-icon');
+    toggle?.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(passwordInput.type).toBe('password');
+    vi.unstubAllGlobals();
   });
 
   it('changes the confirmation presentation mode from the interface settings', async () => {

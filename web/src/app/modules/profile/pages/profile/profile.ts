@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 
@@ -11,7 +11,9 @@ import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputDirective } from 'ng-zorro-antd/input';
 import { NzMessageService } from 'ng-zorro-antd/message';
+import { NzModalModule } from 'ng-zorro-antd/modal';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
+import { NzQRCodeComponent } from 'ng-zorro-antd/qr-code';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
@@ -35,8 +37,10 @@ import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ColorInput } from '@app/ui/color-input/color-input';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { Input } from '@app/ui/input/input';
+import { PasswordInput } from '@app/ui/password-input/password-input';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Select } from '@app/ui/select/select';
+import { copyToClipboard, generateOPDSPassphrase, generateOPDSPassword } from '../../opds';
 
 /** Личный профиль: учётная запись, способы входа (пароль и OIDC-привязки). */
 @Component({
@@ -52,12 +56,15 @@ import { Select } from '@app/ui/select/select';
     NzCheckboxComponent,
     NzIconDirective,
     NzInputDirective,
+    NzModalModule,
     NzOptionComponent,
     NzSelectComponent,
+    NzQRCodeComponent,
     NzTagComponent,
     ColorInput,
     Confirm,
     Input,
+    PasswordInput,
     RadioGroup,
     Select
   ],
@@ -115,6 +122,10 @@ export class ProfilePage {
   protected opdsPassword = '';
   protected readonly opdsSaving = signal(false);
   protected readonly opdsError = signal('');
+  protected readonly opdsVersions = ['v1', 'v2'] as const;
+  /** Версия OPDS, чей QR-код открыт в модалке (null — модалка закрыта). */
+  protected readonly opdsQrVersion = signal<'v1' | 'v2' | null>(null);
+  private readonly opdsPasswordInput = viewChild<PasswordInput>('opdsPasswordInput');
 
   constructor() {
     this.displayName = this.user()?.displayName ?? '';
@@ -300,6 +311,37 @@ export class ProfilePage {
       url.hostname = '127.0.0.1';
     }
     return url.toString();
+  }
+
+  protected openOPDSQr(version: 'v1' | 'v2'): void {
+    this.opdsQrVersion.set(version);
+  }
+
+  protected closeOPDSQr(): void {
+    this.opdsQrVersion.set(null);
+  }
+
+  protected async copyOPDSAddress(version: 'v1' | 'v2'): Promise<void> {
+    const copied = await copyToClipboard(this.opdsAddress(version));
+    if (copied) {
+      this.message.success(this.transloco.translate('common.copied'));
+    } else {
+      this.message.error(this.transloco.translate('common.copyFailed'));
+    }
+  }
+
+  /** Генерирует пароль под серверную политику, вставляет в поле и показывает его. */
+  protected generateOPDSPassword(): void {
+    this.opdsPassword = generateOPDSPassword(this.opdsPolicy());
+    this.opdsError.set('');
+    this.opdsPasswordInput()?.show();
+  }
+
+  /** Генерирует фразу из 7 слов (в strict — Capitalized + цифра) и показывает её. */
+  protected generateOPDSPassphrase(): void {
+    this.opdsPassword = generateOPDSPassphrase(this.opdsPolicy());
+    this.opdsError.set('');
+    this.opdsPasswordInput()?.show();
   }
 
   protected opdsPolicyHintKey(): string {

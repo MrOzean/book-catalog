@@ -27,17 +27,13 @@
         />
       </bc-input>
 
-      <bc-input [label]="'login.passwordLabel' | transloco" [required]="true">
-        <input
-          nz-input
-          name="password"
-          type="password"
-          [(ngModel)]="password"
-          placeholder=" "
-          autocomplete="current-password"
-          required
-        />
-      </bc-input>
+      <bc-password-input
+        [label]="'login.passwordLabel' | transloco"
+        [required]="true"
+        name="password"
+        autocomplete="current-password"
+        [(ngModel)]="password"
+      />
 
       <button
         nz-button

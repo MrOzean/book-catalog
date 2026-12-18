@@ -109,16 +109,68 @@
 .profile__opds-address {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.profile__opds-address-row {
+  display: flex;
+  flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+.profile__opds-address-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
 
   code {
+    flex: 1;
+    min-width: 0;
     padding: 4px 8px;
     border-radius: var(--radius-card);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     word-break: break-all;
   }
+}
+
+.profile__opds-password-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+
+  bc-password-input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.profile__opds-generators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 576px) {
+  .profile__opds-password-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.profile__opds-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.profile__opds-qr-url {
+  word-break: break-all;
+  text-align: center;
 }
 
 .profile__interface-hint {
