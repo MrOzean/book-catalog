@@ -139,7 +139,7 @@ func TestBuildEntryOpenAccessWithoutCollection(t *testing.T) {
 			Availability: "available",
 		},
 	}
-	entry := service.buildEntry(i18n.RU, base, publication, genreNamesCache{})
+	entry := service.buildEntry(i18n.RU, base, publication, genreNamesCache{}, Request{})
 	counts := map[string]int{}
 	for _, link := range entry.Links {
 		counts[link.Rel+"|"+link.Href]++

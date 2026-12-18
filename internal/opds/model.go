@@ -1,6 +1,6 @@
 // Package opds строит доменные ленты OPDS (навигация и acquisition) поверх
-// каталога и рендерит их в Atom/OPDS 1.2. Доменная модель не привязана к
-// формату сериализации: позже на неё же ляжет рендерер OPDS 2.0.
+// каталога и рендерит их в Atom/OPDS 1.2 и JSON/OPDS 2.0. Доменная модель не
+// привязана к формату сериализации.
 package opds
 
 import (
@@ -46,16 +46,20 @@ const (
 	RelFacet                 = "http://opds-spec.org/facet"
 )
 
-// Медиа-типы OPDS 1.2.
+// Медиа-типы OPDS 1.2 и OPDS 2.0.
 const (
 	MediaTypeNavigation  = "application/atom+xml;profile=opds-catalog;kind=navigation"
 	MediaTypeAcquisition = "application/atom+xml;profile=opds-catalog;kind=acquisition"
 	MediaTypeEntry       = "application/atom+xml;type=entry;profile=opds-catalog"
 	MediaTypeOpenSearch  = "application/opensearchdescription+xml"
+
+	MediaTypeOPDS2Feed        = "application/opds+json"
+	MediaTypeOPDS2Publication = "application/opds-publication+json"
 )
 
 // Link — ссылка Atom/OPDS. FacetGroup/ActiveFacet используются только для
-// rel="http://opds-spec.org/facet" (фасеты acquisition-лент).
+// rel="http://opds-spec.org/facet" (фасеты acquisition-лент). В OPDS 2.0
+// Templated помечает URI template поиска, а Size передаёт размер файла.
 type Link struct {
 	Rel         string
 	Href        string
@@ -63,6 +67,8 @@ type Link struct {
 	Title       string
 	FacetGroup  string
 	ActiveFacet bool
+	Templated   bool
+	Size        int64
 }
 
 // Author — автор записи.
@@ -109,6 +115,8 @@ type Feed struct {
 	TotalResults *int
 	// ItemsPerPage — размер страницы ленты для OpenSearch.
 	ItemsPerPage int
+	// CurrentPage — номер текущей страницы для OPDS 2.0 metadata.currentPage.
+	CurrentPage int
 }
 
 // OpenSearch — локализованное описание OpenSearch для OPDS-поиска.
@@ -147,4 +155,31 @@ type Request struct {
 	// листать такие ленты по feed-level next/previous (сейчас Thorium).
 	// Заполняется httpserver по User-Agent из таблицы исключений.
 	NavigationPagingEntries bool
+	// V2 переключает построение ссылок на префикс /opds/v2 и медиа-типы
+	// OPDS 2.0.
+	V2 bool
+}
+
+// prefix возвращает корневой путь каталога для текущей версии OPDS.
+func (request Request) prefix() string {
+	if request.V2 {
+		return "/opds/v2"
+	}
+	return "/opds"
+}
+
+// feedMediaType возвращает медиа-тип ссылки на ленту с учётом версии OPDS.
+func (request Request) feedMediaType(kind FeedKind) string {
+	if request.V2 {
+		return MediaTypeOPDS2Feed
+	}
+	return feedMediaType(kind)
+}
+
+// publicationMediaType возвращает медиа-тип ссылки на полную запись публикации.
+func (request Request) publicationMediaType() string {
+	if request.V2 {
+		return MediaTypeOPDS2Publication
+	}
+	return MediaTypeEntry
 }

@@ -28,6 +28,7 @@ func (s *Service) publicationEntries(
 	lang i18n.Lang,
 	base string,
 	ids []uuid.UUID,
+	request Request,
 	decorate func(*Entry, catalog.Publication),
 ) ([]Entry, error) {
 	if len(ids) == 0 {
@@ -51,7 +52,7 @@ func (s *Service) publicationEntries(
 		if !ok || !hasAvailableFile(publication) {
 			continue
 		}
-		entry := s.buildEntry(lang, base, publication, names)
+		entry := s.buildEntry(lang, base, publication, names, request)
 		if decorate != nil {
 			decorate(&entry, publication)
 		}
@@ -74,21 +75,24 @@ func (s *Service) PersonalRoot(ctx context.Context, _ uuid.UUID, request Request
 	}
 	lang := s.language(request.Language)
 	base := s.base(request)
+	prefix := request.prefix()
+	navType := request.feedMediaType(FeedKindNavigation)
+	acqType := request.feedMediaType(FeedKindAcquisition)
 	now := s.now().UTC()
-	feed := s.newFeed(base, "/opds/me", i18n.Text(lang, i18n.MsgMyReading), FeedKindNavigation, request, now)
+	feed := s.newFeed(base, prefix+"/me", i18n.Text(lang, i18n.MsgMyReading), FeedKindNavigation, request, now)
 	feed.Entries = []Entry{
-		s.navEntry(base, base+"/opds/me/reading", i18n.Text(lang, i18n.MsgContinueReading),
-			"", RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/me/statuses/want", i18n.Text(lang, i18n.MsgWantToRead),
-			"", RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/me/statuses/reading", i18n.Text(lang, i18n.MsgReading),
-			"", RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/me/statuses/done", i18n.Text(lang, i18n.MsgRead),
-			"", RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/me/shelves", i18n.Text(lang, i18n.MsgMyShelves),
-			"", RelSubsection, MediaTypeNavigation, now),
-		s.navEntry(base, base+"/opds/me/smart-lists", i18n.Text(lang, i18n.MsgMySmartLists),
-			"", RelSubsection, MediaTypeNavigation, now),
+		s.navEntry(base, base+prefix+"/me/reading", i18n.Text(lang, i18n.MsgContinueReading),
+			"", RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/me/statuses/want", i18n.Text(lang, i18n.MsgWantToRead),
+			"", RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/me/statuses/reading", i18n.Text(lang, i18n.MsgReading),
+			"", RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/me/statuses/done", i18n.Text(lang, i18n.MsgRead),
+			"", RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/me/shelves", i18n.Text(lang, i18n.MsgMyShelves),
+			"", RelSubsection, navType, now),
+		s.navEntry(base, base+prefix+"/me/smart-lists", i18n.Text(lang, i18n.MsgMySmartLists),
+			"", RelSubsection, navType, now),
 	}
 	return feed, nil
 }
@@ -115,7 +119,7 @@ func (s *Service) ReadingFeed(ctx context.Context, userID uuid.UUID, request Req
 		ids = append(ids, progress.PublicationID)
 		progressByID[progress.PublicationID] = progress
 	}
-	entries, err := s.publicationEntries(ctx, lang, base, ids, func(entry *Entry, publication catalog.Publication) {
+	entries, err := s.publicationEntries(ctx, lang, base, ids, request, func(entry *Entry, publication catalog.Publication) {
 		if progress, ok := progressByID[publication.ID]; ok {
 			percent := int(progress.Fraction*100 + 0.5)
 			if percent < 0 {
@@ -131,10 +135,10 @@ func (s *Service) ReadingFeed(ctx context.Context, userID uuid.UUID, request Req
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/me/reading"
+	path := request.prefix() + "/me/reading"
 	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgContinueReading), FeedKindAcquisition, request, s.now().UTC())
 	feed.Entries = entries
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil, request.feedMediaType(FeedKindAcquisition))
 	return feed, nil
 }
 
@@ -163,7 +167,7 @@ func (s *Service) StatusFeed(ctx context.Context, userID uuid.UUID, status strin
 	for _, item := range result.Items {
 		ids = append(ids, item.PublicationID)
 	}
-	entries, err := s.publicationEntries(ctx, lang, base, ids, nil)
+	entries, err := s.publicationEntries(ctx, lang, base, ids, request, nil)
 	if err != nil {
 		return Feed{}, err
 	}
@@ -176,10 +180,10 @@ func (s *Service) StatusFeed(ctx context.Context, userID uuid.UUID, status strin
 	case reading.StatusDone:
 		title = i18n.Text(lang, i18n.MsgRead)
 	}
-	path := "/opds/me/statuses/" + status
+	path := request.prefix() + "/me/statuses/" + status
 	feed := s.newFeed(base, path, title, FeedKindAcquisition, request, s.now().UTC())
 	feed.Entries = entries
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil, request.feedMediaType(FeedKindAcquisition))
 	return feed, nil
 }
 
@@ -195,12 +199,13 @@ func (s *Service) ShelvesFeed(ctx context.Context, userID uuid.UUID, request Req
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/me/shelves", i18n.Text(lang, i18n.MsgMyShelves), FeedKindNavigation, request, now)
+	prefix := request.prefix()
+	feed := s.newFeed(base, prefix+"/me/shelves", i18n.Text(lang, i18n.MsgMyShelves), FeedKindNavigation, request, now)
 	feed.Entries = make([]Entry, 0, len(shelves))
 	for _, shelf := range shelves {
-		href := base + "/opds/me/shelves/" + shelf.ID.String()
+		href := base + prefix + "/me/shelves/" + shelf.ID.String()
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, shelf.Name, shelf.Description,
-			RelSubsection, MediaTypeAcquisition, shelf.UpdatedAt))
+			RelSubsection, request.feedMediaType(FeedKindAcquisition), shelf.UpdatedAt))
 	}
 	return feed, nil
 }
@@ -244,14 +249,14 @@ func (s *Service) ShelfFeed(ctx context.Context, userID, shelfID uuid.UUID, requ
 	for _, item := range pageItems {
 		ids = append(ids, item.PublicationID)
 	}
-	entries, err := s.publicationEntries(ctx, lang, base, ids, nil)
+	entries, err := s.publicationEntries(ctx, lang, base, ids, request, nil)
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/me/shelves/" + shelfID.String()
+	path := request.prefix() + "/me/shelves/" + shelfID.String()
 	feed := s.newFeed(base, path, shelf.Name, FeedKindAcquisition, request, s.now().UTC())
 	feed.Entries = entries
-	s.addPaging(&feed, base, path, page, pageSize, hasMore, nil)
+	s.addPaging(&feed, base, path, page, pageSize, hasMore, nil, request.feedMediaType(FeedKindAcquisition))
 	return feed, nil
 }
 
@@ -267,12 +272,13 @@ func (s *Service) SmartListsFeed(ctx context.Context, userID uuid.UUID, request 
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/me/smart-lists", i18n.Text(lang, i18n.MsgMySmartLists), FeedKindNavigation, request, now)
+	prefix := request.prefix()
+	feed := s.newFeed(base, prefix+"/me/smart-lists", i18n.Text(lang, i18n.MsgMySmartLists), FeedKindNavigation, request, now)
 	feed.Entries = make([]Entry, 0, len(lists))
 	for _, list := range lists {
-		href := base + "/opds/me/smart-lists/" + list.ID.String()
+		href := base + prefix + "/me/smart-lists/" + list.ID.String()
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, list.Name, "",
-			RelSubsection, MediaTypeAcquisition, list.UpdatedAt))
+			RelSubsection, request.feedMediaType(FeedKindAcquisition), list.UpdatedAt))
 	}
 	return feed, nil
 }
@@ -310,13 +316,13 @@ func (s *Service) SmartListFeed(ctx context.Context, userID, listID uuid.UUID, r
 	if err != nil {
 		return Feed{}, err
 	}
-	entries, err := s.buildEntries(ctx, lang, base, result.Items)
+	entries, err := s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/me/smart-lists/" + listID.String()
+	path := request.prefix() + "/me/smart-lists/" + listID.String()
 	feed := s.newFeed(base, path, list.Name, FeedKindAcquisition, request, s.now().UTC())
 	feed.Entries = entries
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, nil, request.feedMediaType(FeedKindAcquisition))
 	return feed, nil
 }

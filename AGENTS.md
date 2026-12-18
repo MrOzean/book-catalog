@@ -41,7 +41,7 @@ npx ng test --watch=false          # в web/: тесты UI
 | Жанры: `genres.sqlite`, резолвер, денормализация, админский API | [docs/agents/genres.md](docs/agents/genres.md) |
 | Обогащение файлов и аннотации публикаций | [docs/agents/enrich.md](docs/agents/enrich.md) |
 | Аутентификация, OIDC, `user_identities` | [docs/agents/auth.md](docs/agents/auth.md) |
-| OPDS 1.2: маршруты, OPDS-пароли, доступ, фасеты | [docs/agents/opds.md](docs/agents/opds.md) |
+| OPDS 1.2 и 2.0: маршруты, OPDS-пароли, доступ, фасеты, JSON Schema | [docs/agents/opds.md](docs/agents/opds.md) |
 | Локализация бэкенда: языки, `Accept-Language`, каталог сообщений | [docs/agents/i18n.md](docs/agents/i18n.md) |
 | Кодировка Windows и ремонт mojibake | [docs/agents/encoding.md](docs/agents/encoding.md) |
 | Web UI: стек, команды, тесты, конвенции | [web/AGENTS.md](web/AGENTS.md) |

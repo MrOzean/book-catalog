@@ -26,7 +26,7 @@
            приходит редиректом ?linked=1 / ?error=oidc_link*, отвязка через
            POST /api/v1/profile/oidc/unlink, последний способ входа заблокирован),
            карточка «OPDS» (видна при `methods.opds=true` и не в open mode):
-           адрес `/opds/`, список именованных OPDS-паролей
+           адреса `/opds/` (OPDS 1.2) и `/opds/v2/` (OPDS 2.0), список именованных OPDS-паролей
            (GET /api/v1/profile/opds-credentials, без секретов), создание
            (POST …, имя клиента + пароль, политика из `methods.opdsPasswordPolicy`)
            и отзыв через bc-confirm (POST …/delete); обычный пароль аккаунта

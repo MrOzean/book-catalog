@@ -1477,14 +1477,7 @@ version
 
 ## 21. OPDS и интеграции
 
-Реализованный срез M4: OPDS 1.2 Atom Catalog по `/opds` (`internal/opds` + `internal/httpserver/opds.go`) с навигацией по библиотекам, авторам, сериям, жанрам, новинкам и поиском OpenSearch; HTTP Basic по именованным отзываемым OPDS-паролям (`opds_credentials` в users.sqlite), rate limit, `private, no-store` при обязательной авторизации. OPDS 2.0 (`/opds/v2`), отдельные ветки книг/комиксов и персональные ленты — следующие срезы на той же доменной модели.
-
-Планируемые ветки и расширения:
-
-```text
-/opds/v2
-/opds/me/reading
-```
+Реализованный срез M4: OPDS 1.2 Atom Catalog по `/opds` и OPDS 2.0 JSON Catalog по `/opds/v2` на общей доменной модели `internal/opds` (HTTP — `internal/httpserver/opds.go`) с навигацией по библиотекам, авторам, сериям, жанрам, новинкам, поиском (OpenSearch в 1.2 и URI template в 2.0) и персональными лентами `/opds/me/*` и `/opds/v2/me/*` («Читаю сейчас», статусы, полки, умные списки); HTTP Basic по именованным отзываемым OPDS-паролям (`opds_credentials` в users.sqlite), rate limit, `private, no-store` при обязательной авторизации. Отдельные ветки комиксов и OPDS Progression — следующие срезы на той же доменной модели.
 
 Возможности:
 

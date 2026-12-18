@@ -23,61 +23,60 @@ import (
 	"bookcatalog/internal/reading"
 )
 
-// registerOPDSRoutes регистрирует OPDS 1.2 маршруты. Выключенный OPDS
-// отвечает 404 на всё поддерево /opds*.
+// registerOPDSRoutes регистрирует маршруты OPDS 1.2 (/opds) и OPDS 2.0
+// (/opds/v2). Поддерево /opds* обслуживает отдельный ServeMux, обёрнутый
+// в opdsAuth один раз на всё дерево. Выключенный OPDS отвечает 404 на всё
+// поддерево /opds*.
 func (s *Server) registerOPDSRoutes() {
-	if !s.deps.OPDSEnabled {
-		notFound := func(w http.ResponseWriter, r *http.Request) {
-			http.NotFound(w, r)
-		}
-		s.mux.HandleFunc("/opds", notFound)
-		s.mux.HandleFunc("/opds/", notFound)
+	// Метод GET обязателен: бесметодный шаблон /opds/ конфликтует с GET /
+	// (SPA fallback) по правилам специфичности ServeMux. GET покрывает и HEAD.
+	if !s.deps.OPDSEnabled || s.deps.OPDS == nil {
+		notFound := http.HandlerFunc(http.NotFound)
+		s.mux.Handle("GET /opds", notFound)
+		s.mux.Handle("GET /opds/", notFound)
 		return
 	}
-	s.mux.HandleFunc("GET /opds", s.opdsAuth(s.handleOPDSRoot))
-	s.mux.HandleFunc("GET /opds/opensearch.xml", s.opdsAuth(s.handleOPDSOpenSearch))
-	s.mux.HandleFunc("GET /opds/libraries", s.opdsAuth(s.handleOPDSLibraries))
-	s.mux.HandleFunc("GET /opds/libraries/{id}", s.opdsAuth(s.handleOPDSLibrary))
-	s.mux.HandleFunc("GET /opds/new", s.opdsAuth(s.handleOPDSNew))
-	s.mux.HandleFunc("GET /opds/titles", s.opdsAuth(s.handleOPDSTitles))
-	s.mux.HandleFunc("GET /opds/authors", s.opdsAuth(s.handleOPDSAuthors))
-	s.mux.HandleFunc("GET /opds/authors/{id}", s.opdsAuth(s.handleOPDSAuthor))
-	s.mux.HandleFunc("GET /opds/series", s.opdsAuth(s.handleOPDSSeries))
-	s.mux.HandleFunc("GET /opds/series/{key}", s.opdsAuth(s.handleOPDSSeriesFeed))
-	s.mux.HandleFunc("GET /opds/genres", s.opdsAuth(s.handleOPDSGenres))
-	s.mux.HandleFunc("GET /opds/genres/{id}", s.opdsAuth(s.handleOPDSGenre))
-	s.mux.HandleFunc("GET /opds/search", s.opdsAuth(s.handleOPDSSearch))
-	s.mux.HandleFunc("GET /opds/publications/{id}", s.opdsAuth(s.handleOPDSPublication))
-	s.mux.HandleFunc("GET /opds/publications/{id}/cover", s.opdsAuth(s.handleOPDSPublicationCover))
-	s.mux.HandleFunc("GET /opds/files/{fileId}/{name...}", s.opdsAuth(s.handleOPDSFile))
-	s.mux.HandleFunc("GET /opds/me", s.opdsAuth(s.handleOPDSPersonalRoot))
-	s.mux.HandleFunc("GET /opds/me/reading", s.opdsAuth(s.handleOPDSReading))
-	s.mux.HandleFunc("GET /opds/me/statuses/{status}", s.opdsAuth(s.handleOPDSStatus))
-	s.mux.HandleFunc("GET /opds/me/shelves", s.opdsAuth(s.handleOPDSShelves))
-	s.mux.HandleFunc("GET /opds/me/shelves/{id}", s.opdsAuth(s.handleOPDSShelf))
-	s.mux.HandleFunc("GET /opds/me/smart-lists", s.opdsAuth(s.handleOPDSSmartLists))
-	s.mux.HandleFunc("GET /opds/me/smart-lists/{id}", s.opdsAuth(s.handleOPDSSmartList))
+
+	mux := http.NewServeMux()
+	// Канонические корни версий — без завершающего слеша.
+	mux.HandleFunc("GET /opds/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/opds", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /opds/v2/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/opds/v2", http.StatusMovedPermanently)
+	})
+	// Бинарные ресурсы общие для OPDS 1.2 и 2.0.
+	mux.HandleFunc("GET /opds/publications/{id}/cover", s.handleOPDSPublicationCover)
+	mux.HandleFunc("GET /opds/files/{fileId}/{name...}", s.handleOPDSFile)
+	// OpenSearch description есть только в OPDS 1.2.
+	mux.HandleFunc("GET /opds/opensearch.xml", s.handleOPDSOpenSearch)
+
+	s.registerOPDSVersion(mux, "/opds", false)
+	s.registerOPDSVersion(mux, "/opds/v2", true)
+
+	protected := s.opdsAuth(mux)
+	s.mux.Handle("GET /opds", protected)
+	s.mux.Handle("GET /opds/", protected)
 }
 
-type opdsHandler func(w http.ResponseWriter, r *http.Request, user opdsUser)
+// opdsUserIDKey — ключ контекста с UUID пользователя, которого положил opdsAuth.
+type opdsUserIDKey struct{}
 
-// opdsUser — минимальная информация о пользователе для OPDS-хендлеров.
-type opdsUser struct {
-	ID uuid.UUID
+// opdsUserID возвращает UUID аутентифицированного OPDS-пользователя.
+func opdsUserID(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(opdsUserIDKey{}).(uuid.UUID)
+	return id
 }
 
 // opdsAuth закрывает всё поддерево /opds*: в open mode подставляет
 // синтетического пользователя (Nil UUID), в закрытом режиме требует Basic
 // Auth с именованным OPDS-паролем. Обычные сессии и основной пароль не
 // принимаются. Неудачные попытки ограничиваются rate limit'ом.
-func (s *Server) opdsAuth(next opdsHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.deps.OPDSEnabled {
-			http.NotFound(w, r)
-			return
-		}
+func (s *Server) opdsAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.deps.Users == nil || s.authOpen() {
-			next(w, r, opdsUser{ID: uuid.Nil})
+			ctx := context.WithValue(r.Context(), opdsUserIDKey{}, uuid.Nil)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		login, password, ok := r.BasicAuth()
@@ -101,8 +100,9 @@ func (s *Server) opdsAuth(next opdsHandler) http.HandlerFunc {
 			return
 		}
 		s.loginLimiter.reset(key)
-		next(w, r, opdsUser{ID: user.ID})
-	}
+		ctx := context.WithValue(r.Context(), opdsUserIDKey{}, user.ID)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (s *Server) opdsUnauthorized(w http.ResponseWriter, _ *http.Request) {
@@ -266,27 +266,152 @@ func (s *Server) writeOPDSError(w http.ResponseWriter, r *http.Request, err erro
 	}
 }
 
-func (s *Server) writeOPDSFeed(w http.ResponseWriter, r *http.Request, feed opds.Feed, err error) {
-	s.writeOPDSFeedCache(w, r, feed, err, true)
+// opdsFeedFunc — метод opds.Service, строящий ленту для пользователя.
+type opdsFeedFunc func(r *http.Request, userID uuid.UUID, request opds.Request) (opds.Feed, error)
+
+// opdsFeedOptions — параметры маршрута ленты.
+type opdsFeedOptions struct {
+	// private — персональная лента: Cache-Control: private, no-store без ETag.
+	private bool
 }
 
-func (s *Server) writeOPDSFeedPrivate(w http.ResponseWriter, r *http.Request, feed opds.Feed, err error) {
-	s.writeOPDSFeedCache(w, r, feed, err, false)
+// publicOPDSFeed адаптирует публичный метод opds.Service (без userID) под opdsFeedFunc.
+func publicOPDSFeed(fn func(context.Context, opds.Request) (opds.Feed, error)) opdsFeedFunc {
+	return func(r *http.Request, _ uuid.UUID, request opds.Request) (opds.Feed, error) {
+		return fn(r.Context(), request)
+	}
 }
 
-func (s *Server) writeOPDSFeedCache(w http.ResponseWriter, r *http.Request, feed opds.Feed, err error, public bool) {
+// personalOPDSFeed адаптирует персональный метод opds.Service под opdsFeedFunc.
+func personalOPDSFeed(fn func(context.Context, uuid.UUID, opds.Request) (opds.Feed, error)) opdsFeedFunc {
+	return func(r *http.Request, userID uuid.UUID, request opds.Request) (opds.Feed, error) {
+		return fn(r.Context(), userID, request)
+	}
+}
+
+// registerOPDSVersion регистрирует зеркальные маршруты OPDS 1.2 (base=/opds)
+// и OPDS 2.0 (base=/opds/v2). Специфичные для 1.2 ресурсы (OpenSearch,
+// обложки, файлы) регистрируются отдельно в registerOPDSRoutes.
+func (s *Server) registerOPDSVersion(mux *http.ServeMux, base string, v2 bool) {
+	public := opdsFeedOptions{}
+	private := opdsFeedOptions{private: true}
+
+	feed := func(path string, opts opdsFeedOptions, build opdsFeedFunc) {
+		mux.HandleFunc("GET "+base+path, func(w http.ResponseWriter, r *http.Request) {
+			s.serveOPDSFeed(w, r, v2, opts, build)
+		})
+	}
+	uuidFeed := func(path, errMsg string, opts opdsFeedOptions, build func(id uuid.UUID) opdsFeedFunc) {
+		mux.HandleFunc("GET "+base+path, func(w http.ResponseWriter, r *http.Request) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				http.Error(w, errMsg, http.StatusBadRequest)
+				return
+			}
+			s.serveOPDSFeed(w, r, v2, opts, build(id))
+		})
+	}
+
+	feed("", public, publicOPDSFeed(s.deps.OPDS.Root))
+	feed("/libraries", public, publicOPDSFeed(s.deps.OPDS.Libraries))
+	uuidFeed("/libraries/{id}", "invalid library id", public, func(id uuid.UUID) opdsFeedFunc {
+		return func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.LibraryFeed(r.Context(), id, req)
+		}
+	})
+	feed("/new", public, publicOPDSFeed(s.deps.OPDS.NewFeed))
+	feed("/titles", public, publicOPDSFeed(s.deps.OPDS.TitlesFeed))
+	feed("/authors", public, publicOPDSFeed(s.deps.OPDS.Authors))
+	uuidFeed("/authors/{id}", "invalid author id", public, func(id uuid.UUID) opdsFeedFunc {
+		return func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.AuthorFeed(r.Context(), id, req)
+		}
+	})
+	feed("/series", public, publicOPDSFeed(s.deps.OPDS.Series))
+	feed("/series/{key}", public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+		return s.deps.OPDS.SeriesFeed(r.Context(), r.PathValue("key"), req)
+	})
+	feed("/genres", public, publicOPDSFeed(s.deps.OPDS.Genres))
+	feed("/genres/{id}", public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+		return s.deps.OPDS.GenreFeed(r.Context(), r.PathValue("id"), req)
+	})
+	feed("/search", public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+		return s.deps.OPDS.Search(r.Context(), parseOPDSSearchQuery(r, v2), req)
+	})
+	mux.HandleFunc("GET "+base+"/publications/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.serveOPDSPublication(w, r, v2)
+	})
+
+	feed("/me", private, personalOPDSFeed(s.deps.OPDS.PersonalRoot))
+	feed("/me/reading", private, personalOPDSFeed(s.deps.OPDS.ReadingFeed))
+	feed("/me/statuses/{status}", private, func(r *http.Request, userID uuid.UUID, req opds.Request) (opds.Feed, error) {
+		return s.deps.OPDS.StatusFeed(r.Context(), userID, r.PathValue("status"), req)
+	})
+	feed("/me/shelves", private, personalOPDSFeed(s.deps.OPDS.ShelvesFeed))
+	uuidFeed("/me/shelves/{id}", "invalid shelf id", private, func(id uuid.UUID) opdsFeedFunc {
+		return func(r *http.Request, userID uuid.UUID, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.ShelfFeed(r.Context(), userID, id, req)
+		}
+	})
+	feed("/me/smart-lists", private, personalOPDSFeed(s.deps.OPDS.SmartListsFeed))
+	uuidFeed("/me/smart-lists/{id}", "invalid smart list id", private, func(id uuid.UUID) opdsFeedFunc {
+		return func(r *http.Request, userID uuid.UUID, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.SmartListFeed(r.Context(), userID, id, req)
+		}
+	})
+}
+
+// parseOPDSSearchQuery собирает расширенный поисковый запрос. В OPDS 1.2
+// основной параметр — q (алиас query из OpenSearch-шаблона), в OPDS 2.0 —
+// query по спецификации (алиас q).
+func parseOPDSSearchQuery(r *http.Request, v2 bool) opds.SearchQuery {
+	values := r.URL.Query()
+	primary, alias := "q", "query"
+	if v2 {
+		primary, alias = "query", "q"
+	}
+	q := strings.TrimSpace(values.Get(primary))
+	if q == "" {
+		q = strings.TrimSpace(values.Get(alias))
+	}
+	return opds.SearchQuery{
+		Q:           q,
+		Title:       strings.TrimSpace(values.Get("title")),
+		Author:      strings.TrimSpace(values.Get("author")),
+		Contributor: strings.TrimSpace(values.Get("contributor")),
+		ISBN:        strings.TrimSpace(values.Get("isbn")),
+	}
+}
+
+func (s *Server) serveOPDSFeed(w http.ResponseWriter, r *http.Request, v2 bool, opts opdsFeedOptions, build opdsFeedFunc) {
+	request, ok := s.parseOPDSRequest(w, r)
+	if !ok {
+		return
+	}
+	request.V2 = v2
+	feed, err := build(r, opdsUserID(r.Context()), request)
+	s.writeOPDSFeedCache(w, r, feed, err, !opts.private, v2)
+}
+
+func (s *Server) writeOPDSFeedCache(w http.ResponseWriter, r *http.Request, feed opds.Feed, err error, public, v2 bool) {
 	if err != nil {
 		s.writeOPDSError(w, r, err, "build OPDS feed")
 		return
 	}
-	data, err := opds.RenderFeed(feed)
+	var data []byte
+	mediaType := opds.MediaTypeAcquisition
+	if v2 {
+		data, err = opds.RenderJSONFeed(feed)
+		mediaType = opds.MediaTypeOPDS2Feed
+	} else {
+		data, err = opds.RenderFeed(feed)
+		if feed.Kind == opds.FeedKindNavigation {
+			mediaType = opds.MediaTypeNavigation
+		}
+	}
 	if err != nil {
 		s.writeOPDSError(w, r, err, "render OPDS feed")
 		return
-	}
-	mediaType := opds.MediaTypeAcquisition
-	if feed.Kind == opds.FeedKindNavigation {
-		mediaType = opds.MediaTypeNavigation
 	}
 	s.setOPDSCacheHeaders(w, r, public)
 	if s.writeOPDSConditional(w, r, data, public, feed.Updated) {
@@ -301,209 +426,49 @@ func (s *Server) writeOPDSFeedCache(w http.ResponseWriter, r *http.Request, feed
 	_, _ = w.Write(data)
 }
 
-func (s *Server) handleOPDSRoot(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.Root(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSLibraries(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.Libraries(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSLibrary(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	libraryID, err := uuid.Parse(r.PathValue("id"))
+// serveOPDSPublication отдаёт полную запись публикации: Atom entry в OPDS 1.2
+// или Readium Web Publication Manifest в OPDS 2.0.
+func (s *Server) serveOPDSPublication(w http.ResponseWriter, r *http.Request, v2 bool) {
+	publicationID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "invalid library id", http.StatusBadRequest)
+		http.Error(w, "invalid publication id", http.StatusBadRequest)
 		return
 	}
 	request, ok := s.parseOPDSRequest(w, r)
 	if !ok {
 		return
 	}
-	feed, err := s.deps.OPDS.LibraryFeed(r.Context(), libraryID, request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSNew(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.NewFeed(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSTitles(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.TitlesFeed(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSAuthors(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.Authors(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSAuthor(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	authorID, err := uuid.Parse(r.PathValue("id"))
+	request.V2 = v2
+	entry, err := s.deps.OPDS.PublicationEntry(r.Context(), publicationID, request)
 	if err != nil {
-		http.Error(w, "invalid author id", http.StatusBadRequest)
+		s.writeOPDSError(w, r, err, "build OPDS publication")
 		return
 	}
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
+	render := opds.RenderEntry
+	mediaType := opds.MediaTypeEntry
+	if v2 {
+		render = opds.RenderJSONPublication
+		mediaType = opds.MediaTypeOPDS2Publication
 	}
-	feed, err := s.deps.OPDS.AuthorFeed(r.Context(), authorID, request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSSeries(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.Series(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSSeriesFeed(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.SeriesFeed(r.Context(), r.PathValue("key"), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSGenres(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.Genres(r.Context(), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSGenre(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.GenreFeed(r.Context(), r.PathValue("id"), request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSSearch(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	values := r.URL.Query()
-	searchQuery := opds.SearchQuery{
-		Q:           strings.TrimSpace(values.Get("q")),
-		Title:       strings.TrimSpace(values.Get("title")),
-		Author:      strings.TrimSpace(values.Get("author")),
-		Contributor: strings.TrimSpace(values.Get("contributor")),
-		ISBN:        strings.TrimSpace(values.Get("isbn")),
-	}
-	if searchQuery.Q == "" {
-		searchQuery.Q = strings.TrimSpace(values.Get("query"))
-	}
-	feed, err := s.deps.OPDS.Search(r.Context(), searchQuery, request)
-	s.writeOPDSFeed(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSPersonalRoot(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.PersonalRoot(r.Context(), user.ID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSReading(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.ReadingFeed(r.Context(), user.ID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSStatus(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.StatusFeed(r.Context(), user.ID, r.PathValue("status"), request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSShelves(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.ShelvesFeed(r.Context(), user.ID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSShelf(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	shelfID, err := uuid.Parse(r.PathValue("id"))
+	data, err := render(entry)
 	if err != nil {
-		http.Error(w, "invalid shelf id", http.StatusBadRequest)
+		s.writeOPDSError(w, r, err, "render OPDS publication")
 		return
 	}
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
+	s.setOPDSCacheHeaders(w, r, true)
+	if s.writeOPDSConditional(w, r, data, true, entry.Updated) {
 		return
 	}
-	feed, err := s.deps.OPDS.ShelfFeed(r.Context(), user.ID, shelfID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
+	w.Header().Set("Content-Type", mediaType+"; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(data)
 }
 
-func (s *Server) handleOPDSSmartLists(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.SmartListsFeed(r.Context(), user.ID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSSmartList(w http.ResponseWriter, r *http.Request, user opdsUser) {
-	listID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "invalid smart list id", http.StatusBadRequest)
-		return
-	}
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	feed, err := s.deps.OPDS.SmartListFeed(r.Context(), user.ID, listID, request)
-	s.writeOPDSFeedPrivate(w, r, feed, err)
-}
-
-func (s *Server) handleOPDSOpenSearch(w http.ResponseWriter, r *http.Request, _ opdsUser) {
+func (s *Server) handleOPDSOpenSearch(w http.ResponseWriter, r *http.Request) {
 	request, ok := s.parseOPDSRequest(w, r)
 	if !ok {
 		return
@@ -522,40 +487,7 @@ func (s *Server) handleOPDSOpenSearch(w http.ResponseWriter, r *http.Request, _ 
 	}
 }
 
-func (s *Server) handleOPDSPublication(w http.ResponseWriter, r *http.Request, _ opdsUser) {
-	publicationID, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		http.Error(w, "invalid publication id", http.StatusBadRequest)
-		return
-	}
-	request, ok := s.parseOPDSRequest(w, r)
-	if !ok {
-		return
-	}
-	entry, err := s.deps.OPDS.PublicationEntry(r.Context(), publicationID, request)
-	if err != nil {
-		s.writeOPDSError(w, r, err, "build OPDS entry")
-		return
-	}
-	data, err := opds.RenderEntry(entry)
-	if err != nil {
-		s.writeOPDSError(w, r, err, "render OPDS entry")
-		return
-	}
-	s.setOPDSCacheHeaders(w, r, true)
-	if s.writeOPDSConditional(w, r, data, true, entry.Updated) {
-		return
-	}
-	w.Header().Set("Content-Type", opds.MediaTypeEntry+"; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = w.Write(data)
-}
-
-func (s *Server) handleOPDSPublicationCover(w http.ResponseWriter, r *http.Request, _ opdsUser) {
+func (s *Server) handleOPDSPublicationCover(w http.ResponseWriter, r *http.Request) {
 	publicationID, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "invalid publication id", http.StatusBadRequest)
@@ -585,7 +517,7 @@ func (s *Server) handleOPDSPublicationCover(w http.ResponseWriter, r *http.Reque
 	http.ServeContent(w, r, "cover", time.Time{}, bytes.NewReader(cover.Data))
 }
 
-func (s *Server) handleOPDSFile(w http.ResponseWriter, r *http.Request, _ opdsUser) {
+func (s *Server) handleOPDSFile(w http.ResponseWriter, r *http.Request) {
 	fileID, err := uuid.Parse(r.PathValue("fileId"))
 	if err != nil {
 		http.Error(w, "invalid file id", http.StatusBadRequest)

@@ -198,15 +198,17 @@ func feedID(base, path string) string {
 
 func (s *Service) newFeed(base, path, title string, kind FeedKind, request Request, updated time.Time) Feed {
 	selfHref := base + path
+	rootHref := base + request.prefix()
+	rootType := request.feedMediaType(FeedKindNavigation)
 	return Feed{
 		ID:      feedID(base, path),
 		Title:   title,
 		Updated: updated.UTC(),
 		Kind:    kind,
 		Links: []Link{
-			{Rel: RelSelf, Href: selfHref, Type: feedMediaType(kind)},
-			{Rel: RelStart, Href: base + "/opds", Type: MediaTypeNavigation},
-			{Rel: RelUp, Href: base + "/opds", Type: MediaTypeNavigation},
+			{Rel: RelSelf, Href: selfHref, Type: request.feedMediaType(kind)},
+			{Rel: RelStart, Href: rootHref, Type: rootType},
+			{Rel: RelUp, Href: rootHref, Type: rootType},
 		},
 	}
 }
@@ -293,7 +295,7 @@ func applyFacetQuery(query *catalog.PublicationQuery, format, sort, defaultSort 
 }
 
 // addFacets добавляет в acquisition-ленту ссылки facets формата и сортировки.
-func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, format, sort string, withSort bool, lang i18n.Lang) {
+func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, format, sort string, withSort bool, lang i18n.Lang, mediaType string) {
 	formatGroup := i18n.Text(lang, i18n.MsgFormat)
 	hrefFor := func(f, so string) string {
 		values := facetQuery(f, so, fixed)
@@ -316,7 +318,7 @@ func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, for
 		feed.Links = append(feed.Links, Link{
 			Rel:         RelFacet,
 			Href:        hrefFor(item.value, sort),
-			Type:        MediaTypeAcquisition,
+			Type:        mediaType,
 			Title:       item.title,
 			FacetGroup:  formatGroup,
 			ActiveFacet: format == item.value,
@@ -337,7 +339,7 @@ func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, for
 		feed.Links = append(feed.Links, Link{
 			Rel:         RelFacet,
 			Href:        hrefFor(format, item.value),
-			Type:        MediaTypeAcquisition,
+			Type:        mediaType,
 			Title:       item.title,
 			FacetGroup:  sortGroup,
 			ActiveFacet: sort == item.value,
@@ -345,9 +347,9 @@ func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, for
 	}
 }
 
-func (s *Service) addPaging(feed *Feed, base, path string, page, pageSize int, hasMore bool, extra url.Values) {
+func (s *Service) addPaging(feed *Feed, base, path string, page, pageSize int, hasMore bool, extra url.Values, kindType string) {
 	feed.ItemsPerPage = pageSize
-	kindType := feedMediaType(feed.Kind)
+	feed.CurrentPage = page
 	if page > 1 {
 		feed.Links = append(feed.Links,
 			Link{Rel: RelFirst, Href: pageHref(base, path, 1, pageSize, extra), Type: kindType},
@@ -360,29 +362,40 @@ func (s *Service) addPaging(feed *Feed, base, path string, page, pageSize int, h
 }
 
 // addNavigationPaging добавляет в навигационную ленту кликабельные записи
-// «Назад»/«Далее» для клиентов из таблицы UA-исключений (Thorium): он не
-// показывает PageNavigation для чисто навигационных лент (список авторов/
-// серий/жанров), но обычные записи-ссылки отображает всегда. Остальные
-// клиенты (FBReader и т.п.) листают ленту по стандартным next/previous/first
-// и не получают псевдо-записей в истории переходов.
-func (s *Service) addNavigationPaging(feed *Feed, base, path string, page, pageSize int, hasMore bool, lang i18n.Lang, extra url.Values) {
+// «Назад»/«Далее» для клиентов из таблицы UA-исключений (Thorium 1.2 и 2.0):
+// PageNavigation в Thorium рендерится только внутри EntryPublicationList,
+// а чисто навигационные ленты (BrowserResult -> EntryList) идут без него.
+// Обычные записи-ссылки Thorium отображает всегда. Остальные клиенты
+// (FBReader и т.п.) листают ленту по стандартным next/previous/first и не
+// получают псевдо-записей в истории переходов.
+func (s *Service) addNavigationPaging(feed *Feed, base, path string, page, pageSize int, hasMore bool, lang i18n.Lang, extra url.Values, mediaType string) {
 	if page > 1 {
 		title := i18n.Text(lang, i18n.MsgPreviousPage, page-1)
-		entry := s.navEntry(base, pageHref(base, path, page-1, pageSize, extra), title, "", RelSubsection, MediaTypeNavigation, opdsStaticUpdated)
+		entry := s.navEntry(base, pageHref(base, path, page-1, pageSize, extra), title, "", RelSubsection, mediaType, opdsStaticUpdated)
 		feed.Entries = append([]Entry{entry}, feed.Entries...)
 	}
 	if hasMore {
 		title := i18n.Text(lang, i18n.MsgNextPage, page+1)
-		entry := s.navEntry(base, pageHref(base, path, page+1, pageSize, extra), title, "", RelSubsection, MediaTypeNavigation, opdsStaticUpdated)
+		entry := s.navEntry(base, pageHref(base, path, page+1, pageSize, extra), title, "", RelSubsection, mediaType, opdsStaticUpdated)
 		feed.Entries = append(feed.Entries, entry)
 	}
 }
 
-func (s *Service) searchLinks(base string, lang i18n.Lang) []Link {
+func (s *Service) searchLinks(base string, request Request, lang i18n.Lang) []Link {
+	title := i18n.Text(lang, i18n.MsgSearch)
+	if request.V2 {
+		// OPDS 2.0 §3: поиск выражается URI template с параметром query.
+		return []Link{{
+			Rel:       RelSearch,
+			Href:      base + request.prefix() + "/search{?query,title,author,contributor,isbn}",
+			Type:      MediaTypeOPDS2Feed,
+			Title:     title,
+			Templated: true,
+		}}
+	}
 	// OpenSearch description — стандартный путь для OPDS 1.2. Дополнительная
 	// ссылка с Atom-типом и URI template в href нужна клиентам (Thorium),
 	// которые ищут шаблон прямо в ленте и не разбирают OpenSearch XML.
-	title := i18n.Text(lang, i18n.MsgSearch)
 	return []Link{
 		{
 			Rel:   RelSearch,
@@ -397,6 +410,15 @@ func (s *Service) searchLinks(base string, lang i18n.Lang) []Link {
 			Title: title,
 		},
 	}
+}
+
+// catalogAlternateLinks связывает корневые ленты OPDS 1.2 и OPDS 2.0 друг с
+// другом через rel="alternate", чтобы клиент мог перейти на другую версию.
+func catalogAlternateLinks(base string, request Request, title string) []Link {
+	if request.V2 {
+		return []Link{{Rel: RelAlternate, Href: base + "/opds", Type: MediaTypeNavigation, Title: "OPDS 1.2"}}
+	}
+	return []Link{{Rel: RelAlternate, Href: base + "/opds/v2", Type: MediaTypeOPDS2Feed, Title: title}}
 }
 
 func (s *Service) navEntry(base, href, title, summary, rel, mediaType string, updated time.Time) Entry {
@@ -414,34 +436,38 @@ func (s *Service) navEntry(base, href, title, summary, rel, mediaType string, up
 func (s *Service) Root(_ context.Context, request Request) (Feed, error) {
 	lang := s.language(request.Language)
 	base := s.base(request)
+	prefix := request.prefix()
 	now := opdsStaticUpdated
-	feed := s.newFeed(base, "/opds", i18n.Text(lang, i18n.MsgCatalogTitle), FeedKindNavigation, request, now)
-	feed.Links = append(feed.Links, s.searchLinks(base, lang)...)
+	navType := request.feedMediaType(FeedKindNavigation)
+	acqType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, prefix, i18n.Text(lang, i18n.MsgCatalogTitle), FeedKindNavigation, request, now)
+	feed.Links = append(feed.Links, s.searchLinks(base, request, lang)...)
+	feed.Links = append(feed.Links, catalogAlternateLinks(base, request, i18n.Text(lang, i18n.MsgOPDS2))...)
 	feed.Entries = []Entry{
-		s.navEntry(base, base+"/opds/new", i18n.Text(lang, i18n.MsgNewArrivals),
+		s.navEntry(base, base+prefix+"/new", i18n.Text(lang, i18n.MsgNewArrivals),
 			i18n.Text(lang, i18n.MsgRecentlyAdded),
-			RelSortNew, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/titles", i18n.Text(lang, i18n.MsgTitles),
+			RelSortNew, acqType, now),
+		s.navEntry(base, base+prefix+"/titles", i18n.Text(lang, i18n.MsgTitles),
 			i18n.Text(lang, i18n.MsgAllByTitle),
-			RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/libraries", i18n.Text(lang, i18n.MsgLibraries),
+			RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/libraries", i18n.Text(lang, i18n.MsgLibraries),
 			i18n.Text(lang, i18n.MsgLibrarySources),
-			RelSubsection, MediaTypeNavigation, now),
-		s.navEntry(base, base+"/opds/authors", i18n.Text(lang, i18n.MsgAuthors),
+			RelSubsection, navType, now),
+		s.navEntry(base, base+prefix+"/authors", i18n.Text(lang, i18n.MsgAuthors),
 			i18n.Text(lang, i18n.MsgBooksByAuthor),
-			RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/series", i18n.Text(lang, i18n.MsgSeries),
+			RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/series", i18n.Text(lang, i18n.MsgSeries),
 			i18n.Text(lang, i18n.MsgBooksBySeries),
-			RelSubsection, MediaTypeAcquisition, now),
-		s.navEntry(base, base+"/opds/genres", i18n.Text(lang, i18n.MsgGenres),
+			RelSubsection, acqType, now),
+		s.navEntry(base, base+prefix+"/genres", i18n.Text(lang, i18n.MsgGenres),
 			i18n.Text(lang, i18n.MsgBooksByGenre),
-			RelSubsection, MediaTypeAcquisition, now),
+			RelSubsection, acqType, now),
 	}
 	if s.reading != nil {
-		feed.Entries = append(feed.Entries, s.navEntry(base, base+"/opds/me",
+		feed.Entries = append(feed.Entries, s.navEntry(base, base+prefix+"/me",
 			i18n.Text(lang, i18n.MsgMyReading),
 			i18n.Text(lang, i18n.MsgMyReadingSummary),
-			RelSubsection, MediaTypeNavigation, now))
+			RelSubsection, navType, now))
 	}
 	return feed, nil
 }
@@ -450,16 +476,17 @@ func (s *Service) Root(_ context.Context, request Request) (Feed, error) {
 func (s *Service) Libraries(ctx context.Context, request Request) (Feed, error) {
 	lang := s.language(request.Language)
 	base := s.base(request)
+	prefix := request.prefix()
 	libraries, err := s.libraries.List(ctx)
 	if err != nil {
 		return Feed{}, fmt.Errorf("list libraries for OPDS: %w", err)
 	}
-	feed := s.newFeed(base, "/opds/libraries", i18n.Text(lang, i18n.MsgLibraries), FeedKindNavigation, request, opdsStaticUpdated)
+	feed := s.newFeed(base, prefix+"/libraries", i18n.Text(lang, i18n.MsgLibraries), FeedKindNavigation, request, opdsStaticUpdated)
 	feed.Entries = make([]Entry, 0, len(libraries))
 	for _, library := range libraries {
-		href := base + "/opds/libraries/" + library.ID.String()
+		href := base + prefix + "/libraries/" + library.ID.String()
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, library.Name,
-			string(library.Kind), RelSubsection, MediaTypeAcquisition, library.UpdatedAt))
+			string(library.Kind), RelSubsection, request.feedMediaType(FeedKindAcquisition), library.UpdatedAt))
 	}
 	feed.Updated = latestUpdated(feed.Entries)
 	return feed, nil
@@ -499,16 +526,17 @@ func (s *Service) LibraryFeed(ctx context.Context, libraryID uuid.UUID, request 
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/libraries/" + libraryID.String()
+	path := request.prefix() + "/libraries/" + libraryID.String()
+	mediaType := request.feedMediaType(FeedKindAcquisition)
 	feed := s.newFeed(base, path, library.Name, FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -545,15 +573,17 @@ func (s *Service) NewFeed(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/new", i18n.Text(lang, i18n.MsgNewArrivals), FeedKindAcquisition, request, opdsStaticUpdated)
+	path := request.prefix() + "/new"
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgNewArrivals), FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, "/opds/new", nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, "/opds/new", page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -583,15 +613,17 @@ func (s *Service) TitlesFeed(ctx context.Context, request Request) (Feed, error)
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/titles", i18n.Text(lang, i18n.MsgTitles), FeedKindAcquisition, request, opdsStaticUpdated)
+	path := request.prefix() + "/titles"
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgTitles), FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, "/opds/titles", nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, "/opds/titles", page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -607,17 +639,19 @@ func (s *Service) Authors(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/authors", i18n.Text(lang, i18n.MsgAuthors), FeedKindNavigation, request, opdsStaticUpdated)
+	prefix := request.prefix()
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, prefix+"/authors", i18n.Text(lang, i18n.MsgAuthors), FeedKindNavigation, request, opdsStaticUpdated)
 	feed.Entries = make([]Entry, 0, len(items))
 	for _, item := range items {
-		href := base + "/opds/authors/" + item.ID.String()
+		href := base + prefix + "/authors/" + item.ID.String()
 		summary := i18n.Text(lang, i18n.MsgBooksCount, item.Count)
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, item.Name, summary,
-			RelSubsection, MediaTypeAcquisition, opdsStaticUpdated))
+			RelSubsection, mediaType, opdsStaticUpdated))
 	}
-	s.addPaging(&feed, base, "/opds/authors", page, pageSize, hasMore, nil)
+	s.addPaging(&feed, base, prefix+"/authors", page, pageSize, hasMore, nil, request.feedMediaType(FeedKindNavigation))
 	if request.NavigationPagingEntries {
-		s.addNavigationPaging(&feed, base, "/opds/authors", page, pageSize, hasMore, lang, nil)
+		s.addNavigationPaging(&feed, base, prefix+"/authors", page, pageSize, hasMore, lang, nil, mediaType)
 	}
 	return feed, nil
 }
@@ -656,17 +690,18 @@ func (s *Service) AuthorFeed(ctx context.Context, authorID uuid.UUID, request Re
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/authors/" + author.ID.String()
+	path := request.prefix() + "/authors/" + author.ID.String()
+	mediaType := request.feedMediaType(FeedKindAcquisition)
 	title := i18n.Text(lang, i18n.MsgAuthorTitle, author.Name)
 	feed := s.newFeed(base, path, title, FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -696,17 +731,19 @@ func (s *Service) Series(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/series", i18n.Text(lang, i18n.MsgSeries), FeedKindNavigation, request, opdsStaticUpdated)
+	prefix := request.prefix()
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, prefix+"/series", i18n.Text(lang, i18n.MsgSeries), FeedKindNavigation, request, opdsStaticUpdated)
 	feed.Entries = make([]Entry, 0, len(items))
 	for _, item := range items {
-		href := base + "/opds/series/" + EncodeSeriesKey(item.SortName)
+		href := base + prefix + "/series/" + EncodeSeriesKey(item.SortName)
 		summary := i18n.Text(lang, i18n.MsgBooksCount, item.Count)
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, item.Name, summary,
-			RelSubsection, MediaTypeAcquisition, opdsStaticUpdated))
+			RelSubsection, mediaType, opdsStaticUpdated))
 	}
-	s.addPaging(&feed, base, "/opds/series", page, pageSize, hasMore, nil)
+	s.addPaging(&feed, base, prefix+"/series", page, pageSize, hasMore, nil, request.feedMediaType(FeedKindNavigation))
 	if request.NavigationPagingEntries {
-		s.addNavigationPaging(&feed, base, "/opds/series", page, pageSize, hasMore, lang, nil)
+		s.addNavigationPaging(&feed, base, prefix+"/series", page, pageSize, hasMore, lang, nil, mediaType)
 	}
 	return feed, nil
 }
@@ -749,17 +786,18 @@ func (s *Service) SeriesFeed(ctx context.Context, seriesKey string, request Requ
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/series/" + seriesKey
+	path := request.prefix() + "/series/" + seriesKey
+	mediaType := request.feedMediaType(FeedKindAcquisition)
 	title := i18n.Text(lang, i18n.MsgSeriesTitle, series.Name)
 	feed := s.newFeed(base, path, title, FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -820,20 +858,22 @@ func (s *Service) Genres(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	feed := s.newFeed(base, "/opds/genres", i18n.Text(lang, i18n.MsgGenres), FeedKindNavigation, request, opdsStaticUpdated)
+	prefix := request.prefix()
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, prefix+"/genres", i18n.Text(lang, i18n.MsgGenres), FeedKindNavigation, request, opdsStaticUpdated)
 	feed.Entries = make([]Entry, 0, len(items))
 	for _, item := range items {
-		href := base + "/opds/genres/" + url.PathEscape(item.ID)
+		href := base + prefix + "/genres/" + url.PathEscape(item.ID)
 		summary := ""
 		if item.Count > 0 {
 			summary = i18n.Text(lang, i18n.MsgBooksCount, item.Count)
 		}
 		feed.Entries = append(feed.Entries, s.navEntry(base, href, names.name(item.ID, lang), summary,
-			RelSubsection, MediaTypeAcquisition, opdsStaticUpdated))
+			RelSubsection, mediaType, opdsStaticUpdated))
 	}
-	s.addPaging(&feed, base, "/opds/genres", page, pageSize, hasMore, nil)
+	s.addPaging(&feed, base, prefix+"/genres", page, pageSize, hasMore, nil, request.feedMediaType(FeedKindNavigation))
 	if request.NavigationPagingEntries {
-		s.addNavigationPaging(&feed, base, "/opds/genres", page, pageSize, hasMore, lang, nil)
+		s.addNavigationPaging(&feed, base, prefix+"/genres", page, pageSize, hasMore, lang, nil, mediaType)
 	}
 	return feed, nil
 }
@@ -873,17 +913,18 @@ func (s *Service) GenreFeed(ctx context.Context, genreID string, request Request
 	if err != nil {
 		return Feed{}, err
 	}
-	path := "/opds/genres/" + url.PathEscape(genreID)
+	path := request.prefix() + "/genres/" + url.PathEscape(genreID)
+	mediaType := request.feedMediaType(FeedKindAcquisition)
 	title := i18n.Text(lang, i18n.MsgGenreTitle, names.name(genreID, lang))
 	feed := s.newFeed(base, path, title, FeedKindAcquisition, request, opdsStaticUpdated)
 	extra := facetQuery(format, facetSort, nil)
-	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang)
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -911,12 +952,15 @@ func (s *Service) Search(ctx context.Context, searchQuery SearchQuery, request R
 		return Feed{}, err
 	}
 	searchQuery = normalizeSearchQuery(searchQuery)
-	feed := s.newFeed(base, "/opds/search", i18n.Text(lang, i18n.MsgSearch), FeedKindAcquisition, request, opdsStaticUpdated)
+	path := request.prefix() + "/search"
+	mediaType := request.feedMediaType(FeedKindAcquisition)
+	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgSearch), FeedKindAcquisition, request, opdsStaticUpdated)
 	fixed := searchQuery.values()
 	extra := facetQuery(format, sort, fixed)
-	feed.Links[0] = Link{Rel: RelSelf, Href: pageHref(base, "/opds/search", page, pageSize, extra), Type: MediaTypeAcquisition}
+	feed.Links[0] = Link{Rel: RelSelf, Href: pageHref(base, path, page, pageSize, extra), Type: mediaType}
 	feed.ItemsPerPage = pageSize
-	s.addFacets(&feed, base, "/opds/search", fixed, format, sort, false, lang)
+	feed.CurrentPage = page
+	s.addFacets(&feed, base, path, fixed, format, sort, false, lang, mediaType)
 	if searchQuery.Empty() {
 		return feed, nil
 	}
@@ -946,12 +990,12 @@ func (s *Service) Search(ctx context.Context, searchQuery SearchQuery, request R
 	if err != nil {
 		return Feed{}, err
 	}
-	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items)
+	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
 		return Feed{}, err
 	}
 	applyFeedResult(&feed, result)
-	s.addPaging(&feed, base, "/opds/search", page, pageSize, result.HasMore, extra)
+	s.addPaging(&feed, base, path, page, pageSize, result.HasMore, extra, mediaType)
 	return feed, nil
 }
 
@@ -973,7 +1017,7 @@ func (s *Service) PublicationEntry(ctx context.Context, publicationID uuid.UUID,
 	if err != nil {
 		return Entry{}, err
 	}
-	return s.buildEntry(lang, base, publication, names), nil
+	return s.buildEntry(lang, base, publication, names, request), nil
 }
 
 // PublicationFileID возвращает UUID доступного файла публикации (для
@@ -996,7 +1040,7 @@ func hasAvailableFile(publication catalog.Publication) bool {
 	return publication.File != nil && publication.File.Availability == "available"
 }
 
-func (s *Service) buildEntries(ctx context.Context, lang i18n.Lang, base string, publications []catalog.Publication) ([]Entry, error) {
+func (s *Service) buildEntries(ctx context.Context, lang i18n.Lang, base string, publications []catalog.Publication, request Request) ([]Entry, error) {
 	names, err := s.loadGenreNames(ctx)
 	if err != nil {
 		return nil, err
@@ -1006,12 +1050,13 @@ func (s *Service) buildEntries(ctx context.Context, lang i18n.Lang, base string,
 		if !hasAvailableFile(publication) {
 			continue
 		}
-		entries = append(entries, s.buildEntry(lang, base, publication, names))
+		entries = append(entries, s.buildEntry(lang, base, publication, names, request))
 	}
 	return entries, nil
 }
 
-func (s *Service) buildEntry(lang i18n.Lang, base string, publication catalog.Publication, names genreNamesCache) Entry {
+func (s *Service) buildEntry(lang i18n.Lang, base string, publication catalog.Publication, names genreNamesCache, request Request) Entry {
+	prefix := request.prefix()
 	entry := Entry{
 		ID:         "urn:uuid:" + publication.ID.String(),
 		Title:      publication.Title,
@@ -1028,7 +1073,7 @@ func (s *Service) buildEntry(lang i18n.Lang, base string, publication catalog.Pu
 		}
 		authorEntry := Author{Name: author.Name}
 		if author.ID != uuid.Nil {
-			authorEntry.URI = base + "/opds/authors/" + author.ID.String()
+			authorEntry.URI = base + prefix + "/authors/" + author.ID.String()
 		}
 		entry.Authors = append(entry.Authors, authorEntry)
 	}
@@ -1056,10 +1101,15 @@ func (s *Service) buildEntry(lang i18n.Lang, base string, publication catalog.Pu
 			Label:  label,
 		})
 	}
+	entryRel := RelAlternate
+	if request.V2 {
+		// OPDS 2.0 §5.1: ссылка на полное описание публикации — self.
+		entryRel = RelSelf
+	}
 	entry.Links = append(entry.Links, Link{
-		Rel:   RelAlternate,
-		Href:  base + "/opds/publications/" + publication.ID.String(),
-		Type:  MediaTypeEntry,
+		Rel:   entryRel,
+		Href:  base + prefix + "/publications/" + publication.ID.String(),
+		Type:  request.publicationMediaType(),
 		Title: i18n.Text(lang, i18n.MsgCompleteEntry),
 	})
 	// rel=collection на записях намеренно не отдаём: Thorium (r2-opds-js)
@@ -1071,20 +1121,25 @@ func (s *Service) buildEntry(lang i18n.Lang, base string, publication catalog.Pu
 		fileHref := base + "/opds/files/" + file.ID.String() + "/" + url.PathEscape(filename)
 		coverHref := base + "/opds/publications/" + publication.ID.String() + "/cover"
 		entry.Links = append(entry.Links,
-			Link{Rel: RelImage, Href: coverHref},
-			Link{Rel: RelImageThumbnail, Href: coverHref},
-			// CoolReader разбирает обложку только из legacy-rel cover/thumbnail
-			// с type=image/jpeg (см. OPDSUtil.LinkInfo); реальный Content-Type
-			// ответа — по содержимому картинки (jpeg/png).
-			Link{Rel: RelLegacyCover, Href: coverHref, Type: "image/jpeg"},
-			Link{Rel: RelLegacyThumbnail, Href: coverHref, Type: "image/jpeg"},
-			Link{
-				Rel:   RelAcquisitionOpenAccess,
-				Href:  fileHref,
-				Type:  FormatMIME(file.Format),
-				Title: strings.ToUpper(file.Format),
-			},
+			Link{Rel: RelImage, Href: coverHref, Type: "image/jpeg"},
 		)
+		if !request.V2 {
+			entry.Links = append(entry.Links,
+				Link{Rel: RelImageThumbnail, Href: coverHref, Type: "image/jpeg"},
+				// CoolReader разбирает обложку только из legacy-rel cover/thumbnail
+				// с type=image/jpeg (см. OPDSUtil.LinkInfo); реальный Content-Type
+				// ответа — по содержимому картинки (jpeg/png).
+				Link{Rel: RelLegacyCover, Href: coverHref, Type: "image/jpeg"},
+				Link{Rel: RelLegacyThumbnail, Href: coverHref, Type: "image/jpeg"},
+			)
+		}
+		entry.Links = append(entry.Links, Link{
+			Rel:   RelAcquisitionOpenAccess,
+			Href:  fileHref,
+			Type:  FormatMIME(file.Format),
+			Title: strings.ToUpper(file.Format),
+			Size:  file.Size,
+		})
 		if convertedFB2Available(file.Format) {
 			convertedName := strings.TrimSuffix(filename, pathExt(filename)) + ".fb2"
 			entry.Links = append(entry.Links, Link{

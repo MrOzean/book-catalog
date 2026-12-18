@@ -117,8 +117,10 @@
         <div class="profile__methods-body">
           <p class="profile__interface-hint">{{ 'profile.opdsHint' | transloco }}</p>
           <div class="profile__opds-address">
-            <span class="profile__setting-label">{{ 'profile.opdsAddress' | transloco }}</span>
-            <code>{{ opdsAddress() }}</code>
+            <span class="profile__setting-label">{{ 'profile.opdsAddressV1' | transloco }}</span>
+            <code>{{ opdsAddress('v1') }}</code>
+            <span class="profile__setting-label">{{ 'profile.opdsAddressV2' | transloco }}</span>
+            <code>{{ opdsAddress('v2') }}</code>
           </div>
 
           <section class="profile__method-group">

@@ -262,6 +262,7 @@ describe('ProfilePage', () => {
     const element = fixture.nativeElement as HTMLElement;
 
     expect(element.textContent).toContain('/opds/');
+    expect(element.textContent).toContain('/opds/v2/');
     expect(element.textContent).toContain('Old client');
 
     page['opdsName'] = 'KOReader';

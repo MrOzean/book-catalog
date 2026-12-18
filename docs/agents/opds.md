@@ -1,6 +1,6 @@
-# OPDS 1.2
+# OPDS 1.2 и 2.0
 
-Каталог OPDS 1.2 (Atom) в `internal/opds` + `internal/httpserver/opds*.go`. Доменная модель лент (`Feed`/`Entry`/`Link`) не привязана к XML, чтобы позже добавить рендерер OPDS 2.0.
+Каталог OPDS 1.2 (Atom) по `/opds` и OPDS 2.0 (JSON, Readium Web Publication Manifest) по `/opds/v2` в `internal/opds` + `internal/httpserver/opds.go`. Обе версии строятся поверх одной доменной модели лент (`Feed`/`Entry`/`Link`); при `Request.V2 = true` ссылки строятся с префиксом `/opds/v2` и медиа-типами `application/opds+json` (ленты) и `application/opds-publication+json` (полная запись). JSON-рендерер — `internal/opds/json.go`. Маршруты обеих версий регистрируются зеркально через `registerOPDSVersion` на отдельном `ServeMux` поддерева `/opds*`; OpenSearch XML есть только в 1.2, обложки и файлы общие. Корневые ленты связывают версии друг с другом через `rel="alternate"`.
 
 ## Маршруты
 
@@ -15,7 +15,7 @@
 - `/opds/authors`, `/opds/authors/{contributorUuid}` — авторы и книги автора.
 - `/opds/series`, `/opds/series/{base64url(sortName)}` — серии и книги серии (ключ URL-безопасный, т.к. имя может содержать `/`).
 - `/opds/genres`, `/opds/genres/{genreId}` — жанры (названия из `genres.sqlite`, локализация ru/en) и книги жанра.
-- Пагинация навигационных лент авторов/серий/жанров: feed-level `next`/`previous`/`first` есть всегда; псевдо-записи «Назад»/«Далее (стр. N)» добавляются только клиентам из UA-таблицы `opdsClientQuirks` в `internal/httpserver/opds.go` (сейчас `thorium` — его `r2-opds-js` не рисует `PageNavigation` для navigation-лент). FBReader и остальные клиенты псевдо-записей не получают, чтобы не раздувать историю переходов. Новый клиент добавляется записью в таблицу; так как тело зависит от `User-Agent`, он входит в `Vary`.
+- Пагинация навигационных лент авторов/серий/жанров (в обеих версиях `/opds` и `/opds/v2`): feed-level `next`/`previous`/`first` есть всегда; псевдо-записи «Назад»/«Далее (стр. N)» добавляются только клиентам из UA-таблицы `opdsClientQuirks` в `internal/httpserver/opds.go` (сейчас `thorium` — его UI не рисует `PageNavigation` для navigation-лент ни в 1.2, ни в 2.0). FBReader и остальные клиенты псевдо-записей не получают, чтобы не раздувать историю переходов. Новый клиент добавляется записью в таблицу; так как тело зависит от `User-Agent`, он входит в `Vary`.
 - `/opds/search` — поиск через Bleve (`search.Service`): базовый `q` (legacy-алиас `query`) плюс расширенные параметры `title`, `author`, `contributor`, `isbn`. Полевые условия (`PublicationQuery.SearchTitle`/`SearchAuthor`/`SearchContributor`) используют ту же токенизацию (AND, prefix последнего слова), но ограничены полями названия/имён участников; `isbn` идёт через точный нормализованный фильтр `ISBNs`. Все активные параметры сохраняются в self/`next`/`previous`/`first` и фасетных ссылках. В OpenSearch description шаблон включает `q={searchTerms}`, `title={atom:title}`, `author={atom:author}`, `contributor={atom:contributor}`, `isbn={isbn}` с объявленным `xmlns:atom`. Ограничение: схема индекса пока не различает роли автора и контрибьютора, поэтому `author` и `contributor` ищут по одним и тем же полям имён участников.
 - `/opds/publications/{uuid}` — полная Atom-запись (`type=entry`), `/opds/publications/{uuid}/cover` — обложка. В записи отдаются стандартные `rel="http://opds-spec.org/image"`/`image/thumbnail` и дублирующие legacy-ссылки `rel="http://opds-spec.org/cover"`/`thumbnail` с `type="image/jpeg"`: только их разбирает CoolReader (`OPDSUtil.LinkInfo`), при этом фактический `Content-Type` ответа соответствует реальному содержимому обложки (jpeg/png).
 - Ссылки на доступные файлы (оригинал и сконвертированный FB2) используют `rel="http://opds-spec.org/acquisition/open-access"`.
@@ -27,6 +27,23 @@
 **Как в каталоге:** acquisition-ленты и поиск идут через `search.Service.Search`, а не напрямую в SQLite. Для «Новинок» и ленты библиотеки (`availability=available`, без прочих фильтров) search.Service сам выбирает SQLite keyset-путь по `available_format`; ленты автора/серии/жанра и полнотекстовый поиск идут через Bleve. SQLite напрямую используется только для фасетов навигации (точные счётчики доступных файлов и стабильные UUID авторов), обложек/файлов и гидрирования карточек (внутри search.Service).
 
 **Производительность на миллионных каталогах:** фасеты не должны делать коррелированный `EXISTS`/подсчёт по `media_files` на каждую публикацию и не должны группировать весь каталог до `LIMIT`. Индексы миграции `00013_opds_facets.sql` (`contributors_sort_name_idx`, `publication_contributors_author_idx`, `publications_available_series_idx`) дают потоковый `GROUP BY` в порядке индекса. В `ListAuthorFacets` намеренно стоят `INDEXED BY contributors_sort_name_idx` и `CROSS JOIN`: без `INDEXED BY` статистика SQLite на реальной базе выбирает скан PK `contributors` с TEMP B-TREE для `ORDER BY` (30+ секунд на 230k авторов), без `CROSS JOIN` — скан всех `publication_contributors`. `ListGenreFacets` не считает COUNT по 3.6M связей (это ~1.4 с): `SELECT DISTINCT genre_id` по индексу с `EXISTS` по PK публикации отдаёт страницу за ~60 мс, `Count` остаётся 0 и в summary не выводится. `COUNT(*)` в авторах/сериях корректен благодаря PK `publication_contributors`.
+
+## OPDS 2.0 (`/opds/v2`)
+
+- Маршруты повторяют OPDS 1.2: `/opds/v2` (navigation), `/libraries[/{id}]`, `/new`, `/titles`, `/authors[/{id}]`, `/series[/{key}]`, `/genres[/{id}]`, `/search`, `/publications/{id}` и персональные `/me`, `/me/reading`, `/me/statuses/{status}`, `/me/shelves[/{id}]`, `/me/smart-lists[/{id}]`.
+- Поиск в корне задаётся URI template `…/opds/v2/search{?query,title,author,contributor,isbn}` с `"templated": true` (OpenSearch XML в OPDS 2.0 не используется). Сервер принимает `query` (основной параметр спецификации) и алиас `q`.
+- Навигационные ленты отдают компактную коллекцию `navigation` (каждая ссылка с `title`), acquisition-ленты — `publications`. Как и в OPDS 1.2, псевдо-записи «Назад»/«Далее» по `User-Agent` добавляются только клиентам из `opdsClientQuirks` (Thorium): в Thorium `PageNavigation` монтируется только внутри `EntryPublicationList` (когда есть `publications`), а чистая `navigation` рендерится через `EntryList` без пагинации. Остальные клиенты листают ленты по стандартным `next`/`previous`/`first`.
+- Фасеты из доменных `RelFacet`-ссылок группируются по `FacetGroup` в `facets[].metadata.title`; активный фасет получает `rel="self"`, остальные — без `rel` (OPDS 2.0 §2.4).
+- Метаданные публикации: `@type: "http://schema.org/Book"`, `title`, `identifier` (`urn:uuid:…`), `author` (объект с `name` и `links` на ленту автора), `language`, `modified` (RFC3339, без статической эпохи), `description`, `subject` (жанры), `belongsTo.series` (`name` и числовой `position`, если номер тома парсится как число > 0).
+- Обложки — в `images` (`type: "image/jpeg"` для совместимости со схемой; фактический `Content-Type` ответа `/cover` соответствует байтам картинки). Acquisition-ссылки используют `rel="http://opds-spec.org/acquisition/open-access"` (явно входит в enum официальной `publication.schema.json`, в отличие от сокращения `"download"`), `size` (если > 0) и `properties.availability.state = "available"`. Ссылки на обложки и файлы общие с OPDS 1.2 (`/opds/publications/{id}/cover`, `/opds/files/{fileId}/{name}`).
+- Кодирование JSON — без HTML-экранирования `&`, `<`, `>` (`json.Encoder.SetEscapeHTML(false)`).
+- Соответствие схеме проверено по официальным `https://specs.opds.io/schema/feed.schema.json` и `publication.schema.json` (AJV + ajv-formats). Особенность схемы: `minItems: 1` и обязательность одной из коллекций не позволяют пройти валидацию буквально пустой ленте без элементов — для пустого поиска/полки отдаётся `"publications": []`, как в других OPDS 2.0-серверах (Thorium/Komga/Kavita).
+- Тесты: `internal/opds/json_test.go` (встроенный валидатор инвариантов схемы + рендеринг) и `internal/httpserver/opds_v2_test.go` (маршруты, кэширование, изоляция Basic Auth, персональные ленты).
+
+### Известные особенности клиентов
+
+- **Thorium Reader (OPDS 1.2 и 2.0):** компонент `PageNavigation` в Thorium монтируется только внутри `EntryPublicationList` (когда в ленте есть `publications`). Чисто навигационные ленты (`navigation`) рендерятся через `EntryList` без кнопок пагинации, поэтому для UA `thorium` обе версии добавляют кликабельные записи «Назад»/«Далее (стр. N)» (`opdsClientQuirks`).
+- **FBReader 2.5.2 (Windows):** парсер `Opds2Publication` принимает только публикации с `@type` = `http://schema.org/Book`, `EBook` или `PublicationIssue` (без `@type` отбрасывает книгу как `unexpected entry type`), но после разбора метаданных безусловно вызывает `BearerHolder` и разыменовывает его мьютекс (`_Mtx_lock(this + 0x58)`) без проверки на `nullptr`. Для `http://` (без Bearer-токена) `BearerHolder` возвращает `nullptr`, из-за чего приложение падает с `0xc0000005` на **любой** `http://` OPDS 2.0-ленте с книгами (даже на одной записи с `title` + `@type` + `links`). Обхода на стороне JSON нет: убрать `@type` нельзя (книги пропадут), а краш происходит до разбора `links`. Для OPDS 2.0 в такой связке нужен HTTPS либо фикс в FBReader; для локального сервера по HTTP используйте OPDS 1.2 (`/opds`).
 
 ## Локализация
 
@@ -47,8 +64,8 @@
 
 ## Расширение
 
-- `opds.Authenticator` пока не выделен отдельным интерфейсом: middleware в `internal/httpserver/opds.go` — единственная точка проверки, новые схемы (Bearer с отдельными токенами, доверенная proxy-аутентификация) добавляются там. Стандарт OPDS 1.2 §7.2.1 требует от клиента и сервера поддержки HTTP Basic поверх TLS; OPDS 2.0 своей схемы не вводит, опирается на HTTP.
-- OPDS 2.0 (`/opds/v2`) и OPDS Progression — следующие срезы M4 на той же доменной модели.
+- `opds.Authenticator` пока не выделен отдельным интерфейсом: middleware `opdsAuth` в `internal/httpserver/opds.go` оборачивает весь поддерево `/opds*` один раз, кладёт UUID пользователя в `context.Context` (`opdsUserID`) и является единственной точкой проверки для обеих версий — новые схемы (Bearer с отдельными токенами, доверенная proxy-аутентификация) добавляются там. На корневом `mux` поддерево монтируется шаблонами `GET /opds` и `GET /opds/`, чтобы не конфликтовать с `GET /` (SPA fallback). Стандарт OPDS 1.2 §7.2.1 требует от клиента и сервера поддержки HTTP Basic поверх TLS; OPDS 2.0 своей схемы не вводит, опирается на HTTP.
+- OPDS Progression — следующий срез M4 на той же доменной модели.
 
 ### Отложенные улучшения OPDS 1.2
 

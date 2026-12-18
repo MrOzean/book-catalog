@@ -292,8 +292,8 @@ export class ProfilePage {
   }
 
   /** Адрес OPDS-каталога текущего сервера для подключения клиента. */
-  protected opdsAddress(): string {
-    const url = new URL('/opds/', window.location.origin);
+  protected opdsAddress(version: 'v1' | 'v2' = 'v1'): string {
+    const url = new URL(version === 'v2' ? '/opds/v2/' : '/opds/', window.location.origin);
     // Thorium Reader отклоняет localhost без TLD при проверке URL — для
     // локального сервера (bind 127.0.0.1) показываем рабочий 127.0.0.1.
     if (url.hostname === 'localhost') {

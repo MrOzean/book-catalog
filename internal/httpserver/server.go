@@ -145,8 +145,8 @@ type Dependencies struct {
 	// Genres — серверный справочник жанров (genres.sqlite); nil — маршруты
 	// /api/v1/genres* не регистрируются.
 	Genres *genres.Service
-	// OPDS — сервис построения OPDS 1.2 лент; nil — маршруты /opds* не
-	// регистрируются. OPDSEnabled=false при непустом OPDS отдаёт 404.
+	// OPDS — сервис построения OPDS 1.2/2.0 лент. nil или OPDSEnabled=false
+	// отдаёт 404 на всё поддерево /opds*.
 	OPDS               *opds.Service
 	OPDSEnabled        bool
 	OPDSPasswordPolicy users.OPDSPasswordPolicy
@@ -383,9 +383,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/jobs/status", s.requireAuth(s.handleJobStatus))
 		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.requireAdmin(s.handleCancelJob))
 	}
-	if s.deps.OPDS != nil {
-		s.registerOPDSRoutes()
-	}
+	s.registerOPDSRoutes()
 	if s.deps.UI != nil {
 		// Корневой маршрут обслуживает статические ресурсы и SPA fallback.
 		// Более специфичные API, healthcheck и Swagger маршруты имеют приоритет.

@@ -403,6 +403,49 @@ func TestOPDSRootOpenModeAndDisabled(t *testing.T) {
 	}
 }
 
+func TestOPDSRouteBoundaries(t *testing.T) {
+	t.Parallel()
+
+	handler, _, _ := newOPDSTestHandler(t, "auto", true)
+	for path, target := range map[string]string{
+		"/opds/":    "/opds",
+		"/opds/v2/": "/opds/v2",
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusMovedPermanently || response.Header().Get("Location") != target {
+			t.Errorf("GET %s = (%d, Location=%q), want (301, %q)", path, response.Code, response.Header().Get("Location"), target)
+		}
+	}
+
+	for _, path := range []string{"/opds/unknown", "/opds/v2/unknown"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want 404", path, response.Code)
+		}
+	}
+
+	post := httptest.NewRecorder()
+	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/opds/new", nil))
+	if post.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /opds/new status = %d, want 405", post.Code)
+	}
+
+	// При nil OPDS поддерево /opds* не должно проваливаться в SPA-хендлер.
+	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "angular")
+	})
+	withUI := New(testLogger(), Dependencies{OPDSEnabled: true, UI: ui}).Handler()
+	for _, path := range []string{"/opds", "/opds/v2", "/opds/new"} {
+		response := httptest.NewRecorder()
+		withUI.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusNotFound || response.Body.String() == "angular" {
+			t.Errorf("nil OPDS GET %s = (%d, %q), want 404", path, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestOPDSNewFeedAndEntry(t *testing.T) {
 	t.Parallel()
 

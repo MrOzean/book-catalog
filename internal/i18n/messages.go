@@ -40,6 +40,7 @@ const (
 	MsgSeriesTitle       Message = "series_title"
 	MsgGenreTitle        Message = "genre_title"
 	MsgCompleteEntry     Message = "complete_entry"
+	MsgOPDS2             Message = "opds2"
 	MsgPreviousPage      Message = "previous_page"
 	MsgNextPage          Message = "next_page"
 )
@@ -80,6 +81,7 @@ var catalogs = map[Lang]map[Message]string{
 		MsgSeriesTitle:       "Серия: %s",
 		MsgGenreTitle:        "Жанр: %s",
 		MsgCompleteEntry:     "Полная запись",
+		MsgOPDS2:             "Каталог OPDS 2.0 (JSON)",
 		MsgPreviousPage:      "← Назад (стр. %d)",
 		MsgNextPage:          "Далее (стр. %d) →",
 	},
@@ -118,6 +120,7 @@ var catalogs = map[Lang]map[Message]string{
 		MsgSeriesTitle:       "Series: %s",
 		MsgGenreTitle:        "Genre: %s",
 		MsgCompleteEntry:     "Complete entry",
+		MsgOPDS2:             "OPDS 2.0 catalog (JSON)",
 		MsgPreviousPage:      "← Previous (page %d)",
 		MsgNextPage:          "Next (page %d) →",
 	},
