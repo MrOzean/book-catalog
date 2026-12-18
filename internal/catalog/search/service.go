@@ -283,12 +283,12 @@ func (service *Service) Search(
 		}, nil
 	}
 
-	ids, nextCursor, err := service.engine.Search(ctx, query)
+	ids, nextCursor, totalHits, err := service.engine.SearchWithTotal(ctx, query)
 	if err != nil {
 		return catalog.PublicationPage{}, err
 	}
-	// engine.Search возвращает не больше PageSize идентификаторов («лишний»
-	// хит он использует внутри), поэтому признак следующей страницы —
+	// engine.SearchWithTotal возвращает не больше PageSize идентификаторов
+	// («лишний» хит он использует внутри), поэтому признак следующей страницы —
 	// непустой курсор, а не длина среза.
 	hasMore := nextCursor != ""
 
@@ -297,12 +297,21 @@ func (service *Service) Search(
 		return catalog.PublicationPage{}, err
 	}
 
+	// total из Bleve дёшев, но для курсорного SearchAfter не гарантируем
+	// полноту счётчика — отдаём его только для номерных страниц.
+	var total *int
+	if query.Cursor == "" {
+		value := totalHits
+		total = &value
+	}
+
 	return catalog.PublicationPage{
 		Items:      publications,
 		Page:       query.Page,
 		PageSize:   query.PageSize,
 		HasMore:    hasMore,
 		NextCursor: nextCursor,
+		Total:      total,
 	}, nil
 }
 
@@ -508,6 +517,9 @@ func (service *Service) ListFilterValues(
 //     постингов обрабатывает оба случая за время до ~секунды.
 func isBrowseQuery(query catalog.PublicationQuery) bool {
 	return query.Search == "" &&
+		query.SearchTitle == "" &&
+		query.SearchAuthor == "" &&
+		query.SearchContributor == "" &&
 		len(query.Formats) == 0 &&
 		query.Availability == "" &&
 		len(query.Languages) == 0 &&

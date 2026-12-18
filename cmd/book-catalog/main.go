@@ -34,6 +34,7 @@ import (
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
+	"bookcatalog/internal/opds"
 	"bookcatalog/internal/reading"
 	readingsqlite "bookcatalog/internal/reading/sqlite"
 	"bookcatalog/internal/storage"
@@ -345,6 +346,7 @@ func run() error {
 	// создано, API работает без авторизации; bootstrap-admin через env.
 	userStore := userssqlite.NewStore(databases.Users)
 	userService := users.NewService(userStore, logger, cfg.SessionTTL)
+	userService.SetOPDSPasswordPolicy(cfg.OPDSPasswordPolicy)
 	if err := userService.LoadHasUsers(context.Background()); err != nil {
 		return fmt.Errorf("check users: %w", err)
 	}
@@ -427,6 +429,18 @@ func run() error {
 		jobsManager.Stop(stopCtx)
 	}()
 
+	opdsService := opds.NewService(
+		libraryStore,
+		publicationStore,
+		searchService,
+		genresService,
+		opds.Options{
+			BaseURL:         cfg.PublicURL,
+			DefaultLanguage: cfg.DefaultLanguage,
+		},
+	)
+	opdsService.SetReading(readingStateService)
+
 	webUI, err := webui.Handler()
 	if err != nil {
 		return fmt.Errorf("load embedded web UI: %w", err)
@@ -447,6 +461,10 @@ func run() error {
 			Sync:                 syncService,
 			Enricher:             enrichService,
 			Genres:               genresService,
+			OPDS:                 opdsService,
+			OPDSEnabled:          cfg.OPDSEnabled,
+			OPDSPasswordPolicy:   cfg.OPDSPasswordPolicy,
+			PublicURL:            cfg.PublicURL,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},
 			SwaggerUI:            httpSwagger.WrapHandler,

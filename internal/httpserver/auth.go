@@ -689,6 +689,35 @@ func (limiter *loginRate) allow(key string, now time.Time) bool {
 	return window.count <= loginRateMaxAttempts
 }
 
+// blocked сообщает, исчерпан ли лимит для ключа (без увеличения счётчика —
+// для OPDS Basic Auth, где успешные запросы не должны считаться попытками).
+func (limiter *loginRate) blocked(key string, now time.Time) bool {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	window, ok := limiter.attempts[key]
+	return ok && now.Before(window.resetAt) && window.count >= loginRateMaxAttempts
+}
+
+// fail учитывает неудачную попытку аутентификации.
+func (limiter *loginRate) fail(key string, now time.Time) {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	window, ok := limiter.attempts[key]
+	if !ok || now.After(window.resetAt) {
+		limiter.attempts[key] = loginAttempts{count: 1, resetAt: now.Add(loginRateWindow)}
+		return
+	}
+	window.count++
+	limiter.attempts[key] = window
+}
+
+// reset сбрасывает счётчик неудачных попыток после успешной аутентификации.
+func (limiter *loginRate) reset(key string) {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	delete(limiter.attempts, key)
+}
+
 // loginRateKey формирует ключ лимитера: IP-адрес клиента плюс логин
 // (в нижнем регистре). Так перебор одного логина с разных адресов и
 // разных логинов с одного адреса лимитируются независимо.

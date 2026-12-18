@@ -121,6 +121,10 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_IMPORT_CHUNK_SIZE` | `5000` | Сколько записей импорта накапливается в одной транзакции staging-сессии (см. [ARCHITECTURE.md](../ARCHITECTURE.md#11-атомарные-поколения-импорта)). Меньше — чаще паузы writer; сильно меньше (сотни) — заметно медленнее импорт: «горячие» страницы индексов переписываются в WAL на каждом коммите |
 | `BOOKCATALOG_SLOW_REQUEST_THRESHOLD` | `5s` | Порог Warn-логирования медленных запросов (`slow HTTP request` с методом, путём, статусом и длительностью); потоковые endpoint'ы (файл, обложка, ресурс) исключены; `0` отключает |
 | `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
+| `BOOKCATALOG_OPDS_ENABLED` | `true` | Включает OPDS 1.2 (`/opds`); `false` отдаёт 404 на всё `/opds*` |
+| `BOOKCATALOG_OPDS_PASSWORD_POLICY` | `standard` | Политика именованных OPDS-паролей: `standard` (8–128 символов, не равен логину), `strict` (≥12 и ≥3 класса символов), `off` (любой непустой ≤128) |
+| `BOOKCATALOG_PUBLIC_URL` | — | Внешний URL сервера для абсолютных ссылок OPDS за reverse proxy, например `https://books.example.com` |
+| `BOOKCATALOG_DEFAULT_LANGUAGE` | `ru` | Язык сервера и OPDS-навигации по умолчанию (`ru`/`en`), если клиент не передал поддерживаемый `Accept-Language`; неподдерживаемое значение — ошибка старта |
 | `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |
 | `BOOKCATALOG_SESSION_TTL` | `180d` | Срок жизни сессии с продлением при активности; должен переживать длительное offline-чтение |
 | `BOOKCATALOG_OIDC_ISSUER` | — | Включение OIDC-входа (Authelia, Keycloak, Authentik, PocketID, etc.); URL issuer'а — **без** `/.well-known/openid-configuration` на конце (суффикс срезается автоматически с Warn-логом, но лучше сразу без него). См. «OIDC-вход» ниже про терминологию разных провайдеров |
@@ -250,7 +254,7 @@ POST /api/v1/auth/login
 → {"token": "…", "expiresAt": "…", "user": {"login": "admin", "role": "admin"}}
 ```
 
-Ответ устанавливает HttpOnly-куки `bookcatalog_session` и возвращает Bearer-токен для API-клиентов (OPDS, KOSync, будущий sync). Дальше авторизация — заголовок `Authorization: Bearer <token>` или куки.
+Ответ устанавливает HttpOnly-куки `bookcatalog_session` и возвращает Bearer-токен для API-клиентов (KOReader, будущий sync). Дальше авторизация — заголовок `Authorization: Bearer <token>` или куки. OPDS использует собственную схему — HTTP Basic с именованными OPDS-паролями (см. «OPDS 1.2» ниже); обычный пароль аккаунта и Bearer-сессия для OPDS не подходят.
 
 ```http
 GET  /api/v1/auth/me      — текущий пользователь
@@ -269,6 +273,20 @@ POST /api/v1/users/role                 {"userId", "role"}
 ```
 
 Роли: `admin` управляет источниками, импортом, индексом и пользователями; `reader` читает каталог, ищет и скачивает книги.
+
+### OPDS 1.2
+
+Каталог опубликован по `/opds`: корневая навигация (новинки, названия, библиотеки, авторы, серии, жанры, поиск, персональное «Моё чтение»), `/opds/new`, `/opds/titles`, `/opds/libraries`, `/opds/authors`, `/opds/series`, `/opds/genres`, `/opds/search`, персональные ленты `/opds/me` (`reading`, `statuses/{want|reading|done}`, `shelves`, `smart-lists`), фасеты формата и сортировки (`format`, `sort`) на acquisition-лентах, постоянные записи `/opds/publications/{uuid}`, обложки `/opds/publications/{uuid}/cover` и скачивание `/opds/files/{fileUuid}/{filename}` (оригиналы и подготовленный FB2 для TXT/Markdown через `?convert=fb2`). Для OPDS 1.2 используется формат Atom/OPDS 1.2 с OpenSearch (`/opds/opensearch.xml`), пагинацией `page`/`pageSize` и ссылками `next`/`previous`. Поиск `/opds/search` поддерживает `q` (базовый полнотекстовый), `title`, `author`, `contributor` и `isbn`; OpenSearch-шаблон описывает расширенные параметры `title`/`author`/`contributor`/`isbn`. Доступные файлы отдаются с `rel="http://opds-spec.org/acquisition/open-access"`. В лентах отдаются `opensearch:itemsPerPage` и, где total берётся из Bleve дёшево, `opensearch:totalResults`. Публичные ответы OPDS в open mode кэшируются (`Cache-Control: public, max-age=60`, `Vary: Authorization, Accept-Language, User-Agent`) и поддерживают `ETag`/`Last-Modified`/`304 Not Modified`. Псевдо-записи пагинации «Назад»/«Далее» в навигационных лентах авторов/серий/жанров отдаются только клиентам из UA-исключений (сейчас Thorium), остальные листают по стандартным `next`/`previous`/`first`. Навигация и названия жанров локализуются по `Accept-Language` (`ru`/`en`).
+
+Доступ подчиняется режиму авторизации: в open mode каталог открыт, в закрытом режиме всё `/opds*` требует HTTP Basic. Для Basic используются **именованные отзываемые OPDS-пароли**, а не пароль аккаунта: пользователь создаёт их в профиле (или через API):
+
+```http
+GET  /api/v1/profile/opds-credentials          — список (id, name, createdAt, lastUsedAt)
+POST /api/v1/profile/opds-credentials          {"name": "KOReader", "password": "…"}
+POST /api/v1/profile/opds-credentials/delete   {"credentialId": "…"}
+```
+
+У пользователя может быть несколько паролей (по одному на клиент), в базе хранится только Argon2id-хэш. Политика задаётся `BOOKCATALOG_OPDS_PASSWORD_POLICY`, включение — `BOOKCATALOG_OPDS_ENABLED`; неудачные Basic-попытки ограничиваются rate limit'ом (5 в минуту на IP+логин). В закрытом режиме и для персональных лент ответы OPDS отдаются с `Cache-Control: private, no-store` и без ETag. Вне localhost Basic следует использовать только за HTTPS reverse proxy; за ним задайте `BOOKCATALOG_PUBLIC_URL` для корректных абсолютных ссылок в лентах.
 
 ### Сброс администратора
 

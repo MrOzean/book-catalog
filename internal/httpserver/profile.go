@@ -11,11 +11,13 @@ import (
 )
 
 // AuthMethodsResponse — доступные способы входа. UI запрашивает их до
-// показа формы входа, чтобы не рисовать кнопку OIDC при выключенном
+// показа формы входа, чтобы не рисовать кнопку OIDC и настройки OPDS  при выключенном
 // провайдере.
 type AuthMethodsResponse struct {
-	Password bool `json:"password"`
-	OIDC     bool `json:"oidc"`
+	Password           bool   `json:"password"`
+	OIDC               bool   `json:"oidc"`
+	OPDS               bool   `json:"opds"`
+	OPDSPasswordPolicy string `json:"opdsPasswordPolicy,omitempty"`
 }
 
 // handleAuthMethods возвращает доступные способы аутентификации.
@@ -28,8 +30,10 @@ type AuthMethodsResponse struct {
 //	@Router			/api/v1/auth/methods [get]
 func (s *Server) handleAuthMethods(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, AuthMethodsResponse{
-		Password: s.deps.Users != nil,
-		OIDC:     s.deps.OIDC != nil && s.deps.OIDC.Enabled(),
+		Password:           s.deps.Users != nil,
+		OIDC:               s.deps.OIDC != nil && s.deps.OIDC.Enabled(),
+		OPDS:               s.deps.OPDSEnabled,
+		OPDSPasswordPolicy: string(s.deps.OPDSPasswordPolicy),
 	})
 }
 

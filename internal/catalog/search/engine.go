@@ -934,6 +934,35 @@ var searchTextFields = []searchFieldSpec{
 	{"keywords_cjk", 0.5},
 }
 
+// Полевые наборы для расширенного поиска (OpenSearch): название и имена
+// авторов/контрибьюторов ищутся теми же токенами и prefix-правилом, но
+// только по соответствующим полям индекса.
+var titleSearchExactFields = []searchFieldSpec{
+	{"title_exact", 20},
+}
+
+var titleSearchTextFields = []searchFieldSpec{
+	{"title", 5},
+	{"title_ru", 5},
+	{"title_en", 5},
+	{"title_de", 5},
+	{"title_es", 5},
+	{"title_cjk", 5},
+}
+
+var authorSearchExactFields = []searchFieldSpec{
+	{"authors_exact", 5},
+}
+
+var authorSearchTextFields = []searchFieldSpec{
+	{"authors", 1.2},
+	{"authors_ru", 1.2},
+	{"authors_en", 1.2},
+	{"authors_de", 1.2},
+	{"authors_es", 1.2},
+	{"authors_cjk", 1.2},
+}
+
 // Search выполняет полнотекстовый поиск по индексу без дедупликации.
 // Возвращает ID страницы результатов и keyset-курсор следующей страницы
 // (пустой, если страница последняя).
@@ -941,10 +970,20 @@ func (engine *Engine) Search(
 	ctx context.Context,
 	publicationQuery catalog.PublicationQuery,
 ) ([]uuid.UUID, string, error) {
+	ids, nextCursor, _, err := engine.SearchWithTotal(ctx, publicationQuery)
+	return ids, nextCursor, err
+}
+
+// SearchWithTotal — как Search, дополнительно возвращает общее число
+// совпадений Bleve (дешёвое значение из результата поиска).
+func (engine *Engine) SearchWithTotal(
+	ctx context.Context,
+	publicationQuery catalog.PublicationQuery,
+) ([]uuid.UUID, string, int, error) {
 	root := buildSearchQuery(publicationQuery)
 	cursor, err := decodeSearchCursor(publicationQuery)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 
 	// Курсорная пагинация идёт через SearchAfter с нулевым OFFSET;
@@ -971,18 +1010,18 @@ func (engine *Engine) Search(
 
 	if publicationQuery.HideRead && !engine.schemaHasReadUsers {
 		logger().WarnContext(ctx, "search index has an older schema without read markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
-		return nil, "", ErrIndexSchemaMismatchReadUsers
+		return nil, "", 0, ErrIndexSchemaMismatchReadUsers
 	}
 	if len(publicationQuery.ReadingStatuses) > 0 && !engine.schemaHasReadingStatus {
 		logger().WarnContext(ctx, "search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
-		return nil, "", ErrIndexSchemaMismatchReadingStatus
+		return nil, "", 0, ErrIndexSchemaMismatchReadingStatus
 	}
 
 	start := time.Now()
 	result, err := engine.index.SearchInContext(ctx, request)
 	if err != nil {
 		logger().ErrorContext(ctx, "Bleve search failed", "error", err)
-		return nil, "", fmt.Errorf("search Bleve index: %w", err)
+		return nil, "", 0, fmt.Errorf("search Bleve index: %w", err)
 	}
 	if log := logger(); log.Enabled(ctx, slog.LevelDebug) {
 		log.DebugContext(ctx, "search executed",
@@ -1006,11 +1045,11 @@ func (engine *Engine) Search(
 		}
 		id, err := uuid.Parse(hit.ID)
 		if err != nil {
-			return nil, "", fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
+			return nil, "", 0, fmt.Errorf("parse search result ID %q: %w", hit.ID, err)
 		}
 		ids = append(ids, id)
 	}
-	return ids, nextCursor, nil
+	return ids, nextCursor, int(result.Total), nil
 }
 
 // searchAfterValues возвращает значения сортировки хита для позиции
@@ -1530,18 +1569,37 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 		must = append(must, numericFilter("rating", publicationQuery.RatingMin, 0))
 	}
 
-	var textQuery query.Query
 	var should []query.Query
-	if strings.TrimSpace(publicationQuery.Search) == "" {
-		textQuery = bleve.NewMatchAllQuery()
-	} else {
-		var titleBoost query.Query
-		textQuery, titleBoost = buildTextSearchQuery(publicationQuery.Search)
+	hasTextCondition := false
+	if search := strings.TrimSpace(publicationQuery.Search); search != "" {
+		textQuery, titleBoost := buildTextSearchQuery(search)
+		must = append(must, textQuery)
 		if titleBoost != nil {
 			should = append(should, titleBoost)
 		}
+		hasTextCondition = true
 	}
-	must = append(must, textQuery)
+	if title := strings.TrimSpace(publicationQuery.SearchTitle); title != "" {
+		textQuery, titleBoost := buildTextSearchQueryFields(title, titleSearchExactFields, titleSearchTextFields, true)
+		must = append(must, textQuery)
+		if titleBoost != nil {
+			should = append(should, titleBoost)
+		}
+		hasTextCondition = true
+	}
+	if author := strings.TrimSpace(publicationQuery.SearchAuthor); author != "" {
+		textQuery, _ := buildTextSearchQueryFields(author, authorSearchExactFields, authorSearchTextFields, false)
+		must = append(must, textQuery)
+		hasTextCondition = true
+	}
+	if contributor := strings.TrimSpace(publicationQuery.SearchContributor); contributor != "" {
+		textQuery, _ := buildTextSearchQueryFields(contributor, authorSearchExactFields, authorSearchTextFields, false)
+		must = append(must, textQuery)
+		hasTextCondition = true
+	}
+	if !hasTextCondition {
+		must = append(must, bleve.NewMatchAllQuery())
+	}
 
 	// Персональный фильтр hideRead: MustNot-терм по user ID в поле readUsers
 	// (декорация из read_marks users.sqlite). Точная пагинация и search-after
@@ -1618,13 +1676,24 @@ func buildSearchStopWords() analysis.TokenMap {
 // нестеммированных полей — для поиска по мере ввода. Второй результат —
 // необязательный should-буст за точное совпадение полного названия.
 func buildTextSearchQuery(search string) (query.Query, query.Query) {
+	return buildTextSearchQueryFields(search, searchExactFields, searchTextFields, true)
+}
+
+// buildTextSearchQueryFields — общий конструктор полнотекстового условия по
+// заданному набору полей; titleKeyBoost включает should-буст точного полного
+// названия (имеет смысл только для поиска по названию).
+func buildTextSearchQueryFields(
+	search string,
+	exactFields, textFields []searchFieldSpec,
+	withTitleKey bool,
+) (query.Query, query.Query) {
 	tokens := searchQueryTokens(search)
 	if len(tokens) == 0 {
 		return bleve.NewMatchNoneQuery(), nil
 	}
 	conjuncts := make([]query.Query, 0, len(tokens))
 	for index, token := range tokens {
-		conjuncts = append(conjuncts, buildSearchTokenQuery(token, index == len(tokens)-1))
+		conjuncts = append(conjuncts, buildSearchTokenQueryFields(token, index == len(tokens)-1, exactFields, textFields))
 	}
 	var textQuery query.Query
 	if len(conjuncts) == 1 {
@@ -1634,22 +1703,28 @@ func buildTextSearchQuery(search string) (query.Query, query.Query) {
 	}
 
 	var titleBoost query.Query
-	if key := normalizeTitleKey(search); key != "" {
-		term := bleve.NewTermQuery(key)
-		term.SetField(titleKeyField)
-		term.SetBoost(titleKeyBoost)
-		titleBoost = term
+	if withTitleKey {
+		if key := normalizeTitleKey(search); key != "" {
+			term := bleve.NewTermQuery(key)
+			term.SetField(titleKeyField)
+			term.SetBoost(titleKeyBoost)
+			titleBoost = term
+		}
 	}
 	return textQuery, titleBoost
 }
 
-// buildSearchTokenQuery строит дизъюнкцию по всем полям для одного слова.
-// Точные поля ищут исходную словоформу (с prefix для последнего слова),
+// buildSearchTokenQueryFields строит дизъюнкцию по заданным полям для одного
+// слова. Точные поля ищут исходную словоформу (с prefix для последнего слова),
 // стеммированные — морфологически близкие формы с меньшим весом.
-func buildSearchTokenQuery(token string, last bool) query.Query {
+func buildSearchTokenQueryFields(
+	token string,
+	last bool,
+	exactFields, textFields []searchFieldSpec,
+) query.Query {
 	prefix := last && len([]rune(token)) >= searchPrefixMinLength
-	disjuncts := make([]query.Query, 0, len(searchExactFields)+len(searchTextFields))
-	for _, spec := range searchExactFields {
+	disjuncts := make([]query.Query, 0, len(exactFields)+len(textFields))
+	for _, spec := range exactFields {
 		var fieldQuery query.Query
 		if prefix {
 			prefixQuery := bleve.NewPrefixQuery(token)
@@ -1664,7 +1739,7 @@ func buildSearchTokenQuery(token string, last bool) query.Query {
 		}
 		disjuncts = append(disjuncts, fieldQuery)
 	}
-	for _, spec := range searchTextFields {
+	for _, spec := range textFields {
 		matchQuery := bleve.NewMatchQuery(token)
 		matchQuery.SetField(spec.field)
 		matchQuery.SetBoost(spec.boost)

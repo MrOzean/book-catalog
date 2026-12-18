@@ -25,6 +25,13 @@
            привязка через GET /api/v1/auth/oidc/link — полная навигация, результат
            приходит редиректом ?linked=1 / ?error=oidc_link*, отвязка через
            POST /api/v1/profile/oidc/unlink, последний способ входа заблокирован),
+           карточка «OPDS» (видна при `methods.opds=true` и не в open mode):
+           адрес `/opds/`, список именованных OPDS-паролей
+           (GET /api/v1/profile/opds-credentials, без секретов), создание
+           (POST …, имя клиента + пароль, политика из `methods.opdsPasswordPolicy`)
+           и отзыв через bc-confirm (POST …/delete); обычный пароль аккаунта
+           для OPDS не используется; для синтетического пользователя open mode
+           запрос списка не делается;
            смена пароля (POST /api/v1/profile/password, текущая сессия сохраняется,
            остальные завершаются); у OIDC-only (hasPassword=false) поле текущего
            пароля скрыто — первый пароль задаётся без него; серверные 400 мапятся

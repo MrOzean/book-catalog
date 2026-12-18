@@ -129,7 +129,7 @@ func (h *spaHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func isServerRoute(requestPath string) bool {
-	for _, prefix := range []string{"/api", "/swagger", "/healthz", "/readyz"} {
+	for _, prefix := range []string{"/api", "/swagger", "/healthz", "/readyz", "/opds"} {
 		if requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/") {
 			return true
 		}

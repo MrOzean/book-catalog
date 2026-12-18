@@ -2221,6 +2221,143 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/profile/opds-credentials": {
+            "get": {
+                "description": "Возвращает именованные OPDS-пароли текущего пользователя: id, имя, createdAt, lastUsedAt. Сам пароль не возвращается.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "OPDS-пароли",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/users.OPDSCredential"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Создаёт именованный отзываемый OPDS-пароль для Basic Auth OPDS-клиента. Пользователь задаёт имя и пароль сам; основной пароль аккаунта не используется. Действует политика BOOKCATALOG_OPDS_PASSWORD_POLICY.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Создать OPDS-пароль",
+                "parameters": [
+                    {
+                        "description": "Имя клиента и пароль",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.CreateOPDSCredentialRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/users.OPDSCredential"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profile/opds-credentials/delete": {
+            "post": {
+                "description": "Отзывает именованный OPDS-пароль текущего пользователя. После отзыва Basic Auth с ним перестаёт работать.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Отозвать OPDS-пароль",
+                "parameters": [
+                    {
+                        "description": "UUID OPDS-пароля",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteOPDSCredentialRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/profile/password": {
             "post": {
                 "description": "Меняет пароль текущего пользователя после проверки текущего пароля. Если локальный пароль ещё не задан (OIDC-only), первый пароль устанавливается без текущего — активная сессия уже подтвердила личность. Текущая сессия сохраняется, остальные сессии завершаются. Неверный текущий пароль возвращает 400 (не 401), чтобы UI не разлогинивал пользователя.",
@@ -4966,6 +5103,10 @@ const docTemplate = `{
                 },
                 "pageSize": {
                     "type": "integer"
+                },
+                "total": {
+                    "description": "Total — общее число совпадений, если его удалось получить без\nотдельного тяжёлого COUNT(*) (Bleve-пути); nil на SQLite-browse.",
+                    "type": "integer"
                 }
             }
         },
@@ -5512,6 +5653,12 @@ const docTemplate = `{
                 "oidc": {
                     "type": "boolean"
                 },
+                "opds": {
+                    "type": "boolean"
+                },
+                "opdsPasswordPolicy": {
+                    "type": "string"
+                },
                 "password": {
                     "type": "boolean"
                 }
@@ -5535,6 +5682,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "genreId": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.CreateOPDSCredentialRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "password": {
                     "type": "string"
                 }
             }
@@ -5611,6 +5769,14 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.DeleteOPDSCredentialRequest": {
+            "type": "object",
+            "properties": {
+                "credentialId": {
                     "type": "string"
                 }
             }
@@ -6589,6 +6755,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "subject": {
+                    "type": "string"
+                }
+            }
+        },
+        "users.OPDSCredential": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lastUsedAt": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }

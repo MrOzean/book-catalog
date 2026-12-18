@@ -423,6 +423,11 @@ definitions:
         type: integer
       pageSize:
         type: integer
+      total:
+        description: |-
+          Total — общее число совпадений, если его удалось получить без
+          отдельного тяжёлого COUNT(*) (Bleve-пути); nil на SQLite-browse.
+        type: integer
     type: object
   catalog.ScanIssue:
     properties:
@@ -778,6 +783,10 @@ definitions:
     properties:
       oidc:
         type: boolean
+      opds:
+        type: boolean
+      opdsPasswordPolicy:
+        type: string
       password:
         type: boolean
     type: object
@@ -793,6 +802,13 @@ definitions:
       alias:
         type: string
       genreId:
+        type: string
+    type: object
+  httpserver.CreateOPDSCredentialRequest:
+    properties:
+      name:
+        type: string
+      password:
         type: string
     type: object
   httpserver.CreateReadingAnnotationRequest:
@@ -843,6 +859,11 @@ definitions:
   httpserver.DeleteGenreRequest:
     properties:
       id:
+        type: string
+    type: object
+  httpserver.DeleteOPDSCredentialRequest:
+    properties:
+      credentialId:
         type: string
     type: object
   httpserver.DeleteReadingAnnotationRequest:
@@ -1522,6 +1543,17 @@ definitions:
       issuer:
         type: string
       subject:
+        type: string
+    type: object
+  users.OPDSCredential:
+    properties:
+      createdAt:
+        type: string
+      id:
+        type: string
+      lastUsedAt:
+        type: string
+      name:
         type: string
     type: object
   users.Role:
@@ -3076,6 +3108,100 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Отвязать OIDC
+      tags:
+      - auth
+  /api/v1/profile/opds-credentials:
+    get:
+      description: 'Возвращает именованные OPDS-пароли текущего пользователя: id,
+        имя, createdAt, lastUsedAt. Сам пароль не возвращается.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/users.OPDSCredential'
+              type: array
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: OPDS-пароли
+      tags:
+      - auth
+    post:
+      consumes:
+      - application/json
+      description: Создаёт именованный отзываемый OPDS-пароль для Basic Auth OPDS-клиента.
+        Пользователь задаёт имя и пароль сам; основной пароль аккаунта не используется.
+        Действует политика BOOKCATALOG_OPDS_PASSWORD_POLICY.
+      parameters:
+      - description: Имя клиента и пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.CreateOPDSCredentialRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/users.OPDSCredential'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать OPDS-пароль
+      tags:
+      - auth
+  /api/v1/profile/opds-credentials/delete:
+    post:
+      consumes:
+      - application/json
+      description: Отзывает именованный OPDS-пароль текущего пользователя. После отзыва
+        Basic Auth с ним перестаёт работать.
+      parameters:
+      - description: UUID OPDS-пароля
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteOPDSCredentialRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отозвать OPDS-пароль
       tags:
       - auth
   /api/v1/profile/password:

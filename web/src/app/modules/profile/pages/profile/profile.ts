@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -15,6 +16,7 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
 import type { users_Identity } from '@app/api/generated/models/users_Identity';
+import type { users_OPDSCredential } from '@app/api/generated/models/users_OPDSCredential';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
@@ -41,6 +43,7 @@ import { Select } from '@app/ui/select/select';
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-profile',
   imports: [
+    DatePipe,
     FormsModule,
     TranslocoPipe,
     NzAlertComponent,
@@ -104,10 +107,26 @@ export class ProfilePage {
   /** Маркер результата link-flow (?linked=1 / ?error=oidc_link*). */
   protected readonly linkNotice = signal<'linked' | 'error' | 'taken' | ''>('');
 
+  /** OPDS включён на сервере и его именованные пароли. */
+  protected readonly opdsEnabled = signal(false);
+  protected readonly opdsPolicy = signal('standard');
+  protected readonly opdsCredentials = signal<users_OPDSCredential[]>([]);
+  protected opdsName = '';
+  protected opdsPassword = '';
+  protected readonly opdsSaving = signal(false);
+  protected readonly opdsError = signal('');
+
   constructor() {
     this.displayName = this.user()?.displayName ?? '';
     this.authService.getApiV1AuthMethods().subscribe({
-      next: (methods) => this.oidcEnabled.set(methods.oidc === true),
+      next: (methods) => {
+        this.oidcEnabled.set(methods.oidc === true);
+        this.opdsEnabled.set(methods.opds === true);
+        this.opdsPolicy.set(methods.opdsPasswordPolicy || 'standard');
+        if (methods.opds === true && this.user() && this.user()!.id !== '00000000-0000-0000-0000-000000000000') {
+          this.loadOPDSCredentials();
+        }
+      },
       error: () => {
         // Не узнали — кнопку привязки оставляем скрытой.
       }
@@ -270,6 +289,94 @@ export class ProfilePage {
           this.passwordError.set(this.describePasswordError(err));
         }
       });
+  }
+
+  /** Адрес OPDS-каталога текущего сервера для подключения клиента. */
+  protected opdsAddress(): string {
+    const url = new URL('/opds/', window.location.origin);
+    // Thorium Reader отклоняет localhost без TLD при проверке URL — для
+    // локального сервера (bind 127.0.0.1) показываем рабочий 127.0.0.1.
+    if (url.hostname === 'localhost') {
+      url.hostname = '127.0.0.1';
+    }
+    return url.toString();
+  }
+
+  protected opdsPolicyHintKey(): string {
+    switch (this.opdsPolicy()) {
+      case 'strict':
+        return 'profile.opdsPolicyStrictHint';
+      case 'off':
+        return 'profile.opdsPolicyOffHint';
+      default:
+        return 'profile.opdsPolicyHint';
+    }
+  }
+
+  private loadOPDSCredentials(): void {
+    this.authService.getApiV1ProfileOpdsCredentials().subscribe({
+      next: (response) => {
+        const items = (response as { items?: users_OPDSCredential[] }).items ?? [];
+        this.opdsCredentials.set(items);
+      },
+      error: () => {
+        this.opdsCredentials.set([]);
+      }
+    });
+  }
+
+  protected createOPDSCredential(): void {
+    const name = this.opdsName.trim();
+    if (!name || !this.opdsPassword || this.opdsSaving()) {
+      return;
+    }
+    this.opdsSaving.set(true);
+    this.opdsError.set('');
+    this.authService
+      .postApiV1ProfileOpdsCredentials({ request: { name, password: this.opdsPassword } })
+      .subscribe({
+        next: (credential) => {
+          this.opdsSaving.set(false);
+          this.opdsName = '';
+          this.opdsPassword = '';
+          this.opdsCredentials.update((items) => [...items, credential]);
+          this.message.success(this.transloco.translate('profile.opdsCreated'));
+        },
+        error: (err: unknown) => {
+          this.opdsSaving.set(false);
+          this.opdsError.set(this.describeOPDSError(err));
+        }
+      });
+  }
+
+  protected revokeOPDSCredential(credential: users_OPDSCredential): void {
+    if (!credential.id) {
+      return;
+    }
+    this.authService
+      .postApiV1ProfileOpdsCredentialsDelete({ request: { credentialId: credential.id } })
+      .subscribe({
+        next: () => {
+          this.opdsCredentials.update((items) => items.filter((item) => item.id !== credential.id));
+          this.message.success(this.transloco.translate('profile.opdsRevoked'));
+        },
+        error: () => {
+          this.message.error(this.transloco.translate('profile.opdsRevokeFailed'));
+        }
+      });
+  }
+
+  private describeOPDSError(err: unknown): string {
+    if (err instanceof ApiError) {
+      const message = (err.body as { error?: string } | undefined)?.error ?? '';
+      if (message.includes('already taken') || message.includes('too many')) {
+        return message;
+      }
+      if (message.includes('OPDS password') || message.includes('credential name')) {
+        return message;
+      }
+    }
+    return this.transloco.translate('profile.opdsCreateFailed');
   }
 
   /** Серверные 400 различаем по тексту ошибки и переводим на язык UI. */

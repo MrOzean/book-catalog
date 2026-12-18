@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -212,6 +213,14 @@ type PublicationQuery struct {
 	// LibraryIDs — фильтр по библиотекам (OR): пустой список — все библиотеки.
 	LibraryIDs []uuid.UUID
 	Search     string
+	// SearchTitle/SearchAuthor/SearchContributor — условия расширенного
+	// поиска по конкретному полю (OpenSearch/OPDS): полнотекстовая
+	// токенизация как у Search, но только по полям названия или авторов.
+	// В текущей схеме индекса автор и контрибьютор не разделены по ролям,
+	// поэтому оба условия ищут по полям имён участников.
+	SearchTitle       string
+	SearchAuthor      string
+	SearchContributor string
 	// Фильтры-списки: несколько значений одного фильтра объединяются
 	// операцией группы (по умолчанию OR). Между разными фильтрами всегда AND.
 	Formats   []string
@@ -274,6 +283,18 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	query.Search = strings.TrimSpace(query.Search)
 	if len(query.Search) > MaxPublicationSearch {
 		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
+	}
+	query.SearchTitle = strings.TrimSpace(query.SearchTitle)
+	if len(query.SearchTitle) > MaxPublicationSearch {
+		return ValidationError(fmt.Sprintf("title query must be at most %d characters", MaxPublicationSearch))
+	}
+	query.SearchAuthor = strings.TrimSpace(query.SearchAuthor)
+	if len(query.SearchAuthor) > MaxPublicationSearch {
+		return ValidationError(fmt.Sprintf("author query must be at most %d characters", MaxPublicationSearch))
+	}
+	query.SearchContributor = strings.TrimSpace(query.SearchContributor)
+	if len(query.SearchContributor) > MaxPublicationSearch {
+		return ValidationError(fmt.Sprintf("contributor query must be at most %d characters", MaxPublicationSearch))
 	}
 
 	var err error
@@ -376,7 +397,8 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		// Текстовый поиск без явной сортировки ранжируется по релевантности:
 		// иначе точное совпадение тонет в выдаче, отсортированной по id.
 		query.Sort = PublicationSortID
-		if query.Search != "" {
+		if query.Search != "" || query.SearchTitle != "" ||
+			query.SearchAuthor != "" || query.SearchContributor != "" {
 			query.Sort = PublicationSortRelevance
 		}
 	}
@@ -619,7 +641,39 @@ type PublicationPage struct {
 	PageSize   int           `json:"pageSize"`
 	HasMore    bool          `json:"hasMore"`
 	NextCursor string        `json:"nextCursor,omitempty"`
+	// Total — общее число совпадений, если его удалось получить без
+	// отдельного тяжёлого COUNT(*) (Bleve-пути); nil на SQLite-browse.
+	Total *int `json:"total,omitempty"`
 }
+
+// AuthorFacet — автор активного каталога с числом доступных публикаций.
+type AuthorFacet struct {
+	ID       uuid.UUID `json:"id"`
+	Name     string    `json:"name"`
+	SortName string    `json:"sortName"`
+	Count    int64     `json:"count"`
+}
+
+// SeriesFacet — серия активного каталога с числом доступных публикаций.
+type SeriesFacet struct {
+	Name     string `json:"name"`
+	SortName string `json:"sortName"`
+	Count    int64  `json:"count"`
+}
+
+// GenreFacet — канонический жанр активного каталога с числом доступных
+// публикаций.
+type GenreFacet struct {
+	ID    string `json:"id"`
+	Count int64  `json:"count"`
+}
+
+// ErrAuthorNotFound / ErrSeriesNotFound — автор или серия отсутствуют в
+// активном каталоге (навигация OPDS).
+var (
+	ErrAuthorNotFound = errors.New("author not found")
+	ErrSeriesNotFound = errors.New("series not found")
+)
 
 // ScanIssueCode — код класса проблемы, зафиксированной при сканировании
 // или импорте.

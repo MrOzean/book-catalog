@@ -166,4 +166,13 @@ type Store interface {
 	GetSettings(ctx context.Context, userID uuid.UUID) ([]byte, error)
 	// PutSettings сохраняет JSON-документ настроек пользователя (upsert).
 	PutSettings(ctx context.Context, userID uuid.UUID, settings []byte) error
+
+	// OPDS-пароли: метаданные без хэшей, секреты для проверки Basic Auth,
+	// создание/отзыв/отметка последнего использования.
+	ListOPDSCredentials(ctx context.Context, userID uuid.UUID) ([]OPDSCredential, error)
+	ListOPDSCredentialSecrets(ctx context.Context, userID uuid.UUID) ([]OPDSCredentialSecret, error)
+	CountOPDSCredentials(ctx context.Context, userID uuid.UUID) (int64, error)
+	CreateOPDSCredential(ctx context.Context, userID uuid.UUID, credential OPDSCredential, passwordHash string) error
+	DeleteOPDSCredential(ctx context.Context, userID, credentialID uuid.UUID) error
+	TouchOPDSCredential(ctx context.Context, userID, credentialID uuid.UUID, now time.Time) error
 }

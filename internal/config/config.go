@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"bookcatalog/internal/i18n"
 	"bookcatalog/internal/reading"
+	"bookcatalog/internal/users"
 )
 
 // Дефолты конфигурации, применяемые, когда соответствующие переменные
@@ -115,6 +117,16 @@ type Config struct {
 	// если клиент не передал язык явно, в Accept-Language или в профиле UI.
 	DefaultLanguage string
 
+	// OPDSEnabled включает маршруты /opds* (BOOKCATALOG_OPDS_ENABLED,
+	// по умолчанию true); выключенный OPDS отвечает 404.
+	OPDSEnabled bool
+	// OPDSPasswordPolicy — политика паролей именованных OPDS-паролей
+	// (BOOKCATALOG_OPDS_PASSWORD_POLICY: standard|strict|off).
+	OPDSPasswordPolicy users.OPDSPasswordPolicy
+	// PublicURL — внешний base URL сервера (BOOKCATALOG_PUBLIC_URL) для
+	// абсолютных ссылок в OPDS-лентах за reverse proxy; пустой — из запроса.
+	PublicURL string
+
 	// OIDC — вход через внешнего провайдера (Authelia, Keycloak, Authentik,
 	// PocketID). Включён, когда задан Issuer.
 	OIDC OIDCConfig
@@ -163,6 +175,8 @@ func load(getenv func(string) string) (Config, error) {
 		ImportChunkSize:         defaultImportChunkSize,
 		SlowRequestThreshold:    defaultSlowRequestThreshold,
 		ReadingSessionGap:       reading.DefaultSessionGap,
+		OPDSEnabled:             true,
+		OPDSPasswordPolicy:      users.OPDSPasswordPolicyStandard,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -259,6 +273,22 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.ReadingSessionGap = gap
 	}
 
+	if value := getenv("BOOKCATALOG_OPDS_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("BOOKCATALOG_OPDS_ENABLED must be a boolean")
+		}
+		cfg.OPDSEnabled = enabled
+	}
+	if value := getenv("BOOKCATALOG_OPDS_PASSWORD_POLICY"); value != "" {
+		policy, err := users.ParseOPDSPasswordPolicy(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("BOOKCATALOG_OPDS_PASSWORD_POLICY must be \"standard\", \"strict\" or \"off\"")
+		}
+		cfg.OPDSPasswordPolicy = policy
+	}
+	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(getenv("BOOKCATALOG_PUBLIC_URL")), "/")
+
 	if value := getenv("BOOKCATALOG_MAINTENANCE_ENABLED"); value != "" {
 		enabled, err := strconv.ParseBool(value)
 		if err != nil {
@@ -279,10 +309,12 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.MaintenanceInterval = interval
 	}
 
-	cfg.DefaultLanguage = strings.ToLower(strings.TrimSpace(valueOrDefault(getenv("BOOKCATALOG_DEFAULT_LANGUAGE"), "ru")))
-	if cfg.DefaultLanguage == "" {
-		cfg.DefaultLanguage = "ru"
+	rawLanguage := strings.TrimSpace(valueOrDefault(getenv("BOOKCATALOG_DEFAULT_LANGUAGE"), string(i18n.Default)))
+	defaultLanguage, ok := i18n.Parse(rawLanguage)
+	if !ok {
+		return Config{}, fmt.Errorf("BOOKCATALOG_DEFAULT_LANGUAGE must be \"ru\" or \"en\"")
 	}
+	cfg.DefaultLanguage = string(defaultLanguage)
 
 	cfg.AuthMode = valueOrDefault(getenv("BOOKCATALOG_AUTH_MODE"), "auto")
 	switch cfg.AuthMode {
@@ -332,6 +364,9 @@ func load(getenv func(string) string) (Config, error) {
 		"maintenance_interval", cfg.MaintenanceInterval,
 		"maintenance_run_timeout", cfg.MaintenanceRunTimeout,
 		"auth_mode", cfg.AuthMode,
+		"opds_enabled", cfg.OPDSEnabled,
+		"opds_password_policy", string(cfg.OPDSPasswordPolicy),
+		"public_url_set", cfg.PublicURL != "",
 		"session_ttl", cfg.SessionTTL,
 		"oidc_enabled", cfg.OIDC.Issuer != "",
 	)

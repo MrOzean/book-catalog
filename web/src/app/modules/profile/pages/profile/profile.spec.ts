@@ -35,7 +35,14 @@ const OIDC_USER: users_User = {
 };
 
 describe('ProfilePage', () => {
-  async function setup(user: users_User | null = USER) {
+  async function setup(
+    user: users_User | null = USER,
+    methods: { password?: boolean; oidc?: boolean; opds?: boolean; opdsPasswordPolicy?: string } = {
+      password: true,
+      oidc: true
+    },
+    credentials: Array<{ id: string; name: string; createdAt: string }> = []
+  ) {
     OpenAPI.BASE = '';
 
     await TestBed.configureTestingModule({
@@ -62,7 +69,11 @@ describe('ProfilePage', () => {
     const fixture = TestBed.createComponent(ProfilePage);
     const http = TestBed.inject(HttpTestingController);
     await tick();
-    http.expectOne('/api/v1/auth/methods').flush({ password: true, oidc: true });
+    http.expectOne('/api/v1/auth/methods').flush(methods);
+    await tick();
+    if (methods.opds && user && user.id !== '00000000-0000-0000-0000-000000000000') {
+      http.expectOne('/api/v1/profile/opds-credentials').flush({ items: credentials });
+    }
     await fixture.whenStable();
     fixture.detectChanges();
     return fixture;
@@ -238,6 +249,40 @@ describe('ProfilePage', () => {
 
     const button = element.querySelector<HTMLButtonElement>('.profile__method button');
     expect(button?.disabled).toBe(true);
+  });
+
+  it('creates and revokes named OPDS credentials', async () => {
+    const fixture = await setup(
+      USER,
+      { password: true, oidc: false, opds: true, opdsPasswordPolicy: 'strict' },
+      [{ id: '22222222-2222-2222-2222-222222222222', name: 'Old client', createdAt: '2026-11-01T10:00:00Z' }]
+    );
+    const http = TestBed.inject(HttpTestingController);
+    const page = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(element.textContent).toContain('/opds/');
+    expect(element.textContent).toContain('Old client');
+
+    page['opdsName'] = 'KOReader';
+    page['opdsPassword'] = 'opds secret';
+    page['createOPDSCredential']();
+    await tick();
+    const create = http.expectOne((r) => r.url === '/api/v1/profile/opds-credentials' && r.method === 'POST');
+    expect(JSON.parse(create.request.body as string)).toEqual({ name: 'KOReader', password: 'opds secret' });
+    create.flush({ id: '33333333-3333-3333-3333-333333333333', name: 'KOReader', createdAt: '2026-12-01T10:00:00Z' });
+    await tick();
+    expect(page['opdsCredentials']().map((c) => c.name)).toEqual(['Old client', 'KOReader']);
+    expect(page['opdsPassword']).toBe('');
+
+    page['revokeOPDSCredential']({ id: '22222222-2222-2222-2222-222222222222', name: 'Old client' });
+    await tick();
+    const revoke = http.expectOne((r) => r.url === '/api/v1/profile/opds-credentials/delete' && r.method === 'POST');
+    expect(JSON.parse(revoke.request.body as string)).toEqual({ credentialId: '22222222-2222-2222-2222-222222222222' });
+    revoke.flush({ ok: true });
+    await tick();
+    expect(page['opdsCredentials']().map((c) => c.name)).toEqual(['KOReader']);
+    http.verify();
   });
 
   it('changes the confirmation presentation mode from the interface settings', async () => {

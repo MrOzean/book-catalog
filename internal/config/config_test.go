@@ -62,28 +62,72 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SlowRequestThreshold != 5*time.Second {
 		t.Errorf("SlowRequestThreshold = %v, want %v", cfg.SlowRequestThreshold, 5*time.Second)
 	}
+	if !cfg.OPDSEnabled {
+		t.Error("OPDSEnabled = false, want true by default")
+	}
+	if cfg.OPDSPasswordPolicy != "standard" {
+		t.Errorf("OPDSPasswordPolicy = %q, want standard", cfg.OPDSPasswordPolicy)
+	}
+}
+
+func TestLoadOPDSConfig(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(func(name string) string {
+		switch name {
+		case "BOOKCATALOG_OPDS_ENABLED":
+			return "false"
+		case "BOOKCATALOG_OPDS_PASSWORD_POLICY":
+			return "strict"
+		case "BOOKCATALOG_PUBLIC_URL":
+			return "https://books.example.com/"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("load() error = %v", err)
+	}
+	if cfg.OPDSEnabled {
+		t.Error("OPDSEnabled = true, want false")
+	}
+	if cfg.OPDSPasswordPolicy != "strict" {
+		t.Errorf("OPDSPasswordPolicy = %q, want strict", cfg.OPDSPasswordPolicy)
+	}
+	if cfg.PublicURL != "https://books.example.com" {
+		t.Errorf("PublicURL = %q", cfg.PublicURL)
+	}
+
+	if _, err := load(func(name string) string {
+		if name == "BOOKCATALOG_OPDS_PASSWORD_POLICY" {
+			return "invalid"
+		}
+		return ""
+	}); err == nil {
+		t.Error("load() with invalid OPDS policy error = nil, want error")
+	}
 }
 
 func TestLoadCustomValues(t *testing.T) {
 	t.Parallel()
 
 	values := map[string]string{
-		"BOOKCATALOG_HTTP_HOST":              "0.0.0.0",
-		"BOOKCATALOG_HTTP_PORT":              "9090",
-		"BOOKCATALOG_LOG_LEVEL":              "debug",
-		"BOOKCATALOG_DATA_DIR":               `D:\book-catalog\data`,
-		"BOOKCATALOG_CACHE_DIR":              `D:\book-catalog\cache`,
-		"BOOKCATALOG_DB_READERS":             "12",
-		"BOOKCATALOG_SHUTDOWN_TIMEOUT":       "3s",
-		"BOOKCATALOG_MAINTENANCE_ENABLED":    "false",
-		"BOOKCATALOG_MAINTENANCE_INTERVAL":   "30m",
-		"BOOKCATALOG_API_TIMEOUT":            "45s",
-		"BOOKCATALOG_EXTRACT_TIMEOUT":        "0",
-		"BOOKCATALOG_EXTRACT_MAX_PARALLEL":   "4",
-		"BOOKCATALOG_ENRICH_ARCHIVE_WORKERS": "6",
+		"BOOKCATALOG_HTTP_HOST":                  "0.0.0.0",
+		"BOOKCATALOG_HTTP_PORT":                  "9090",
+		"BOOKCATALOG_LOG_LEVEL":                  "debug",
+		"BOOKCATALOG_DATA_DIR":                   `D:\book-catalog\data`,
+		"BOOKCATALOG_CACHE_DIR":                  `D:\book-catalog\cache`,
+		"BOOKCATALOG_DB_READERS":                 "12",
+		"BOOKCATALOG_SHUTDOWN_TIMEOUT":           "3s",
+		"BOOKCATALOG_MAINTENANCE_ENABLED":        "false",
+		"BOOKCATALOG_MAINTENANCE_INTERVAL":       "30m",
+		"BOOKCATALOG_API_TIMEOUT":                "45s",
+		"BOOKCATALOG_EXTRACT_TIMEOUT":            "0",
+		"BOOKCATALOG_EXTRACT_MAX_PARALLEL":       "4",
+		"BOOKCATALOG_ENRICH_ARCHIVE_WORKERS":     "6",
 		"BOOKCATALOG_BACKGROUND_MAX_CPU_PERCENT": "0",
-		"BOOKCATALOG_IMPORT_CHUNK_SIZE":      "1000",
-		"BOOKCATALOG_SLOW_REQUEST_THRESHOLD": "0",
+		"BOOKCATALOG_IMPORT_CHUNK_SIZE":          "1000",
+		"BOOKCATALOG_SLOW_REQUEST_THRESHOLD":     "0",
 	}
 	cfg, err := load(func(key string) string { return values[key] })
 	if err != nil {
@@ -155,6 +199,32 @@ func TestLoadOIDCStripsDiscoveryDocumentSuffix(t *testing.T) {
 	want := "https://sso.example.com/application/o/book-catalog/"
 	if cfg.OIDC.Issuer != want {
 		t.Errorf("OIDC.Issuer = %q, want %q", cfg.OIDC.Issuer, want)
+	}
+}
+
+func TestLoadDefaultLanguage(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(func(name string) string {
+		if name == "BOOKCATALOG_DEFAULT_LANGUAGE" {
+			return "EN-us"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("load() error = %v", err)
+	}
+	if cfg.DefaultLanguage != "en" {
+		t.Errorf("DefaultLanguage = %q, want en", cfg.DefaultLanguage)
+	}
+
+	if _, err := load(func(name string) string {
+		if name == "BOOKCATALOG_DEFAULT_LANGUAGE" {
+			return "de"
+		}
+		return ""
+	}); err == nil {
+		t.Error("load() with unsupported default language error = nil, want error")
 	}
 }
 

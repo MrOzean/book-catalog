@@ -112,6 +112,83 @@
       </div>
     </nz-card>
 
+    @if (opdsEnabled()) {
+      <nz-card class="profile__card" [nzTitle]="'profile.opdsTitle' | transloco">
+        <div class="profile__methods-body">
+          <p class="profile__interface-hint">{{ 'profile.opdsHint' | transloco }}</p>
+          <div class="profile__opds-address">
+            <span class="profile__setting-label">{{ 'profile.opdsAddress' | transloco }}</span>
+            <code>{{ opdsAddress() }}</code>
+          </div>
+
+          <section class="profile__method-group">
+            <h3>{{ 'profile.opdsCredentials' | transloco }}</h3>
+            @if (opdsCredentials().length) {
+              <ul class="profile__methods">
+                @for (credential of opdsCredentials(); track credential.id) {
+                  <li class="profile__method">
+                    <span nz-icon nzType="key" class="profile__method-icon"></span>
+                    <span class="profile__method-name">
+                      <span>{{ credential.name }}</span>
+                      <span class="profile__subject">
+                        @if (credential.lastUsedAt) {
+                          {{ credential.lastUsedAt | date: 'short' }}
+                        } @else {
+                          {{ 'profile.opdsNeverUsed' | transloco }}
+                        }
+                      </span>
+                    </span>
+                    <bc-confirm
+                      buttonType="text"
+                      size="small"
+                      [title]="'profile.opdsRevokeConfirm' | transloco"
+                      (confirm)="revokeOPDSCredential(credential)"
+                    >
+                      {{ 'profile.opdsRevoke' | transloco }}
+                    </bc-confirm>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="profile__method-empty">{{ 'profile.opdsNone' | transloco }}</p>
+            }
+          </section>
+
+          <form class="profile__form" (ngSubmit)="createOPDSCredential()">
+            @if (opdsError()) {
+              <nz-alert nzType="error" nzShowIcon [nzMessage]="opdsError()" />
+            }
+            <bc-input [label]="'profile.opdsNameLabel' | transloco" [required]="true">
+              <input nz-input [(ngModel)]="opdsName" name="opdsName" maxlength="64" required placeholder=" " />
+            </bc-input>
+            <bc-input [label]="'profile.opdsPasswordLabel' | transloco" [required]="true">
+              <input
+                nz-input
+                type="password"
+                [(ngModel)]="opdsPassword"
+                name="opdsPassword"
+                required
+                placeholder=" "
+                autocomplete="new-password"
+              />
+            </bc-input>
+            <p class="profile__interface-hint">{{ opdsPolicyHintKey() | transloco }}</p>
+            <div class="profile__actions">
+              <button
+                nz-button
+                nzType="primary"
+                type="submit"
+                [nzLoading]="opdsSaving()"
+                [disabled]="!opdsName.trim() || !opdsPassword"
+              >
+                {{ 'profile.opdsCreate' | transloco }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </nz-card>
+    }
+
     <nz-card
       class="profile__card"
       [nzTitle]="(current.hasPassword ? 'profile.passwordTitle' : 'profile.passwordSetTitle') | transloco"

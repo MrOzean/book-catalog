@@ -176,6 +176,11 @@ func TestSPAHandler(t *testing.T) {
 			wantStatus:  http.StatusNotFound,
 		},
 		{
+			name:        "OPDS routes never fall back to Angular shell",
+			requestPath: "/opds/new",
+			wantStatus:  http.StatusNotFound,
+		},
+		{
 			name:        "unsupported method",
 			method:      http.MethodPost,
 			requestPath: "/catalog",

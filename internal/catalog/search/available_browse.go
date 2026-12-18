@@ -77,6 +77,9 @@ func (service *Service) searchAvailableBrowse(
 func isDefaultBrowseQuery(query catalog.PublicationQuery) bool {
 	return len(query.LibraryIDs) <= 1 &&
 		query.Search == "" &&
+		query.SearchTitle == "" &&
+		query.SearchAuthor == "" &&
+		query.SearchContributor == "" &&
 		query.Availability == availabilityValue &&
 		len(query.Formats) <= 1 &&
 		len(query.Languages) == 0 &&

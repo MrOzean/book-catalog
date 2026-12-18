@@ -198,6 +198,92 @@ func TestSearchBlevePathReportsHasMore(t *testing.T) {
 	}
 }
 
+func TestSearchFieldScopedAndTotal(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "service-field-search.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	libraryID := uuid.Must(uuid.NewV7())
+	now := time.Now().UTC()
+	first := testPublication(libraryID, "Хорус", "Анна Автор", "ru", "fb2", now)
+	first.ISBN = "9785170000000"
+	second := testPublication(libraryID, "Другая книга", "Хорус Автор", "ru", "fb2", now.Add(time.Second))
+	third := testPublication(libraryID, "Хорус. Ложные боги", "Борис Автор", "ru", "fb2", now.Add(2*time.Second))
+
+	ctx := context.Background()
+	if err := engine.BeginLibrarySync(ctx, libraryID); err != nil {
+		t.Fatalf("BeginLibrarySync() error = %v", err)
+	}
+	byIDs := make(map[uuid.UUID]catalog.Publication, 3)
+	for _, publication := range []catalog.Publication{first, second, third} {
+		if err := engine.IndexPublication(publication); err != nil {
+			t.Fatalf("IndexPublication() error = %v", err)
+		}
+		byIDs[publication.ID] = publication
+	}
+	if err := engine.EndLibrarySync(); err != nil {
+		t.Fatalf("EndLibrarySync() error = %v", err)
+	}
+
+	service := NewService(engine, &fakePublicationRepository{byIDs: byIDs}, nil)
+	if isBrowseQuery(catalog.PublicationQuery{SearchTitle: "Хорус"}) {
+		t.Fatal("SearchTitle must not use SQLite browse path")
+	}
+	if isBrowseQuery(catalog.PublicationQuery{SearchAuthor: "Хорус"}) {
+		t.Fatal("SearchAuthor must not use SQLite browse path")
+	}
+	if isBrowseQuery(catalog.PublicationQuery{SearchContributor: "Хорус"}) {
+		t.Fatal("SearchContributor must not use SQLite browse path")
+	}
+
+	titlePage, err := service.Search(ctx, catalog.PublicationQuery{SearchTitle: "Хорус", PageSize: 1})
+	if err != nil {
+		t.Fatalf("title Search() error = %v", err)
+	}
+	if len(titlePage.Items) != 1 || !titlePage.HasMore {
+		t.Fatalf("title page = %+v, want one item with HasMore", titlePage)
+	}
+	if titlePage.Total == nil || *titlePage.Total != 2 {
+		t.Fatalf("title page Total = %v, want 2", titlePage.Total)
+	}
+	titleSecond, err := service.Search(ctx, catalog.PublicationQuery{SearchTitle: "Хорус", Page: 2, PageSize: 1})
+	if err != nil {
+		t.Fatalf("title second page Search() error = %v", err)
+	}
+	if titleSecond.Total == nil || *titleSecond.Total != 2 {
+		t.Fatalf("second page Total = %v, want 2", titleSecond.Total)
+	}
+
+	for _, field := range []string{"author", "contributor"} {
+		query := catalog.PublicationQuery{SearchAuthor: "Хорус", PageSize: 10}
+		if field == "contributor" {
+			query = catalog.PublicationQuery{SearchContributor: "Хорус", PageSize: 10}
+		}
+		page, err := service.Search(ctx, query)
+		if err != nil {
+			t.Fatalf("%s Search() error = %v", field, err)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != second.ID {
+			t.Errorf("%s search items = %+v, want only %s", field, page.Items, second.ID)
+		}
+		if page.Total == nil || *page.Total != 1 {
+			t.Errorf("%s search Total = %v, want 1", field, page.Total)
+		}
+	}
+
+	isbnPage, err := service.Search(ctx, catalog.PublicationQuery{ISBNs: []string{"978-5-17-000000-0"}, PageSize: 10})
+	if err != nil {
+		t.Fatalf("ISBN Search() error = %v", err)
+	}
+	if len(isbnPage.Items) != 1 || isbnPage.Items[0].ID != first.ID {
+		t.Errorf("ISBN search items = %+v, want only %s", isbnPage.Items, first.ID)
+	}
+}
+
 func TestSearchHideDuplicatesUsesBleveDeduplication(t *testing.T) {
 	t.Parallel()
 

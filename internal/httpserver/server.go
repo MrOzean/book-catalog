@@ -28,6 +28,7 @@ import (
 	"bookcatalog/internal/jobs"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
+	"bookcatalog/internal/opds"
 	"bookcatalog/internal/reading"
 	"bookcatalog/internal/syncer"
 	"bookcatalog/internal/users"
@@ -143,7 +144,14 @@ type Dependencies struct {
 	Enricher Enricher
 	// Genres — серверный справочник жанров (genres.sqlite); nil — маршруты
 	// /api/v1/genres* не регистрируются.
-	Genres          *genres.Service
+	Genres *genres.Service
+	// OPDS — сервис построения OPDS 1.2 лент; nil — маршруты /opds* не
+	// регистрируются. OPDSEnabled=false при непустом OPDS отдаёт 404.
+	OPDS               *opds.Service
+	OPDSEnabled        bool
+	OPDSPasswordPolicy users.OPDSPasswordPolicy
+	// PublicURL — внешний базовый URL для абсолютных ссылок OPDS.
+	PublicURL       string
 	Jobs            *jobs.Manager
 	Readiness       HealthChecker
 	SwaggerUI       http.Handler
@@ -272,6 +280,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/profile/oidc/unlink", s.requireAuth(s.handleUnlinkOwnOIDC))
 		s.mux.HandleFunc("GET /api/v1/settings", s.requireAuth(s.handleGetSettings))
 		s.mux.HandleFunc("PUT /api/v1/settings", s.requireAuth(s.handlePutSettings))
+		s.mux.HandleFunc("GET /api/v1/profile/opds-credentials", s.requireAuth(s.handleListOPDSCredentials))
+		s.mux.HandleFunc("POST /api/v1/profile/opds-credentials", s.requireAuth(s.handleCreateOPDSCredential))
+		s.mux.HandleFunc("POST /api/v1/profile/opds-credentials/delete", s.requireAuth(s.handleDeleteOPDSCredential))
 		s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
 		s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
 		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
@@ -371,6 +382,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/jobs", s.requireAuth(s.handleListJobs))
 		s.mux.HandleFunc("GET /api/v1/jobs/status", s.requireAuth(s.handleJobStatus))
 		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.requireAdmin(s.handleCancelJob))
+	}
+	if s.deps.OPDS != nil {
+		s.registerOPDSRoutes()
 	}
 	if s.deps.UI != nil {
 		// Корневой маршрут обслуживает статические ресурсы и SPA fallback.
