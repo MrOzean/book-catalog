@@ -338,6 +338,33 @@ func (s *Server) registerOPDSVersion(mux *http.ServeMux, base string, v2 bool) {
 	feed("/search", public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
 		return s.deps.OPDS.Search(r.Context(), parseOPDSSearchQuery(r, v2), req)
 	})
+	if s.deps.Comics != nil {
+		comicFeed := func(path string, build func(r *http.Request, req opds.Request) (opds.Feed, error)) {
+			feed(path, public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+				req.Kind = catalog.LibraryKindComics
+				return build(r, req)
+			})
+		}
+		comicFeed("/comics", func(r *http.Request, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.ComicRoot(r.Context(), req)
+		})
+		comicFeed("/comics/new", func(r *http.Request, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.NewFeed(r.Context(), req)
+		})
+		comicFeed("/comics/titles", func(r *http.Request, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.TitlesFeed(r.Context(), req)
+		})
+		comicFeed("/comics/series", func(r *http.Request, req opds.Request) (opds.Feed, error) {
+			return s.deps.OPDS.ComicSeriesList(r.Context(), req)
+		})
+		feed("/comics/series/{id}", public, func(r *http.Request, _ uuid.UUID, req opds.Request) (opds.Feed, error) {
+			id, err := uuid.Parse(r.PathValue("id"))
+			if err != nil {
+				return opds.Feed{}, opds.ErrNotFound
+			}
+			return s.deps.OPDS.ComicSeriesFeed(r.Context(), id, req)
+		})
+	}
 	mux.HandleFunc("GET "+base+"/publications/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s.serveOPDSPublication(w, r, v2)
 	})

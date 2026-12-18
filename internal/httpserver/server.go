@@ -9,7 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -124,13 +126,17 @@ type MaintenanceReporter interface {
 // nil-зависимость означает, что соответствующая группа маршрутов
 // не регистрируется (см. Server.routes).
 type Dependencies struct {
-	Catalog     *catalog.Service
-	Importer    Importer
-	Search      PublicationSearcher
-	Content     ContentService
-	Origin      OriginService
-	Covers      CoverService
-	BookImages  BookImageService
+	Catalog    *catalog.Service
+	Importer   Importer
+	Search     PublicationSearcher
+	Content    ContentService
+	Origin     OriginService
+	Covers     CoverService
+	BookImages BookImageService
+	// Comics — навигация по комиксным сериям и манифест читалки (M5).
+	Comics ComicService
+	// ComicPages — выдача отдельных страниц комикс-архивов (M5).
+	ComicPages  ComicPageService
 	Maintenance MaintenanceReporter
 	// ReadingState — личные данные чтения (прогресс, статусы, история);
 	// nil — маршруты /api/v1/reading/* не регистрируются.
@@ -212,6 +218,8 @@ var streamingPaths = map[string]bool{
 	"/api/v1/publications/file":     true,
 	"/api/v1/publications/cover":    true,
 	"/api/v1/publications/resource": true,
+	"/api/v1/comics/page":           true,
+	"/api/v1/comics/manifest":       true,
 	"/api/v1/sync/events":           true,
 }
 
@@ -224,6 +232,8 @@ var timeoutExemptPaths = map[string]bool{
 	"/api/v1/publications/file":      true,
 	"/api/v1/publications/cover":     true,
 	"/api/v1/publications/resource":  true,
+	"/api/v1/comics/page":            true,
+	"/api/v1/comics/manifest":        true,
 	"/api/v1/libraries/stats":        true,
 	"/api/v1/libraries/publications": true,
 	"/api/v1/sync/events":            true,
@@ -374,6 +384,15 @@ func (s *Server) routes() {
 	}
 	if s.deps.BookImages != nil {
 		s.mux.HandleFunc("GET /api/v1/publications/resource", s.requireAuth(s.handleBookResources))
+	}
+	if s.deps.Comics != nil && s.deps.Users != nil {
+		s.mux.HandleFunc("GET /api/v1/comics/series", s.requireAuth(s.handleListComicSeries))
+		s.mux.HandleFunc("GET /api/v1/comics/publishers", s.requireAuth(s.handleListComicPublishers))
+		s.mux.HandleFunc("GET /api/v1/comics/series/detail", s.requireAuth(s.handleGetComicSeries))
+		s.mux.HandleFunc("GET /api/v1/comics/manifest", s.requireAuth(s.handleGetComicManifest))
+	}
+	if s.deps.ComicPages != nil {
+		s.mux.HandleFunc("GET /api/v1/comics/page", s.requireAuth(s.handleGetComicPage))
 	}
 	if s.deps.Maintenance != nil {
 		s.mux.HandleFunc("GET /api/v1/maintenance/status", s.requireAdmin(s.handleMaintenanceStatus))
@@ -841,6 +860,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Tags			search
 //	@Produce		json
 //	@Param			libraryId	query		[]string	false	"UUID библиотеки; параметр повторяется для нескольких библиотек (OR)"	collectionFormat(multi)
+//	@Param			kind		query		string		false	"Тип библиотеки"	Enums(books,comics)
 //	@Param			page		query		int			false	"Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует линейно с номером страницы — для последовательного листания используйте cursor"	minimum(1)
 //	@Param			cursor		query		string		false	"Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах"
 //	@Param			pageSize	query		int			false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
@@ -924,7 +944,7 @@ func (s *Server) handleSearchPublications(w http.ResponseWriter, r *http.Request
 //	@Produce		octet-stream
 //	@Param			fileId	query	string	true	"UUID media-файла из publication.file.id"
 //	@Param			format	query	string	false	"Ожидаемый формат; должен совпадать с форматом файла"
-//	@Param			convert	query	string	false	"Конвертация на лету: fb2 (пока поддерживается только из txt и md)"
+//	@Param			convert	query	string	false	"Конвертация: fb2 (из txt/md) или cbz (из cbz/cbr/cb7/zip/rar/7z)"
 //	@Success		200	{file}	binary	"Содержимое файла"
 //	@Failure		400	{object}	ErrorResponse
 //	@Failure		404	{object}	ErrorResponse
@@ -944,8 +964,12 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 		return
 	}
 	convertTo := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("convert")))
-	if convertTo != "" && convertTo != "fb2" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert currently supports only \"fb2\""})
+	if convertTo != "" && convertTo != "fb2" && convertTo != "cbz" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert supports only \"fb2\" and \"cbz\""})
+		return
+	}
+	if convertTo == "cbz" {
+		s.serveConvertedCBZ(w, r, fileID)
 		return
 	}
 
@@ -1008,6 +1032,51 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 	if _, err := io.Copy(w, file.Reader); err != nil {
 		s.logger.Error("stream publication file", "file_id", fileID, "error", err)
 	}
+}
+
+// ComicCBZPreparer — подготовка комикс-архива к выдаче как CBZ.
+type ComicCBZPreparer interface {
+	PrepareComicCBZ(ctx context.Context, fileID uuid.UUID) (string, catalog.MediaFile, bool, error)
+}
+
+// serveConvertedCBZ отдаёт комикс-архив (в т.ч. RAR/7z) как ZIP (CBZ):
+// браузерная читалка и DownloadManager работают только с ZIP-контейнером.
+// RAR/7z перепаковываются в дисковый кэш, откуда файл отдаётся с Range.
+func (s *Server) serveConvertedCBZ(w http.ResponseWriter, r *http.Request, fileID uuid.UUID) {
+	preparer, ok := s.deps.Content.(ComicCBZPreparer)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert=cbz is not supported"})
+		return
+	}
+	preparedPath, mediaFile, _, err := preparer.PrepareComicCBZ(r.Context(), fileID)
+	if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return
+		case errors.Is(err, catalog.ErrMediaFileNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "media file not found"})
+		case errors.Is(err, content.ErrFileUnavailable):
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
+		default:
+			s.writeCatalogError(w, err, "prepare CBZ for download")
+		}
+		return
+	}
+	handle, err := os.Open(preparedPath)
+	if err != nil {
+		s.writeCatalogError(w, err, "open prepared CBZ")
+		return
+	}
+	defer handle.Close()
+	stat, err := handle.Stat()
+	if err != nil {
+		s.writeCatalogError(w, err, "stat prepared CBZ")
+		return
+	}
+	name := strings.TrimSuffix(path.Base(filepath.ToSlash(mediaFile.RelativePath)), path.Ext(mediaFile.RelativePath)) + ".cbz"
+	w.Header().Set("Content-Type", "application/vnd.comicbook+zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	http.ServeContent(w, r, name, stat.ModTime(), handle)
 }
 
 // serveConvertedFB2 отдаёт TXT/Markdown-публикацию как FB2, сконвертированный
@@ -1316,6 +1385,7 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 
 	query := catalog.PublicationQuery{
 		LibraryIDs:       libraryIDs,
+		Kind:             catalog.LibraryKind(queryValues.Get("kind")),
 		Search:           queryValues.Get("query"),
 		Formats:          queryValues["format"],
 		Languages:        queryValues["language"],

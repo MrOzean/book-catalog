@@ -61,6 +61,6 @@
     <td><nz-tag nzColor="red">{{ issue.code }}</nz-tag></td>
     <td class="issues__path">{{ issue.path }}</td>
     <td class="issues__message">{{ issue.message || '—' }}</td>
-    <td>{{ issue.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
+    <td>{{ issue.createdAt | bcDate: 'dd.MM.yyyy HH:mm:ss' }}</td>
   </ng-template>
 </bc-data-table>

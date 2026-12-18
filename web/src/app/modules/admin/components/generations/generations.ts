@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -10,6 +9,7 @@ import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_ImportGeneration } from '@app/api/generated/models/catalog_ImportGeneration';
 import { ImportsService } from '@app/api/generated/services/ImportsService';
+import { BcDatePipe } from '@app/services/i18n/date.pipe';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
@@ -28,7 +28,7 @@ const STATUS_COLORS: Record<string, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-generations',
   imports: [
-    DatePipe,
+    BcDatePipe,
     TranslocoPipe,
     NzButtonComponent,
     NzIconDirective,

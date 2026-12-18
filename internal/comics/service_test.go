@@ -1,0 +1,132 @@
+package comics
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"bookcatalog/internal/catalog"
+	catalogcomics "bookcatalog/internal/catalog/comics"
+	"bookcatalog/internal/reading"
+)
+
+type fakeComicRepo struct {
+	series catalog.ComicSeries
+	issues []catalog.Publication
+}
+
+func (f fakeComicRepo) ListPublicationsByIDs(_ context.Context, ids []uuid.UUID) ([]catalog.Publication, error) {
+	for _, issue := range f.issues {
+		if issue.ID == ids[0] {
+			return []catalog.Publication{issue}, nil
+		}
+	}
+	return nil, nil
+}
+func (f fakeComicRepo) ListComicSeries(_ context.Context, _ catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error) {
+	return catalog.ComicSeriesPage{Items: []catalog.ComicSeries{f.series}, Total: 1}, nil
+}
+func (f fakeComicRepo) GetComicSeries(_ context.Context, _ uuid.UUID) (catalog.ComicSeries, error) {
+	return f.series, nil
+}
+func (f fakeComicRepo) ListComicSeriesIssues(_ context.Context, _ uuid.UUID) ([]catalog.Publication, error) {
+	return f.issues, nil
+}
+func (f fakeComicRepo) ListComicPublishers(_ context.Context, _ uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
+	return []catalog.ComicPublisherFacet{{Name: "Marvel", SeriesCount: 1, IssuesCount: 4}}, nil
+}
+
+type fakePageIndex struct {
+	index *catalogcomics.PageIndex
+	pubID uuid.UUID
+}
+
+func (f fakePageIndex) GetComicIndex(_ context.Context, _ uuid.UUID) (*catalogcomics.PageIndex, catalog.MediaFile, uuid.UUID, error) {
+	return f.index, catalog.MediaFile{PublicationID: f.pubID}, uuid.Nil, nil
+}
+
+type fakeProgress struct {
+	read     map[uuid.UUID]struct{}
+	fraction map[uuid.UUID]reading.Progress
+}
+
+func (f fakeProgress) LastProgressByPublications(_ context.Context, _ uuid.UUID, _ []uuid.UUID) (map[uuid.UUID]reading.Progress, error) {
+	return f.fraction, nil
+}
+func (f fakeProgress) ReadSet(_ context.Context, _ uuid.UUID) (map[uuid.UUID]struct{}, error) {
+	return f.read, nil
+}
+
+func TestServiceSeriesDetailAndManifest(t *testing.T) {
+	seriesID := uuid.Must(uuid.NewV7())
+	libID := uuid.Must(uuid.NewV7())
+	userID := uuid.Must(uuid.NewV7())
+	mkIssue := func(num string, sortVal float64, special bool) catalog.Publication {
+		fileID := uuid.Must(uuid.NewV7())
+		return catalog.Publication{
+			ID:    uuid.Must(uuid.NewV7()),
+			Title: "Series #" + num,
+			File:  &catalog.MediaFile{ID: fileID, Format: "cbz"},
+			Comic: &catalog.ComicMetadata{SeriesID: &seriesID, Number: num, NumberSort: &sortVal, IsSpecial: special, PageCount: 10, ComicInfoJSON: `{}`},
+		}
+	}
+	i1 := mkIssue("21", 21, false)
+	i2 := mkIssue("22", 22, false)
+	i4 := mkIssue("24", 24, false)
+	i5 := mkIssue("SP1", 0, true)
+
+	progress := fakeProgress{
+		read: map[uuid.UUID]struct{}{i1.ID: {}, i2.ID: {}},
+		fraction: map[uuid.UUID]reading.Progress{
+			i4.ID: {Fraction: 0.4},
+		},
+	}
+	service := NewService(
+		fakeComicRepo{series: catalog.ComicSeries{ID: seriesID, LibraryID: libID, Name: "Series"}, issues: []catalog.Publication{i1, i2, i4, i5}},
+		fakePageIndex{
+			index: &catalogcomics.PageIndex{Pages: []catalog.ComicPage{{Index: 0, Name: "1.jpg"}, {Index: 1, Name: "2.jpg"}}},
+			pubID: i2.ID,
+		},
+		progress,
+	)
+
+	detail, err := service.GetSeries(context.Background(), seriesID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.MissingIssues) != 1 || detail.MissingIssues[0] != "23" {
+		t.Fatalf("MissingIssues = %v, want [23]", detail.MissingIssues)
+	}
+	if detail.ReadPages != 20 || detail.TotalPages != 40 {
+		t.Fatalf("pages = %d/%d, want 20/40", detail.ReadPages, detail.TotalPages)
+	}
+	if detail.NextUnreadID == nil || *detail.NextUnreadID != i4.File.ID {
+		t.Fatalf("NextUnreadID = %v, want %v", detail.NextUnreadID, i4.File.ID)
+	}
+
+	manifest, err := service.GetManifest(context.Background(), i2.File.ID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.PreviousFileID == nil || *manifest.PreviousFileID != i1.File.ID ||
+		manifest.NextFileID == nil || *manifest.NextFileID != i4.File.ID ||
+		manifest.NextUnreadFileID == nil || *manifest.NextUnreadFileID != i4.File.ID {
+		t.Fatalf("unexpected neighbours: %+v", manifest)
+	}
+	if len(manifest.Pages) != 2 {
+		t.Fatalf("pages = %d, want 2", len(manifest.Pages))
+	}
+}
+
+func TestFindMissingIssues(t *testing.T) {
+	if got := findMissingIssues([]float64{21, 22, 24}, 0); len(got) != 1 || got[0] != "23" {
+		t.Fatalf("internal gaps = %v, want [23]", got)
+	}
+	if got := findMissingIssues([]float64{2, 4}, 4); len(got) != 2 || got[0] != "1" || got[1] != "3" {
+		t.Fatalf("count-based gaps = %v, want [1 3]", got)
+	}
+	if got := findMissingIssues([]float64{25.5, 26}, 0); len(got) != 0 {
+		t.Fatalf("fractional issues = %v, want []", got)
+	}
+}

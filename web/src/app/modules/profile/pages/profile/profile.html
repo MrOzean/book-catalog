@@ -220,7 +220,7 @@
                       <span>{{ credential.name }}</span>
                       <span class="profile__subject">
                         @if (credential.lastUsedAt) {
-                          {{ credential.lastUsedAt | date: 'short' }}
+                          {{ credential.lastUsedAt | bcDate: 'short' }}
                         } @else {
                           {{ 'profile.opdsNeverUsed' | transloco }}
                         }

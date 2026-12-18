@@ -20,9 +20,11 @@ import (
 	"bookcatalog/internal/backup"
 	"bookcatalog/internal/bookimages"
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/comics"
 	"bookcatalog/internal/catalog/importing"
 	"bookcatalog/internal/catalog/search"
 	catalogstore "bookcatalog/internal/catalog/sqlite"
+	comicsservice "bookcatalog/internal/comics"
 	"bookcatalog/internal/config"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/covers"
@@ -307,11 +309,22 @@ func run() error {
 
 	catalogService := catalog.NewService(libraryStore, publicationStore)
 	contentService := content.NewService(publicationStore, libraryStore)
+	defer func() {
+		if err := contentService.Close(); err != nil {
+			logger.Error("close content service", "error", err)
+		}
+	}()
 	// Общий лимитер распаковок: обложки и ресурсы книг вместе не создают
 	// больше ExtractMaxParallel одновременных чтений архивов, чтобы на
 	// медленном диске (или во время импорта) запросы ждали очередь слота,
 	// а не конкурировали за диск.
 	extractLimiter := iolimit.New(cfg.ExtractMaxParallel)
+	contentService.SetComicPreparer(content.NewComicPreparer(
+		filepath.Join(cfg.CacheDir, "comics"),
+		int64(cfg.ComicCacheMaxMB)<<20,
+		comics.DefaultLimits(),
+		extractLimiter,
+	))
 	coverService := covers.NewService(
 		publicationStore,
 		contentService,
@@ -332,6 +345,7 @@ func run() error {
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
+		comics.Scanner{States: publicationStore},
 		importing.OSINPXScanner{},
 		searchService,
 	)
@@ -440,6 +454,7 @@ func run() error {
 		},
 	)
 	opdsService.SetReading(readingStateService)
+	opdsService.SetComicSeries(publicationStore)
 
 	webUI, err := webui.Handler()
 	if err != nil {
@@ -456,6 +471,8 @@ func run() error {
 			Origin:               contentService,
 			Covers:               coverService,
 			BookImages:           bookImagesService,
+			Comics:               comicsservice.NewService(publicationStore, contentService, readingStateService),
+			ComicPages:           contentService,
 			Maintenance:          maintenanceService,
 			ReadingState:         readingStateService,
 			Sync:                 syncService,

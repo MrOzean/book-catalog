@@ -51,7 +51,7 @@ func setupBrowseLibrary(t *testing.T) (
 	writeFile(t, filepath.Join(library.RootPath, "Alpha.fb2"), "one")
 	writeFile(t, filepath.Join(library.RootPath, "Beta.fb2"), "two")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}

@@ -247,6 +247,278 @@
                 }
             }
         },
+        "/api/v1/comics/manifest": {
+            "get": {
+                "description": "Возвращает упорядоченный список страниц архива без их байтов, направление чтения и соседние выпуски.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Манифест читалки комикса",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID media-файла архива",
+                        "name": "fileId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ComicManifest"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/comics/page": {
+            "get": {
+                "description": "Отдаёт изображение одной страницы архива по её порядковому индексу в естественном порядке чтения. Не загружает архив целиком.",
+                "produces": [
+                    "image/jpeg"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Страница комикса",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID media-файла архива",
+                        "name": "fileId",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Индекс страницы (0-based)",
+                        "name": "page",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/comics/publishers": {
+            "get": {
+                "description": "Возвращает список издателей с числом серий и доступных выпусков.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Издатели комиксов",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID комикс-библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ComicPublishersResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/comics/series": {
+            "get": {
+                "description": "Возвращает серии комиксов и манги с фильтрами по библиотекам, издателю и названию.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Список комиксных серий",
+                "parameters": [
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "UUID комикс-библиотек",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Поиск по названию серии",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Издатель",
+                        "name": "publisher",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ComicSeriesPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/comics/series/detail": {
+            "get": {
+                "description": "Возвращает серию, выпуски в порядке чтения, тома, недостающие номера и личный прогресс.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Карточка комиксной серии",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID серии",
+                        "name": "seriesId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ComicSeriesDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/genres": {
             "get": {
                 "description": "Возвращает группы (только навигация) и листовые жанры с локализованными названиями и алиасами по умолчанию.",
@@ -2564,7 +2836,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "Конвертация на лету: fb2 (пока поддерживается только из txt и md)",
+                        "description": "Конвертация: fb2 (из txt/md) или cbz (из cbz/cbr/cb7/zip/rar/7z)",
                         "name": "convert",
                         "in": "query"
                     }
@@ -3523,6 +3795,16 @@
                         "collectionFormat": "multi",
                         "description": "UUID библиотеки; параметр повторяется для нескольких библиотек (OR)",
                         "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "books",
+                            "comics"
+                        ],
+                        "type": "string",
+                        "description": "Тип библиотеки",
+                        "name": "kind",
                         "in": "query"
                     },
                     {
@@ -4621,6 +4903,322 @@
                 }
             }
         },
+        "catalog.ComicIssueKind": {
+            "type": "string",
+            "enum": [
+                "regular",
+                "special",
+                "annual",
+                "one_shot",
+                "tpb",
+                "omnibus",
+                "extra",
+                "artbook"
+            ],
+            "x-enum-varnames": [
+                "ComicIssueRegular",
+                "ComicIssueSpecial",
+                "ComicIssueAnnual",
+                "ComicIssueOneShot",
+                "ComicIssueTPB",
+                "ComicIssueOmnibus",
+                "ComicIssueExtra",
+                "ComicIssueArtbook"
+            ]
+        },
+        "catalog.ComicIssueProgress": {
+            "type": "object",
+            "properties": {
+                "fraction": {
+                    "type": "number"
+                },
+                "isRead": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "catalog.ComicManifest": {
+            "type": "object",
+            "properties": {
+                "chapter": {
+                    "type": "string"
+                },
+                "fileId": {
+                    "type": "string"
+                },
+                "issueKind": {
+                    "$ref": "#/definitions/catalog.ComicIssueKind"
+                },
+                "nextFileId": {
+                    "type": "string"
+                },
+                "nextUnreadFileId": {
+                    "type": "string"
+                },
+                "number": {
+                    "type": "string"
+                },
+                "pages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicPage"
+                    }
+                },
+                "previousFileId": {
+                    "type": "string"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "readingDirection": {
+                    "$ref": "#/definitions/catalog.ComicReadingDirection"
+                },
+                "seriesId": {
+                    "type": "string"
+                },
+                "seriesName": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ComicMetadata": {
+            "type": "object",
+            "properties": {
+                "ageRating": {
+                    "type": "string"
+                },
+                "chapter": {
+                    "type": "string"
+                },
+                "chapterSort": {
+                    "type": "number"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "imprint": {
+                    "type": "string"
+                },
+                "isSpecial": {
+                    "type": "boolean"
+                },
+                "issueKind": {
+                    "$ref": "#/definitions/catalog.ComicIssueKind"
+                },
+                "number": {
+                    "type": "string"
+                },
+                "numberSort": {
+                    "type": "number"
+                },
+                "pageCount": {
+                    "type": "integer"
+                },
+                "parserVersion": {
+                    "type": "integer"
+                },
+                "publicationId": {
+                    "type": "string"
+                },
+                "publisher": {
+                    "type": "string"
+                },
+                "readingDirection": {
+                    "$ref": "#/definitions/catalog.ComicReadingDirection"
+                },
+                "seriesId": {
+                    "type": "string"
+                },
+                "sortKey": {
+                    "type": "string"
+                },
+                "storyArc": {
+                    "type": "string"
+                },
+                "storyArcNumber": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "string"
+                },
+                "volumeSort": {
+                    "type": "number"
+                }
+            }
+        },
+        "catalog.ComicPage": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string"
+                },
+                "height": {
+                    "type": "integer"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "width": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.ComicPublisherFacet": {
+            "type": "object",
+            "properties": {
+                "issuesCount": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "seriesCount": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.ComicReadingDirection": {
+            "type": "string",
+            "enum": [
+                "ltr",
+                "rtl"
+            ],
+            "x-enum-varnames": [
+                "ComicReadingLTR",
+                "ComicReadingRTL"
+            ]
+        },
+        "catalog.ComicSeries": {
+            "type": "object",
+            "properties": {
+                "ageRating": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "folderPath": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "imprint": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "localizedName": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "publisher": {
+                    "type": "string"
+                },
+                "sortName": {
+                    "type": "string"
+                },
+                "sourceKey": {
+                    "type": "string"
+                },
+                "startingYear": {
+                    "type": "integer"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "catalog.ComicSeriesDetail": {
+            "type": "object",
+            "properties": {
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicSeriesIssue"
+                    }
+                },
+                "missingIssues": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "nextUnreadFileId": {
+                    "type": "string"
+                },
+                "readPages": {
+                    "type": "integer"
+                },
+                "series": {
+                    "$ref": "#/definitions/catalog.ComicSeries"
+                },
+                "totalPages": {
+                    "type": "integer"
+                },
+                "volumes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "catalog.ComicSeriesIssue": {
+            "type": "object",
+            "properties": {
+                "progress": {
+                    "$ref": "#/definitions/catalog.ComicIssueProgress"
+                },
+                "publication": {
+                    "$ref": "#/definitions/catalog.Publication"
+                }
+            }
+        },
+        "catalog.ComicSeriesPage": {
+            "type": "object",
+            "properties": {
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicSeries"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "pageSize": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "catalog.Contributor": {
             "type": "object",
             "properties": {
@@ -5017,6 +5615,9 @@
                     "items": {
                         "$ref": "#/definitions/catalog.Contributor"
                     }
+                },
+                "comic": {
+                    "$ref": "#/definitions/catalog.ComicMetadata"
                 },
                 "createdAt": {
                     "type": "string"
@@ -5666,6 +6267,17 @@
                 },
                 "newPassword": {
                     "type": "string"
+                }
+            }
+        },
+        "httpserver.ComicPublishersResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicPublisherFacet"
+                    }
                 }
             }
         },

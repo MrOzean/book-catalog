@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/i18n"
 )
 
@@ -158,6 +159,8 @@ type Request struct {
 	// V2 переключает построение ссылок на префикс /opds/v2 и медиа-типы
 	// OPDS 2.0.
 	V2 bool
+	// Kind ограничивает ленту типом библиотеки ("comics" для комиксных веток).
+	Kind catalog.LibraryKind
 }
 
 // prefix возвращает корневой путь каталога для текущей версии OPDS.

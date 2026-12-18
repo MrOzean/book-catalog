@@ -38,6 +38,7 @@ npx ng test --watch=false          # в web/: тесты UI
 | Аннотации чтения: модель, API, валидация | [docs/agents/annotations.md](docs/agents/annotations.md) |
 | Синхронизация (сервер): `sync_journal`, pull/push, идемпотентность, конфликты, SSE | [docs/agents/sync.md](docs/agents/sync.md) |
 | Полки и умные списки, фильтр `readingStatus` | [docs/agents/shelves.md](docs/agents/shelves.md) |
+| Комиксы и манга (M5): сканер, ComicInfo, профили, страницы и API | [docs/agents/comics.md](docs/agents/comics.md) |
 | Жанры: `genres.sqlite`, резолвер, денормализация, админский API | [docs/agents/genres.md](docs/agents/genres.md) |
 | Обогащение файлов и аннотации публикаций | [docs/agents/enrich.md](docs/agents/enrich.md) |
 | Аутентификация, OIDC, `user_identities` | [docs/agents/auth.md](docs/agents/auth.md) |

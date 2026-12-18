@@ -28,6 +28,7 @@ const (
 	defaultAPITimeout              = 30 * time.Second
 	defaultExtractTimeout          = 60 * time.Second
 	defaultExtractMaxParallel      = 2
+	defaultComicCacheMaxMB         = 2048
 	defaultEnrichArchiveWorkers    = 4
 	defaultBackgroundMaxCPUPercent = 25
 	defaultImportChunkSize         = 5000
@@ -60,6 +61,10 @@ type Config struct {
 	// одновременно: лишние запросы ждут слот, не забивая диск.
 	ExtractTimeout     time.Duration
 	ExtractMaxParallel int
+	// ComicCacheMaxMB — лимит дискового кэша подготовленных CBZ
+	// (перепаковка CBR/CB7 для случайного доступа и офлайн-чтения в
+	// браузере), МБ. BOOKCATALOG_COMIC_CACHE_MAX_MB.
+	ComicCacheMaxMB int
 
 	// EnrichArchiveWorkers — сколько архивов фоновая задача library.enrich
 	// (хэши + аннотации) распаковывает одновременно: один воркер = один
@@ -170,6 +175,7 @@ func load(getenv func(string) string) (Config, error) {
 		APITimeout:              defaultAPITimeout,
 		ExtractTimeout:          defaultExtractTimeout,
 		ExtractMaxParallel:      defaultExtractMaxParallel,
+		ComicCacheMaxMB:         defaultComicCacheMaxMB,
 		EnrichArchiveWorkers:    defaultEnrichArchiveWorkers,
 		BackgroundMaxCPUPercent: defaultBackgroundMaxCPUPercent,
 		ImportChunkSize:         defaultImportChunkSize,
@@ -231,6 +237,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_EXTRACT_MAX_PARALLEL must be a positive number")
 		}
 		cfg.ExtractMaxParallel = parallel
+	}
+
+	if value := getenv("BOOKCATALOG_COMIC_CACHE_MAX_MB"); value != "" {
+		size, err := strconv.Atoi(value)
+		if err != nil || size < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_COMIC_CACHE_MAX_MB must be a positive number")
+		}
+		cfg.ComicCacheMaxMB = size
 	}
 
 	if value := getenv("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS"); value != "" {
@@ -356,6 +370,7 @@ func load(getenv func(string) string) (Config, error) {
 		"api_timeout", cfg.APITimeout,
 		"extract_timeout", cfg.ExtractTimeout,
 		"extract_max_parallel", cfg.ExtractMaxParallel,
+		"comic_cache_max_mb", cfg.ComicCacheMaxMB,
 		"enrich_archive_workers", cfg.EnrichArchiveWorkers,
 		"background_max_cpu_percent", cfg.BackgroundMaxCPUPercent,
 		"import_chunk_size", cfg.ImportChunkSize,

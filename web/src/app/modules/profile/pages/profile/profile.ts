@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -24,6 +23,7 @@ import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { ConfirmationMode, ConfirmationPrefs } from '@app/services/confirmation-prefs';
 import { DensityService } from '@app/services/density.service';
+import { BcDatePipe } from '@app/services/i18n/date.pipe';
 import { LanguageCode, LanguageService } from '@app/services/i18n/language.service';
 import {
   ViewStateArea,
@@ -47,7 +47,7 @@ import { copyToClipboard, generateOPDSPassphrase, generateOPDSPassword } from '.
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-profile',
   imports: [
-    DatePipe,
+    BcDatePipe,
     FormsModule,
     TranslocoPipe,
     NzAlertComponent,

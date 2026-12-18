@@ -99,9 +99,12 @@ services/                    — публичные сервисы прилож�
                                не живут в modules/reader; исходящие правки идут через
                                outbox SyncGateway (HLC/tombstone/LWW)
   i18n/                      — language.service (ru/en, localStorage, синхрон с zorro-локалью),
-                               transloco-loader (fetch /i18n/<lang>.json); выбор языка
-                               авторизованного пользователя дополнительно сохраняется в профиль
-                               через user-settings (приоритет над localStorage при входе)
+                               transloco-loader (fetch /i18n/<lang>.json),
+                               date.pipe.ts (bcDate: formatDate по LanguageService.current,
+                               регистрирует locale-данные ru/en; в шаблонах вместо штатного date);
+                               выбор языка авторизованного пользователя дополнительно
+                               сохраняется в профиль через user-settings (приоритет над
+                               localStorage при входе)
   publication-filters/       — publication-filters.ts: общая модель PublicationFilters
                                (фильтры поиска публикаций), PUBLICATION_FILTER_KEYS,
                                PublicationFilterPatch и applyPublicationFilterPatch

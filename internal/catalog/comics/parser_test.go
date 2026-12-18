@@ -1,0 +1,162 @@
+package comics
+
+import (
+	"reflect"
+	"sort"
+	"testing"
+
+	"bookcatalog/internal/catalog"
+)
+
+func TestParseFileRealWorldCases(t *testing.T) {
+	cases := []struct {
+		name     string
+		profile  catalog.ParserProfile
+		path     string
+		series   string
+		volume   string
+		number   string
+		kind     catalog.ComicIssueKind
+		special  bool
+		title    string
+		dir      catalog.ComicReadingDirection
+		unparsed bool
+	}{
+		{
+			name:    "punisher v2 regular",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/(1987-1995) Punisher v2/Punisher 001.cbr",
+			series:  "Punisher", volume: "2", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "punisher v4 011a double shot",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/(2001-2004) Punisher v4/Punisher 011a (MK Double Shot 01).cbr",
+			series:  "Punisher", volume: "4", number: "11a",
+			kind: catalog.ComicIssueSpecial, special: true, title: "MK Double Shot 01",
+			dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "punisher v5 annual 2009",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/(2009-2010) Punisher v5 + Franken-Castle/Punisher 009a (Annual 2009).cbr",
+			series:  "Punisher", volume: "5", number: "9a",
+			kind: catalog.ComicIssueAnnual, special: true,
+			dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "punisher v8 legacy",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/(2017-2018) Punisher v8 Legacy/Punisher 218.cbr",
+			series:  "Punisher", volume: "8", number: "218",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "punisher red band",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/(2025) Punisher Red Band/Punisher Red Band 001.cbr",
+			series:  "Punisher Red Band", volume: "", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "injustice year 1",
+			profile: catalog.ParserProfileComic,
+			path:    "DC/Injustice/Injustice Year 1.cbr",
+			series:  "Injustice", volume: "1", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "berserk chapter A0",
+			profile: catalog.ParserProfileManga,
+			path:    "Miura Kentarou - Berserk/Vol.01/Berserk Chapter A0.zip",
+			series:  "Miura Kentarou - Berserk", volume: "1", number: "A0",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "berserk chapter O0 parens",
+			profile: catalog.ParserProfileManga,
+			path:    "Miura Kentarou - Berserk/Vol.05/Berserk Chapter (O0).zip",
+			series:  "Miura Kentarou - Berserk", volume: "5", number: "O0",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "berserk chapter 001",
+			profile: catalog.ParserProfileManga,
+			path:    "Miura Kentarou - Berserk/Vol.05/Berserk Chapter 001.zip",
+			series:  "Miura Kentarou - Berserk", volume: "5", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "onepunchman ch24.1 extra",
+			profile: catalog.ParserProfileManga,
+			path:    "Onepunchman/Onepunchman_Vol04/Onepunchman_Vol04_Ch24.1 [Extra] [Уроборос].zip",
+			series:  "Onepunchman", volume: "4", number: "24.1",
+			kind: catalog.ComicIssueExtra, special: true,
+			dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "comic vine priority",
+			profile: catalog.ParserProfileComicVine,
+			path:    "Comics/Some Folder/Some Book 12.cbz",
+			series:  "Real Series",
+			kind:    catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var info *ComicInfo
+			if tc.profile == catalog.ParserProfileComicVine {
+				info = &ComicInfo{Series: tc.series, Volume: "1"}
+			}
+			got := ParseFile(tc.profile, tc.path, info)
+			if got.SeriesName != tc.series {
+				t.Errorf("SeriesName = %q, want %q", got.SeriesName, tc.series)
+			}
+			if tc.volume != "" && got.Volume != tc.volume {
+				t.Errorf("Volume = %q, want %q", got.Volume, tc.volume)
+			}
+			if tc.number != "" && got.Number != tc.number {
+				t.Errorf("Number = %q, want %q", got.Number, tc.number)
+			}
+			if got.IssueKind != tc.kind {
+				t.Errorf("IssueKind = %q, want %q", got.IssueKind, tc.kind)
+			}
+			if got.IsSpecial != tc.special {
+				t.Errorf("IsSpecial = %v, want %v", got.IsSpecial, tc.special)
+			}
+			if tc.title != "" && got.Title != tc.title {
+				t.Errorf("Title = %q, want %q", got.Title, tc.title)
+			}
+			if got.ReadingDir != tc.dir {
+				t.Errorf("ReadingDir = %q, want %q", got.ReadingDir, tc.dir)
+			}
+			if got.Unparsed != tc.unparsed {
+				t.Errorf("Unparsed = %v, want %v", got.Unparsed, tc.unparsed)
+			}
+		})
+	}
+}
+
+func TestBuildSortKeyOrdering(t *testing.T) {
+	paths := []string{
+		"S/S 10.cbz",
+		"S/S 2.cbz",
+		"S/S 011a (MK Double Shot 01).cbz",
+		"S/S 11.cbz",
+		"S/S 1.cbz",
+	}
+	matches := make([]FileMatch, len(paths))
+	for i, p := range paths {
+		matches[i] = ParseFile(catalog.ParserProfileComic, p, nil)
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		return BuildSortKey(matches[i]) < BuildSortKey(matches[j])
+	})
+	got := []string{matches[0].Number, matches[1].Number, matches[2].Number, matches[3].Number, matches[4].Number}
+	want := []string{"1", "2", "10", "11", "11a"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reading order = %v, want %v", got, want)
+	}
+}

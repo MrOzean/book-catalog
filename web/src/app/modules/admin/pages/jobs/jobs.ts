@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -21,6 +20,7 @@ import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { JobsService } from '@app/api/generated/services/JobsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { formatBytes } from '@app/services/format';
+import { BcDatePipe } from '@app/services/i18n/date.pipe';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
@@ -88,7 +88,7 @@ export function jobsFiltersToParams(filters: JobsFilters): Record<string, string
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-jobs',
   imports: [
-    DatePipe,
+    BcDatePipe,
     FormsModule,
     TranslocoPipe,
     NzButtonComponent,

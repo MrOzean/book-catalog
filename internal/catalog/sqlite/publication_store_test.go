@@ -56,7 +56,7 @@ func TestFolderImportPublishesAndPreservesPublicationIdentity(t *testing.T) {
 	writeFile(t, filepath.Join(library.RootPath, "nested", "Second Book.epub"), "two")
 	writeFile(t, filepath.Join(library.RootPath, "ignored.doc"), "ignore")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	firstResult, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err != nil {
 		t.Fatalf("first ImportLibrary() error = %v", err)
@@ -190,7 +190,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
   </description>
 </FictionBook>`)
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}
@@ -224,7 +224,7 @@ func TestFolderImportStoresParsedMetadataAndAuthors(t *testing.T) {
 
 	authorSearch, err := importer.ListPublications(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		Search:    "Иван Петров",
+		Search:     "Иван Петров",
 	})
 	if err != nil {
 		t.Fatalf("author search error = %v", err)
@@ -334,7 +334,7 @@ func TestFolderImportPersistsScanIssues(t *testing.T) {
 	writeFile(t, filepath.Join(library.RootPath, "valid.fb2"), `<?xml version="1.0"?><FictionBook><description><title-info><book-title>Valid</book-title><author><first-name>Old</first-name><last-name>Author</last-name></author></title-info></description></FictionBook>`)
 	writeFile(t, filepath.Join(library.RootPath, "broken.fb2"), "not xml")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	result, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
@@ -473,15 +473,15 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 		writeFile(t, filepath.Join(library.RootPath, name), name)
 	}
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}
 
 	firstPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		Page:      1,
-		PageSize:  2,
+		Page:       1,
+		PageSize:   2,
 	})
 	if err != nil {
 		t.Fatalf("first page error = %v", err)
@@ -492,8 +492,8 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 
 	secondPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		Page:      2,
-		PageSize:  2,
+		Page:       2,
+		PageSize:   2,
 	})
 	if err != nil {
 		t.Fatalf("second page error = %v", err)
@@ -507,8 +507,8 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 
 	cursorPage, err := importer.ListPublications(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		PageSize:  3,
-		Cursor:    firstPage.NextCursor,
+		PageSize:   3,
+		Cursor:     firstPage.NextCursor,
 	})
 	if err != nil {
 		t.Fatalf("cursor page error = %v", err)
@@ -522,9 +522,9 @@ func TestPublicationPaginationSupportsPageAndCursorModes(t *testing.T) {
 
 	_, err = importer.ListPublications(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		PageSize:  3,
-		Sort:      catalog.PublicationSortTitle,
-		Cursor:    firstPage.NextCursor,
+		PageSize:   3,
+		Sort:       catalog.PublicationSortTitle,
+		Cursor:     firstPage.NextCursor,
 	})
 	var validationErr catalog.ValidationError
 	if !errors.As(err, &validationErr) {
@@ -600,7 +600,7 @@ func TestFolderImportMarksMissingRootAsFailed(t *testing.T) {
 		t.Fatalf("Create(library) error = %v", err)
 	}
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	_, err = importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err == nil {
 		t.Fatal("ImportLibrary() error = nil, want scan error")

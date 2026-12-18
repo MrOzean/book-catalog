@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
@@ -19,6 +18,7 @@ import type { users_Role } from '@app/api/generated/models/users_Role';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { BcDatePipe } from '@app/services/i18n/date.pipe';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ScrollViewStateLocator } from '@app/services/navigation/view-state-locator';
@@ -42,7 +42,7 @@ const EMPTY_CREATE_FORM: CreateUserForm = { login: '', password: '', displayName
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-admin-users',
   imports: [
-    DatePipe,
+    BcDatePipe,
     FormsModule,
     TranslocoPipe,
     NzAlertComponent,

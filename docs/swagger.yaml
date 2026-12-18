@@ -98,6 +98,219 @@ definitions:
       num:
         type: integer
     type: object
+  catalog.ComicIssueKind:
+    enum:
+    - regular
+    - special
+    - annual
+    - one_shot
+    - tpb
+    - omnibus
+    - extra
+    - artbook
+    type: string
+    x-enum-varnames:
+    - ComicIssueRegular
+    - ComicIssueSpecial
+    - ComicIssueAnnual
+    - ComicIssueOneShot
+    - ComicIssueTPB
+    - ComicIssueOmnibus
+    - ComicIssueExtra
+    - ComicIssueArtbook
+  catalog.ComicIssueProgress:
+    properties:
+      fraction:
+        type: number
+      isRead:
+        type: boolean
+    type: object
+  catalog.ComicManifest:
+    properties:
+      chapter:
+        type: string
+      fileId:
+        type: string
+      issueKind:
+        $ref: '#/definitions/catalog.ComicIssueKind'
+      nextFileId:
+        type: string
+      nextUnreadFileId:
+        type: string
+      number:
+        type: string
+      pages:
+        items:
+          $ref: '#/definitions/catalog.ComicPage'
+        type: array
+      previousFileId:
+        type: string
+      publicationId:
+        type: string
+      readingDirection:
+        $ref: '#/definitions/catalog.ComicReadingDirection'
+      seriesId:
+        type: string
+      seriesName:
+        type: string
+      title:
+        type: string
+      volume:
+        type: string
+    type: object
+  catalog.ComicMetadata:
+    properties:
+      ageRating:
+        type: string
+      chapter:
+        type: string
+      chapterSort:
+        type: number
+      format:
+        type: string
+      imprint:
+        type: string
+      isSpecial:
+        type: boolean
+      issueKind:
+        $ref: '#/definitions/catalog.ComicIssueKind'
+      number:
+        type: string
+      numberSort:
+        type: number
+      pageCount:
+        type: integer
+      parserVersion:
+        type: integer
+      publicationId:
+        type: string
+      publisher:
+        type: string
+      readingDirection:
+        $ref: '#/definitions/catalog.ComicReadingDirection'
+      seriesId:
+        type: string
+      sortKey:
+        type: string
+      storyArc:
+        type: string
+      storyArcNumber:
+        type: string
+      volume:
+        type: string
+      volumeSort:
+        type: number
+    type: object
+  catalog.ComicPage:
+    properties:
+      format:
+        type: string
+      height:
+        type: integer
+      index:
+        type: integer
+      name:
+        type: string
+      size:
+        type: integer
+      width:
+        type: integer
+    type: object
+  catalog.ComicPublisherFacet:
+    properties:
+      issuesCount:
+        type: integer
+      name:
+        type: string
+      seriesCount:
+        type: integer
+    type: object
+  catalog.ComicReadingDirection:
+    enum:
+    - ltr
+    - rtl
+    type: string
+    x-enum-varnames:
+    - ComicReadingLTR
+    - ComicReadingRTL
+  catalog.ComicSeries:
+    properties:
+      ageRating:
+        type: string
+      createdAt:
+        type: string
+      folderPath:
+        type: string
+      id:
+        type: string
+      imprint:
+        type: string
+      language:
+        type: string
+      libraryId:
+        type: string
+      localizedName:
+        type: string
+      name:
+        type: string
+      publisher:
+        type: string
+      sortName:
+        type: string
+      sourceKey:
+        type: string
+      startingYear:
+        type: integer
+      summary:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  catalog.ComicSeriesDetail:
+    properties:
+      issues:
+        items:
+          $ref: '#/definitions/catalog.ComicSeriesIssue'
+        type: array
+      missingIssues:
+        items:
+          type: string
+        type: array
+      nextUnreadFileId:
+        type: string
+      readPages:
+        type: integer
+      series:
+        $ref: '#/definitions/catalog.ComicSeries'
+      totalPages:
+        type: integer
+      volumes:
+        items:
+          type: string
+        type: array
+    type: object
+  catalog.ComicSeriesIssue:
+    properties:
+      progress:
+        $ref: '#/definitions/catalog.ComicIssueProgress'
+      publication:
+        $ref: '#/definitions/catalog.Publication'
+    type: object
+  catalog.ComicSeriesPage:
+    properties:
+      hasMore:
+        type: boolean
+      items:
+        items:
+          $ref: '#/definitions/catalog.ComicSeries'
+        type: array
+      page:
+        type: integer
+      pageSize:
+        type: integer
+      total:
+        type: integer
+    type: object
   catalog.Contributor:
     properties:
       id:
@@ -370,6 +583,8 @@ definitions:
         items:
           $ref: '#/definitions/catalog.Contributor'
         type: array
+      comic:
+        $ref: '#/definitions/catalog.ComicMetadata'
       createdAt:
         type: string
       file:
@@ -796,6 +1011,13 @@ definitions:
         type: string
       newPassword:
         type: string
+    type: object
+  httpserver.ComicPublishersResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/catalog.ComicPublisherFacet'
+        type: array
     type: object
   httpserver.CreateGenreAliasRequest:
     properties:
@@ -1763,6 +1985,191 @@ paths:
       summary: Вход через OIDC
       tags:
       - auth
+  /api/v1/comics/manifest:
+    get:
+      description: Возвращает упорядоченный список страниц архива без их байтов, направление
+        чтения и соседние выпуски.
+      parameters:
+      - description: UUID media-файла архива
+        in: query
+        name: fileId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ComicManifest'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Манифест читалки комикса
+      tags:
+      - comics
+  /api/v1/comics/page:
+    get:
+      description: Отдаёт изображение одной страницы архива по её порядковому индексу
+        в естественном порядке чтения. Не загружает архив целиком.
+      parameters:
+      - description: UUID media-файла архива
+        in: query
+        name: fileId
+        required: true
+        type: string
+      - description: Индекс страницы (0-based)
+        in: query
+        minimum: 0
+        name: page
+        required: true
+        type: integer
+      produces:
+      - image/jpeg
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Страница комикса
+      tags:
+      - comics
+  /api/v1/comics/publishers:
+    get:
+      description: Возвращает список издателей с числом серий и доступных выпусков.
+      parameters:
+      - description: UUID комикс-библиотеки
+        in: query
+        name: libraryId
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ComicPublishersResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Издатели комиксов
+      tags:
+      - comics
+  /api/v1/comics/series:
+    get:
+      description: Возвращает серии комиксов и манги с фильтрами по библиотекам, издателю
+        и названию.
+      parameters:
+      - collectionFormat: csv
+        description: UUID комикс-библиотек
+        in: query
+        items:
+          type: string
+        name: libraryId
+        type: array
+      - description: Поиск по названию серии
+        in: query
+        name: search
+        type: string
+      - description: Издатель
+        in: query
+        name: publisher
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ComicSeriesPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Список комиксных серий
+      tags:
+      - comics
+  /api/v1/comics/series/detail:
+    get:
+      description: Возвращает серию, выпуски в порядке чтения, тома, недостающие номера
+        и личный прогресс.
+      parameters:
+      - description: UUID серии
+        in: query
+        name: seriesId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ComicSeriesDetail'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Карточка комиксной серии
+      tags:
+      - comics
   /api/v1/genres:
     get:
       description: Возвращает группы (только навигация) и листовые жанры с локализованными
@@ -3349,8 +3756,7 @@ paths:
         in: query
         name: format
         type: string
-      - description: 'Конвертация на лету: fb2 (пока поддерживается только из txt
-          и md)'
+      - description: 'Конвертация: fb2 (из txt/md) или cbz (из cbz/cbr/cb7/zip/rar/7z)'
         in: query
         name: convert
         type: string
@@ -4031,6 +4437,13 @@ paths:
           type: string
         name: libraryId
         type: array
+      - description: Тип библиотеки
+        enum:
+        - books
+        - comics
+        in: query
+        name: kind
+        type: string
       - description: Номер страницы; нельзя сочетать с cursor. OFFSET-пагинация деградирует
           линейно с номером страницы — для последовательного листания используйте
           cursor

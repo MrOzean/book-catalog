@@ -67,7 +67,7 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 	importer := importing.NewService(
 		libraryStore,
 		publicationStore,
-		importing.OSFolderScanner{}, importing.OSINPXScanner{}, searchService,
+		importing.OSFolderScanner{}, nil, importing.OSINPXScanner{}, searchService,
 	)
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
@@ -75,8 +75,8 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 
 	page, err := searchService.Search(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		Search:    "Хоруса",
-		PageSize:  10,
+		Search:     "Хоруса",
+		PageSize:   10,
 	})
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
@@ -117,8 +117,8 @@ func TestImportSyncsBleveIndexAndSearchHydratesFromSQLite(t *testing.T) {
 	}
 	afterReindex, err := searchService.Search(ctx, catalog.PublicationQuery{
 		LibraryIDs: []uuid.UUID{library.ID},
-		Search:    "Абнетт",
-		PageSize:  10,
+		Search:     "Абнетт",
+		PageSize:   10,
 	})
 	if err != nil {
 		t.Fatalf("Search() after reindex error = %v", err)

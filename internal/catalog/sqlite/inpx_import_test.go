@@ -66,7 +66,7 @@ func TestINPXImportFiltersByAvailability(t *testing.T) {
 		t.Fatalf("Create(library) error = %v", err)
 	}
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	result, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID})
 	if err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)

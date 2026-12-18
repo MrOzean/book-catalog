@@ -197,8 +197,13 @@ type Publication struct {
 	SeriesName        string        `json:"seriesName,omitempty"`
 	SeriesNumber      string        `json:"seriesNumber,omitempty"`
 	File              *MediaFile    `json:"file,omitempty"`
-	CreatedAt         time.Time     `json:"createdAt"`
-	UpdatedAt         time.Time     `json:"updatedAt"`
+	// ComicSeries и Comic заполняются комиксным сканером (M5). В JSON
+	// списка публикаций серия не дублируется, метаданные выпуска отдаются
+	// в карточке.
+	ComicSeries *ComicSeries   `json:"-"`
+	Comic       *ComicMetadata `json:"comic,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
 
 	// LibID — внешний идентификатор записи INPX (поле LIBID). Используется
 	// для адресации внешних обложек <coversPath>/<LIBID>.<ext>; в JSON не
@@ -212,7 +217,9 @@ type Publication struct {
 type PublicationQuery struct {
 	// LibraryIDs — фильтр по библиотекам (OR): пустой список — все библиотеки.
 	LibraryIDs []uuid.UUID
-	Search     string
+	// Kind — фильтр по типу библиотеки ("books" или "comics"; пусто — все).
+	Kind   LibraryKind
+	Search string
 	// SearchTitle/SearchAuthor/SearchContributor — условия расширенного
 	// поиска по конкретному полю (OpenSearch/OPDS): полнотекстовая
 	// токенизация как у Search, но только по полям названия или авторов.
@@ -297,6 +304,10 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 		return ValidationError(fmt.Sprintf("contributor query must be at most %d characters", MaxPublicationSearch))
 	}
 
+	query.Kind = LibraryKind(strings.ToLower(strings.TrimSpace(string(query.Kind))))
+	if query.Kind != "" && !query.Kind.valid() {
+		return ValidationError("kind must be \"books\" or \"comics\"")
+	}
 	var err error
 	if query.LibraryIDs, err = normalizeLibraryIDs(query.LibraryIDs); err != nil {
 		return err
@@ -687,6 +698,18 @@ const (
 	ScanIssueCodeINPXParse      ScanIssueCode = "inpx_parse_error"
 	ScanIssueCodeArchiveMissing ScanIssueCode = "archive_missing"
 	ScanIssueCodeDuplicate      ScanIssueCode = "duplicate_record"
+
+	// Коды комиксного сканера (M5).
+	ScanIssueCodeRootLevelFile        ScanIssueCode = "root_level_file"
+	ScanIssueCodeParallelSeriesDir    ScanIssueCode = "parallel_series_directory"
+	ScanIssueCodeMultipleSeriesInDir  ScanIssueCode = "multiple_series_in_directory"
+	ScanIssueCodeMetadataDirConflict  ScanIssueCode = "metadata_directory_conflict"
+	ScanIssueCodeUnparsedFilename     ScanIssueCode = "unparsed_filename"
+	ScanIssueCodeDuplicateIssueNumber ScanIssueCode = "duplicate_issue_number"
+	ScanIssueCodeMissingIssueNumber   ScanIssueCode = "missing_issue_number"
+	ScanIssueCodeArchiveReadError     ScanIssueCode = "archive_read_error"
+	ScanIssueCodeComicInfoParseError  ScanIssueCode = "comicinfo_parse_error"
+	ScanIssueCodeNoPages              ScanIssueCode = "no_pages"
 )
 
 // ScanIssue — запись о проблеме сканирования/импорта источника: файл или
@@ -860,18 +883,33 @@ func DefaultImportOptions() ImportOptions {
 }
 
 // NormalizedOptions приводит пользовательский запрос к нормализованным
-// опциям импорта: форматы в нижнем регистре без точки, без дубликатов,
-// только допустимые значения; не указанные поля заполняются значениями
-// по умолчанию.
+// опциям импорта книжной библиотеки.
 func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
-	options := DefaultImportOptions()
+	return request.NormalizedOptionsForKind(LibraryKindBooks)
+}
 
+// NormalizedOptionsForKind приводит запрос к опциям импорта для указанного
+// типа библиотеки: для книг — fb2/epub/txt/md, для комиксов — cbz/cbr/cb7
+// и обычные zip/rar/7z-архивы со сканами.
+func (request ImportLibraryRequest) NormalizedOptionsForKind(kind LibraryKind) (ImportOptions, error) {
+	options := DefaultImportOptions()
+	if kind == LibraryKindComics {
+		options.Formats = []string{"cbz", "cbr", "cb7", "zip", "rar", "7z"}
+	}
+
+	allowed := make(map[string]struct{}, len(options.Formats))
+	for _, format := range options.Formats {
+		allowed[format] = struct{}{}
+	}
 	if len(request.Options.Formats) != 0 {
 		formats := make([]string, 0, len(request.Options.Formats))
 		seen := make(map[string]struct{}, len(request.Options.Formats))
 		for _, format := range request.Options.Formats {
 			format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(format)), ".")
-			if format != "fb2" && format != "epub" && format != "txt" && format != "md" {
+			if _, ok := allowed[format]; !ok {
+				if kind == LibraryKindComics {
+					return ImportOptions{}, ValidationError("comic formats support only \"cbz\", \"cbr\", \"cb7\", \"zip\", \"rar\" and \"7z\"")
+				}
 				return ImportOptions{}, ValidationError("formats currently support only \"fb2\", \"epub\", \"txt\" and \"md\"")
 			}
 			if _, duplicate := seen[format]; duplicate {

@@ -200,6 +200,41 @@ func (service *Service) Search(
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		return catalog.PublicationPage{}, err
 	}
+	if query.Kind != "" && service.libraries != nil {
+		// Тип библиотеки сворачивается в список её UUID: фильтрация по
+		// libraryId поддерживается и SQLite-browse, и существующими
+		// Bleve-индексами без миграции схемы.
+		libraries, err := service.libraries.List(ctx)
+		if err != nil {
+			return catalog.PublicationPage{}, fmt.Errorf("list libraries for kind filter: %w", err)
+		}
+		matching := make(map[uuid.UUID]struct{}, len(libraries))
+		for _, library := range libraries {
+			if library.Kind == query.Kind {
+				matching[library.ID] = struct{}{}
+			}
+		}
+		if len(query.LibraryIDs) == 0 {
+			for id := range matching {
+				query.LibraryIDs = append(query.LibraryIDs, id)
+			}
+		} else {
+			filtered := make([]uuid.UUID, 0, len(query.LibraryIDs))
+			for _, id := range query.LibraryIDs {
+				if _, ok := matching[id]; ok {
+					filtered = append(filtered, id)
+				}
+			}
+			query.LibraryIDs = filtered
+		}
+		if len(query.LibraryIDs) == 0 {
+			return catalog.PublicationPage{
+				Items:    []catalog.Publication{},
+				Page:     query.Page,
+				PageSize: query.PageSize,
+			}, nil
+		}
+	}
 
 	// Персональный фильтр hideRead. SQLite-browse пути получают read-set
 	// pushdown'ом NOT IN (листинг остаётся миллисекундным); Bleve-пути —

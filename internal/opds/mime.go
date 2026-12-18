@@ -28,6 +28,14 @@ func FormatMIME(format string) string {
 		return "application/vnd.comicbook+zip"
 	case "cbr":
 		return "application/vnd.comicbook-rar"
+	case "cb7":
+		return "application/vnd.comicbook+7z"
+	case "zip":
+		return "application/zip"
+	case "rar":
+		return "application/x-rar-compressed"
+	case "7z":
+		return "application/x-7z-compressed"
 	default:
 		return "application/octet-stream"
 	}

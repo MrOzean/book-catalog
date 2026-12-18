@@ -15,10 +15,10 @@
     }
     <p class="reading-row__meta">
       @if (row().statusUpdatedAt) {
-      {{ 'reading.statusSince' | transloco: { date: row().statusUpdatedAt | date: 'dd.MM.yyyy' } }}
+      {{ 'reading.statusSince' | transloco: { date: row().statusUpdatedAt | bcDate: 'dd.MM.yyyy' } }}
       }
       @if (row().sessionAt) {
-      {{ 'reading.lastRead' | transloco: { date: row().sessionAt | date: 'dd.MM.yyyy HH:mm' } }}
+      {{ 'reading.lastRead' | transloco: { date: row().sessionAt | bcDate: 'dd.MM.yyyy HH:mm' } }}
       }
     </p>
     @if (row().fraction !== undefined || row().sessionFraction !== undefined) {

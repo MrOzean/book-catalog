@@ -61,8 +61,8 @@
         <div class="generations__error">{{ generation.error }}</div>
       }
     </td>
-    <td>{{ generation.startedAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
-    <td>{{ generation.finishedAt ? (generation.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
+    <td>{{ generation.startedAt | bcDate: 'dd.MM.yyyy HH:mm:ss' }}</td>
+    <td>{{ generation.finishedAt ? (generation.finishedAt | bcDate: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
     <td>{{ generation.skippedCount ?? 0 }}</td>
     <td>
       <button nz-button nzType="link" nzSize="small" type="button" (click)="showIssues.emit(generation.id ?? '')">

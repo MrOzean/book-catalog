@@ -974,6 +974,22 @@ func (session *publicationImportSession) writePublication(
 	publication.UpdatedAt = now
 	publication.GenerationID = &session.generation.ID
 
+	if publication.ComicSeries != nil {
+		seriesID, err := upsertComicSeries(ctx, statements.tx, publication.LibraryID, session.generation.ID, publication.ComicSeries, now)
+		if err != nil {
+			return err
+		}
+		publication.ComicSeries.ID = seriesID
+		if publication.Comic != nil {
+			publication.Comic.SeriesID = &seriesID
+		}
+	}
+	if publication.Comic != nil {
+		if err := upsertComicMetadata(ctx, statements.tx, publication.ID, publication.Comic, now); err != nil {
+			return err
+		}
+	}
+
 	if err := session.replaceAuthors(ctx, statements, publication); err != nil {
 		return err
 	}
@@ -1201,6 +1217,20 @@ func (session *publicationImportSession) Commit(ctx context.Context) error {
 		return rollback(fmt.Errorf("mark missing publications deleted: %w", err))
 	}
 
+	_, err = tx.ExecContext(ctx, `
+		UPDATE comic_series
+		SET deleted = 1
+		WHERE library_id = ?
+		AND deleted = 0
+		AND (generation_id IS NULL OR generation_id != ?)
+	`,
+		encodeUUID(session.libraryID),
+		encodeUUID(session.generation.ID),
+	)
+	if err != nil {
+		return rollback(fmt.Errorf("mark missing comic series deleted: %w", err))
+	}
+
 	// Файлы, не перезаписанные текущим поколением (generation_id отличается
 	// или NULL), физически удаляются — их публикации помечены deleted = 1.
 	_, err = tx.ExecContext(ctx, `
@@ -1351,6 +1381,17 @@ func (store *PublicationStore) repointGeneration(
 		AND generation_id = ?
 	`, encodeUUID(libraryID), encodeUUID(libraryID), encodeUUID(generationID)); err != nil {
 		return rollback(fmt.Errorf("repoint publications: %w", err))
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE comic_series
+		SET generation_id = (
+			SELECT active_generation_id FROM libraries WHERE id = ?
+		)
+		WHERE library_id = ?
+		AND generation_id = ?
+	`, encodeUUID(libraryID), encodeUUID(libraryID), encodeUUID(generationID)); err != nil {
+		return rollback(fmt.Errorf("repoint comic series: %w", err))
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -1595,6 +1636,10 @@ func (store *PublicationStore) ListPublications(
 			args = append(args, encodeUUID(libraryID))
 		}
 	}
+	if query.Kind != "" {
+		where.WriteString(" AND p.library_id IN (SELECT id FROM libraries WHERE kind = ?)")
+		args = append(args, string(query.Kind))
+	}
 
 	if query.Search != "" {
 		pattern := "%" + escapeLikePattern(query.Search) + "%"
@@ -1799,6 +1844,9 @@ func (store *PublicationStore) ListPublications(
 		return catalog.PublicationPage{}, err
 	}
 	if err := store.loadPublicationGenres(ctx, publications); err != nil {
+		return catalog.PublicationPage{}, err
+	}
+	if err := store.loadPublicationComicMetadata(ctx, publications); err != nil {
 		return catalog.PublicationPage{}, err
 	}
 
@@ -2009,6 +2057,14 @@ func (store *PublicationStore) CleanupLibrary(
 	`, encodeUUID(libraryID), activeGenerationID, activeGenerationID)
 	if err != nil {
 		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove old publications: %w", err))
+	}
+
+	if _, err := deleteRows(ctx, tx, `
+		DELETE FROM comic_series
+		WHERE library_id = ?
+		AND (CAST(? AS BLOB) IS NULL OR generation_id != CAST(? AS BLOB))
+	`, encodeUUID(libraryID), activeGenerationID, activeGenerationID); err != nil {
+		return catalog.CleanupResult{}, rollback(fmt.Errorf("remove old comic series: %w", err))
 	}
 
 	result.RemovedGenerations, err = deleteRows(ctx, tx, `
@@ -2233,6 +2289,9 @@ func (store *PublicationStore) ListPublicationsByIDs(
 		return nil, err
 	}
 	if err := store.loadPublicationGenres(ctx, publications); err != nil {
+		return nil, err
+	}
+	if err := store.loadPublicationComicMetadata(ctx, publications); err != nil {
 		return nil, err
 	}
 	return publications, nil

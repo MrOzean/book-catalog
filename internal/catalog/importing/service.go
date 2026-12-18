@@ -42,6 +42,18 @@ type FolderScanner interface {
 	) error
 }
 
+// ComicScanner обходит folder-источник комикс-библиотеки с учётом её
+// parser-профиля (manga, comic, comic_vine).
+type ComicScanner interface {
+	Scan(
+		ctx context.Context,
+		library catalog.Library,
+		options catalog.ImportOptions,
+		emitPublication func(publication catalog.Publication) error,
+		emitIssue func(issue catalog.ScanIssue) error,
+	) error
+}
+
 // INPXScanner разбирает .inpx-каталог библиотеки. Физические книжные архивы
 // при этом не открываются; ссылки на них сохраняются в файловом локаторе.
 type INPXScanner interface {
@@ -67,6 +79,7 @@ type Service struct {
 	libraries    catalog.LibraryRepository
 	publications PublicationRepository
 	scanner      FolderScanner
+	comicScanner ComicScanner
 	inpxScanner  INPXScanner
 	searchSync   SearchSync
 	tracker      *importTracker
@@ -79,11 +92,13 @@ type Service struct {
 }
 
 // NewService собирает Service; searchSync опционален (varargs ради
-// обратной совместимости конструктора).
+// обратной совместимости конструктора). comicScanner обязателен для
+// импорта библиотек с kind=comics (для книжных сценариев допускается nil).
 func NewService(
 	libraries catalog.LibraryRepository,
 	publications PublicationRepository,
 	scanner FolderScanner,
+	comicScanner ComicScanner,
 	inpxScanner INPXScanner,
 	searchSync ...SearchSync,
 ) *Service {
@@ -91,6 +106,7 @@ func NewService(
 		libraries:    libraries,
 		publications: publications,
 		scanner:      scanner,
+		comicScanner: comicScanner,
 		inpxScanner:  inpxScanner,
 		tracker:      newImportTracker(),
 		logger:       slog.Default(),
@@ -114,22 +130,19 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 	if request.LibraryID == uuid.Nil {
 		return catalog.ImportResult{}, catalog.ValidationError("libraryId is required")
 	}
-	options, err := request.NormalizedOptions()
+	library, err := service.libraries.Get(ctx, request.LibraryID)
 	if err != nil {
 		return catalog.ImportResult{}, err
 	}
-
-	library, err := service.libraries.Get(ctx, request.LibraryID)
+	options, err := request.NormalizedOptionsForKind(library.Kind)
 	if err != nil {
 		return catalog.ImportResult{}, err
 	}
 	if !library.Enabled {
 		return catalog.ImportResult{}, catalog.ValidationError("library is disabled")
 	}
-	if library.Kind != catalog.LibraryKindBooks {
-		return catalog.ImportResult{}, catalog.ValidationError(
-			"import is supported only for book libraries",
-		)
+	if library.Kind != catalog.LibraryKindBooks && library.Kind != catalog.LibraryKindComics {
+		return catalog.ImportResult{}, catalog.ValidationError("unsupported library kind " + string(library.Kind))
 	}
 
 	session, err := service.publications.BeginImport(ctx, library.ID)
@@ -179,15 +192,23 @@ func (service *Service) ImportLibrary(ctx context.Context, request catalog.Impor
 
 	skipped := 0
 	var scanErr error
-	switch library.SourceType {
-	case catalog.SourceTypeFolder:
-		scanErr = service.scanner.Scan(ctx, library.RootPath, options, emitPublication, emitIssue)
-	case catalog.SourceTypeINPX:
-		var summary INPXScanSummary
-		summary, scanErr = service.inpxScanner.Scan(ctx, library.CatalogPath, library.RootPath, options, emitPublication, emitIssue)
-		skipped = summary.Skipped
-	default:
-		scanErr = catalog.ValidationError("unsupported library source type " + string(library.SourceType))
+	if library.Kind == catalog.LibraryKindComics {
+		if service.comicScanner == nil {
+			scanErr = errors.New("comic scanner is not configured")
+		} else {
+			scanErr = service.comicScanner.Scan(ctx, library, options, emitPublication, emitIssue)
+		}
+	} else {
+		switch library.SourceType {
+		case catalog.SourceTypeFolder:
+			scanErr = service.scanner.Scan(ctx, library.RootPath, options, emitPublication, emitIssue)
+		case catalog.SourceTypeINPX:
+			var summary INPXScanSummary
+			summary, scanErr = service.inpxScanner.Scan(ctx, library.CatalogPath, library.RootPath, options, emitPublication, emitIssue)
+			skipped = summary.Skipped
+		default:
+			scanErr = catalog.ValidationError("unsupported library source type " + string(library.SourceType))
+		}
 	}
 	if scanErr != nil {
 		rollbackErr := session.Rollback(ctx)

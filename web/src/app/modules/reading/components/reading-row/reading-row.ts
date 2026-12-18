@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 
@@ -9,6 +8,7 @@ import { NzProgressComponent } from 'ng-zorro-antd/progress';
 import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { reading_Status } from '@app/api/generated/models/reading_Status';
+import { BcDatePipe } from '@app/services/i18n/date.pipe';
 import { internalReturnTo } from '@app/services/navigation/return-url';
 import type { ReadingRow } from '@app/services/reading/reading-cache.service';
 import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
@@ -27,7 +27,7 @@ import { ReadingStatusControl } from '../reading-status-control/reading-status-c
   selector: 'bc-reading-row',
   host: { role: 'listitem' },
   imports: [
-    DatePipe,
+    BcDatePipe,
     RouterLink,
     TranslocoPipe,
     NzButtonComponent,

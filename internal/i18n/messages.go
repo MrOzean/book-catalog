@@ -43,6 +43,10 @@ const (
 	MsgOPDS2             Message = "opds2"
 	MsgPreviousPage      Message = "previous_page"
 	MsgNextPage          Message = "next_page"
+	MsgComics            Message = "comics"
+	MsgComicSeries       Message = "comic_series"
+	MsgPublishers        Message = "publishers"
+	MsgComicsSummary     Message = "comics_summary"
 )
 
 var catalogs = map[Lang]map[Message]string{
@@ -84,6 +88,10 @@ var catalogs = map[Lang]map[Message]string{
 		MsgOPDS2:             "Каталог OPDS 2.0 (JSON)",
 		MsgPreviousPage:      "← Назад (стр. %d)",
 		MsgNextPage:          "Далее (стр. %d) →",
+		MsgComics:            "Комиксы",
+		MsgComicSeries:       "Серии комиксов",
+		MsgPublishers:        "Издатели",
+		MsgComicsSummary:     "Комиксы и манга",
 	},
 	EN: {
 		MsgCatalogTitle:      "Book Catalog",
@@ -123,6 +131,10 @@ var catalogs = map[Lang]map[Message]string{
 		MsgOPDS2:             "OPDS 2.0 catalog (JSON)",
 		MsgPreviousPage:      "← Previous (page %d)",
 		MsgNextPage:          "Next (page %d) →",
+		MsgComics:            "Comics",
+		MsgComicSeries:       "Comic series",
+		MsgPublishers:        "Publishers",
+		MsgComicsSummary:     "Comics and manga",
 	},
 }
 

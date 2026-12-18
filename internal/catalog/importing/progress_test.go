@@ -48,7 +48,7 @@ func TestImportStatusesTracksProgress(t *testing.T) {
 	writeTestFile(t, filepath.Join(library.RootPath, "b.fb2"),
 		`<?xml version="1.0"?><FictionBook><description><title-info><book-title>B</book-title></title-info></description></FictionBook>`)
 
-	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, OSINPXScanner{})
+	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, nil, OSINPXScanner{})
 	triggered := false
 	importer.SetCheckpointTrigger(func() { triggered = true })
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
@@ -121,7 +121,7 @@ func TestRunRecoveryLoopCollectsStaleStaging(t *testing.T) {
 	}
 	orphanID := crashedSession.Generation().ID
 
-	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, OSINPXScanner{})
+	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, nil, OSINPXScanner{})
 	loopCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go importer.RunRecoveryLoop(loopCtx, 10*time.Millisecond)
@@ -174,7 +174,7 @@ func TestImportStatusesRecordsFailure(t *testing.T) {
 		t.Fatalf("Create(library) error = %v", err)
 	}
 
-	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, OSINPXScanner{})
+	importer := NewService(libraryStore, publicationStore, OSFolderScanner{}, nil, OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err == nil {
 		t.Fatal("ImportLibrary() error = nil, want failure")
 	}

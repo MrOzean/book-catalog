@@ -138,8 +138,8 @@
           —
         }
       </td>
-      <td>{{ job.createdAt | date: 'dd.MM.yyyy HH:mm:ss' }}</td>
-      <td>{{ job.finishedAt ? (job.finishedAt | date: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
+      <td>{{ job.createdAt | bcDate: 'dd.MM.yyyy HH:mm:ss' }}</td>
+      <td>{{ job.finishedAt ? (job.finishedAt | bcDate: 'dd.MM.yyyy HH:mm:ss') : '—' }}</td>
       <td>
         @if (isActive(job)) {
           <button

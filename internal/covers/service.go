@@ -18,6 +18,7 @@ import (
 
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/comics"
 	"bookcatalog/internal/content"
 	"bookcatalog/internal/imgconvert"
 	"bookcatalog/internal/iolimit"
@@ -35,6 +36,11 @@ type SourceStore interface {
 // FileOpener — открытие потока книги (content.Service).
 type FileOpener interface {
 	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
+}
+
+// ComicOpener — извлечение обложки из первой страницы комикс-архива.
+type ComicOpener interface {
+	ReadComicCover(ctx context.Context, fileID uuid.UUID) (content.Cover, error)
 }
 
 // Service — выдача обложек с дисковым кэшем и singleflight-дедупликацией.
@@ -263,6 +269,14 @@ func (service *Service) embeddedCover(
 	fileID uuid.UUID,
 	source catalog.CoverSource,
 ) (content.Cover, time.Time, error) {
+	if comics.IsComicArchiveFormat(source.Format) {
+		opener, ok := service.files.(ComicOpener)
+		if !ok {
+			return content.Cover{}, time.Time{}, ErrNotFound
+		}
+		cover, err := opener.ReadComicCover(ctx, fileID)
+		return cover, source.Mtime, err
+	}
 	if source.Format != "fb2" && source.Format != "epub" {
 		return content.Cover{}, time.Time{}, ErrNotFound
 	}

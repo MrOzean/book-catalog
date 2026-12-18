@@ -1,8 +1,12 @@
+import { registerLocaleData } from '@angular/common';
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
+import localeEn from '@angular/common/locales/en';
+import localeRu from '@angular/common/locales/ru';
 import {
   ApplicationConfig,
   ErrorHandler,
   isDevMode,
+  LOCALE_ID,
   provideBrowserGlobalErrorListeners,
   provideZonelessChangeDetection
 } from '@angular/core';
@@ -135,8 +139,12 @@ const APP_ICONS = [
 
 const initialLanguage = detectLanguage();
 
+registerLocaleData(localeRu);
+registerLocaleData(localeEn);
+
 export const appConfig: ApplicationConfig = {
   providers: [
+    { provide: LOCALE_ID, useValue: initialLanguage },
     provideBrowserGlobalErrorListeners(),
     // Гасит безобидный спам «ResizeObserver loop» от пагинатора читалки.
     { provide: ErrorHandler, useClass: AppErrorHandler },

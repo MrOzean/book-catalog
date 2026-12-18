@@ -536,8 +536,6 @@ func countCyrillic(value string) int {
 	return count
 }
 
-
-
 // splitINPLine разбивает запись .inp по разделителю полей \x04. Завершающий
 // разделитель воспринимается как терминатор последнего поля.
 func splitINPLine(line string) []string {

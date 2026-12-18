@@ -53,7 +53,7 @@ func setupChunkTest(t *testing.T, chunkSize int) (
 
 	writeFile(t, library.RootPath+"/a.fb2", "a")
 	writeFile(t, library.RootPath+"/b.fb2", "b")
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("initial ImportLibrary() error = %v", err)
 	}

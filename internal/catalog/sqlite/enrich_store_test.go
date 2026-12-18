@@ -54,7 +54,7 @@ func setupEnrichStore(t *testing.T) (*PublicationStore, catalog.Library) {
 </FictionBook>`)
 	writeFile(t, filepath.Join(library.RootPath, "note.txt"), "текст")
 
-	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, importing.OSINPXScanner{})
+	importer := importing.NewService(libraryStore, publicationStore, importing.OSFolderScanner{}, nil, importing.OSINPXScanner{})
 	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: library.ID}); err != nil {
 		t.Fatalf("ImportLibrary() error = %v", err)
 	}

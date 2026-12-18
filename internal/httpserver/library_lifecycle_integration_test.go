@@ -112,6 +112,7 @@ func newLibraryLifecycleHarness(t *testing.T) *libraryLifecycleHarness {
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
+		nil,
 		importing.OSINPXScanner{},
 		searchService,
 	)

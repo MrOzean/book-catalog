@@ -20,6 +20,7 @@ import (
 
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
+	"bookcatalog/internal/catalog/comics"
 	"bookcatalog/internal/catalog/metadata"
 )
 
@@ -45,13 +46,32 @@ type LibraryRepository interface {
 // Service — файловый слой отдачи: по fileID находит media-файл в каталоге
 // и открывает его физический поток (файл или запись архива).
 type Service struct {
-	files     MediaFileRepository
-	libraries LibraryRepository
+	files         MediaFileRepository
+	libraries     LibraryRepository
+	comicCache    *ComicArchiveCache
+	comicPreparer *ComicPreparer
 }
 
 // NewService создаёт файловый сервис отдачи книг.
 func NewService(files MediaFileRepository, libraries LibraryRepository) *Service {
-	return &Service{files: files, libraries: libraries}
+	return &Service{
+		files:      files,
+		libraries:  libraries,
+		comicCache: NewComicArchiveCache(0, comics.DefaultLimits()),
+	}
+}
+
+// SetComicLimits переопределяет лимиты индексации комикс-архивов.
+func (service *Service) SetComicLimits(limits comics.Limits) {
+	service.comicCache = NewComicArchiveCache(0, limits)
+}
+
+// Close освобождает открытые дескрипторы архивов кэша страниц комиксов.
+func (service *Service) Close() error {
+	if service.comicCache != nil {
+		service.comicCache.Close()
+	}
+	return nil
 }
 
 // File — открытый поток книги. Seeker заполнен только для обычных файлов
