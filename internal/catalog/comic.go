@@ -26,7 +26,8 @@ const (
 // ResolveComicMedium определяет вид издания по приоритету:
 // 1) ComicInfo.Manga (Yes/YesAndRightToLeft → manga, No → comic);
 // 2) профиль библиотеки manga → manga;
-// 3) иначе — западный комикс.
+// 3) направление чтения rtl → manga;
+// 4) иначе — западный комикс.
 func ResolveComicMedium(profile ParserProfile, mangaTag string, direction ComicReadingDirection) ComicMedium {
 	switch strings.ToLower(strings.TrimSpace(mangaTag)) {
 	case "yes", "yesandrighttoleft":
@@ -35,6 +36,9 @@ func ResolveComicMedium(profile ParserProfile, mangaTag string, direction ComicR
 		return ComicMediumComic
 	}
 	if profile == ParserProfileManga {
+		return ComicMediumManga
+	}
+	if direction == ComicReadingRTL {
 		return ComicMediumManga
 	}
 	return ComicMediumComic
