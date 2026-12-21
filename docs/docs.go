@@ -351,6 +351,329 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/comics/folders": {
+            "get": {
+                "description": "Возвращает непосредственные подпапки parent и страницу серий текущего уровня (или всего поддерева при includeSubfolders=true). Без libraryId возвращает сводку по комикс-библиотекам.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Навигация по папкам комиксов",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID комикс-библиотеки",
+                        "name": "libraryId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Относительный путь текущей папки (пусто — корень)",
+                        "name": "parent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Включать серии из вложенных папок",
+                        "name": "includeSubfolders",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Поиск по названию серии, локализованному названию и метаданным выпусков",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Издатель (по подстроке); параметр повторяется (OR)",
+                        "name": "publisher",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Издатель (точное совпадение)",
+                        "name": "publisherExact",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Только серии без издателя",
+                        "name": "emptyPublisher",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Вид издания: comic или manga",
+                        "name": "medium",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Импринт ComicInfo",
+                        "name": "imprint",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Возрастной рейтинг ComicInfo",
+                        "name": "ageRating",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Формат ComicInfo",
+                        "name": "comicFormat",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Сюжетная арка ComicInfo",
+                        "name": "storyArc",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Персонаж ComicInfo",
+                        "name": "character",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Команда ComicInfo",
+                        "name": "team",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Локация ComicInfo",
+                        "name": "location",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Сценарист ComicInfo",
+                        "name": "writer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Художник ComicInfo",
+                        "name": "artist",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Тушевщик ComicInfo",
+                        "name": "inker",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Колорист ComicInfo",
+                        "name": "colorist",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Леттерер ComicInfo",
+                        "name": "letterer",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Редактор ComicInfo",
+                        "name": "editor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Переводчик ComicInfo",
+                        "name": "translator",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Вид выпуска",
+                        "name": "issueKind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Направление чтения (ltr/rtl)",
+                        "name": "readingDirection",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Минимальный год начала серии",
+                        "name": "yearMin",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Максимальный год начала серии",
+                        "name": "yearMax",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Скрыть серии, в которых прочитаны все доступные обычные выпуски",
+                        "name": "hideRead",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Статус чтения серии по выпускам (notstarted/want/reading/done)",
+                        "name": "readingStatus",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "name",
+                            "startingYear",
+                            "updatedAt",
+                            "relevance"
+                        ],
+                        "type": "string",
+                        "description": "Поле сортировки",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "asc",
+                            "desc"
+                        ],
+                        "type": "string",
+                        "description": "Направление сортировки",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Номер страницы",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Размер страницы",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.ComicFolderPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/comics/issues": {
             "get": {
                 "description": "Ищет выпуски по названию серии, метаданным ComicInfo и статусам чтения (аналог /search/publications?kind=comics).",
@@ -1025,6 +1348,18 @@ const docTemplate = `{
                         "collectionFormat": "multi",
                         "description": "Направление чтения (ltr/rtl)",
                         "name": "readingDirection",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Издатель (точное совпадение)",
+                        "name": "publisherExact",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Только серии без издателя",
+                        "name": "emptyPublisher",
                         "in": "query"
                     },
                     {
@@ -5740,6 +6075,49 @@ const docTemplate = `{
                 }
             }
         },
+        "catalog.ComicFolderItem": {
+            "type": "object",
+            "properties": {
+                "coverFileId": {
+                    "type": "string"
+                },
+                "issuesCount": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "seriesCount": {
+                    "type": "integer"
+                }
+            }
+        },
+        "catalog.ComicFolderPage": {
+            "type": "object",
+            "properties": {
+                "folders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicFolderItem"
+                    }
+                },
+                "libraries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicLibraryFolderSummary"
+                    }
+                },
+                "parent": {
+                    "type": "string"
+                },
+                "series": {
+                    "$ref": "#/definitions/catalog.ComicSeriesPage"
+                }
+            }
+        },
         "catalog.ComicIssueKind": {
             "type": "string",
             "enum": [
@@ -5771,6 +6149,26 @@ const docTemplate = `{
                 },
                 "isRead": {
                     "type": "boolean"
+                }
+            }
+        },
+        "catalog.ComicLibraryFolderSummary": {
+            "type": "object",
+            "properties": {
+                "folderCount": {
+                    "type": "integer"
+                },
+                "libraryId": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parserProfile": {
+                    "$ref": "#/definitions/catalog.ParserProfile"
+                },
+                "seriesCount": {
+                    "type": "integer"
                 }
             }
         },
@@ -5939,6 +6337,9 @@ const docTemplate = `{
         "catalog.ComicPublisherFacet": {
             "type": "object",
             "properties": {
+                "coverFileId": {
+                    "type": "string"
+                },
                 "issuesCount": {
                     "type": "integer"
                 },

@@ -27,11 +27,13 @@ import { DeviceService } from '@app/services/device/device.service';
 import { SmartListsStore } from '@app/services/reading/shelves.service';
 import { SearchInput } from '@app/ui/search-input/search-input';
 import { Select } from '@app/ui/select/select';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { ComicFilterControl } from '../comic-filter-control/comic-filter-control';
 import { ComicsPrefs, type ComicQuickFilterKey } from '../../comics-prefs';
 import {
   defaultComicsSort,
   ruleFromComicsQuery,
+  type ComicsGroup,
   type ComicsQuery,
   type ComicsSortOrder,
 } from '../../comics-query';
@@ -74,6 +76,7 @@ const ISSUES_SORT_OPTIONS: readonly SortOption[] = [
     ComicFilterControl,
     SearchInput,
     Select,
+    RadioGroup,
   ],
   templateUrl: './comic-toolbar.html',
   styleUrl: './comic-toolbar.scss',
@@ -108,6 +111,20 @@ export class ComicToolbar {
     () => this.device.formFactor === 'mobile' && this.compactPanel(),
   );
   protected readonly sortOpen = signal(false);
+  /** Телефон + компактная панель: выбор группировки — иконка-кнопка с модалкой. */
+  protected readonly groupAsButton = computed(
+    () => this.device.formFactor === 'mobile' && this.compactPanel(),
+  );
+  protected readonly groupOpen = signal(false);
+
+  protected readonly groupOptions = computed(() => {
+    const current = this.query().group;
+    return [
+      { value: 'none' as ComicsGroup, labelKey: 'comics.group.none', active: current === 'none' },
+      { value: 'folder' as ComicsGroup, labelKey: 'comics.group.folder', active: current === 'folder' },
+      { value: 'publisher' as ComicsGroup, labelKey: 'comics.group.publisher', active: current === 'publisher' },
+    ];
+  });
 
   protected readonly sortOptions = computed<readonly SortOption[]>(() => {
     const query = this.query();
@@ -156,6 +173,17 @@ export class ComicToolbar {
       // Сбрасываем явную сортировку, чтобы текстовый запрос ранжировался по релевантности.
       this.filtersChange.emit({ search, sort: '', page: 1 });
     }
+  }
+
+  protected onGroupChange(group: ComicsGroup): void {
+    if (group !== this.query().group) {
+      this.filtersChange.emit({ group, folder: '', emptyPublisher: false, page: 1 });
+    }
+  }
+
+  protected onGroupPick(group: ComicsGroup): void {
+    this.groupOpen.set(false);
+    this.onGroupChange(group);
   }
 
   protected onSortChange(value: string): void {

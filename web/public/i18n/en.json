@@ -327,6 +327,19 @@
       "series": "Series",
       "issues": "Issues"
     },
+    "group": {
+      "aria": "Group series",
+      "none": "All series",
+      "folder": "By folder",
+      "publisher": "By publisher",
+      "libraries": "Libraries",
+      "publishers": "Publishers",
+      "emptyPublisher": "No publisher",
+      "includeSubfolders": "Include subfolders",
+      "seriesCount": "{{count}} series",
+      "folderCount": "{{count}} folders",
+      "issuesCount": "{{count}} issues"
+    },
     "medium": {
       "aria": "Publication medium",
       "all": "All",

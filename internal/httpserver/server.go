@@ -390,6 +390,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/comics/issues", s.requireAuth(s.handleSearchComicIssues))
 		s.mux.HandleFunc("GET /api/v1/comics/filters", s.requireAuth(s.handleListComicFilters))
 		s.mux.HandleFunc("GET /api/v1/comics/publishers", s.requireAuth(s.handleListComicPublishers))
+		s.mux.HandleFunc("GET /api/v1/comics/folders", s.requireAuth(s.handleListComicFolders))
 		s.mux.HandleFunc("GET /api/v1/comics/series/detail", s.requireAuth(s.handleGetComicSeries))
 		s.mux.HandleFunc("GET /api/v1/comics/manifest", s.requireAuth(s.handleGetComicManifest))
 	}

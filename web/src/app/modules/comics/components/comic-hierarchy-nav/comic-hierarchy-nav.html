@@ -1,0 +1,141 @@
+@if (group() === 'folder') {
+  <div class="hierarchy__bar">
+    <nav class="hierarchy__breadcrumbs" [attr.aria-label]="'comics.group.folder' | transloco">
+      <button
+        type="button"
+        class="hierarchy__crumb"
+        (click)="navigate.emit({ libraryId: '', folder: '', page: 1 })"
+      >
+        {{ 'comics.group.libraries' | transloco }}
+      </button>
+      @if (libraryId()) {
+        <span nz-icon nzType="right" class="hierarchy__sep" aria-hidden="true"></span>
+        @if (folderCrumbs().length === 0) {
+          <span class="hierarchy__current">{{ libraryName() ? libraryName() : ('comics.library' | transloco) }}</span>
+        } @else {
+          <button type="button" class="hierarchy__crumb" (click)="openFolder('')">
+            {{ libraryName() ? libraryName() : ('comics.library' | transloco) }}
+          </button>
+        }
+      }
+      @for (crumb of folderCrumbs(); track crumb.path) {
+        <span nz-icon nzType="right" class="hierarchy__sep" aria-hidden="true"></span>
+        @if ($last) {
+          <span class="hierarchy__current">{{ crumb.name }}</span>
+        } @else {
+          <button type="button" class="hierarchy__crumb" (click)="openFolder(crumb.path)">
+            {{ crumb.name }}
+          </button>
+        }
+      }
+    </nav>
+
+    @if (libraryId()) {
+      <label
+        nz-checkbox
+        class="hierarchy__toggle"
+        [ngModel]="includeSubfolders()"
+        (ngModelChange)="navigate.emit({ includeSubfolders: $event, page: 1 })"
+      >
+        {{ 'comics.group.includeSubfolders' | transloco }}
+      </label>
+    }
+  </div>
+
+  @if (showFolderLibraries()) {
+    <ul class="hierarchy__grid">
+      @for (lib of libraries(); track lib.libraryId) {
+        <li>
+          <button type="button" class="hierarchy-card" (click)="openLibrary(lib.libraryId)">
+            <span nz-icon nzType="read" class="hierarchy-card__icon" aria-hidden="true"></span>
+            <span class="hierarchy-card__body">
+              <span class="hierarchy-card__title">{{ lib.name }}</span>
+              <span class="hierarchy-card__meta">
+                {{ 'comics.group.seriesCount' | transloco: { count: lib.seriesCount ?? 0 } }}
+                ·
+                {{ 'comics.group.folderCount' | transloco: { count: lib.folderCount ?? 0 } }}
+              </span>
+              @if (lib.parserProfile) {
+                <span class="hierarchy-card__tags">
+                  <nz-tag>{{ profileLabelKey(lib.parserProfile) | transloco }}</nz-tag>
+                </span>
+              }
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+
+  @if (showFolderCards()) {
+    <ul class="hierarchy__grid">
+      @for (item of folders(); track item.path) {
+        <li>
+          <button type="button" class="hierarchy-card" (click)="openFolder(item.path)">
+            <span class="hierarchy-card__cover">
+              <bc-cover [fileId]="item.coverFileId" [alt]="item.name ?? ''" [attr.aria-hidden]="true">
+                <span class="hierarchy-card__placeholder" aria-hidden="true">
+                  <span nz-icon nzType="folder-open"></span>
+                </span>
+              </bc-cover>
+            </span>
+            <span class="hierarchy-card__body">
+              <span class="hierarchy-card__title" [title]="item.name">{{ item.name }}</span>
+              <span class="hierarchy-card__meta">
+                {{ 'comics.group.seriesCount' | transloco: { count: item.seriesCount ?? 0 } }}
+                ·
+                {{ 'comics.group.issuesCount' | transloco: { count: item.issuesCount ?? 0 } }}
+              </span>
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+}
+
+@if (group() === 'publisher') {
+  @if (showPublisherBreadcrumbs()) {
+    <nav class="hierarchy__breadcrumbs" [attr.aria-label]="'comics.group.publisher' | transloco">
+      <button
+        type="button"
+        class="hierarchy__crumb"
+        (click)="navigate.emit({ publishers: [], emptyPublisher: false, page: 1 })"
+      >
+        {{ 'comics.group.publishers' | transloco }}
+      </button>
+      <span nz-icon nzType="right" class="hierarchy__sep" aria-hidden="true"></span>
+      <span class="hierarchy__current">
+        {{ emptyPublisher() ? ('comics.group.emptyPublisher' | transloco) : activePublisherName() }}
+      </span>
+    </nav>
+  }
+
+  @if (showPublisherRoot()) {
+    <ul class="hierarchy__grid">
+      @for (item of publishersList(); track item.name) {
+        <li>
+          <button type="button" class="hierarchy-card" (click)="openPublisher(item)">
+            <span class="hierarchy-card__cover">
+              <bc-cover [fileId]="item.coverFileId" [alt]="item.name ?? ''" [attr.aria-hidden]="true">
+                <span class="hierarchy-card__placeholder" aria-hidden="true">
+                  <span nz-icon [nzType]="item.name ? 'bank' : 'question-circle'"></span>
+                </span>
+              </bc-cover>
+            </span>
+            <span class="hierarchy-card__body">
+              <span class="hierarchy-card__title" [title]="item.name">
+                {{ item.name ? item.name : ('comics.group.emptyPublisher' | transloco) }}
+              </span>
+              <span class="hierarchy-card__meta">
+                {{ 'comics.group.seriesCount' | transloco: { count: item.seriesCount ?? 0 } }}
+                ·
+                {{ 'comics.group.issuesCount' | transloco: { count: item.issuesCount ?? 0 } }}
+              </span>
+            </span>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+}

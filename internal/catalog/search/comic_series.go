@@ -69,6 +69,7 @@ type ComicSeriesIndex struct {
 	index               bleve.Index
 	schemaHasComicInfo  bool
 	schemaHasReadStatus bool
+	schemaHasFolders    bool
 
 	dictMu        sync.RWMutex
 	dictSnapshots map[string]*fieldDictSnapshot
@@ -108,12 +109,15 @@ func OpenComicSeriesIndex(path string, repo ComicSeriesRepository) (*ComicSeries
 		index:               index,
 		schemaHasComicInfo:  indexMappingHasField(index, "medium") && indexMappingHasField(index, "characters_display"),
 		schemaHasReadStatus: indexMappingHasField(index, doneUsersField) && indexMappingHasField(index, seriesReadingUsersField),
+		schemaHasFolders: indexMappingHasField(index, "folderPath") &&
+			indexMappingHasField(index, "publisherExact") && indexMappingHasField(index, "hasPublisher"),
 	}
 	logger().Info("comic series search index opened",
 		"path", path,
 		"created", created,
 		"schema_has_comic_info", result.schemaHasComicInfo,
 		"schema_has_read_status", result.schemaHasReadStatus,
+		"schema_has_folders", result.schemaHasFolders,
 	)
 	return result, created, nil
 }
@@ -128,7 +132,7 @@ func (index *ComicSeriesIndex) SetReadSetProvider(provider ReadSetProvider) {
 func (index *ComicSeriesIndex) NeedsReindex() bool {
 	index.indexMu.RLock()
 	defer index.indexMu.RUnlock()
-	return !index.schemaHasComicInfo || !index.schemaHasReadStatus
+	return !index.schemaHasComicInfo || !index.schemaHasReadStatus || !index.schemaHasFolders
 }
 
 // Recreate полностью пересоздаёт индекс серий с актуальной схемой.
@@ -156,6 +160,7 @@ func (index *ComicSeriesIndex) Recreate() error {
 	index.index = newIndex
 	index.schemaHasComicInfo = true
 	index.schemaHasReadStatus = true
+	index.schemaHasFolders = true
 	index.invalidateDictSnapshots()
 	logger().Info("comic series search index recreated", "path", index.path, "duration", time.Since(start))
 	return nil
@@ -182,6 +187,9 @@ func buildComicSeriesMapping() (*mapping.IndexMappingImpl, error) {
 	doc.AddFieldMappingsAt("totalIssues", bleve.NewNumericFieldMapping())
 	doc.AddFieldMappingsAt("language", keywordField(true))
 	doc.AddFieldMappingsAt("medium", keywordField(true))
+	doc.AddFieldMappingsAt("folderPath", keywordField(true))
+	doc.AddFieldMappingsAt("publisherExact", keywordField(true))
+	doc.AddFieldMappingsAt("hasPublisher", bleve.NewBooleanFieldMapping())
 	doc.AddFieldMappingsAt(doneUsersField, keywordField(false))
 	doc.AddFieldMappingsAt(seriesWantUsersField, keywordField(false))
 	doc.AddFieldMappingsAt(seriesReadingUsersField, keywordField(false))
@@ -227,6 +235,9 @@ type comicSeriesDocument struct {
 	TotalIssues       int       `json:"totalIssues"`
 	Language          string    `json:"language,omitempty"`
 	Medium            string    `json:"medium,omitempty"`
+	FolderPath        string    `json:"folderPath"`
+	PublisherExact    string    `json:"publisherExact,omitempty"`
+	HasPublisher      bool      `json:"hasPublisher"`
 	DoneUsers         []string  `json:"doneUsers,omitempty"`
 	WantUsers         []string  `json:"wantUsers,omitempty"`
 	ReadingUsers      []string  `json:"readingUsers,omitempty"`
@@ -291,6 +302,12 @@ func documentFromComicSeries(
 	issues []catalog.ComicSeriesIssueSummary,
 	statusUsers reading.StatusUsers,
 ) comicSeriesDocument {
+	// В Bleve пустая строка не индексируется как терм, поэтому корень
+	// библиотеки кодируем явным разделителем "/".
+	folderPath := series.FolderPath
+	if folderPath == "" {
+		folderPath = "/"
+	}
 	doc := comicSeriesDocument{
 		ID:             series.ID.String(),
 		LibraryID:      series.LibraryID.String(),
@@ -300,6 +317,9 @@ func documentFromComicSeries(
 		TotalIssues:    len(issues),
 		Language:       normalizeLanguageCode(series.Language),
 		Medium:         string(series.Medium),
+		FolderPath:     folderPath,
+		PublisherExact: series.Publisher,
+		HasPublisher:   series.Publisher != "",
 		DoneUsers:      uuidStrings(statusUsers.Done),
 		WantUsers:      uuidStrings(statusUsers.Want),
 		ReadingUsers:   uuidStrings(statusUsers.Reading),
@@ -739,6 +759,9 @@ func (index *ComicSeriesIndex) Search(
 	if (seriesQuery.HideRead || len(seriesQuery.ReadingStatuses) > 0) && !index.schemaHasReadStatus {
 		return nil, 0, false, ErrComicIndexSchemaMismatch
 	}
+	if (seriesQuery.FilterByFolder || seriesQuery.PublisherExact != "" || seriesQuery.EmptyPublisher) && !index.schemaHasFolders {
+		return nil, 0, false, ErrComicIndexSchemaMismatch
+	}
 
 	must := make([]query.Query, 0, 8)
 	if len(seriesQuery.LibraryIDs) > 0 {
@@ -747,6 +770,25 @@ func (index *ComicSeriesIndex) Search(
 			libraryQueries = append(libraryQueries, termFilter("libraryId", id.String()))
 		}
 		must = append(must, orFilters(libraryQueries))
+	}
+	if seriesQuery.FilterByFolder {
+		if seriesQuery.FolderPath == "" {
+			if !seriesQuery.IncludeSubfolders {
+				must = append(must, termFilter("folderPath", "/"))
+			}
+		} else if seriesQuery.IncludeSubfolders {
+			must = append(must, orFilters([]query.Query{
+				termFilter("folderPath", seriesQuery.FolderPath),
+				prefixFilter("folderPath", seriesQuery.FolderPath+"/"),
+			}))
+		} else {
+			must = append(must, termFilter("folderPath", seriesQuery.FolderPath))
+		}
+	}
+	if seriesQuery.EmptyPublisher {
+		must = append(must, termFilter("hasPublisher", "F"))
+	} else if seriesQuery.PublisherExact != "" {
+		must = append(must, termFilter("publisherExact", seriesQuery.PublisherExact))
 	}
 	if !seriesQuery.Comic.Empty() {
 		must = append(must, buildSeriesFilterQueries(seriesQuery.Comic)...)

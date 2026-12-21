@@ -9,6 +9,7 @@ export const COMICS_PAGE_SIZE = 36;
 export const COMICS_RESTORE_PAGE_SIZE = 100;
 
 export type ComicsView = 'series' | 'issues';
+export type ComicsGroup = 'none' | 'folder' | 'publisher';
 export type ComicMedium = '' | 'comic' | 'manga';
 export type ComicReadingStatus = 'notstarted' | 'want' | 'reading' | 'done';
 export type ComicsSortOrder = 'asc' | 'desc';
@@ -66,6 +67,14 @@ export interface ComicsQuery {
   search: string;
   libraryId: string;
   medium: ComicMedium;
+  /** Режим группировки серий: плоский список, дерево папок или издатели. */
+  group: ComicsGroup;
+  /** Относительный путь текущей папки в режиме group=folder ("" — корень). */
+  folder: string;
+  /** Показывать серии всего поддерева текущей папки. */
+  includeSubfolders: boolean;
+  /** Серии без указанного издателя (карточка «Без издателя» в group=publisher). */
+  emptyPublisher: boolean;
   publishers: string[];
   imprints: string[];
   ageRatings: string[];
@@ -98,6 +107,10 @@ export const EMPTY_COMICS_QUERY: ComicsQuery = {
   search: '',
   libraryId: '',
   medium: '',
+  group: 'none',
+  folder: '',
+  includeSubfolders: false,
+  emptyPublisher: false,
   publishers: [],
   imprints: [],
   ageRatings: [],
@@ -150,10 +163,31 @@ function parseList(params: ParamMap, key: string): string[] {
   return result;
 }
 
+/** Нормализация пути папки из URL: без ведущих/завершающих слэшей и сегментов «.»/«..». */
+export function normalizeComicFolderParam(raw: string | null): string {
+  if (!raw) {
+    return '';
+  }
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((segment) => segment && segment !== '.' && segment !== '..')
+    .join('/');
+}
+
+/** Сегменты хлебных крошек папки: "DC/Batman" → [{name:'DC',path:'DC'},{name:'Batman',path:'DC/Batman'}]. */
+export function comicFolderBreadcrumbs(folder: string): { name: string; path: string }[] {
+  const segments = folder ? folder.split('/') : [];
+  return segments.map((name, index) => ({ name, path: segments.slice(0, index + 1).join('/') }));
+}
+
 /** Разбор query-параметров URL; режим (серии/выпуски) задаётся маршрутом, а не параметром view. */
 export function parseComicsQuery(params: ParamMap, view: ComicsView = 'series'): ComicsQuery {
   const rawMedium = params.get('medium')?.trim().toLowerCase();
   const medium: ComicMedium = rawMedium === 'comic' || rawMedium === 'manga' ? rawMedium : '';
+  const rawGroup = view === 'series' ? params.get('group')?.trim().toLowerCase() : '';
+  const group: ComicsGroup = rawGroup === 'folder' || rawGroup === 'publisher' ? rawGroup : 'none';
   const readingStatuses = parseList(params, 'readingStatus')
     .map((status) => status.toLowerCase())
     .filter((status): status is ComicReadingStatus =>
@@ -183,6 +217,10 @@ export function parseComicsQuery(params: ParamMap, view: ComicsView = 'series'):
     search,
     libraryId: params.get('libraryId')?.trim() ?? '',
     medium,
+    group,
+    folder: group === 'folder' ? normalizeComicFolderParam(params.get('folder')) : '',
+    includeSubfolders: group === 'folder' && params.get('includeSubfolders') === 'true',
+    emptyPublisher: group === 'publisher' && params.get('emptyPublisher') === 'true',
     readingStatuses,
     specialOnly: params.get('specialOnly') === 'true',
     yearMin,
@@ -209,6 +247,19 @@ export function comicsQueryToParams(query: ComicsQuery): Record<string, string |
   }
   if (query.medium) {
     params['medium'] = query.medium;
+  }
+  if (query.view === 'series' && query.group !== 'none') {
+    params['group'] = query.group;
+    if (query.group === 'folder') {
+      if (query.folder) {
+        params['folder'] = query.folder;
+      }
+      if (query.includeSubfolders) {
+        params['includeSubfolders'] = 'true';
+      }
+    } else if (query.group === 'publisher' && query.emptyPublisher) {
+      params['emptyPublisher'] = 'true';
+    }
   }
   for (const paramKey of COMIC_LIST_PARAM_KEYS) {
     const values = query[COMIC_LIST_FILTER_MAP[paramKey]];
@@ -248,6 +299,7 @@ export function comicsQueryToParams(query: ComicsQuery): Record<string, string |
 export function resetComicsFiltersPatch(): Partial<ComicsQuery> {
   const patch: Partial<ComicsQuery> = {
     libraryId: '',
+    emptyPublisher: false,
     publishers: [],
     imprints: [],
     ageRatings: [],
@@ -291,6 +343,9 @@ export function activeComicFilterChips(query: ComicsQuery): FilterChipItem[] {
   if (query.specialOnly) {
     chips.push({ id: 'specialOnly', labelKey: 'comics.filter.specialOnly', value: '' });
   }
+  if (query.emptyPublisher) {
+    chips.push({ id: 'emptyPublisher', labelKey: 'comics.group.emptyPublisher', value: '' });
+  }
   // Совпавшие границы — точный год, один чип вместо пары.
   if (query.yearMin > 0 && query.yearMin === query.yearMax) {
     chips.push({ id: 'year', labelKey: 'filter.year', value: String(query.yearMin) });
@@ -321,6 +376,8 @@ export function removeComicFilterChip(query: ComicsQuery, id: string): Partial<C
         return { libraryId: '', page: 1 };
       case 'specialOnly':
         return { specialOnly: false, page: 1 };
+      case 'emptyPublisher':
+        return { emptyPublisher: false, page: 1 };
       case 'year':
         return { yearMin: 0, yearMax: 0, page: 1 };
       case 'yearMin':
@@ -349,12 +406,27 @@ function listParam(values: string[]): string[] | undefined {
   return values.length > 0 ? values : undefined;
 }
 
+/** Точный фильтр издателя при переходе из карточки секции издателей. */
+function exactPublisherParams(query: ComicsQuery): {
+  publisher?: string[];
+  publisherExact?: string;
+  emptyPublisher?: boolean;
+} {
+  if (query.group === 'publisher' && query.emptyPublisher) {
+    return { emptyPublisher: true };
+  }
+  if (query.group === 'publisher' && query.publishers.length === 1) {
+    return { publisherExact: query.publishers[0] };
+  }
+  return { publisher: listParam(query.publishers) };
+}
+
 /** Параметры GET /api/v1/comics/series для текущего состояния URL. */
 export function seriesRequestParams(query: ComicsQuery) {
   return {
     libraryId: listParam(query.libraryId ? [query.libraryId] : []),
     search: query.search || undefined,
-    publisher: listParam(query.publishers),
+    ...exactPublisherParams(query),
     medium: listParam(query.medium ? [query.medium] : []),
     imprint: listParam(query.imprints),
     ageRating: listParam(query.ageRatings),
@@ -380,6 +452,20 @@ export function seriesRequestParams(query: ComicsQuery) {
     order: query.order,
     page: query.page,
     pageSize: COMICS_PAGE_SIZE
+  };
+}
+
+/** Параметры GET /api/v1/comics/folders для режима навигации по дереву папок. */
+export function foldersRequestParams(query: ComicsQuery) {
+  const base = seriesRequestParams(query);
+  return {
+    ...base,
+    libraryId: query.libraryId || undefined,
+    parent: query.folder || undefined,
+    includeSubfolders: query.includeSubfolders || undefined,
+    publisher: listParam(query.publishers),
+    publisherExact: undefined,
+    emptyPublisher: undefined
   };
 }
 

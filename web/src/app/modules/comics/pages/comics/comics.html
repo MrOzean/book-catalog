@@ -21,6 +21,22 @@
   @if (!online()) {
     <nz-alert nzType="info" nzShowIcon [nzMessage]="'comics.offline' | transloco" />
   } @else {
+    @if (view === 'series' && query().group !== 'none') {
+      <bc-comic-hierarchy-nav
+        [group]="query().group"
+        [folder]="query().folder"
+        [includeSubfolders]="query().includeSubfolders"
+        [libraryId]="query().libraryId"
+        [libraryName]="libraryName()"
+        [publishers]="query().publishers"
+        [emptyPublisher]="query().emptyPublisher"
+        [libraries]="librarySummaries()"
+        [folders]="folderItems()"
+        [publishersList]="publisherItems()"
+        (navigate)="patch($event)"
+      />
+    }
+
     <bc-comic-results
       [view]="query().view"
       [cardLayout]="cardLayout()"
@@ -36,6 +52,8 @@
       [loadingMore]="loadingMore()"
       [moreError]="moreError()"
       [returnUrl]="returnUrl()"
+      [hierarchyOnly]="hierarchyOnly()"
+      [hasHierarchyCards]="hasHierarchyCards()"
       (pageChange)="goToPage($event)"
       (loadMore)="loadMore()"
       (retry)="retry()"

@@ -2,8 +2,11 @@ import { convertToParamMap } from '@angular/router';
 import {
   EMPTY_COMICS_QUERY,
   activeComicFilterChips,
+  comicFolderBreadcrumbs,
   comicsQueryToParams,
+  foldersRequestParams,
   issuesRequestParams,
+  normalizeComicFolderParam,
   parseComicsQuery,
   removeComicFilterChip,
   resetComicsFiltersPatch,
@@ -146,5 +149,56 @@ describe('comics-query', () => {
       sort: 'relevance',
       order: 'desc'
     });
+  });
+
+  it('parses and serializes folder grouping with sanitized path and subfolders flag', () => {
+    const query = parseComicsQuery(
+      convertToParamMap({
+        group: 'folder',
+        folder: 'DC\\Batman\\',
+        includeSubfolders: 'true',
+        libraryId: 'lib-1'
+      })
+    );
+    expect(query.group).toBe('folder');
+    expect(query.folder).toBe('DC/Batman');
+    expect(query.includeSubfolders).toBe(true);
+    expect(comicsQueryToParams(query)).toEqual({
+      libraryId: 'lib-1',
+      group: 'folder',
+      folder: 'DC/Batman',
+      includeSubfolders: 'true'
+    });
+
+    const request = foldersRequestParams(query);
+    expect(request.libraryId).toBe('lib-1');
+    expect(request.parent).toBe('DC/Batman');
+    expect(request.includeSubfolders).toBe(true);
+    expect(request.sort).toBe('name');
+
+    // В режиме выпусков параметры иерархии игнорируются.
+    expect(parseComicsQuery(convertToParamMap({ group: 'folder', folder: 'DC' }), 'issues').group).toBe('none');
+    expect(normalizeComicFolderParam('../DC/./Batman/')).toBe('DC/Batman');
+    expect(comicFolderBreadcrumbs('DC/Batman')).toEqual([
+      { name: 'DC', path: 'DC' },
+      { name: 'Batman', path: 'DC/Batman' }
+    ]);
+  });
+
+  it('maps publisher grouping to exact publisher or empty publisher request params', () => {
+    const root = parseComicsQuery(convertToParamMap({ group: 'publisher' }));
+    expect(comicsQueryToParams(root)).toEqual({ group: 'publisher' });
+
+    const inside = parseComicsQuery(convertToParamMap({ group: 'publisher', publisher: 'DC' }));
+    const insideParams = seriesRequestParams(inside);
+    expect(insideParams.publisher).toBeUndefined();
+    expect(insideParams.publisherExact).toBe('DC');
+    expect(comicsQueryToParams(inside)).toEqual({ group: 'publisher', publisher: ['DC'] });
+
+    const empty = parseComicsQuery(convertToParamMap({ group: 'publisher', emptyPublisher: 'true' }));
+    expect(seriesRequestParams(empty).emptyPublisher).toBe(true);
+    expect(activeComicFilterChips(empty).map((chip) => chip.id)).toEqual(['emptyPublisher']);
+    expect(removeComicFilterChip(empty, 'emptyPublisher')).toEqual({ emptyPublisher: false, page: 1 });
+    expect(resetComicsFiltersPatch().emptyPublisher).toBe(false);
   });
 });

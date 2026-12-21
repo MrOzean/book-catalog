@@ -12,9 +12,9 @@
   </ng-template>
 } @else {
   <nz-spin [nzSpinning]="loading()" [nzTip]="'comics.loading' | transloco">
-    @if (!loading() && total() === 0) {
+    @if (!loading() && total() === 0 && !hasHierarchyCards()) {
       <nz-empty [nzNotFoundContent]="'comics.empty' | transloco" />
-    } @else {
+    } @else if (!hierarchyOnly()) {
       @if (view() === 'issues') {
         <ul
           class="results__grid results__grid--issues"

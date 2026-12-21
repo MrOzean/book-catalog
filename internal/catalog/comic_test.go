@@ -29,3 +29,37 @@ func TestResolveComicMedium(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeComicFolderPath(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{raw: "", want: ""},
+		{raw: ".", want: ""},
+		{raw: "/", want: ""},
+		{raw: "DC", want: "DC"},
+		{raw: "/DC/Batman/", wantErr: true},
+		{raw: "DC\\Batman\\Vol.1", want: "DC/Batman/Vol.1"},
+		{raw: "DC//Batman", want: "DC/Batman"},
+		{raw: "DC/./Batman", want: "DC/Batman"},
+		{raw: "../etc", wantErr: true},
+		{raw: "DC/../../etc", wantErr: true},
+		{raw: "C:/comics", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Parallel()
+			got, err := NormalizeComicFolderPath(tc.raw)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NormalizeComicFolderPath(%q) err = %v, wantErr = %v", tc.raw, err, tc.wantErr)
+			}
+			if !tc.wantErr && got != tc.want {
+				t.Fatalf("NormalizeComicFolderPath(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

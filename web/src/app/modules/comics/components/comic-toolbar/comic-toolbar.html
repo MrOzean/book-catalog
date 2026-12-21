@@ -13,6 +13,34 @@
     (valueChange)="onSearch($event)"
   />
 
+  @if (query().view === 'series') {
+    @if (groupAsButton()) {
+      <button
+        nz-button
+        nzType="default"
+        type="button"
+        class="toolbar__group-btn"
+        [attr.aria-label]="'comics.group.aria' | transloco"
+        [title]="'comics.group.aria' | transloco"
+        (click)="groupOpen.set(true)"
+      >
+        <span nz-icon nzType="appstore"></span>
+      </button>
+    } @else {
+      <bc-radio-group
+        class="toolbar__group"
+        [options]="[
+          { value: 'none', label: 'comics.group.none' | transloco },
+          { value: 'folder', label: 'comics.group.folder' | transloco },
+          { value: 'publisher', label: 'comics.group.publisher' | transloco }
+        ]"
+        [ngModel]="query().group"
+        (ngModelChange)="onGroupChange($event)"
+        [ariaLabel]="'comics.group.aria' | transloco"
+      />
+    }
+  }
+
   <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
   @for (key of quickFilters(); track key) {
     @if (key !== 'specialOnly' || query().view === 'issues') {
@@ -121,6 +149,30 @@
           type="button"
           [nzType]="option.value === sortValue() ? 'primary' : 'text'"
           (click)="onSortPick(option.value)"
+        >
+          {{ option.labelKey | transloco }}
+        </button>
+      }
+    </div>
+  </ng-container>
+</nz-modal>
+
+<!-- Выбор группировки на телефоне в компактном режиме — стандартная модалка. -->
+<nz-modal
+  [nzVisible]="groupOpen()"
+  [nzTitle]="'comics.group.aria' | transloco"
+  [nzFooter]="null"
+  nzCentered
+  (nzOnCancel)="groupOpen.set(false)"
+>
+  <ng-container *nzModalContent>
+    <div class="toolbar__sort-list">
+      @for (option of groupOptions(); track option.value) {
+        <button
+          nz-button
+          type="button"
+          [nzType]="option.active ? 'primary' : 'text'"
+          (click)="onGroupPick(option.value)"
         >
           {{ option.labelKey | transloco }}
         </button>

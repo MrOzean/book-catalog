@@ -37,6 +37,13 @@ func (f fakeComicService) GetManifest(_ context.Context, _, _ uuid.UUID) (catalo
 func (f fakeComicService) ListPublishers(_ context.Context, _ uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
 	return []catalog.ComicPublisherFacet{{Name: "Marvel", SeriesCount: 1, IssuesCount: 1}}, nil
 }
+func (f fakeComicService) ListFolders(_ context.Context, q catalog.ComicFolderQuery) (catalog.ComicFolderPage, error) {
+	return catalog.ComicFolderPage{
+		Parent:  q.Parent,
+		Folders: []catalog.ComicFolderItem{},
+		Series:  f.seriesPage,
+	}, nil
+}
 func (f fakeComicService) ListFilterValues(_ context.Context, _ catalog.FilterValueQuery) (catalog.FilterValuePage, error) {
 	return catalog.FilterValuePage{}, nil
 }
@@ -85,6 +92,7 @@ func TestComicHTTPEndpoints(t *testing.T) {
 		"/api/v1/comics/series/detail?seriesId=" + seriesID.String(),
 		"/api/v1/comics/manifest?fileId=" + fileID.String(),
 		"/api/v1/comics/publishers",
+		"/api/v1/comics/folders?libraryId=" + uuid.NewString() + "&parent=DC",
 	} {
 		req := httptest.NewRequest(http.MethodGet, url, nil)
 		rec := httptest.NewRecorder()

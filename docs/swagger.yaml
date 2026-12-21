@@ -98,6 +98,34 @@ definitions:
       num:
         type: integer
     type: object
+  catalog.ComicFolderItem:
+    properties:
+      coverFileId:
+        type: string
+      issuesCount:
+        type: integer
+      name:
+        type: string
+      path:
+        type: string
+      seriesCount:
+        type: integer
+    type: object
+  catalog.ComicFolderPage:
+    properties:
+      folders:
+        items:
+          $ref: '#/definitions/catalog.ComicFolderItem'
+        type: array
+      libraries:
+        items:
+          $ref: '#/definitions/catalog.ComicLibraryFolderSummary'
+        type: array
+      parent:
+        type: string
+      series:
+        $ref: '#/definitions/catalog.ComicSeriesPage'
+    type: object
   catalog.ComicIssueKind:
     enum:
     - regular
@@ -124,6 +152,19 @@ definitions:
         type: number
       isRead:
         type: boolean
+    type: object
+  catalog.ComicLibraryFolderSummary:
+    properties:
+      folderCount:
+        type: integer
+      libraryId:
+        type: string
+      name:
+        type: string
+      parserProfile:
+        $ref: '#/definitions/catalog.ParserProfile'
+      seriesCount:
+        type: integer
     type: object
   catalog.ComicManifest:
     properties:
@@ -237,6 +278,8 @@ definitions:
     type: object
   catalog.ComicPublisherFacet:
     properties:
+      coverFileId:
+        type: string
       issuesCount:
         type: integer
       name:
@@ -2083,6 +2126,233 @@ paths:
       summary: Фасеты серий комиксов
       tags:
       - comics
+  /api/v1/comics/folders:
+    get:
+      description: Возвращает непосредственные подпапки parent и страницу серий текущего
+        уровня (или всего поддерева при includeSubfolders=true). Без libraryId возвращает
+        сводку по комикс-библиотекам.
+      parameters:
+      - description: UUID комикс-библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Относительный путь текущей папки (пусто — корень)
+        in: query
+        name: parent
+        type: string
+      - description: Включать серии из вложенных папок
+        in: query
+        name: includeSubfolders
+        type: boolean
+      - description: Поиск по названию серии, локализованному названию и метаданным
+          выпусков
+        in: query
+        name: search
+        type: string
+      - collectionFormat: multi
+        description: Издатель (по подстроке); параметр повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: publisher
+        type: array
+      - description: Издатель (точное совпадение)
+        in: query
+        name: publisherExact
+        type: string
+      - description: Только серии без издателя
+        in: query
+        name: emptyPublisher
+        type: boolean
+      - collectionFormat: multi
+        description: 'Вид издания: comic или manga'
+        in: query
+        items:
+          type: string
+        name: medium
+        type: array
+      - collectionFormat: multi
+        description: Импринт ComicInfo
+        in: query
+        items:
+          type: string
+        name: imprint
+        type: array
+      - collectionFormat: multi
+        description: Возрастной рейтинг ComicInfo
+        in: query
+        items:
+          type: string
+        name: ageRating
+        type: array
+      - collectionFormat: multi
+        description: Формат ComicInfo
+        in: query
+        items:
+          type: string
+        name: comicFormat
+        type: array
+      - collectionFormat: multi
+        description: Сюжетная арка ComicInfo
+        in: query
+        items:
+          type: string
+        name: storyArc
+        type: array
+      - collectionFormat: multi
+        description: Персонаж ComicInfo
+        in: query
+        items:
+          type: string
+        name: character
+        type: array
+      - collectionFormat: multi
+        description: Команда ComicInfo
+        in: query
+        items:
+          type: string
+        name: team
+        type: array
+      - collectionFormat: multi
+        description: Локация ComicInfo
+        in: query
+        items:
+          type: string
+        name: location
+        type: array
+      - collectionFormat: multi
+        description: Сценарист ComicInfo
+        in: query
+        items:
+          type: string
+        name: writer
+        type: array
+      - collectionFormat: multi
+        description: Художник ComicInfo
+        in: query
+        items:
+          type: string
+        name: artist
+        type: array
+      - collectionFormat: multi
+        description: Тушевщик ComicInfo
+        in: query
+        items:
+          type: string
+        name: inker
+        type: array
+      - collectionFormat: multi
+        description: Колорист ComicInfo
+        in: query
+        items:
+          type: string
+        name: colorist
+        type: array
+      - collectionFormat: multi
+        description: Леттерер ComicInfo
+        in: query
+        items:
+          type: string
+        name: letterer
+        type: array
+      - collectionFormat: multi
+        description: Редактор ComicInfo
+        in: query
+        items:
+          type: string
+        name: editor
+        type: array
+      - collectionFormat: multi
+        description: Переводчик ComicInfo
+        in: query
+        items:
+          type: string
+        name: translator
+        type: array
+      - collectionFormat: multi
+        description: Вид выпуска
+        in: query
+        items:
+          type: string
+        name: issueKind
+        type: array
+      - collectionFormat: multi
+        description: Направление чтения (ltr/rtl)
+        in: query
+        items:
+          type: string
+        name: readingDirection
+        type: array
+      - description: Минимальный год начала серии
+        in: query
+        minimum: 0
+        name: yearMin
+        type: integer
+      - description: Максимальный год начала серии
+        in: query
+        minimum: 0
+        name: yearMax
+        type: integer
+      - description: Скрыть серии, в которых прочитаны все доступные обычные выпуски
+        in: query
+        name: hideRead
+        type: boolean
+      - collectionFormat: multi
+        description: Статус чтения серии по выпускам (notstarted/want/reading/done)
+        in: query
+        items:
+          type: string
+        name: readingStatus
+        type: array
+      - description: Поле сортировки
+        enum:
+        - name
+        - startingYear
+        - updatedAt
+        - relevance
+        in: query
+        name: sort
+        type: string
+      - description: Направление сортировки
+        enum:
+        - asc
+        - desc
+        in: query
+        name: order
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.ComicFolderPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Навигация по папкам комиксов
+      tags:
+      - comics
   /api/v1/comics/issues:
     get:
       description: Ищет выпуски по названию серии, метаданным ComicInfo и статусам
@@ -2550,6 +2820,14 @@ paths:
           type: string
         name: readingDirection
         type: array
+      - description: Издатель (точное совпадение)
+        in: query
+        name: publisherExact
+        type: string
+      - description: Только серии без издателя
+        in: query
+        name: emptyPublisher
+        type: boolean
       - description: Минимальный год начала серии
         in: query
         minimum: 0

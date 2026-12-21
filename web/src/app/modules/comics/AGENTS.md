@@ -34,7 +34,9 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          Редактируются и в дровере настроек панели (сгруппированы по секциям;
          specialOnly скрыт в режиме серий), и в профиле (группа «Комиксы»).
          comic-feed-cache.ts — ComicFeedCache: in-memory LRU-кеш страниц и
-         порций ленты серий/выпусков (TTL 10 мин, ключ с userId и view).
+         порций ленты серий/выпусков (TTL 10 мин, ключ с userId и view;
+         опциональное meta в порции хранит карточки папок для мгновенного
+         возврата без сети).
          comic-issue-label.ts — подпись выпуска (глава / том+номер / номер)
          components/comic-filter-control/ — единый контрол любого фильтра
          панели и дровера: 15 suggest-полей ComicInfo (COMIC_SUGGEST_FIELD_MAP),
@@ -42,10 +44,16 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          статус чтения, год (режимы «точный год» yearMin===yearMax / «диапазон»
          со сдвигом второй границы, как PublicationFilterControl), hideRead,
          specialOnly. Дровер фильтров переиспользует его для всех секций.
-         components/comic-toolbar/ — sticky-тулбар: поиск, быстрые фильтры,
+         components/comic-toolbar/ — sticky-тулбар: поиск, переключатель
+         группировки серий (bc-radio-group после поиска, только view=series;
+         на телефоне + compactPanel — иконка-кнопка с модалкой, как сортировка),
          объединённая сортировка sort:order (на телефоне + compactPanel —
          иконка с модалкой), кнопка сохранения умного списка (flag, только
          authenticated), «Фильтры» с бейджем, шестерёнка настроек.
+         components/comic-hierarchy-nav/ — хлебные крошки, чекбокс «Включая
+         вложенные» и карточки библиотек (корень group=folder без libraryId),
+         подпапок или издателей (корень group=publisher); только inputs/outputs
+         navigate (Partial<ComicsQuery>), роутинг — на странице.
          components/comic-panel-drawer/ — дровер настроек панели: компактная
          панель, бесконечная лента, вид карточек и быстрые фильтры.
          components/comic-filters-drawer/ — дровер фильтров (основные,

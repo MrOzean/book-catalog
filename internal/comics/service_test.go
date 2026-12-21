@@ -42,6 +42,14 @@ func (f fakeComicRepo) ListComicSeriesIssues(_ context.Context, _ uuid.UUID) ([]
 func (f fakeComicRepo) ListComicPublishers(_ context.Context, _ uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
 	return []catalog.ComicPublisherFacet{{Name: "Marvel", SeriesCount: 1, IssuesCount: 4}}, nil
 }
+func (f fakeComicRepo) ListComicLibraryFolderSummaries(_ context.Context) ([]catalog.ComicLibraryFolderSummary, error) {
+	return []catalog.ComicLibraryFolderSummary{{
+		LibraryID: f.series.LibraryID, Name: "Comics", SeriesCount: 1, FolderCount: 1,
+	}}, nil
+}
+func (f fakeComicRepo) ListComicFolders(_ context.Context, _ uuid.UUID, parent string) ([]catalog.ComicFolderItem, error) {
+	return []catalog.ComicFolderItem{{Path: parent + "/DC", Name: "DC", SeriesCount: 1, IssuesCount: 1}}, nil
+}
 
 type fakePageIndex struct {
 	index *catalogcomics.PageIndex
@@ -158,6 +166,33 @@ func TestListSeriesUsesBleveForTextSearch(t *testing.T) {
 	}
 	if len(page.Items) != 1 || page.Items[0].ID != seriesID || page.Total != 1 {
 		t.Fatalf("unexpected Bleve series page: %+v", page)
+	}
+}
+
+func TestListFolders(t *testing.T) {
+	libID := uuid.Must(uuid.NewV7())
+	service := NewService(fakeComicRepo{
+		series: catalog.ComicSeries{ID: uuid.Must(uuid.NewV7()), LibraryID: libID, Name: "Batman", FolderPath: "DC/Batman"},
+	}, nil, nil)
+
+	root, err := service.ListFolders(context.Background(), catalog.ComicFolderQuery{})
+	if err != nil || len(root.Libraries) != 1 || root.Libraries[0].LibraryID != libID {
+		t.Fatalf("ListFolders(root) = %+v, %v", root, err)
+	}
+	page, err := service.ListFolders(context.Background(), catalog.ComicFolderQuery{
+		LibraryID: libID,
+		Parent:    "DC\\",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Parent != "DC" || len(page.Folders) != 1 || page.Folders[0].Name != "DC" {
+		t.Fatalf("ListFolders(DC) = %+v", page)
+	}
+	if _, err := service.ListFolders(context.Background(), catalog.ComicFolderQuery{
+		LibraryID: libID, Parent: "../outside",
+	}); err == nil {
+		t.Fatal("ListFolders(../outside) should fail validation")
 	}
 }
 

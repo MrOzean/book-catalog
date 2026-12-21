@@ -15,6 +15,8 @@ export interface ComicFeedChunk<T> {
   hasMore: boolean;
   nextCursor: string;
   page: number;
+  /** Дополнительные данные уровня иерархии (карточки папок/библиотек). */
+  meta?: unknown;
 }
 
 export interface ComicFeedSnapshot<T> {
@@ -23,6 +25,7 @@ export interface ComicFeedSnapshot<T> {
   nextCursor: string;
   lastPage: number;
   chunkCount: number;
+  meta?: unknown;
 }
 
 interface StoredFeedChunk<T> extends ComicFeedChunk<T> {
@@ -78,7 +81,8 @@ export class ComicFeedCache {
       hasMore: last.hasMore,
       nextCursor: last.nextCursor,
       lastPage: last.page,
-      chunkCount: chunks.length
+      chunkCount: chunks.length,
+      meta: last.meta
     };
   }
 

@@ -97,6 +97,75 @@ func TestComicImportPreservesSeriesAndPublicationIdentity(t *testing.T) {
 	if err != nil || len(issues) != 1 {
 		t.Fatalf("ListComicSeriesIssues = %v, %v", issues, err)
 	}
+
+	// Дерево папок и фильтры навигации по папкам/издателям.
+	writeTestComicArchive(t, filepath.Join(root, "DC/Batman/Batman 001.cbz"))
+	writeTestComicArchive(t, filepath.Join(root, "DC/Batman/Vol.2/Batman 002.cbz"))
+	writeTestComicArchive(t, filepath.Join(root, "DC/Superman/Superman 001.cbz"))
+	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: lib.ID}); err != nil {
+		t.Fatalf("third import: %v", err)
+	}
+
+	libraries, err := pubStore.ListComicLibraryFolderSummaries(ctx)
+	if err != nil || len(libraries) != 1 {
+		t.Fatalf("ListComicLibraryFolderSummaries = %+v, %v", libraries, err)
+	}
+	if libraries[0].SeriesCount != 3 || libraries[0].FolderCount != 3 {
+		t.Fatalf("library summary = %+v, want 3 series / 3 folders", libraries[0])
+	}
+
+	rootFolders, err := pubStore.ListComicFolders(ctx, lib.ID, "")
+	if err != nil || len(rootFolders) != 2 {
+		t.Fatalf("ListComicFolders(root) = %+v, %v", rootFolders, err)
+	}
+	if rootFolders[0].Name != "DC" || rootFolders[0].SeriesCount != 2 || rootFolders[0].CoverFileID == nil {
+		t.Fatalf("DC folder = %+v, want 2 series with cover", rootFolders[0])
+	}
+	if rootFolders[1].Name != "Marvel" || rootFolders[1].SeriesCount != 1 {
+		t.Fatalf("Marvel folder = %+v, want 1 series", rootFolders[1])
+	}
+
+	dcFolders, err := pubStore.ListComicFolders(ctx, lib.ID, "DC")
+	if err != nil || len(dcFolders) != 2 {
+		t.Fatalf("ListComicFolders(DC) = %+v, %v", dcFolders, err)
+	}
+	if dcFolders[0].Name != "Batman" || dcFolders[0].SeriesCount != 1 || dcFolders[0].IssuesCount != 2 {
+		t.Fatalf("Batman folder = %+v, want 1 series / 2 issues", dcFolders[0])
+	}
+
+	// Серия лежит в папке DC/Batman (том Vol.2 свёрнут в неё).
+	batmanOnly, err := pubStore.ListComicSeries(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{lib.ID}, FilterByFolder: true, FolderPath: "DC",
+	})
+	if err != nil || len(batmanOnly.Items) != 0 {
+		t.Fatalf("exact folder DC = %+v, %v, want 0 series", batmanOnly, err)
+	}
+	batmanTree, err := pubStore.ListComicSeries(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{lib.ID}, FilterByFolder: true, FolderPath: "DC/Batman", IncludeSubfolders: true,
+	})
+	if err != nil || len(batmanTree.Items) != 1 || batmanTree.Items[0].Name != "Batman" {
+		t.Fatalf("subtree DC/Batman = %+v, %v, want Batman", batmanTree, err)
+	}
+	rootOnly, err := pubStore.ListComicSeries(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{lib.ID}, FilterByFolder: true, FolderPath: "",
+	})
+	if err != nil || len(rootOnly.Items) != 0 {
+		t.Fatalf("root series = %+v, %v, want 0 (root-level files skipped)", rootOnly, err)
+	}
+	byPublisher, err := pubStore.ListComicSeries(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{lib.ID}, PublisherExact: "Marvel",
+	})
+	if err != nil || len(byPublisher.Items) != 1 || byPublisher.Items[0].Name != "Punisher" {
+		t.Fatalf("PublisherExact=Marvel = %+v, %v, want Punisher", byPublisher, err)
+	}
+	publishers, err := pubStore.ListComicPublishers(ctx, lib.ID)
+	if err != nil || len(publishers) != 2 {
+		t.Fatalf("ListComicPublishers = %+v, %v, want DC + Marvel", publishers, err)
+	}
+	if publishers[0].Name != "DC" || publishers[0].SeriesCount != 2 || publishers[0].CoverFileID == nil ||
+		publishers[1].Name != "Marvel" || publishers[1].SeriesCount != 1 {
+		t.Fatalf("publishers = %+v, want DC (2 series, cover) + Marvel (1 series)", publishers)
+	}
 }
 
 func writeTestComicArchive(t *testing.T, path string) {

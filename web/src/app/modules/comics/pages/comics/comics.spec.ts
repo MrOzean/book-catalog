@@ -6,7 +6,10 @@ import { BehaviorSubject } from 'rxjs';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
+  AppstoreOutline,
+  BankOutline,
   CaretDownOutline,
+  CheckOutline,
   CloseCircleFill,
   CloseOutline,
   ColumnWidthOutline,
@@ -15,10 +18,13 @@ import {
   ExclamationCircleFill,
   FilterOutline,
   FlagOutline,
+  FolderOpenOutline,
   InfoCircleFill,
   LeftOutline,
   LoadingOutline,
   MinusOutline,
+  QuestionCircleOutline,
+  ReadOutline,
   RightOutline,
   SearchOutline,
   SettingOutline,
@@ -28,9 +34,11 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
 import { OpenAPI } from '@app/api/generated';
+import { DeviceService } from '@app/services/device/device.service';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { ComicFeedCache } from '../../comic-feed-cache';
 import { ComicsPrefs } from '../../comics-prefs';
+import { ComicToolbar } from '../../components/comic-toolbar/comic-toolbar';
 import { ComicsPage } from './comics';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -77,7 +85,10 @@ describe('ComicsPage', () => {
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
         provideNzIcons([
+          AppstoreOutline,
+          BankOutline,
           CaretDownOutline,
+          CheckOutline,
           CloseCircleFill,
           CloseOutline,
           ColumnWidthOutline,
@@ -86,10 +97,13 @@ describe('ComicsPage', () => {
           ExclamationCircleFill,
           FilterOutline,
           FlagOutline,
+          FolderOpenOutline,
           InfoCircleFill,
           LeftOutline,
           LoadingOutline,
           MinusOutline,
+          QuestionCircleOutline,
+          ReadOutline,
           RightOutline,
           SearchOutline,
           SettingOutline,
@@ -332,6 +346,10 @@ describe('ComicsPage', () => {
       search: '',
       libraryId: '',
       medium: 'manga',
+      group: 'none',
+      folder: '',
+      includeSubfolders: false,
+      emptyPublisher: false,
       publishers: [],
       imprints: [],
       ageRatings: [],
@@ -385,6 +403,166 @@ describe('ComicsPage', () => {
     expect(fixture.nativeElement.querySelector('.series-card')?.textContent).toContain('Berserk');
     await tick();
     expect(window.scrollTo).toHaveBeenCalledWith(0, 320);
+    http.verify();
+  });
+
+  it('shows comics libraries at folder root and navigates into the selected library', async () => {
+    const fixture = await setup({ group: 'folder' });
+    const http = TestBed.inject(HttpTestingController);
+    flushLibraries(http);
+
+    const rootReq = http.expectOne((req) => req.url.startsWith('/api/v1/comics/folders'));
+    expect(rootReq.request.url).not.toContain('libraryId=');
+    rootReq.flush({
+      libraries: [{ libraryId: 'lib-1', name: 'Comics', parserProfile: 'comic', seriesCount: 2, folderCount: 1 }],
+      parent: '',
+      folders: [],
+      series: { items: [], page: 1, pageSize: 36, total: 0, hasMore: false }
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const libCard = fixture.nativeElement.querySelector('.hierarchy-card') as HTMLButtonElement;
+    expect(libCard.textContent).toContain('Comics');
+    expect(libCard.querySelector('nz-tag')?.textContent).toContain('admin.libraries.profile.comic');
+    expect(fixture.nativeElement.querySelector('.results__grid')).toBeNull();
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    libCard.click();
+    expect(navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { group: 'folder', libraryId: 'lib-1' } })
+    );
+    http.verify();
+  });
+
+  it('shows folder cards with subfolder toggle and series inside a folder', async () => {
+    const fixture = await setup({ group: 'folder', libraryId: 'lib-1', folder: 'DC' });
+    const http = TestBed.inject(HttpTestingController);
+    flushLibraries(http);
+
+    const dcReq = http.expectOne((req) => req.url.startsWith('/api/v1/comics/folders'));
+    expect(dcReq.request.url).toContain('libraryId=lib-1');
+    expect(dcReq.request.url).toContain('parent=DC');
+    expect(dcReq.request.url).not.toContain('includeSubfolders=true');
+    dcReq.flush({
+      parent: 'DC',
+      folders: [{ path: 'DC/Batman', name: 'Batman', seriesCount: 1, issuesCount: 2, coverFileId: 'file-b' }],
+      series: {
+        items: [{ id: 'series-batman', name: 'Batman', sortName: 'batman', folderPath: 'DC/Batman', publisher: 'DC' }],
+        page: 1,
+        pageSize: 36,
+        total: 1,
+        hasMore: false
+      }
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.hierarchy__current')?.textContent).toContain('DC');
+    expect(fixture.nativeElement.querySelector('.hierarchy-card__title')?.textContent).toContain('Batman');
+    expect(fixture.nativeElement.querySelector('.series-card')?.textContent).toContain('Batman');
+    http.expectOne('/api/v1/publications/cover?fileId=file-b').flush(new Blob(['img']));
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const checkbox = fixture.nativeElement.querySelector('.hierarchy__toggle input') as HTMLInputElement;
+    checkbox.click();
+    await tick();
+    expect(navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        queryParams: expect.objectContaining({ group: 'folder', libraryId: 'lib-1', folder: 'DC', includeSubfolders: 'true' })
+      })
+    );
+    http.verify();
+  });
+
+  it('renders grouping as a button with modal on mobile compact panel', async () => {
+    TestBed.overrideComponent(ComicToolbar, {
+      set: {
+        providers: [{ provide: DeviceService, useValue: { id: 'dev-1', formFactor: 'mobile', touch: true } }]
+      }
+    });
+    const fixture = await setup({}, () => TestBed.inject(ComicsPrefs).setCompactPanel(true));
+    const http = TestBed.inject(HttpTestingController);
+    flushLibraries(http);
+    http.expectOne((req) => req.url.startsWith('/api/v1/comics/series')).flush({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 36,
+      hasMore: false
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.toolbar__group')).toBeNull();
+    const btn = fixture.nativeElement.querySelector('.toolbar__group-btn') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    btn.click();
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const options = document.querySelectorAll<HTMLButtonElement>('.ant-modal .toolbar__sort-list button');
+    expect(options.length).toBe(3);
+    options[1].click();
+    await tick();
+    expect(navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { group: 'folder' } })
+    );
+    http.verify();
+  });
+
+  it('lists publishers and loads exact publisher series on selection', async () => {
+    const fixture = await setup({ group: 'publisher' });
+    const http = TestBed.inject(HttpTestingController);
+    flushLibraries(http);
+
+    const pubReq = http.expectOne('/api/v1/comics/publishers');
+    pubReq.flush({
+      items: [
+        { name: 'Marvel', seriesCount: 1, issuesCount: 4, coverFileId: 'file-m' },
+        { name: '', seriesCount: 2, issuesCount: 5 }
+      ]
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const cards = fixture.nativeElement.querySelectorAll('.hierarchy-card');
+    expect(cards.length).toBe(2);
+    expect(cards[1].textContent).toContain('comics.group.emptyPublisher');
+    http.expectOne('/api/v1/publications/cover?fileId=file-m').flush(new Blob(['img']));
+
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    (cards[0] as HTMLButtonElement).click();
+    expect(navigate).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ queryParams: { group: 'publisher', publisher: ['Marvel'] } })
+    );
+    navigate.mockRestore();
+
+    params$.next(convertToParamMap({ group: 'publisher', publisher: 'Marvel' }));
+    await tick();
+    const seriesReq = http.expectOne((req) => req.url.startsWith('/api/v1/comics/series'));
+    expect(seriesReq.request.url).toContain('publisherExact=Marvel');
+    expect(seriesReq.request.url).not.toContain('publisher=');
+    seriesReq.flush({
+      items: [{ id: 'series-1', name: 'Punisher', sortName: 'punisher', publisher: 'Marvel' }],
+      total: 1,
+      page: 1,
+      pageSize: 36,
+      hasMore: false
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.hierarchy__current')?.textContent).toContain('Marvel');
+    expect(fixture.nativeElement.querySelector('.series-card')?.textContent).toContain('Punisher');
     http.verify();
   });
 });

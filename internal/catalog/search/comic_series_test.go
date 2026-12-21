@@ -127,6 +127,47 @@ func TestComicSeriesIndexSearchAndResync(t *testing.T) {
 		t.Fatalf("Search(Berserk) total=%d err=%v", total, err)
 	}
 
+	// Фильтр по папке серии (точный и рекурсивный) и точный издатель.
+	repo.series = append(repo.series,
+		catalog.ComicSeries{ID: uuid.Must(uuid.NewV7()), LibraryID: libID, Name: "Root OneShot", SortName: "root oneshot", FolderPath: ""},
+		catalog.ComicSeries{ID: uuid.Must(uuid.NewV7()), LibraryID: libID, Name: "Batman", SortName: "batman", FolderPath: "DC/Batman", Publisher: "DC"},
+		catalog.ComicSeries{ID: uuid.Must(uuid.NewV7()), LibraryID: libID, Name: "Batman Beyond", SortName: "batman beyond", FolderPath: "DC/Batman/Beyond", Publisher: "DC Comics"},
+		catalog.ComicSeries{ID: uuid.Must(uuid.NewV7()), LibraryID: libID, Name: "Unknown Pub", SortName: "unknown pub", FolderPath: "Manga/Unknown", Publisher: ""},
+	)
+	if err := index.SyncLibrary(ctx, libID); err != nil {
+		t.Fatalf("SyncLibrary(folders) error = %v", err)
+	}
+	_, total, _, err = index.Search(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{libID}, FilterByFolder: true, FolderPath: "",
+	})
+	if err != nil || total != 4 {
+		t.Fatalf("Search(root folder) total=%d err=%v, want 4", total, err)
+	}
+	_, total, _, err = index.Search(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{libID}, FilterByFolder: true, FolderPath: "DC/Batman",
+	})
+	if err != nil || total != 1 {
+		t.Fatalf("Search(DC/Batman exact) total=%d err=%v, want 1", total, err)
+	}
+	_, total, _, err = index.Search(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{libID}, FilterByFolder: true, FolderPath: "DC/Batman", IncludeSubfolders: true,
+	})
+	if err != nil || total != 2 {
+		t.Fatalf("Search(DC/Batman subtree) total=%d err=%v, want 2", total, err)
+	}
+	_, total, _, err = index.Search(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{libID}, PublisherExact: "DC",
+	})
+	if err != nil || total != 1 {
+		t.Fatalf("Search(PublisherExact=DC) total=%d err=%v, want 1", total, err)
+	}
+	_, total, _, err = index.Search(ctx, catalog.ComicSeriesQuery{
+		LibraryIDs: []uuid.UUID{libID}, EmptyPublisher: true,
+	})
+	if err != nil || total != 2 {
+		t.Fatalf("Search(EmptyPublisher) total=%d err=%v, want 2", total, err)
+	}
+
 	// Повторная синхронизация после удаления серии убирает её из индекса.
 	repo.series = repo.series[:1]
 	if err := index.SyncLibrary(ctx, libID); err != nil {

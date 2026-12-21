@@ -9,18 +9,23 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { map, type Observable, Subscription } from 'rxjs';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { ComicsService } from '@app/api/generated/services/ComicsService';
+import type { catalog_ComicFolderItem } from '@app/api/generated/models/catalog_ComicFolderItem';
+import type { catalog_ComicFolderPage } from '@app/api/generated/models/catalog_ComicFolderPage';
+import type { catalog_ComicLibraryFolderSummary } from '@app/api/generated/models/catalog_ComicLibraryFolderSummary';
+import type { catalog_ComicPublisherFacet } from '@app/api/generated/models/catalog_ComicPublisherFacet';
 import type { catalog_ComicSeries } from '@app/api/generated/models/catalog_ComicSeries';
 import type { catalog_ComicSeriesPage } from '@app/api/generated/models/catalog_ComicSeriesPage';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
+import type { httpserver_ComicPublishersResponse } from '@app/api/generated/models/httpserver_ComicPublishersResponse';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
@@ -35,6 +40,7 @@ import {
   COMICS_RESTORE_PAGE_SIZE,
   activeComicFilterChips,
   comicsQueryToParams,
+  foldersRequestParams,
   issuesRequestParams,
   parseComicsQuery,
   removeComicFilterChip,
@@ -43,6 +49,7 @@ import {
   type ComicsView,
 } from '../../comics-query';
 import { ComicFiltersDrawer } from '../../components/comic-filters-drawer/comic-filters-drawer';
+import { ComicHierarchyNav } from '../../components/comic-hierarchy-nav/comic-hierarchy-nav';
 import { ComicPanelDrawer } from '../../components/comic-panel-drawer/comic-panel-drawer';
 import { ComicResults } from '../../components/comic-results/comic-results';
 import { ComicToolbar } from '../../components/comic-toolbar/comic-toolbar';
@@ -67,6 +74,19 @@ interface FeedChunkOptions {
   initial: boolean;
 }
 
+/** Нормализованная порция серий/выпусков независимо от эндпоинта (series / folders / publishers). */
+interface NormalizedChunk {
+  items: Array<catalog_ComicSeries | catalog_Publication>;
+  total: number;
+  hasMore: boolean;
+  nextCursor: string;
+  meta?: {
+    libraries: catalog_ComicLibraryFolderSummary[];
+    folders: catalog_ComicFolderItem[];
+  };
+  publishers?: catalog_ComicPublisherFacet[];
+}
+
 /** Каталог комиксов и манги (/comics): серии и выпуски с фильтрами ComicInfo в URL. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -75,6 +95,7 @@ interface FeedChunkOptions {
     TranslocoPipe,
     NzAlertComponent,
     ComicFiltersDrawer,
+    ComicHierarchyNav,
     ComicPanelDrawer,
     ComicResults,
     ComicToolbar,
@@ -105,6 +126,9 @@ export class ComicsPage {
   );
   protected readonly seriesItems = signal<catalog_ComicSeries[]>([]);
   protected readonly issueItems = signal<catalog_Publication[]>([]);
+  protected readonly folderItems = signal<catalog_ComicFolderItem[]>([]);
+  protected readonly librarySummaries = signal<catalog_ComicLibraryFolderSummary[]>([]);
+  protected readonly publisherItems = signal<catalog_ComicPublisherFacet[]>([]);
   protected readonly total = signal(0);
   protected readonly hasMore = signal(false);
   protected readonly loading = signal(true);
@@ -122,8 +146,28 @@ export class ComicsPage {
   protected readonly infinite = computed(() => this.prefs.infiniteScroll());
   protected readonly cardLayout = computed(() => this.prefs.cardLayout());
   protected readonly returnUrl = computed(() => this.router.url);
+  protected readonly libraryName = computed(
+    () => this.libraries().find((lib) => lib.id === this.query().libraryId)?.name ?? ''
+  );
+  /** Корень режима папок/издателей: показываем только карточки библиотек или издателей. */
+  protected readonly hierarchyOnly = computed(() => {
+    if (this.view !== 'series') {
+      return false;
+    }
+    const query = this.query();
+    return (
+      (query.group === 'folder' && !query.libraryId) ||
+      (query.group === 'publisher' && query.publishers.length === 0 && !query.emptyPublisher)
+    );
+  });
+  protected readonly hasHierarchyCards = computed(
+    () =>
+      this.librarySummaries().length > 0 ||
+      this.folderItems().length > 0 ||
+      this.publisherItems().length > 0
+  );
   protected readonly chips = computed<FilterChipItem[]>(() => {
-    const libraryName = this.libraries().find((lib) => lib.id === this.query().libraryId)?.name;
+    const libraryName = this.libraryName();
     return activeComicFilterChips(this.query()).map((chip) =>
       chip.id === 'libraryId' && libraryName ? { ...chip, value: libraryName } : chip
     );
@@ -337,15 +381,15 @@ export class ComicsPage {
     this.moreError.set(false);
     this.error.set(false);
 
-    const onNext = (page: catalog_ComicSeriesPage | catalog_PublicationPage): void => {
-      const items = page.items ?? [];
-      const hasMore = page.hasMore ?? false;
-      const nextCursor = 'nextCursor' in page ? (page.nextCursor ?? '') : '';
+    const onNext = (chunk: NormalizedChunk): void => {
+      const { items, hasMore, nextCursor } = chunk;
+      this.applyChunkMeta(chunk);
       this.feedCache.appendFeedChunk(query.view, queryKey, {
         items,
         hasMore,
         nextCursor,
-        page: options.pageNumber
+        page: options.pageNumber,
+        meta: chunk.meta
       });
       this.feedNextCursor = nextCursor;
       this.feedPageLoaded = options.pageNumber;
@@ -365,7 +409,7 @@ export class ComicsPage {
         this.loadingMore.set(false);
       }
       this.hasMore.set(hasMore);
-      this.total.set(page.total ?? 0);
+      this.total.set(chunk.total);
       this.loadedQueryKey = queryKey;
       this.locator.markReady();
       this.afterChunkLoaded(query, queryKey, hasMore, nextCursor);
@@ -389,6 +433,7 @@ export class ComicsPage {
         }
         this.seriesItems.set([]);
         this.issueItems.set([]);
+        this.applyChunkMeta({});
         this.total.set(0);
         this.hasMore.set(false);
         this.error.set(true);
@@ -404,24 +449,10 @@ export class ComicsPage {
       this.saveState();
     };
 
-    if (query.view === 'issues') {
-      this.requestSub = this.comicsService
-        .getApiV1ComicsIssues({
-          ...issuesRequestParams(query),
-          page: options.cursor ? undefined : options.pageNumber,
-          cursor: options.cursor || undefined,
-          pageSize: options.pageSize
-        })
-        .subscribe({ next: onNext, error: onError });
-    } else {
-      this.requestSub = this.comicsService
-        .getApiV1ComicsSeries({
-          ...seriesRequestParams(query),
-          page: options.pageNumber,
-          pageSize: options.pageSize
-        })
-        .subscribe({ next: onNext, error: onError });
-    }
+    this.requestSub = this.fetchChunk(query, options).subscribe({
+      next: ({ chunk }) => onNext(chunk),
+      error: onError
+    });
   }
 
   private afterChunkLoaded(query: ComicsQuery, queryKey: string, hasMore: boolean, nextCursor: string): void {
@@ -464,6 +495,7 @@ export class ComicsPage {
     }
     this.feedNextCursor = cached.nextCursor;
     this.feedPageLoaded = cached.lastPage;
+    this.applyChunkMeta({ meta: cached.meta as NormalizedChunk['meta'] });
     if (query.view === 'issues') {
       this.issueItems.set(cached.items as catalog_Publication[]);
     } else {
@@ -490,6 +522,7 @@ export class ComicsPage {
     if (!this.online()) {
       this.seriesItems.set([]);
       this.issueItems.set([]);
+      this.applyChunkMeta({});
       this.total.set(0);
       this.hasMore.set(false);
       this.loading.set(false);
@@ -499,7 +532,7 @@ export class ComicsPage {
     const queryKey = this.queryKeyOf(query);
     this.activeQueryKey = queryKey;
 
-    if (this.infinite()) {
+    if (this.infinite() && !this.hierarchyOnly()) {
       if (this.restoreFromCachedFeed(query)) {
         return;
       }
@@ -518,48 +551,143 @@ export class ComicsPage {
       return;
     }
 
-    const cachedPage =
-      query.view === 'issues'
-        ? this.feedCache.getPage<catalog_PublicationPage>('issues', queryKey, query.page)
-        : this.feedCache.getPage<catalog_ComicSeriesPage>('series', queryKey, query.page);
-    if (cachedPage) {
-      this.applyPageResponse(query, queryKey, cachedPage);
+    const cachedRaw = this.feedCache.getPage<unknown>(query.view, queryKey, query.page);
+    if (cachedRaw) {
+      this.applyPageResponse(query, queryKey, this.normalizeCachedPage(query, cachedRaw));
       return;
     }
 
     this.loading.set(true);
-    if (query.view === 'issues') {
-      this.requestSub = this.comicsService.getApiV1ComicsIssues(issuesRequestParams(query)).subscribe({
-        next: (page) => {
-          this.feedCache.putPage('issues', queryKey, query.page, page);
-          this.applyPageResponse(query, queryKey, page);
-        },
-        error: (err) => this.onPageError(err, query)
-      });
-    } else {
-      this.requestSub = this.comicsService.getApiV1ComicsSeries(seriesRequestParams(query)).subscribe({
-        next: (page) => {
-          this.feedCache.putPage('series', queryKey, query.page, page);
-          this.applyPageResponse(query, queryKey, page);
-        },
-        error: (err) => this.onPageError(err, query)
-      });
-    }
+    this.requestSub = this.fetchChunk(query, { pageNumber: query.page, cursor: '', pageSize: COMICS_PAGE_SIZE }).subscribe({
+      next: ({ chunk, raw }) => {
+        this.feedCache.putPage(query.view, queryKey, query.page, raw);
+        this.applyPageResponse(query, queryKey, chunk);
+      },
+      error: (err) => this.onPageError(err, query)
+    });
   }
 
-  private applyPageResponse(
+  private fetchChunk(
     query: ComicsQuery,
-    queryKey: string,
-    page: catalog_ComicSeriesPage | catalog_PublicationPage
-  ): void {
-    const items = page.items ?? [];
+    options: { pageNumber: number; cursor: string; pageSize: number }
+  ): Observable<{ chunk: NormalizedChunk; raw: unknown }> {
+    if (query.view === 'issues') {
+      return this.comicsService
+        .getApiV1ComicsIssues({
+          ...issuesRequestParams(query),
+          page: options.cursor ? undefined : options.pageNumber,
+          cursor: options.cursor || undefined,
+          pageSize: options.pageSize
+        })
+        .pipe(
+          map((page) => ({
+            chunk: {
+              items: page.items ?? [],
+              total: page.total ?? 0,
+              hasMore: page.hasMore ?? false,
+              nextCursor: page.nextCursor ?? ''
+            },
+            raw: page
+          }))
+        );
+    }
+    if (query.group === 'folder') {
+      return this.comicsService
+        .getApiV1ComicsFolders({
+          ...foldersRequestParams(query),
+          page: options.pageNumber,
+          pageSize: options.pageSize
+        })
+        .pipe(map((page) => ({ chunk: this.normalizeFolderPage(page), raw: page })));
+    }
+    if (query.group === 'publisher' && query.publishers.length === 0 && !query.emptyPublisher) {
+      return this.comicsService.getApiV1ComicsPublishers({ libraryId: query.libraryId || undefined }).pipe(
+        map((page) => ({
+          chunk: {
+            items: [],
+            total: 0,
+            hasMore: false,
+            nextCursor: '',
+            publishers: page.items ?? []
+          },
+          raw: page
+        }))
+      );
+    }
+    return this.comicsService
+      .getApiV1ComicsSeries({
+        ...seriesRequestParams(query),
+        page: options.pageNumber,
+        pageSize: options.pageSize
+      })
+      .pipe(
+        map((page) => ({
+          chunk: {
+            items: page.items ?? [],
+            total: page.total ?? 0,
+            hasMore: page.hasMore ?? false,
+            nextCursor: ''
+          },
+          raw: page
+        }))
+      );
+  }
+
+  private normalizeFolderPage(page: catalog_ComicFolderPage): NormalizedChunk {
+    return {
+      items: page.series?.items ?? [],
+      total: page.series?.total ?? 0,
+      hasMore: page.series?.hasMore ?? false,
+      nextCursor: '',
+      meta: {
+        libraries: page.libraries ?? [],
+        folders: page.folders ?? []
+      }
+    };
+  }
+
+  private normalizeCachedPage(query: ComicsQuery, raw: unknown): NormalizedChunk {
+    if (query.view === 'issues') {
+      const page = raw as catalog_PublicationPage;
+      return {
+        items: page.items ?? [],
+        total: page.total ?? 0,
+        hasMore: page.hasMore ?? false,
+        nextCursor: page.nextCursor ?? ''
+      };
+    }
+    if (query.group === 'folder') {
+      return this.normalizeFolderPage(raw as catalog_ComicFolderPage);
+    }
+    if (query.group === 'publisher' && query.publishers.length === 0 && !query.emptyPublisher) {
+      const page = raw as httpserver_ComicPublishersResponse;
+      return { items: [], total: 0, hasMore: false, nextCursor: '', publishers: page.items ?? [] };
+    }
+    const page = raw as catalog_ComicSeriesPage;
+    return {
+      items: page.items ?? [],
+      total: page.total ?? 0,
+      hasMore: page.hasMore ?? false,
+      nextCursor: ''
+    };
+  }
+
+  private applyChunkMeta(chunk: Pick<NormalizedChunk, 'meta' | 'publishers'>): void {
+    this.folderItems.set(chunk.meta?.folders ?? []);
+    this.librarySummaries.set(chunk.meta?.libraries ?? []);
+    this.publisherItems.set(chunk.publishers ?? []);
+  }
+
+  private applyPageResponse(query: ComicsQuery, queryKey: string, chunk: NormalizedChunk): void {
+    const items = chunk.items;
+    this.applyChunkMeta(chunk);
     if (query.view === 'issues') {
       this.issueItems.set(items as catalog_Publication[]);
     } else {
       this.seriesItems.set(items as catalog_ComicSeries[]);
     }
-    this.total.set(page.total ?? 0);
-    this.hasMore.set(page.hasMore ?? false);
+    this.total.set(chunk.total);
+    this.hasMore.set(chunk.hasMore);
     this.loading.set(false);
     this.loadedQueryKey = queryKey;
     this.locator.markReady();
@@ -582,6 +710,7 @@ export class ComicsPage {
     }
     this.seriesItems.set([]);
     this.issueItems.set([]);
+    this.applyChunkMeta({});
     this.total.set(0);
     this.hasMore.set(false);
     this.error.set(true);

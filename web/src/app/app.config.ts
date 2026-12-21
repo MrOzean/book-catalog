@@ -15,6 +15,8 @@ import { provideServiceWorker } from '@angular/service-worker';
 
 import { provideTransloco } from '@jsverse/transloco';
 import {
+  AppstoreOutline,
+  BankOutline,
   CaretDownOutline,
   CaretUpOutline,
   CheckCircleFill,
@@ -39,6 +41,7 @@ import {
   FilterOutline,
   FlagFill,
   FlagOutline,
+  FolderOpenOutline,
   HighlightOutline,
   InfoCircleFill,
   KeyOutline,
@@ -87,6 +90,8 @@ OpenAPI.BASE = '';
 // внутренние иконки nz-alert/nz-popconfirm/nz-tabs/nz-select/nz-pagination:
 // без регистрации здесь zorro тянет их svg по HTTP и они пропадают офлайн.
 const APP_ICONS = [
+  AppstoreOutline,
+  BankOutline,
   CaretDownOutline,
   CaretUpOutline,
   CheckCircleFill,
@@ -111,6 +116,7 @@ const APP_ICONS = [
   FilterOutline,
   FlagFill,
   FlagOutline,
+  FolderOpenOutline,
   HighlightOutline,
   InfoCircleFill,
   KeyOutline,

@@ -29,6 +29,8 @@ type Repository interface {
 	GetComicSeries(ctx context.Context, id uuid.UUID) (catalog.ComicSeries, error)
 	ListComicSeriesIssues(ctx context.Context, seriesID uuid.UUID) ([]catalog.Publication, error)
 	ListComicPublishers(ctx context.Context, libraryID uuid.UUID) ([]catalog.ComicPublisherFacet, error)
+	ListComicLibraryFolderSummaries(ctx context.Context) ([]catalog.ComicLibraryFolderSummary, error)
+	ListComicFolders(ctx context.Context, libraryID uuid.UUID, parent string) ([]catalog.ComicFolderItem, error)
 }
 
 // PageIndexReader — чтение индекса страниц архива (content.Service).
@@ -137,6 +139,50 @@ func (s *Service) ListSeries(ctx context.Context, query catalog.ComicSeriesQuery
 // ListPublishers возвращает фасет издателей комиксов.
 func (s *Service) ListPublishers(ctx context.Context, libraryID uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
 	return s.repo.ListComicPublishers(ctx, libraryID)
+}
+
+// ListFolders возвращает подпапки текущего уровня и страницу серий в них.
+// При пустом LibraryID отдаёт сводку по комикс-библиотекам для выбора корня.
+func (s *Service) ListFolders(ctx context.Context, query catalog.ComicFolderQuery) (catalog.ComicFolderPage, error) {
+	parent, err := catalog.NormalizeComicFolderPath(query.Parent)
+	if err != nil {
+		return catalog.ComicFolderPage{}, err
+	}
+	if query.LibraryID == uuid.Nil {
+		libraries, err := s.repo.ListComicLibraryFolderSummaries(ctx)
+		if err != nil {
+			return catalog.ComicFolderPage{}, err
+		}
+		return catalog.ComicFolderPage{
+			Libraries: libraries,
+			Parent:    "",
+			Folders:   []catalog.ComicFolderItem{},
+		}, nil
+	}
+	if err := validateLibraryIDs([]uuid.UUID{query.LibraryID}); err != nil {
+		return catalog.ComicFolderPage{}, err
+	}
+	folders, err := s.repo.ListComicFolders(ctx, query.LibraryID, parent)
+	if err != nil {
+		return catalog.ComicFolderPage{}, err
+	}
+	if folders == nil {
+		folders = []catalog.ComicFolderItem{}
+	}
+	seriesQuery := query.Series
+	seriesQuery.LibraryIDs = []uuid.UUID{query.LibraryID}
+	seriesQuery.FilterByFolder = true
+	seriesQuery.FolderPath = parent
+	seriesQuery.IncludeSubfolders = query.IncludeSubfolders
+	seriesPage, err := s.ListSeries(ctx, seriesQuery)
+	if err != nil {
+		return catalog.ComicFolderPage{}, err
+	}
+	return catalog.ComicFolderPage{
+		Parent:  parent,
+		Folders: folders,
+		Series:  seriesPage,
+	}, nil
 }
 
 // ListFilterValues возвращает значения фасета серий (ComicInfo, жанры, теги).

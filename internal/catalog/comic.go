@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -275,7 +276,18 @@ type ComicSeriesQuery struct {
 	Publisher       string
 	Medium          ComicMedium
 	Comic           ComicIssueFilter
-	YearMin         int
+	// FilterByFolder включает фильтр по папке серии (навигация group=folder).
+	// Пустой FolderPath означает корень библиотеки; IncludeSubfolders
+	// расширяет выборку на всё поддерево папки.
+	FolderPath        string
+	FilterByFolder    bool
+	IncludeSubfolders bool
+	// PublisherExact — точное совпадение издателя серии (переход по секции
+	// издателей), в отличие от подстрокового фильтра Publisher/Comic.Publishers.
+	PublisherExact string
+	// EmptyPublisher — только серии без указанного издателя.
+	EmptyPublisher bool
+	YearMin        int
 	YearMax         int
 	HideRead        bool
 	ReadingStatuses []string
@@ -299,6 +311,10 @@ func NormalizeComicSeriesQuery(query *ComicSeriesQuery) error {
 	}
 	query.Medium = ""
 	var err error
+	if query.FolderPath, err = NormalizeComicFolderPath(query.FolderPath); err != nil {
+		return err
+	}
+	query.PublisherExact = strings.TrimSpace(query.PublisherExact)
 	if err := normalizeComicIssueFilter(&query.Comic); err != nil {
 		return err
 	}
@@ -376,11 +392,77 @@ type ComicSeriesPage struct {
 	Total    int           `json:"total"`
 }
 
+// NormalizeComicFolderPath нормализует относительный путь папки серии
+// относительно корня библиотеки к виду "a/b" (корень — пустая строка).
+// Абсолютные пути и сегменты ".." отклоняются.
+func NormalizeComicFolderPath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "." || raw == "/" || raw == `\` {
+		return "", nil
+	}
+	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) ||
+		(len(raw) >= 2 && raw[1] == ':') {
+		return "", ValidationError("folder must be a relative path")
+	}
+	raw = strings.ReplaceAll(raw, `\`, "/")
+	for _, segment := range strings.Split(raw, "/") {
+		if segment == ".." {
+			return "", ValidationError("folder must not contain '..'")
+		}
+	}
+	cleaned := path.Clean(raw)
+	if cleaned == "." {
+		return "", nil
+	}
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", ValidationError("folder must not contain '..'")
+	}
+	return cleaned, nil
+}
+
+// ComicFolderQuery — параметры навигации по дереву папок комиксов.
+type ComicFolderQuery struct {
+	// LibraryID — библиотека; uuid.Nil возвращает сводку по библиотекам.
+	LibraryID uuid.UUID
+	// Parent — относительный путь текущей папки ("" — корень библиотеки).
+	Parent            string
+	IncludeSubfolders bool
+	// Series — общие фильтры и пагинация списка серий текущего уровня.
+	Series ComicSeriesQuery
+}
+
+// ComicLibraryFolderSummary — сводка комикс-библиотеки для корня навигации по папкам.
+type ComicLibraryFolderSummary struct {
+	LibraryID     uuid.UUID     `json:"libraryId"`
+	Name          string        `json:"name"`
+	ParserProfile ParserProfile `json:"parserProfile,omitempty"`
+	SeriesCount   int           `json:"seriesCount"`
+	FolderCount   int           `json:"folderCount"`
+}
+
+// ComicFolderItem — непосредственная подпапка текущего уровня.
+type ComicFolderItem struct {
+	Path        string     `json:"path"`
+	Name        string     `json:"name"`
+	SeriesCount int        `json:"seriesCount"`
+	IssuesCount int        `json:"issuesCount"`
+	CoverFileID *uuid.UUID `json:"coverFileId,omitempty"`
+}
+
+// ComicFolderPage — подпапки текущего уровня и страница серий в них.
+type ComicFolderPage struct {
+	Libraries []ComicLibraryFolderSummary `json:"libraries,omitempty"`
+	Parent    string                      `json:"parent"`
+	Folders   []ComicFolderItem           `json:"folders"`
+	Series    ComicSeriesPage             `json:"series"`
+}
+
 // ComicPublisherFacet — издатель комиксов с числом серий и выпусков.
 type ComicPublisherFacet struct {
-	Name        string `json:"name"`
-	SeriesCount int    `json:"seriesCount"`
-	IssuesCount int    `json:"issuesCount"`
+	Name        string     `json:"name"`
+	SeriesCount int        `json:"seriesCount"`
+	IssuesCount int        `json:"issuesCount"`
+	CoverFileID *uuid.UUID `json:"coverFileId,omitempty"`
 }
 
 // ComicIssueProgress — прогресс чтения одного выпуска серии.

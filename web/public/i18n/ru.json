@@ -327,6 +327,19 @@
       "series": "Серии",
       "issues": "Выпуски"
     },
+    "group": {
+      "aria": "Группировка серий",
+      "none": "Все серии",
+      "folder": "По папкам",
+      "publisher": "По издателям",
+      "libraries": "Библиотеки",
+      "publishers": "Издатели",
+      "emptyPublisher": "Без издателя",
+      "includeSubfolders": "Включая вложенные",
+      "seriesCount": "{{count}} сер.",
+      "folderCount": "{{count}} пап.",
+      "issuesCount": "{{count}} вып."
+    },
     "medium": {
       "aria": "Тип издания",
       "all": "Все",

@@ -2185,6 +2185,13 @@ func termFilter(field string, value string) query.Query {
 	return term
 }
 
+// prefixFilter создаёт запрос по префиксу значения keyword-поля.
+func prefixFilter(field string, prefix string) query.Query {
+	p := bleve.NewPrefixQuery(prefix)
+	p.SetField(field)
+	return p
+}
+
 // containsFilter сопоставляет значение по подстроке. Фильтры author/series/
 // genre/keyword принимают не только точное значение из подсказок, но и
 // произвольный ввод пользователя: author=пушкин должен найти «Александр

@@ -4,6 +4,13 @@
   display: contents;
 }
 
+// Пустые хосты nz-modal (сам оверлей монтируется в body через CDK Overlay)
+// при display:contents становятся flex-элементами .catalog и создают лишние
+// полосы flex-gap между тулбаром и содержимым страницы.
+nz-modal {
+  display: none;
+}
+
 .toolbar {
   position: sticky;
   top: 0;

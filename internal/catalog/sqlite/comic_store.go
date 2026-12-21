@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -357,6 +358,25 @@ func (store *PublicationStore) ListComicSeries(
 		where += " AND s.publisher = ?"
 		args = append(args, p)
 	}
+	if query.EmptyPublisher {
+		where += " AND s.publisher = ''"
+	} else if p := strings.TrimSpace(query.PublisherExact); p != "" {
+		where += " AND s.publisher = ?"
+		args = append(args, p)
+	}
+	if query.FilterByFolder {
+		if query.FolderPath == "" {
+			if !query.IncludeSubfolders {
+				where += " AND s.folder_path = ''"
+			}
+		} else if query.IncludeSubfolders {
+			where += " AND (s.folder_path = ? OR s.folder_path LIKE ? ESCAPE '\\')"
+			args = append(args, query.FolderPath, escapeLikePattern(query.FolderPath)+"/%")
+		} else {
+			where += " AND s.folder_path = ?"
+			args = append(args, query.FolderPath)
+		}
+	}
 	if query.Medium != "" {
 		where += " AND s.medium = ?"
 		args = append(args, string(query.Medium))
@@ -620,25 +640,156 @@ func (store *PublicationStore) ListComicSeriesIssueSummaries(
 	return result, nil
 }
 
+// ListComicLibraryFolderSummaries возвращает сводку по комикс-библиотекам
+// (число активных серий и непустых папок серий) для корня навигации по папкам.
+func (store *PublicationStore) ListComicLibraryFolderSummaries(
+	ctx context.Context,
+) ([]catalog.ComicLibraryFolderSummary, error) {
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT l.id, l.name, COALESCE(l.parser_profile, ''),
+			COUNT(DISTINCT s.id),
+			COUNT(DISTINCT NULLIF(s.folder_path, ''))
+		FROM libraries l
+		LEFT JOIN comic_series s ON s.library_id = l.id AND s.deleted = 0
+		WHERE l.kind = 'comics'
+		GROUP BY l.id, l.name, l.parser_profile
+		ORDER BY l.name COLLATE NOCASE, l.id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("query comic library folder summaries: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]catalog.ComicLibraryFolderSummary, 0, 4)
+	for rows.Next() {
+		var (
+			item catalog.ComicLibraryFolderSummary
+			id   []byte
+		)
+		if err := rows.Scan(&id, &item.Name, &item.ParserProfile, &item.SeriesCount, &item.FolderCount); err != nil {
+			return nil, fmt.Errorf("scan comic library summary: %w", err)
+		}
+		if item.LibraryID, err = decodeUUID(id); err != nil {
+			return nil, fmt.Errorf("decode comic library id: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// ListComicFolders возвращает непосредственные подпапки parent с рекурсивными
+// счётчиками серий и выпусков и обложкой первой серии поддерева.
+func (store *PublicationStore) ListComicFolders(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	parent string,
+) ([]catalog.ComicFolderItem, error) {
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT s.folder_path,
+			`+comicSeriesCoverFileSubquery+`,
+			(SELECT COUNT(*)
+			 FROM comic_publication_metadata m
+			 JOIN publications p ON p.id = m.publication_id AND p.deleted = 0
+			 WHERE m.series_id = s.id) AS issues_count
+		FROM comic_series s
+		WHERE s.deleted = 0 AND s.library_id = ? AND s.folder_path != ''
+		ORDER BY s.sort_name, s.name, s.id
+	`, encodeUUID(libraryID))
+	if err != nil {
+		return nil, fmt.Errorf("query comic folders: %w", err)
+	}
+	defer rows.Close()
+
+	prefix := ""
+	if parent != "" {
+		prefix = parent + "/"
+	}
+	byPath := make(map[string]*catalog.ComicFolderItem)
+	for rows.Next() {
+		var (
+			folderPath string
+			coverBytes []byte
+			issues     int
+		)
+		if err := rows.Scan(&folderPath, &coverBytes, &issues); err != nil {
+			return nil, fmt.Errorf("scan comic folder row: %w", err)
+		}
+		if prefix != "" && !strings.HasPrefix(folderPath, prefix) {
+			continue
+		}
+		rel := strings.TrimPrefix(folderPath, prefix)
+		if rel == "" {
+			continue
+		}
+		childName, _, _ := strings.Cut(rel, "/")
+		childPath := childName
+		if parent != "" {
+			childPath = parent + "/" + childName
+		}
+		item, ok := byPath[childPath]
+		if !ok {
+			item = &catalog.ComicFolderItem{Path: childPath, Name: childName}
+			byPath[childPath] = item
+		}
+		item.SeriesCount++
+		item.IssuesCount += issues
+		if item.CoverFileID == nil && len(coverBytes) > 0 {
+			coverID, err := decodeUUID(coverBytes)
+			if err != nil {
+				return nil, fmt.Errorf("decode comic folder cover: %w", err)
+			}
+			item.CoverFileID = &coverID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	items := make([]catalog.ComicFolderItem, 0, len(byPath))
+	for _, item := range byPath {
+		items = append(items, *item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return comics.NaturalLess(items[i].Name, items[j].Name)
+	})
+	return items, nil
+}
+
 // ListComicPublishers возвращает издателей комиксов с числом активных серий
-// и доступных выпусков.
+// и доступных выпусков. Серии без издателя собираются в отдельную запись
+// с пустым Name в конце списка.
 func (store *PublicationStore) ListComicPublishers(
 	ctx context.Context,
 	libraryID uuid.UUID,
 ) ([]catalog.ComicPublisherFacet, error) {
+	coverQuery := `
+		SELECT f2.id
+		FROM comic_series s2
+		JOIN comic_publication_metadata m2 ON m2.series_id = s2.id
+		JOIN publications p2 ON p2.id = m2.publication_id AND p2.deleted = 0
+		JOIN media_files f2 ON f2.publication_id = p2.id AND f2.generation_id = p2.generation_id
+		WHERE s2.deleted = 0 AND s2.publisher = s.publisher AND f2.availability = 'available'
+	`
+	args := make([]any, 0, 3)
+	if libraryID != uuid.Nil {
+		coverQuery += " AND s2.library_id = ?"
+		args = append(args, encodeUUID(libraryID))
+	}
+	coverQuery += " ORDER BY s2.sort_name, m2.sort_key, p2.id LIMIT 1"
+
 	query := `
-		SELECT s.publisher, COUNT(DISTINCT s.id), COUNT(p.id)
+		SELECT s.publisher, COUNT(DISTINCT s.id), COUNT(DISTINCT p.id),
+			(` + coverQuery + `) AS cover_file_id
 		FROM comic_series s
 		LEFT JOIN comic_publication_metadata m ON m.series_id = s.id
 		LEFT JOIN publications p ON p.id = m.publication_id AND p.deleted = 0 AND p.available_format != ''
-		WHERE s.deleted = 0 AND s.publisher != ''
+		WHERE s.deleted = 0
 	`
-	args := make([]any, 0, 1)
 	if libraryID != uuid.Nil {
 		query += " AND s.library_id = ?"
 		args = append(args, encodeUUID(libraryID))
 	}
-	query += " GROUP BY s.publisher ORDER BY COUNT(DISTINCT s.id) DESC, s.publisher"
+	query += " GROUP BY s.publisher ORDER BY (s.publisher = '') ASC, COUNT(DISTINCT s.id) DESC, s.publisher"
 	rows, err := store.db.Reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query comic publishers: %w", err)
@@ -646,9 +797,19 @@ func (store *PublicationStore) ListComicPublishers(
 	defer rows.Close()
 	items := make([]catalog.ComicPublisherFacet, 0, 16)
 	for rows.Next() {
-		var item catalog.ComicPublisherFacet
-		if err := rows.Scan(&item.Name, &item.SeriesCount, &item.IssuesCount); err != nil {
+		var (
+			item       catalog.ComicPublisherFacet
+			coverBytes []byte
+		)
+		if err := rows.Scan(&item.Name, &item.SeriesCount, &item.IssuesCount, &coverBytes); err != nil {
 			return nil, fmt.Errorf("scan comic publisher: %w", err)
+		}
+		if len(coverBytes) > 0 {
+			coverID, err := decodeUUID(coverBytes)
+			if err != nil {
+				return nil, fmt.Errorf("decode comic publisher cover: %w", err)
+			}
+			item.CoverFileID = &coverID
 		}
 		items = append(items, item)
 	}

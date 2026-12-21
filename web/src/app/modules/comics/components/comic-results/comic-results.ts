@@ -61,6 +61,10 @@ export class ComicResults {
   readonly loadingMore = input(false);
   readonly moreError = input(false);
   readonly returnUrl = input('');
+  /** Корень иерархии (библиотеки/издатели): серии и пейджер не выводятся. */
+  readonly hierarchyOnly = input(false);
+  /** Над списком есть карточки папок — пустой список серий не рисует nz-empty. */
+  readonly hasHierarchyCards = input(false);
 
   readonly pageChange = output<number>();
   readonly loadMore = output<void>();
