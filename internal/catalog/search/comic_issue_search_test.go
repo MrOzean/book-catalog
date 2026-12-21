@@ -20,6 +20,7 @@ func TestEngineIndexesAndFiltersComicInfo(t *testing.T) {
 	libID := uuid.Must(uuid.NewV7())
 	mangaID := uuid.Must(uuid.NewV7())
 	comicID := uuid.Must(uuid.NewV7())
+	oneShotID := uuid.Must(uuid.NewV7())
 
 	mangaJSON, err := json.Marshal(map[string]any{
 		"publisher":  "Shueisha",
@@ -82,6 +83,16 @@ func TestEngineIndexesAndFiltersComicInfo(t *testing.T) {
 				ComicInfoJSON: string(comicJSON),
 			},
 		},
+		{
+			ID: oneShotID, LibraryID: libID, Title: "Afar", SortTitle: "afar",
+			SeriesName: "Afar", CreatedAt: now,
+			File: &catalog.MediaFile{Format: "cbz", Availability: "available"},
+			Comic: &catalog.ComicMetadata{
+				IssueKind: catalog.ComicIssueOneShot, IsSpecial: false,
+				ReadingDirection: catalog.ComicReadingLTR, Medium: catalog.ComicMediumComic,
+				ComicInfoJSON: `{"publisher":"Oni Press","writer":"Bryan Lee O'Malley"}`,
+			},
+		},
 	}
 	if err := engine.BeginLibrarySync(ctx, libID); err != nil {
 		t.Fatalf("BeginLibrarySync() error = %v", err)
@@ -101,7 +112,7 @@ func TestEngineIndexesAndFiltersComicInfo(t *testing.T) {
 		want  []uuid.UUID
 	}{
 		{"манга по medium", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Mediums: []catalog.ComicMedium{catalog.ComicMediumManga}}}, []uuid.UUID{mangaID}},
-		{"западный комикс по medium", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Mediums: []catalog.ComicMedium{catalog.ComicMediumComic}}}, []uuid.UUID{comicID}},
+		{"западный комикс по medium", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Mediums: []catalog.ComicMedium{catalog.ComicMediumComic}}}, []uuid.UUID{comicID, oneShotID}},
 		{"по персонажу без учёта регистра", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Characters: []string{"luffy"}}}, []uuid.UUID{mangaID}},
 		{"по сценаристу", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Writers: []string{"ennis"}}}, []uuid.UUID{comicID}},
 		{"по художнику из Penciller", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Artists: []string{"oda"}}}, []uuid.UUID{mangaID}},
@@ -110,7 +121,7 @@ func TestEngineIndexesAndFiltersComicInfo(t *testing.T) {
 		{"по сюжетной арке", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{StoryArcs: []string{"east blue"}}}, []uuid.UUID{mangaID}},
 		{"по издателю и формату", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{Publishers: []string{"shueisha"}, Formats: []string{"manga"}}}, []uuid.UUID{mangaID}},
 		{"по направлению чтения", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{ReadingDirections: []catalog.ComicReadingDirection{catalog.ComicReadingRTL}}}, []uuid.UUID{mangaID}},
-		{"только спешлы", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{SpecialOnly: true}}, []uuid.UUID{comicID}},
+		{"только спешлы", catalog.PublicationQuery{Comic: catalog.ComicIssueFilter{SpecialOnly: true}}, []uuid.UUID{comicID, oneShotID}},
 		{"полнотекстовый поиск по персонажу", catalog.PublicationQuery{Search: "Zoro"}, []uuid.UUID{mangaID}},
 		{"полнотекстовый поиск по сценаристу", catalog.PublicationQuery{Search: "Ennis"}, []uuid.UUID{comicID}},
 	}

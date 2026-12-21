@@ -1,84 +1,90 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
-import { NzBadgeModule } from 'ng-zorro-antd/badge';
-import { NzButtonComponent } from 'ng-zorro-antd/button';
-import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
-import { NzEmptyComponent } from 'ng-zorro-antd/empty';
-import { NzIconModule } from 'ng-zorro-antd/icon';
 import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
-import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
-import { NzSpinComponent } from 'ng-zorro-antd/spin';
-import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ComicsService } from '@app/api/generated/services/ComicsService';
 import type { catalog_ComicSeries } from '@app/api/generated/models/catalog_ComicSeries';
+import type { catalog_ComicSeriesPage } from '@app/api/generated/models/catalog_ComicSeriesPage';
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
-import { ViewStateService } from '@app/services/navigation/view-state.service';
+import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
-import { Cover } from '@app/ui/cover/cover';
+import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChips, type FilterChipItem } from '@app/ui/filter-chips/filter-chips';
-import { PublicationCard } from '@app/ui/publication-card/publication-card';
-import { RadioGroup } from '@app/ui/radio-group/radio-group';
-import { SearchInput } from '@app/ui/search-input/search-input';
-import { Select } from '@app/ui/select/select';
 import { backendErrorMessage } from '@app/modules/catalog/pages/catalog/catalog-search';
+import { ComicFeedCache } from '../../comic-feed-cache';
+import { ComicsPrefs } from '../../comics-prefs';
 import {
   COMICS_PAGE_SIZE,
-  ComicsQuery,
-  ComicsSortOrder,
-  ComicsView,
-  EMPTY_COMICS_QUERY,
+  COMICS_RESTORE_PAGE_SIZE,
   activeComicFilterChips,
   comicsQueryToParams,
-  defaultComicsSort,
   issuesRequestParams,
   parseComicsQuery,
   removeComicFilterChip,
-  seriesRequestParams
+  seriesRequestParams,
+  type ComicsQuery,
+  type ComicsView,
 } from '../../comics-query';
 import { ComicFiltersDrawer } from '../../components/comic-filters-drawer/comic-filters-drawer';
+import { ComicPanelDrawer } from '../../components/comic-panel-drawer/comic-panel-drawer';
+import { ComicResults } from '../../components/comic-results/comic-results';
+import { ComicToolbar } from '../../components/comic-toolbar/comic-toolbar';
+
+/** Сохранённое состояние каталога комиксов: query + прокрутка и порции ленты. */
+interface ComicsSavedState extends ViewStateSnapshot {
+  query?: Record<string, string | string[]>;
+  queryKey?: string;
+  scrollY?: number;
+  infiniteItems?: number;
+  anchorId?: string;
+  anchorOffset?: number;
+}
+
+/** Сколько кадров ждём появления карточки-якоря после обновления сигналов списка. */
+const ANCHOR_WAIT_MAX_FRAMES = 15;
+
+interface FeedChunkOptions {
+  pageNumber: number;
+  cursor: string;
+  pageSize: number;
+  initial: boolean;
+}
 
 /** Каталог комиксов и манги (/comics): серии и выпуски с фильтрами ComicInfo в URL. */
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-comics',
   imports: [
-    FormsModule,
-    RouterLink,
     TranslocoPipe,
     NzAlertComponent,
-    NzBadgeModule,
-    NzButtonComponent,
-    NzCheckboxComponent,
-    NzEmptyComponent,
-    NzIconModule,
-    NzOptionComponent,
-    NzSelectComponent,
-    NzPaginationComponent,
-    NzSpinComponent,
-    NzTagComponent,
     ComicFiltersDrawer,
-    Cover,
+    ComicPanelDrawer,
+    ComicResults,
+    ComicToolbar,
     FilterChips,
-    PublicationCard,
-    RadioGroup,
-    SearchInput,
-    Select
   ],
   templateUrl: './comics.html',
   styleUrl: './comics.scss'
 })
 export class ComicsPage {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly comicsService = inject(ComicsService);
@@ -86,54 +92,94 @@ export class ComicsPage {
   private readonly network = inject(NetworkStatus);
   private readonly viewState = inject(ViewStateService);
   private readonly messages = inject(NzMessageService);
+  private readonly coverLoader = inject(CoverLoader);
+  private readonly feedCache = inject(ComicFeedCache);
+  protected readonly prefs = inject(ComicsPrefs);
 
   protected readonly online = this.network.online;
-  protected readonly query = signal<ComicsQuery>(parseComicsQuery(this.route.snapshot.queryParamMap));
+  /** Режим списка задаётся маршрутом (/comics — серии, /comics/issues — выпуски). */
+  private readonly view: ComicsView = this.route.snapshot.data['view'] === 'issues' ? 'issues' : 'series';
+  private readonly stateKey = this.view === 'issues' ? 'comics:issues' : 'comics:series';
+  protected readonly query = signal<ComicsQuery>(
+    parseComicsQuery(this.route.snapshot.queryParamMap, this.view),
+  );
   protected readonly seriesItems = signal<catalog_ComicSeries[]>([]);
   protected readonly issueItems = signal<catalog_Publication[]>([]);
   protected readonly total = signal(0);
+  protected readonly hasMore = signal(false);
   protected readonly loading = signal(true);
+  protected readonly loadingMore = signal(false);
+  protected readonly moreError = signal(false);
   protected readonly error = signal(false);
   protected readonly libraries = signal<catalog_Library[]>([]);
   protected readonly filtersOpen = signal(false);
+  protected readonly panelOpen = signal(false);
 
-  protected readonly hasComicsLibraries = computed(() => this.libraries().some((lib) => lib.kind === 'comics'));
+  // Общий режим контрола года на тулбаре и в дровере.
+  protected readonly yearRangeMode = signal(false);
+
   protected readonly pageSize = COMICS_PAGE_SIZE;
+  protected readonly infinite = computed(() => this.prefs.infiniteScroll());
+  protected readonly cardLayout = computed(() => this.prefs.cardLayout());
   protected readonly returnUrl = computed(() => this.router.url);
-  protected readonly chips = computed<FilterChipItem[]>(() => activeComicFilterChips(this.query()));
-  protected readonly activeSort = computed(() => {
-    const query = this.query();
-    return query.sort || defaultComicsSort(query.view, query.search);
+  protected readonly chips = computed<FilterChipItem[]>(() => {
+    const libraryName = this.libraries().find((lib) => lib.id === this.query().libraryId)?.name;
+    return activeComicFilterChips(this.query()).map((chip) =>
+      chip.id === 'libraryId' && libraryName ? { ...chip, value: libraryName } : chip
+    );
   });
 
   private requestSub?: Subscription;
   private readonly locator: ViewStateLocator<ComicsQuery>;
+  private activeQueryKey = '';
+  private loadedQueryKey = '';
+  private feedNextCursor = '';
+  private feedPageLoaded = 0;
+  private restoreItemsTarget = 0;
+  private restoreQueryKey = '';
+  private restoreAnchor: { id: string; offset: number } | null = null;
 
   constructor() {
     void this.facets.libraries().then((libraries) => this.libraries.set(libraries));
 
     this.locator = new ViewStateLocator<ComicsQuery>(this.viewState, this.route, this.router, {
-      key: 'comics',
-      parse: parseComicsQuery,
-      toParams: comicsQueryToParams
+      key: this.stateKey,
+      parse: (params) => parseComicsQuery(params, this.view),
+      toParams: comicsQueryToParams,
+      keyOf: (query) => this.queryKeyOf(query)
     });
     const restored = this.locator.restoredQuery;
     if (restored) {
       this.query.set(restored);
     }
+    if (this.locator.restoreKey) {
+      this.restoreQueryKey = this.locator.restoreKey;
+      if (this.infinite()) {
+        const savedItems = this.locator.extra<number>('infiniteItems');
+        if (typeof savedItems === 'number' && Number.isFinite(savedItems) && savedItems > 0) {
+          this.restoreItemsTarget = Math.max(1, Math.round(savedItems));
+        }
+      }
+      const anchorId = this.locator.extra<string>('anchorId');
+      const anchorOffset = this.locator.extra<number>('anchorOffset');
+      if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+        this.restoreAnchor = { id: anchorId, offset: anchorOffset };
+      }
+    }
+
+    const initial = this.query();
+    this.yearRangeMode.set(
+      initial.yearMin > 0 && initial.yearMax > 0 && initial.yearMin !== initial.yearMax
+    );
 
     this.locator.query$().pipe(takeUntilDestroyed()).subscribe((next) => {
-      this.query.set(next);
-      this.saveState();
+      this.applyQuery(next);
     });
+    if (restored) {
+      this.applyQuery(restored);
+    }
 
-    effect(() => {
-      this.online();
-      const query = this.query();
-      this.load(query);
-    });
-
-    const cleanupScroll = this.viewState.trackScroll('comics', () => this.locator.snapshot(this.query()));
+    const cleanupScroll = this.viewState.trackScroll(this.stateKey, () => this.savedSnapshot());
     inject(DestroyRef).onDestroy(() => {
       cleanupScroll();
       this.saveState();
@@ -142,52 +188,7 @@ export class ComicsPage {
     });
   }
 
-  protected onSearch(search: string): void {
-    // Сбрасываем явную сортировку, чтобы текстовый запрос ранжировался по релевантности.
-    this.patch({ search, sort: '', page: 1 });
-  }
-
-  protected onViewChange(view: ComicsView): void {
-    if (view !== this.query().view) {
-      this.patch({ view, sort: '', page: 1 });
-    }
-  }
-
-  protected onMediumChange(medium: '' | 'comic' | 'manga'): void {
-    this.patch({ medium, page: 1 });
-  }
-
-  protected onSortChange(sort: string): void {
-    this.patch({ sort, page: 1 });
-  }
-
-  protected onOrderChange(order: ComicsSortOrder): void {
-    this.patch({ order, page: 1 });
-  }
-
-  protected onHideReadChange(hideRead: boolean): void {
-    this.patch({ hideRead, page: 1 });
-  }
-
-  protected onPageChange(page: number): void {
-    this.patch({ page });
-  }
-
-  protected removeChip(id: string): void {
-    this.patch(removeComicFilterChip(this.query(), id));
-  }
-
-  protected retry(): void {
-    this.load(this.query());
-  }
-
-  private saveState(): void {
-    if (this.locator.enabled) {
-      this.locator.save(this.query());
-    }
-  }
-
-  private patch(patch: Partial<ComicsQuery>): void {
+  protected patch(patch: Partial<ComicsQuery>): void {
     const next = { ...this.query(), ...patch };
     void this.router.navigate([], {
       relativeTo: this.route,
@@ -196,51 +197,486 @@ export class ComicsPage {
     });
   }
 
+  protected onSearch(search: string): void {
+    this.patch({ search, sort: '', page: 1 });
+  }
+
+  protected onMediumChange(medium: ComicsQuery['medium']): void {
+    this.patch({ medium, page: 1 });
+  }
+
+  protected removeChip(id: string): void {
+    this.patch(removeComicFilterChip(this.query(), id));
+  }
+
+  protected goToPage(page: number): void {
+    if (page >= 1) {
+      this.patch({ page });
+    }
+  }
+
+  protected retry(): void {
+    this.load(this.query());
+  }
+
+  /** Догрузка следующей порции в режиме бесконечной ленты. */
+  protected loadMore(): void {
+    if (!this.infinite() || this.loading() || this.loadingMore() || !this.hasMore()) {
+      return;
+    }
+    const query = this.query();
+    this.requestFeedChunk(query, {
+      pageNumber: this.feedPageLoaded + 1,
+      cursor: this.feedNextCursor,
+      pageSize: COMICS_PAGE_SIZE,
+      initial: false
+    });
+  }
+
+  private queryKeyOf(query: ComicsQuery): string {
+    return JSON.stringify({ ...query, page: 0 });
+  }
+
+  private applyQuery(query: ComicsQuery): void {
+    const queryKey = this.queryKeyOf(query);
+    if (queryKey !== this.activeQueryKey) {
+      this.activeQueryKey = queryKey;
+      this.feedNextCursor = '';
+      this.feedPageLoaded = 0;
+    }
+    this.query.set(query);
+    if (queryKey !== this.restoreQueryKey) {
+      this.locator.cancelScrollRestore();
+      this.restoreItemsTarget = 0;
+      this.restoreQueryKey = '';
+      this.restoreAnchor = null;
+    }
+    this.load(query);
+    this.saveState();
+  }
+
+  private snapshotExtras(query: ComicsQuery, existing: ComicsSavedState | null): Record<string, unknown> {
+    const queryKey = this.queryKeyOf(query);
+    const sameAsExisting = existing?.queryKey === queryKey;
+    const loaded = this.loadedQueryKey === queryKey;
+    const count = query.view === 'issues' ? this.issueItems().length : this.seriesItems().length;
+    const infiniteItems = !this.infinite()
+      ? undefined
+      : loaded
+        ? Math.max(1, count, this.restoreItemsTarget > 0 ? this.restoreItemsTarget : 0)
+        : sameAsExisting
+          ? existing?.infiniteItems
+          : undefined;
+
+    let anchorId = sameAsExisting ? existing?.anchorId : undefined;
+    let anchorOffset = sameAsExisting ? existing?.anchorOffset : undefined;
+    // Во время восстановления якорь не пересчитываем с верхней позиции окна.
+    if (loaded && !this.locator.restoring) {
+      const captured = this.captureAnchor();
+      if (captured) {
+        anchorId = captured.id;
+        anchorOffset = captured.offset;
+      }
+    }
+    const extras: Record<string, unknown> = { infiniteItems };
+    if (typeof anchorId === 'string' && anchorId && typeof anchorOffset === 'number') {
+      extras['anchorId'] = anchorId;
+      extras['anchorOffset'] = anchorOffset;
+    }
+    return extras;
+  }
+
+  /** Первая видимая карточка выдачи и её top относительно вьюпорта. */
+  private captureAnchor(): { id: string; offset: number } | null {
+    if (typeof window === 'undefined' || (!this.seriesItems().length && !this.issueItems().length)) {
+      return null;
+    }
+    const currentIds = new Set(
+      this.query().view === 'issues'
+        ? this.issueItems().map((item) => item.id)
+        : this.seriesItems().map((item) => item.id)
+    );
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-series-id], [data-publication-id]');
+    for (const node of nodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < window.innerHeight) {
+        const id = node.dataset['seriesId'] ?? node.dataset['publicationId'];
+        if (id && currentIds.has(id)) {
+          return { id, offset: Math.round(rect.top) };
+        }
+      }
+    }
+    return null;
+  }
+
+  private savedSnapshot(): ViewStateSnapshot {
+    const query = this.query();
+    return this.locator.snapshot(query, (existing) =>
+      this.snapshotExtras(query, existing as ComicsSavedState | null)
+    );
+  }
+
+  private saveState(): void {
+    if (!this.locator.enabled) {
+      return;
+    }
+    const query = this.query();
+    this.locator.save(query, (existing) =>
+      this.snapshotExtras(query, existing as ComicsSavedState | null)
+    );
+  }
+
+  private requestFeedChunk(query: ComicsQuery, options: FeedChunkOptions): void {
+    this.requestSub?.unsubscribe();
+    const queryKey = this.queryKeyOf(query);
+    if (options.initial) {
+      this.loading.set(true);
+    } else {
+      this.loadingMore.set(true);
+    }
+    this.moreError.set(false);
+    this.error.set(false);
+
+    const onNext = (page: catalog_ComicSeriesPage | catalog_PublicationPage): void => {
+      const items = page.items ?? [];
+      const hasMore = page.hasMore ?? false;
+      const nextCursor = 'nextCursor' in page ? (page.nextCursor ?? '') : '';
+      this.feedCache.appendFeedChunk(query.view, queryKey, {
+        items,
+        hasMore,
+        nextCursor,
+        page: options.pageNumber
+      });
+      this.feedNextCursor = nextCursor;
+      this.feedPageLoaded = options.pageNumber;
+      if (query.view === 'issues') {
+        if (options.initial) {
+          this.issueItems.set(items as catalog_Publication[]);
+          this.loading.set(false);
+        } else {
+          this.issueItems.update((current) => [...current, ...(items as catalog_Publication[])]);
+          this.loadingMore.set(false);
+        }
+      } else if (options.initial) {
+        this.seriesItems.set(items as catalog_ComicSeries[]);
+        this.loading.set(false);
+      } else {
+        this.seriesItems.update((current) => [...current, ...(items as catalog_ComicSeries[])]);
+        this.loadingMore.set(false);
+      }
+      this.hasMore.set(hasMore);
+      this.total.set(page.total ?? 0);
+      this.loadedQueryKey = queryKey;
+      this.locator.markReady();
+      this.afterChunkLoaded(query, queryKey, hasMore, nextCursor);
+    };
+
+    const onError = (err: unknown): void => {
+      const backendMessage = backendErrorMessage(err);
+      if (backendMessage) {
+        this.messages.warning(backendMessage);
+      }
+      if (options.initial) {
+        this.loading.set(false);
+        this.restoreItemsTarget = 0;
+        this.restoreAnchor = null;
+        this.locator.cancelScrollRestore();
+        this.restoreQueryKey = '';
+        // 400 валидации фильтров: показываем сообщение бэкенда тостом,
+        // прежнюю выдачу оставляем на месте.
+        if (backendMessage) {
+          return;
+        }
+        this.seriesItems.set([]);
+        this.issueItems.set([]);
+        this.total.set(0);
+        this.hasMore.set(false);
+        this.error.set(true);
+        return;
+      }
+      // Список на экране оставляем как есть — под ним кнопка повтора.
+      this.loadingMore.set(false);
+      this.moreError.set(true);
+      if (this.restoreItemsTarget > 0) {
+        this.restoreItemsTarget = 0;
+        this.finishScrollRestore();
+      }
+      this.saveState();
+    };
+
+    if (query.view === 'issues') {
+      this.requestSub = this.comicsService
+        .getApiV1ComicsIssues({
+          ...issuesRequestParams(query),
+          page: options.cursor ? undefined : options.pageNumber,
+          cursor: options.cursor || undefined,
+          pageSize: options.pageSize
+        })
+        .subscribe({ next: onNext, error: onError });
+    } else {
+      this.requestSub = this.comicsService
+        .getApiV1ComicsSeries({
+          ...seriesRequestParams(query),
+          page: options.pageNumber,
+          pageSize: options.pageSize
+        })
+        .subscribe({ next: onNext, error: onError });
+    }
+  }
+
+  private afterChunkLoaded(query: ComicsQuery, queryKey: string, hasMore: boolean, nextCursor: string): void {
+    const loadedCount = query.view === 'issues' ? this.issueItems().length : this.seriesItems().length;
+    const canLoadMore = query.view === 'issues' ? !!nextCursor : hasMore;
+    const shouldContinueRestore =
+      this.infinite() &&
+      this.restoreItemsTarget > 0 &&
+      loadedCount < this.restoreItemsTarget &&
+      hasMore &&
+      canLoadMore;
+    if (shouldContinueRestore) {
+      const remaining = Math.max(1, this.restoreItemsTarget - loadedCount);
+      this.requestFeedChunk(query, {
+        pageNumber: this.feedPageLoaded + 1,
+        cursor: nextCursor,
+        pageSize: Math.min(COMICS_RESTORE_PAGE_SIZE, remaining),
+        initial: false
+      });
+      this.saveState();
+      return;
+    }
+    if (this.restoreItemsTarget > 0) {
+      this.restoreItemsTarget = 0;
+      this.restoreQueryKey = '';
+      this.finishScrollRestore();
+    }
+    this.saveState();
+  }
+
+  /** Восстанавливает бесконечную ленту из памяти без сетевых запросов. */
+  private restoreFromCachedFeed(query: ComicsQuery): boolean {
+    const queryKey = this.queryKeyOf(query);
+    const cached =
+      query.view === 'issues'
+        ? this.feedCache.getFeed<catalog_Publication>('issues', queryKey)
+        : this.feedCache.getFeed<catalog_ComicSeries>('series', queryKey);
+    if (!cached) {
+      return false;
+    }
+    this.feedNextCursor = cached.nextCursor;
+    this.feedPageLoaded = cached.lastPage;
+    if (query.view === 'issues') {
+      this.issueItems.set(cached.items as catalog_Publication[]);
+    } else {
+      this.seriesItems.set(cached.items as catalog_ComicSeries[]);
+    }
+    this.hasMore.set(cached.hasMore);
+    this.total.set(cached.items.length);
+    this.loading.set(false);
+    this.loadingMore.set(false);
+    this.moreError.set(false);
+    this.error.set(false);
+    this.loadedQueryKey = queryKey;
+    this.locator.markReady();
+    this.afterChunkLoaded(query, queryKey, cached.hasMore, cached.nextCursor);
+    return true;
+  }
+
   private load(query: ComicsQuery): void {
     this.requestSub?.unsubscribe();
+    this.coverLoader.cancelPending();
+    this.loadingMore.set(false);
+    this.moreError.set(false);
+    this.error.set(false);
     if (!this.online()) {
       this.seriesItems.set([]);
       this.issueItems.set([]);
       this.total.set(0);
+      this.hasMore.set(false);
       this.loading.set(false);
       return;
     }
+
+    const queryKey = this.queryKeyOf(query);
+    this.activeQueryKey = queryKey;
+
+    if (this.infinite()) {
+      if (this.restoreFromCachedFeed(query)) {
+        return;
+      }
+      this.feedNextCursor = '';
+      this.feedPageLoaded = 0;
+      const firstPageSize =
+        this.restoreItemsTarget > 1
+          ? Math.min(COMICS_RESTORE_PAGE_SIZE, Math.max(COMICS_PAGE_SIZE, this.restoreItemsTarget))
+          : COMICS_PAGE_SIZE;
+      this.requestFeedChunk(query, {
+        pageNumber: 1,
+        cursor: '',
+        pageSize: firstPageSize,
+        initial: true
+      });
+      return;
+    }
+
+    const cachedPage =
+      query.view === 'issues'
+        ? this.feedCache.getPage<catalog_PublicationPage>('issues', queryKey, query.page)
+        : this.feedCache.getPage<catalog_ComicSeriesPage>('series', queryKey, query.page);
+    if (cachedPage) {
+      this.applyPageResponse(query, queryKey, cachedPage);
+      return;
+    }
+
     this.loading.set(true);
-    this.error.set(false);
-    const onError = (err: unknown): void => {
-      const message = backendErrorMessage(err);
-      if (message) {
-        this.messages.warning(message);
-      }
-      this.error.set(true);
-      this.loading.set(false);
-    };
-    const onLoaded = (): void => {
-      this.total.set(this.query().view === 'issues' ? this.issueItems().length : this.seriesItems().length);
-      this.loading.set(false);
-      if (!this.locator.ready) {
-        this.locator.markReady();
-        this.locator.finishScrollRestore();
-      }
-    };
     if (query.view === 'issues') {
       this.requestSub = this.comicsService.getApiV1ComicsIssues(issuesRequestParams(query)).subscribe({
         next: (page) => {
-          this.issueItems.set(page.items ?? []);
-          this.total.set(page.total ?? 0);
-          onLoaded();
+          this.feedCache.putPage('issues', queryKey, query.page, page);
+          this.applyPageResponse(query, queryKey, page);
         },
-        error: onError
+        error: (err) => this.onPageError(err, query)
       });
     } else {
       this.requestSub = this.comicsService.getApiV1ComicsSeries(seriesRequestParams(query)).subscribe({
         next: (page) => {
-          this.seriesItems.set(page.items ?? []);
-          this.total.set(page.total ?? 0);
-          onLoaded();
+          this.feedCache.putPage('series', queryKey, query.page, page);
+          this.applyPageResponse(query, queryKey, page);
         },
-        error: onError
+        error: (err) => this.onPageError(err, query)
       });
     }
+  }
+
+  private applyPageResponse(
+    query: ComicsQuery,
+    queryKey: string,
+    page: catalog_ComicSeriesPage | catalog_PublicationPage
+  ): void {
+    const items = page.items ?? [];
+    if (query.view === 'issues') {
+      this.issueItems.set(items as catalog_Publication[]);
+    } else {
+      this.seriesItems.set(items as catalog_ComicSeries[]);
+    }
+    this.total.set(page.total ?? 0);
+    this.hasMore.set(page.hasMore ?? false);
+    this.loading.set(false);
+    this.loadedQueryKey = queryKey;
+    this.locator.markReady();
+    this.restoreItemsTarget = 0;
+    this.restoreQueryKey = '';
+    this.finishScrollRestore();
+    this.saveState();
+  }
+
+  private onPageError(err: unknown, query: ComicsQuery): void {
+    this.loading.set(false);
+    this.restoreItemsTarget = 0;
+    this.restoreAnchor = null;
+    this.locator.cancelScrollRestore();
+    this.restoreQueryKey = '';
+    const backendMessage = backendErrorMessage(err);
+    if (backendMessage) {
+      this.messages.warning(backendMessage);
+      return;
+    }
+    this.seriesItems.set([]);
+    this.issueItems.set([]);
+    this.total.set(0);
+    this.hasMore.set(false);
+    this.error.set(true);
+  }
+
+  /** Запускает восстановление прокрутки (по якорю, с откатом к scrollY). */
+  private finishScrollRestore(): void {
+    this.locator.finishScrollRestore((y, options) => this.restoreScroll(y, options));
+  }
+
+  private async restoreScroll(
+    y: number,
+    options: { key: string; signal: AbortSignal }
+  ): Promise<unknown> {
+    const anchor = this.restoreAnchor;
+    this.restoreAnchor = null;
+    if (anchor) {
+      const element = await this.waitForAnchorElement(anchor.id, options.signal);
+      if (options.signal.aborted) {
+        return false;
+      }
+      if (element) {
+        const currentScroll = window.scrollY || window.pageYOffset || 0;
+        const absoluteTop = element.getBoundingClientRect().top + currentScroll;
+        const target = Math.max(0, Math.round(absoluteTop - anchor.offset));
+        return this.viewState.restoreScroll(target, options);
+      }
+    }
+    return this.viewState.restoreScroll(y, options);
+  }
+
+  private findAnchorElement(id: string): HTMLElement | null {
+    const nodes = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-series-id], [data-publication-id]');
+    for (const node of nodes) {
+      if (node.dataset['seriesId'] === id || node.dataset['publicationId'] === id) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /** Ждёт отрисовки карточки-якоря после обновления списка сигналами. */
+  private waitForAnchorElement(id: string, signal: AbortSignal): Promise<HTMLElement | null> {
+    const immediate = this.findAnchorElement(id);
+    if (immediate) {
+      return Promise.resolve(immediate);
+    }
+    return new Promise<HTMLElement | null>((resolve) => {
+      let done = false;
+      let frames = 0;
+      let frameId: number | ReturnType<typeof setTimeout> | null = null;
+      const clearFrame = (): void => {
+        if (frameId === null) {
+          return;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          cancelAnimationFrame(frameId as number);
+        } else {
+          clearTimeout(frameId as ReturnType<typeof setTimeout>);
+        }
+        frameId = null;
+      };
+      const finish = (element: HTMLElement | null): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        clearFrame();
+        signal.removeEventListener('abort', onAbort);
+        resolve(element);
+      };
+      const onAbort = (): void => finish(null);
+      signal.addEventListener('abort', onAbort, { once: true });
+      const schedule = (): void => {
+        if (typeof requestAnimationFrame === 'function') {
+          frameId = requestAnimationFrame(check);
+        } else {
+          frameId = setTimeout(check, 0);
+        }
+      };
+      const check = (): void => {
+        frameId = null;
+        if (signal.aborted) {
+          finish(null);
+          return;
+        }
+        const element = this.findAnchorElement(id);
+        if (element || frames >= ANCHOR_WAIT_MAX_FRAMES) {
+          finish(element);
+          return;
+        }
+        frames += 1;
+        schedule();
+      };
+      schedule();
+    });
   }
 }

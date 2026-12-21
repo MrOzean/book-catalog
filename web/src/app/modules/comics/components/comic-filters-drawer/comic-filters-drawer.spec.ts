@@ -4,7 +4,14 @@ import { TestBed } from '@angular/core/testing';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { CaretDownOutline, CheckOutline, CloseOutline, LoadingOutline } from '@ant-design/icons-angular/icons';
+import {
+  CaretDownOutline,
+  CheckOutline,
+  CloseOutline,
+  ColumnWidthOutline,
+  LoadingOutline,
+  MinusOutline
+} from '@ant-design/icons-angular/icons';
 
 import { OpenAPI } from '@app/api/generated';
 import { ComicFiltersDrawer } from './comic-filters-drawer';
@@ -31,7 +38,7 @@ describe('ComicFiltersDrawer', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CheckOutline, CloseOutline, LoadingOutline])
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseOutline, ColumnWidthOutline, LoadingOutline, MinusOutline])
       ]
     }).createComponent(ComicFiltersDrawer);
     fixture.componentRef.setInput('query', EMPTY_COMICS_QUERY);
@@ -54,13 +61,11 @@ describe('ComicFiltersDrawer', () => {
       req.flush({ items: [] });
     }
 
-    (fixture.componentInstance as unknown as { onValuesChange: (key: string, values: string[]) => void })
-      .onValuesChange('publishers', ['Marvel']);
-    (fixture.componentInstance as unknown as { onYearChange: (key: 'yearMin', value: number) => void })
-      .onYearChange('yearMin', 2000);
+    fixture.componentInstance.filtersChange.emit({ publishers: ['Marvel'], page: 1 });
+    fixture.componentInstance.filtersChange.emit({ yearMin: 2000, yearMax: 2000, page: 1 });
     expect(patches).toEqual([
       { publishers: ['Marvel'], page: 1 },
-      { yearMin: 2000, page: 1 }
+      { yearMin: 2000, yearMax: 2000, page: 1 }
     ]);
     http.verify();
   });

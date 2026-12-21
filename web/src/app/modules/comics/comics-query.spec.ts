@@ -6,6 +6,8 @@ import {
   issuesRequestParams,
   parseComicsQuery,
   removeComicFilterChip,
+  resetComicsFiltersPatch,
+  ruleFromComicsQuery,
   seriesRequestParams
 } from './comics-query';
 
@@ -19,10 +21,10 @@ describe('comics-query', () => {
           libraryId: 'lib-1',
           page: '3',
           medium: 'manga',
-          view: 'issues',
           hideRead: 'true',
           readingStatus: ['want', 'reading', 'bogus']
-        })
+        }),
+        'issues'
       )
     ).toEqual({
       ...EMPTY_COMICS_QUERY,
@@ -41,10 +43,9 @@ describe('comics-query', () => {
     expect(parseComicsQuery(convertToParamMap({}))).toEqual(EMPTY_COMICS_QUERY);
   });
 
-  it('round-trips repeated list filters, sort and medium', () => {
+  it('round-trips repeated list filters, sort and medium without view in URL', () => {
     const query = parseComicsQuery(
       convertToParamMap({
-        view: 'issues',
         medium: 'manga',
         character: ['Luffy', 'Zoro'],
         writer: 'Oda',
@@ -54,10 +55,12 @@ describe('comics-query', () => {
         sort: 'createdAt',
         order: 'desc',
         page: '2'
-      })
+      }),
+      'issues'
     );
+    expect(query.view).toBe('issues');
     const params = comicsQueryToParams(query);
-    expect(params['view']).toBe('issues');
+    expect(params['view']).toBeUndefined();
     expect(params['medium']).toBe('manga');
     expect(params['character']).toEqual(['Luffy', 'Zoro']);
     expect(params['writer']).toEqual(['Oda']);
@@ -94,9 +97,54 @@ describe('comics-query', () => {
     );
     const chips = activeComicFilterChips(query);
     expect(chips.map((chip) => chip.id)).toEqual(['character:Luffy', 'hideRead', 'readingStatus:done']);
+    expect(chips[1]).toEqual({ id: 'hideRead', labelKey: 'filter.hideRead', value: '' });
+    expect(chips[2]?.valueKey).toBe('reading.status.done');
 
     expect(removeComicFilterChip(query, 'character:Luffy')).toEqual({ characters: [], page: 1 });
     expect(removeComicFilterChip(query, 'hideRead')).toEqual({ hideRead: false, page: 1 });
     expect(removeComicFilterChip(query, 'readingStatus:done')).toEqual({ readingStatuses: [], page: 1 });
+  });
+
+  it('normalizes legacy and inverted year ranges like the book catalog', () => {
+    expect(parseComicsQuery(convertToParamMap({ year: '2006' }))).toMatchObject({ yearMin: 2006, yearMax: 2006 });
+    expect(parseComicsQuery(convertToParamMap({ yearMin: '2015', yearMax: '2005' }))).toMatchObject({
+      yearMin: 2005,
+      yearMax: 2015
+    });
+    const chips = activeComicFilterChips(parseComicsQuery(convertToParamMap({ yearMin: '2006', yearMax: '2006' })));
+    expect(chips).toEqual([{ id: 'year', labelKey: 'filter.year', value: '2006' }]);
+    expect(removeComicFilterChip(parseComicsQuery(convertToParamMap({ year: '2006' })), 'year')).toEqual({
+      yearMin: 0,
+      yearMax: 0,
+      page: 1
+    });
+  });
+
+  it('keeps search and sort on filter reset and maps only supported fields into smart list rule', () => {
+    const query = parseComicsQuery(
+      convertToParamMap({
+        search: 'batman',
+        libraryId: 'lib-1',
+        medium: 'manga',
+        publisher: 'DC',
+        hideRead: 'true',
+        readingStatus: 'reading',
+        yearMin: '2010',
+        page: '3'
+      }),
+      'issues'
+    );
+
+    expect(resetComicsFiltersPatch()).toMatchObject({ libraryId: '', hideRead: false, page: 1 });
+    expect(resetComicsFiltersPatch()).not.toHaveProperty('search');
+    expect(ruleFromComicsQuery(query)).toEqual({
+      query: 'batman',
+      libraryId: ['lib-1'],
+      yearMin: 2010,
+      hideRead: true,
+      readingStatus: ['reading'],
+      sort: 'relevance',
+      order: 'desc'
+    });
   });
 });

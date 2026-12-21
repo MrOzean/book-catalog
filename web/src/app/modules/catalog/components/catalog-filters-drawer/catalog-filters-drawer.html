@@ -7,29 +7,33 @@
   (nzOnClose)="openChange.emit(false)"
 >
   <ng-container *nzDrawerContent>
-    <div class="filters-drawer">
-      @if (offline()) {
-        <p class="filters-drawer__hint">{{ 'catalog.offlineFiltersHint' | transloco }}</p>
-      }
-      <section class="filters-drawer__group">
-        <h3>{{ 'catalog.groups.main' | transloco }}</h3>
-        @for (kind of mainFilters; track kind) {
-          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+    <!-- Контролы подсказок создаются только при открытии дровера: иначе
+         закрытый nz-drawer шлёт фоновые запросы фасетов авторов/серий/ключевых слов. -->
+    @if (open()) {
+      <div class="filters-drawer">
+        @if (offline()) {
+          <p class="filters-drawer__hint">{{ 'catalog.offlineFiltersHint' | transloco }}</p>
         }
-      </section>
-      <section class="filters-drawer__group">
-        <h3>{{ 'catalog.groups.meta' | transloco }}</h3>
-        @for (kind of metadataFilters; track kind) {
-          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
-        }
-      </section>
-      <section class="filters-drawer__group">
-        <h3>{{ 'catalog.groups.params' | transloco }}</h3>
-        @for (kind of parameterFilters; track kind) {
-          <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
-        }
-      </section>
-    </div>
+        <section class="filters-drawer__group">
+          <h3>{{ 'catalog.groups.main' | transloco }}</h3>
+          @for (kind of mainFilters; track kind) {
+            <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+          }
+        </section>
+        <section class="filters-drawer__group">
+          <h3>{{ 'catalog.groups.meta' | transloco }}</h3>
+          @for (kind of metadataFilters; track kind) {
+            <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+          }
+        </section>
+        <section class="filters-drawer__group">
+          <h3>{{ 'catalog.groups.params' | transloco }}</h3>
+          @for (kind of parameterFilters; track kind) {
+            <ng-container *ngTemplateOutlet="filterControl; context: { $implicit: kind }" />
+          }
+        </section>
+      </div>
+    }
   </ng-container>
 </nz-drawer>
 

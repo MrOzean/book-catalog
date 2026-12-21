@@ -1,0 +1,49 @@
+.panel-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+
+  label[nz-checkbox] {
+    display: flex;
+    margin: 0;
+  }
+}
+
+.panel-drawer__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.panel-drawer__layout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.panel-drawer__label {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.panel-drawer__hint {
+  margin: 0 0 4px;
+  color: var(--color-muted);
+}
+
+.panel-drawer__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  h4 {
+    margin: 6px 0 2px;
+    color: var(--color-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+}

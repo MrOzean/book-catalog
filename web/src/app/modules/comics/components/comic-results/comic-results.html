@@ -1,0 +1,121 @@
+@if (error()) {
+  <nz-alert
+    nzType="error"
+    nzShowIcon
+    [nzMessage]="'comics.loadError' | transloco"
+    [nzAction]="retryTpl"
+  />
+  <ng-template #retryTpl>
+    <button nz-button nzSize="small" type="button" (click)="retry.emit()">
+      {{ 'common.retry' | transloco }}
+    </button>
+  </ng-template>
+} @else {
+  <nz-spin [nzSpinning]="loading()" [nzTip]="'comics.loading' | transloco">
+    @if (!loading() && total() === 0) {
+      <nz-empty [nzNotFoundContent]="'comics.empty' | transloco" />
+    } @else {
+      @if (view() === 'issues') {
+        <ul
+          class="results__grid results__grid--issues"
+          [class.results__grid--list]="cardLayout() === 'list'"
+          [class.results__grid--compact]="cardLayout() === 'compact'"
+        >
+          @for (publication of issueItems(); track publication.id) {
+            <li class="results__item" [attr.data-publication-id]="publication.id">
+              <bc-publication-card [publication]="publication" [layout]="cardLayout()" />
+            </li>
+          }
+        </ul>
+      } @else {
+        <ul
+          class="results__grid"
+          [class.results__grid--list]="cardLayout() === 'list'"
+          [class.results__grid--compact]="cardLayout() === 'compact'"
+        >
+          @for (series of seriesItems(); track series.id) {
+            <li class="results__item" [attr.data-series-id]="series.id">
+              <a
+                class="series-card"
+                [class.series-card--list]="cardLayout() === 'list'"
+                [class.series-card--compact]="cardLayout() === 'compact'"
+                [routerLink]="['/comics', 'series', series.id]"
+                [queryParams]="{ returnTo: returnUrl() }"
+              >
+                <div class="series-card__cover">
+                  <bc-cover
+                    [fileId]="series.coverFileId"
+                    [alt]="series.name ?? ''"
+                    [attr.aria-hidden]="true"
+                  >
+                    <div class="series-card__cover-placeholder" aria-hidden="true">
+                      {{ 'comics.noCover' | transloco }}
+                    </div>
+                  </bc-cover>
+                </div>
+                <div class="series-card__body">
+                  <h2 class="series-card__title" [title]="series.name">{{ series.name }}</h2>
+                  @if (series.localizedName && series.localizedName !== series.name) {
+                    <p class="series-card__subtitle" [title]="series.localizedName">{{ series.localizedName }}</p>
+                  }
+                  <p class="series-card__meta">
+                    @if (series.publisher) {
+                      <span>{{ series.publisher }}</span>
+                    }
+                    @if (series.startingYear) {
+                      <span>{{ series.startingYear }}</span>
+                    }
+                  </p>
+                  <div class="series-card__tags">
+                    @if (series.medium === 'manga') {
+                      <nz-tag color="purple">{{ 'comics.medium.manga' | transloco }}</nz-tag>
+                    }
+                    @if (series.ageRating) {
+                      <nz-tag>{{ series.ageRating }}</nz-tag>
+                    }
+                  </div>
+                </div>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+
+      @if (infinite()) {
+        @if (moreError()) {
+          <nz-alert
+            class="results__more-error"
+            nzType="error"
+            nzShowIcon
+            [nzMessage]="'comics.loadError' | transloco"
+          >
+            <button
+              nz-alert-action
+              nz-button
+              nzSize="small"
+              type="button"
+              (click)="loadMore.emit()"
+            >
+              {{ 'common.retry' | transloco }}
+            </button>
+          </nz-alert>
+        }
+        @if (loadingMore()) {
+          <p class="results__more" role="status">{{ 'catalog.loadingMore' | transloco }}</p>
+        }
+        <!-- Сентинел ленты: при приближении к нижней кромке подгружаем порцию. -->
+        <div #sentinel class="results__sentinel" aria-hidden="true"></div>
+      } @else if (total() > pageSize()) {
+        <div class="results__pagination">
+          <nz-pagination
+            [nzPageIndex]="page()"
+            [nzTotal]="total()"
+            [nzPageSize]="pageSize()"
+            [nzShowSizeChanger]="false"
+            (nzPageIndexChange)="pageChange.emit($event)"
+          />
+        </div>
+      }
+    }
+  </nz-spin>
+}

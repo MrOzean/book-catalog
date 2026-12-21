@@ -36,4 +36,15 @@ describe('FilterChips', () => {
     (tags[0].querySelector('.ant-tag-close-icon') as HTMLElement).click();
     expect(removed).toEqual(['author']);
   });
+
+  it('renders boolean chips without a trailing colon or "true"', async () => {
+    const fixture = TestBed.createComponent(FilterChips);
+    fixture.componentRef.setInput('items', [
+      { id: 'hideRead', labelKey: 'filter.author', value: '' }
+    ]);
+    await fixture.whenStable();
+
+    const tag = (fixture.nativeElement as HTMLElement).querySelector('nz-tag');
+    expect(tag?.textContent?.trim()).toBe('Автор');
+  });
 });

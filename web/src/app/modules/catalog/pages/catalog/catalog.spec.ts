@@ -37,12 +37,10 @@ function flushGenreDictionary(http: HttpTestingController): void {
   http.expectOne('/api/v1/genres').flush({ languages: ['ru'], groups: [] });
 }
 
-/** Initial-загрузка топ-подсказок полей автора/серии/ключевого слова. */
+/** Закрытый дровер фильтров не монтирует контролы подсказок и не шлёт фоновых запросов. */
 function flushInitialSuggestions(http: HttpTestingController): void {
   for (const field of ['authors', 'series', 'keywords']) {
-    http
-      .expectOne((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes(`field=${field}`))
-      .flush({ items: [] });
+    http.expectNone((r) => r.url.startsWith('/api/v1/search/filters') && r.url.includes(`field=${field}`));
   }
 }
 

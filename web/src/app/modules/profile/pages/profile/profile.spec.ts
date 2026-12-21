@@ -21,6 +21,7 @@ import { OpenAPI } from '@app/api/generated';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { ConfirmationPrefs } from '@app/services/confirmation-prefs';
+import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ProfilePage } from './profile';
 
@@ -105,6 +106,16 @@ describe('ProfilePage', () => {
     fixture.componentInstance['onSmartListsViewChange']('grid');
 
     expect(TestBed.inject(ReadingPrefs).smartListsView()).toBe('grid');
+  });
+
+  it('updates the comics view state mode independently from the book catalog', async () => {
+    const fixture = await setup();
+    const viewState = TestBed.inject(ViewStateService);
+
+    fixture.componentInstance['onViewStateModeChange']('comics', 'menu');
+
+    expect(viewState.modeFor('comics')).toBe('menu');
+    expect(viewState.modeFor('catalog')).toBe('always');
   });
 
   it('shows account facts and the current display name', async () => {

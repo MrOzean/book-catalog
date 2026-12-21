@@ -428,6 +428,54 @@
       </section>
 
       <section class="profile__group">
+        <h3>{{ 'profile.groupComics' | transloco }}</h3>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.comicsFeed' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'pages', label: 'profile.feedPages' | transloco },
+              { value: 'infinite', label: 'profile.feedInfinite' | transloco }
+            ]"
+            [ngModel]="comicsPrefs.infiniteScroll() ? 'infinite' : 'pages'"
+            (ngModelChange)="onComicsFeedChange($event)"
+          />
+        </div>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.comicsView' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'grid', label: 'profile.viewGrid' | transloco },
+              { value: 'list', label: 'profile.viewList' | transloco },
+              { value: 'compact', label: 'profile.viewCompact' | transloco }
+            ]"
+            [ngModel]="comicsPrefs.cardLayout()"
+            (ngModelChange)="onComicsViewChange($event)"
+          />
+        </div>
+        <label
+          nz-checkbox
+          class="profile__setting-checkbox"
+          [ngModel]="comicsPrefs.compactPanel()"
+          (ngModelChange)="comicsPrefs.setCompactPanel($event)"
+        >
+          {{ 'profile.interfaceCompactComicsPanel' | transloco }}
+        </label>
+        <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.viewStateComics' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'none', label: 'profile.viewStateNone' | transloco },
+              { value: 'menu', label: 'profile.viewStateMenu' | transloco },
+              { value: 'always', label: 'profile.viewStateAlways' | transloco }
+            ]"
+            [ngModel]="viewState.modeFor('comics')"
+            (ngModelChange)="onViewStateModeChange('comics', $event)"
+          />
+          <p class="profile__setting-hint">{{ 'profile.viewStateHint' | transloco }}</p>
+        </div>
+      </section>
+
+      <section class="profile__group">
         <h3>{{ 'profile.groupReading' | transloco }}</h3>
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.readingFeed' | transloco }}</span>

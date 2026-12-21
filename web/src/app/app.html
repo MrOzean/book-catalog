@@ -31,8 +31,14 @@
         <a
           routerLink="/comics"
           routerLinkActive="is-active"
+          [routerLinkActiveOptions]="{ exact: true }"
           (click)="onMenuNavigate('/comics')"
         >{{ 'nav.comics' | transloco }}</a>
+        <a
+          routerLink="/comics/issues"
+          routerLinkActive="is-active"
+          (click)="onMenuNavigate('/comics/issues')"
+        >{{ 'nav.comicsIssues' | transloco }}</a>
         <a
           routerLink="/reading"
           routerLinkActive="is-active"

@@ -1,8 +1,12 @@
 import type { ParamMap } from '@angular/router';
 
+import { normalizeSmartListRule, type SmartListRule } from '@app/services/reading/smart-list-rule';
 import type { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
+import type { ComicSuggestField } from '@app/ui/suggest-input/suggest-input';
 
 export const COMICS_PAGE_SIZE = 36;
+/** Крупная порция для восстановления глубоко пролистанной ленты (бэкенд принимает до 200). */
+export const COMICS_RESTORE_PAGE_SIZE = 100;
 
 export type ComicsView = 'series' | 'issues';
 export type ComicMedium = '' | 'comic' | 'manga';
@@ -36,6 +40,25 @@ export type ComicListParamKey = keyof typeof COMIC_LIST_FILTER_MAP;
 export type ComicListFilterKey = (typeof COMIC_LIST_FILTER_MAP)[ComicListParamKey];
 
 export const COMIC_LIST_PARAM_KEYS = Object.keys(COMIC_LIST_FILTER_MAP) as ComicListParamKey[];
+
+/** Ключ фильтра → поле автодополнения /api/v1/comics/filters (кроме фиксированных enum-списков). */
+export const COMIC_SUGGEST_FIELD_MAP: Partial<Record<ComicListParamKey, ComicSuggestField>> = {
+  publisher: 'comicPublishers',
+  imprint: 'comicImprints',
+  ageRating: 'comicAgeRatings',
+  comicFormat: 'comicFormats',
+  storyArc: 'comicStoryArcs',
+  character: 'comicCharacters',
+  team: 'comicTeams',
+  location: 'comicLocations',
+  writer: 'comicWriters',
+  artist: 'comicArtists',
+  inker: 'comicInkers',
+  colorist: 'comicColorists',
+  letterer: 'comicLetterers',
+  editor: 'comicEditors',
+  translator: 'comicTranslators',
+};
 
 /** Состояние списка комиксов (/comics) в query-параметрах URL. */
 export interface ComicsQuery {
@@ -127,7 +150,8 @@ function parseList(params: ParamMap, key: string): string[] {
   return result;
 }
 
-export function parseComicsQuery(params: ParamMap): ComicsQuery {
+/** Разбор query-параметров URL; режим (серии/выпуски) задаётся маршрутом, а не параметром view. */
+export function parseComicsQuery(params: ParamMap, view: ComicsView = 'series'): ComicsQuery {
   const rawMedium = params.get('medium')?.trim().toLowerCase();
   const medium: ComicMedium = rawMedium === 'comic' || rawMedium === 'manga' ? rawMedium : '';
   const readingStatuses = parseList(params, 'readingStatus')
@@ -136,19 +160,37 @@ export function parseComicsQuery(params: ParamMap): ComicsQuery {
       (COMIC_READING_STATUSES as readonly string[]).includes(status)
     );
   const rawOrder = params.get('order')?.trim().toLowerCase();
+  const search = params.get('search')?.trim() ?? '';
+  const sort = params.get('sort')?.trim() ?? '';
+
+  // Точный год из старых ссылок (year=2006) — частный случай диапазона.
+  let yearMin = parsePositiveInt(params.get('yearMin'));
+  let yearMax = parsePositiveInt(params.get('yearMax'));
+  const exactYear = parsePositiveInt(params.get('year'));
+  if (yearMin === 0 && yearMax === 0 && exactYear > 0) {
+    yearMin = exactYear;
+    yearMax = exactYear;
+  }
+  // Инвертированный диапазон из ручного URL меняем местами: backend
+  // отклоняет yearMin > yearMax с 400.
+  if (yearMin > 0 && yearMax > 0 && yearMin > yearMax) {
+    [yearMin, yearMax] = [yearMax, yearMin];
+  }
+
   const query: ComicsQuery = {
     ...EMPTY_COMICS_QUERY,
-    view: params.get('view') === 'issues' ? 'issues' : 'series',
-    search: params.get('search')?.trim() ?? '',
+    view,
+    search,
     libraryId: params.get('libraryId')?.trim() ?? '',
     medium,
     readingStatuses,
     specialOnly: params.get('specialOnly') === 'true',
-    yearMin: parsePositiveInt(params.get('yearMin')),
-    yearMax: parsePositiveInt(params.get('yearMax')),
+    yearMin,
+    yearMax,
     hideRead: params.get('hideRead') === 'true',
-    sort: params.get('sort')?.trim() ?? '',
-    order: rawOrder === 'desc' ? 'desc' : 'asc',
+    sort,
+    // Релевантность всегда по убыванию скора — другого направления у неё нет.
+    order: sort === 'relevance' || rawOrder === 'desc' ? 'desc' : 'asc',
     page: parsePositiveInt(params.get('page')) || 1
   };
   for (const paramKey of COMIC_LIST_PARAM_KEYS) {
@@ -159,9 +201,6 @@ export function parseComicsQuery(params: ParamMap): ComicsQuery {
 
 export function comicsQueryToParams(query: ComicsQuery): Record<string, string | string[]> {
   const params: Record<string, string | string[]> = {};
-  if (query.view !== 'series') {
-    params['view'] = query.view;
-  }
   if (query.search) {
     params['search'] = query.search;
   }
@@ -205,10 +244,10 @@ export function comicsQueryToParams(query: ComicsQuery): Record<string, string |
   return params;
 }
 
-/** Патч сброса фильтров (режим, библиотека и переключатель medium сохраняются). */
+/** Патч сброса фильтров (режим, medium, поиск и сортировка сохраняются, как в книжном каталоге). */
 export function resetComicsFiltersPatch(): Partial<ComicsQuery> {
   const patch: Partial<ComicsQuery> = {
-    search: '',
+    libraryId: '',
     publishers: [],
     imprints: [],
     ageRatings: [],
@@ -231,7 +270,6 @@ export function resetComicsFiltersPatch(): Partial<ComicsQuery> {
     yearMax: 0,
     hideRead: false,
     readingStatuses: [],
-    sort: '',
     page: 1
   };
   return patch;
@@ -239,8 +277,8 @@ export function resetComicsFiltersPatch(): Partial<ComicsQuery> {
 
 export function activeComicFilterChips(query: ComicsQuery): FilterChipItem[] {
   const chips: FilterChipItem[] = [];
-  if (query.search) {
-    chips.push({ id: 'search', labelKey: 'comics.filter.searchChip', value: query.search });
+  if (query.libraryId) {
+    chips.push({ id: 'libraryId', labelKey: 'filter.library', value: query.libraryId });
   }
   for (const paramKey of COMIC_LIST_PARAM_KEYS) {
     const values = query[COMIC_LIST_FILTER_MAP[paramKey]];
@@ -251,23 +289,26 @@ export function activeComicFilterChips(query: ComicsQuery): FilterChipItem[] {
     }
   }
   if (query.specialOnly) {
-    chips.push({ id: 'specialOnly', labelKey: 'comics.filter.specialOnly', value: 'true' });
+    chips.push({ id: 'specialOnly', labelKey: 'comics.filter.specialOnly', value: '' });
   }
+  // Совпавшие границы — точный год, один чип вместо пары.
   if (query.yearMin > 0 && query.yearMin === query.yearMax) {
-    chips.push({ id: 'year', labelKey: 'comics.filter.year', value: String(query.yearMin) });
+    chips.push({ id: 'year', labelKey: 'filter.year', value: String(query.yearMin) });
   } else {
     if (query.yearMin > 0) {
-      chips.push({ id: 'yearMin', labelKey: 'comics.filter.yearMin', value: String(query.yearMin) });
+      chips.push({ id: 'yearMin', labelKey: 'filter.yearMin', value: String(query.yearMin) });
     }
     if (query.yearMax > 0) {
-      chips.push({ id: 'yearMax', labelKey: 'comics.filter.yearMax', value: String(query.yearMax) });
+      chips.push({ id: 'yearMax', labelKey: 'filter.yearMax', value: String(query.yearMax) });
     }
   }
   if (query.hideRead) {
-    chips.push({ id: 'hideRead', labelKey: 'filter.hideRead', value: 'true' });
+    chips.push({ id: 'hideRead', labelKey: 'filter.hideRead', value: '' });
   }
   for (const status of query.readingStatuses) {
-    chips.push({ id: `readingStatus:${status}`, labelKey: 'filter.readingStatus', value: status, valueKey: `reading.filterStatus.${status}` });
+    const valueKey =
+      status === 'notstarted' ? 'reading.filterStatus.notstarted' : `reading.status.${status}`;
+    chips.push({ id: `readingStatus:${status}`, labelKey: 'filter.readingStatus', value: status, valueKey });
   }
   return chips;
 }
@@ -276,8 +317,8 @@ export function removeComicFilterChip(query: ComicsQuery, id: string): Partial<C
   const separator = id.indexOf(':');
   if (separator < 0) {
     switch (id) {
-      case 'search':
-        return { search: '', page: 1 };
+      case 'libraryId':
+        return { libraryId: '', page: 1 };
       case 'specialOnly':
         return { specialOnly: false, page: 1 };
       case 'year':
@@ -375,4 +416,28 @@ export function issuesRequestParams(query: ComicsQuery) {
     page: query.page,
     pageSize: COMICS_PAGE_SIZE
   };
+}
+
+/**
+ * Задел на умные списки комиксов: собирает правило из состояния фильтров URL.
+ *
+ * ВНИМАНИЕ: полноценные умные списки комиксов пока НЕ работают.
+ * 1. При синхронизации бэкенд (internal/syncer/shelves.go → SmartListRuleFromQuery)
+ *    отбрасывает неизвестные поля (`medium`, фильтры ComicInfo и режим серий).
+ * 2. В «Моём чтении» выдача умного списка вычисляется через общий поиск
+ *    публикаций (книги/выпуски), без режима серий.
+ * Поэтому в правило попадают только поля общего SmartListRule.
+ */
+export function ruleFromComicsQuery(query: ComicsQuery): SmartListRule {
+  const sort = query.sort || defaultComicsSort(query.view, query.search);
+  return normalizeSmartListRule({
+    ...(query.search.trim() ? { query: query.search.trim() } : {}),
+    ...(query.libraryId ? { libraryId: [query.libraryId] } : {}),
+    ...(query.yearMin > 0 ? { yearMin: query.yearMin } : {}),
+    ...(query.yearMax > 0 ? { yearMax: query.yearMax } : {}),
+    ...(query.hideRead ? { hideRead: true } : {}),
+    ...(query.readingStatuses.length ? { readingStatus: [...query.readingStatuses] } : {}),
+    sort,
+    order: sort === 'relevance' ? 'desc' : query.order
+  });
 }

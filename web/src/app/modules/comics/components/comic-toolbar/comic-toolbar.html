@@ -1,0 +1,154 @@
+<!-- Сентинел sticky-тулбара: ушёл из вьюпорта — тулбар «прилип», показываем тень. -->
+<div #toolbarSentinel class="toolbar__sentinel" aria-hidden="true"></div>
+<div
+  class="toolbar"
+  [class.toolbar--stuck]="toolbarStuck()"
+  [class.toolbar--compact]="compactPanel()"
+>
+  <bc-search-input
+    class="toolbar__search"
+    [value]="query().search"
+    [label]="(query().view === 'issues' ? 'comics.searchIssuesAria' : 'comics.searchAria') | transloco"
+    [ariaLabel]="(query().view === 'issues' ? 'comics.searchIssuesAria' : 'comics.searchAria') | transloco"
+    (valueChange)="onSearch($event)"
+  />
+
+  <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
+  @for (key of quickFilters(); track key) {
+    @if (key !== 'specialOnly' || query().view === 'issues') {
+      <bc-comic-filter-control
+        class="toolbar__filter"
+        [class.toolbar__filter--select]="isSelectFilter(key)"
+        [class.toolbar__filter--suggest]="isSuggestFilter(key)"
+        [class.toolbar__filter--year]="key === 'year'"
+        [kind]="key"
+        placement="toolbar"
+        [query]="query()"
+        [libraries]="libraries()"
+        [view]="query().view"
+        [yearRangeMode]="yearRangeMode()"
+        (filtersChange)="filtersChange.emit($event)"
+        (yearRangeModeChange)="yearRangeModeChange.emit($event)"
+      />
+    }
+  }
+
+  @if (sortAsButton()) {
+    <!-- Телефон + компактная панель: сортировка — иконка, выбор в модалке. -->
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      class="toolbar__sort-btn"
+      [attr.aria-label]="'catalog.sort.aria' | transloco"
+      [title]="'catalog.sort.aria' | transloco"
+      (click)="sortOpen.set(true)"
+    >
+      <span nz-icon nzType="sort-ascending"></span>
+    </button>
+  } @else {
+    <bc-select class="toolbar__sort" [label]="'catalog.sort.aria' | transloco">
+      <nz-select
+        [ngModel]="sortValue()"
+        [attr.aria-label]="'catalog.sort.aria' | transloco"
+        (ngModelChange)="onSortChange($event)"
+      >
+        @for (option of sortOptions(); track option.value) {
+          <nz-option [nzValue]="option.value" [nzLabel]="option.labelKey | transloco" />
+        }
+      </nz-select>
+    </bc-select>
+  }
+
+  @if (canSaveList()) {
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      class="toolbar__save-list"
+      [attr.aria-label]="'reading.smartLists.saveSearch' | transloco"
+      [title]="'reading.smartLists.saveSearch' | transloco"
+      (click)="openSaveList()"
+    >
+      <span nz-icon nzType="flag"></span>
+    </button>
+  }
+
+  <nz-badge
+    [nzCount]="activeFilterCount()"
+    [nzShowZero]="false"
+    [nzOffset]="[0, 0]"
+    class="toolbar__filters-badge"
+    [class.toolbar__filters-badge--badged]="activeFilterCount() > 0"
+  >
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      [attr.aria-label]="'common.filters' | transloco"
+      (click)="openFilters.emit()"
+    >
+      <span nz-icon nzType="filter"></span>
+      <span class="toolbar__filters-text">{{ 'common.filters' | transloco }}</span>
+    </button>
+  </nz-badge>
+
+  <button
+    nz-button
+    nzType="default"
+    type="button"
+    [attr.aria-label]="'catalog.panel.title' | transloco"
+    [title]="'catalog.panel.title' | transloco"
+    (click)="openPanel.emit()"
+  >
+    <span nz-icon nzType="setting"></span>
+  </button>
+</div>
+
+<!-- Выбор сортировки на телефоне в компактном режиме — стандартная модалка. -->
+<nz-modal
+  [nzVisible]="sortOpen()"
+  [nzTitle]="'catalog.sort.aria' | transloco"
+  [nzFooter]="null"
+  nzCentered
+  (nzOnCancel)="sortOpen.set(false)"
+>
+  <ng-container *nzModalContent>
+    <div class="toolbar__sort-list">
+      @for (option of sortOptions(); track option.value) {
+        <button
+          nz-button
+          type="button"
+          [nzType]="option.value === sortValue() ? 'primary' : 'text'"
+          (click)="onSortPick(option.value)"
+        >
+          {{ option.labelKey | transloco }}
+        </button>
+      }
+    </div>
+  </ng-container>
+</nz-modal>
+
+<!-- Сохранение текущих фильтров комиксов как умного списка (задел: только общие поля правила). -->
+<nz-modal
+  [nzVisible]="saveOpen()"
+  [nzTitle]="'reading.smartLists.saveSearch' | transloco"
+  nzCentered
+  (nzOnCancel)="saveOpen.set(false)"
+>
+  <ng-container *nzModalContent>
+    <input
+      nz-input
+      [ngModel]="saveName"
+      (ngModelChange)="saveName = $event"
+      [placeholder]="'reading.smartLists.namePlaceholder' | transloco"
+      [attr.aria-label]="'reading.smartLists.namePlaceholder' | transloco"
+    />
+  </ng-container>
+  <ng-container *nzModalFooter>
+    <button nz-button type="button" (click)="saveOpen.set(false)">{{ 'common.cancel' | transloco }}</button>
+    <button nz-button nzType="primary" type="button" [disabled]="savingList()" (click)="saveList()">
+      {{ 'common.save' | transloco }}
+    </button>
+  </ng-container>
+</nz-modal>

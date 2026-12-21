@@ -2015,7 +2015,13 @@ func buildComicFilterQueries(filter catalog.ComicIssueFilter) []query.Query {
 		queries = append(queries, orFilters(directionQueries))
 	}
 	if filter.SpecialOnly {
-		queries = append(queries, termFilter("isSpecial", "true"))
+		// Часть выпусков (ComicInfo IssueKind или старый парсер) имеет
+		// special/one_shot без выставленного флага is_special.
+		queries = append(queries, orFilters([]query.Query{
+			termFilter("isSpecial", "true"),
+			termFilter("issueKinds", string(catalog.ComicIssueSpecial)),
+			termFilter("issueKinds", string(catalog.ComicIssueOneShot)),
+		}))
 	}
 	return queries
 }

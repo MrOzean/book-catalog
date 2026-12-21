@@ -14,13 +14,14 @@ export const VIEW_STATE_MODES = ['none', 'menu', 'always'] as const;
 export type ViewStateMode = (typeof VIEW_STATE_MODES)[number];
 
 /** Независимые области настройки сохранения состояния. */
-export const VIEW_STATE_AREAS = ['catalog', 'reading', 'facets', 'admin'] as const;
+export const VIEW_STATE_AREAS = ['catalog', 'comics', 'reading', 'facets', 'admin'] as const;
 export type ViewStateArea = (typeof VIEW_STATE_AREAS)[number];
 export type ViewStateModes = Record<ViewStateArea, ViewStateMode>;
 
 export const DEFAULT_VIEW_STATE_MODE: ViewStateMode = 'always';
 export const DEFAULT_VIEW_STATE_MODES: ViewStateModes = {
   catalog: DEFAULT_VIEW_STATE_MODE,
+  comics: DEFAULT_VIEW_STATE_MODE,
   reading: DEFAULT_VIEW_STATE_MODE,
   facets: DEFAULT_VIEW_STATE_MODE,
   admin: DEFAULT_VIEW_STATE_MODE
@@ -57,6 +58,8 @@ export interface ViewStateSnapshot {
 /** Ключи состояния, сбрасываемые при переходе по пункту меню в режиме 'menu'. */
 const MENU_STATE_KEYS: Readonly<Record<string, readonly string[]>> = {
   '/catalog': ['catalog'],
+  '/comics': ['comics:series'],
+  '/comics/issues': ['comics:issues'],
   '/catalog/authors': ['facets:authors'],
   '/catalog/series': ['facets:series'],
   '/reading': ['reading'],
@@ -80,6 +83,9 @@ export function isViewStateArea(value: unknown): value is ViewStateArea {
 export function viewStateAreaOfKey(key: string): ViewStateArea {
   if (key === 'catalog') {
     return 'catalog';
+  }
+  if (key === 'comics' || key.startsWith('comics:')) {
+    return 'comics';
   }
   if (key === 'reading') {
     return 'reading';
@@ -106,6 +112,7 @@ function normalizeModes(value: unknown): ViewStateModes {
   if (typeof value === 'string' && isViewStateMode(value)) {
     return {
       catalog: value,
+      comics: value,
       reading: value,
       facets: value,
       admin: value
@@ -139,7 +146,7 @@ function loadModes(): ViewStateModes {
 /**
  * Сохранение состояния списков/каталога между переходами и перезагрузками.
  * Режим («нет / сбрасывать через меню / сохранять всегда») задаётся отдельно
- * для каталога, «Моего чтения», страниц авторов/серий и админских таблиц;
+ * для каталога, комиксов, «Моего чтения», страниц авторов/серий и админских таблиц;
  * он хранится в профиле пользователя (ui.viewState) и дублируется в
  * localStorage для мгновенного чтения до загрузки профиля. Сами снимки
  * состояния — локальные (localStorage), раздельные по пользователю.

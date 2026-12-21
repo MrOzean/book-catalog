@@ -33,6 +33,7 @@ import {
 import { UserSettingsService } from '@app/services/settings/user-settings.service';
 import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.service';
 import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
+import { ComicsPrefs, type ComicsCardLayout } from '@app/modules/comics/comics-prefs';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { ColorInput } from '@app/ui/color-input/color-input';
 import { Confirm } from '@app/ui/confirm/confirm';
@@ -83,6 +84,7 @@ export class ProfilePage {
 
   /** Настройки вида (localStorage, per-device) — секция «Интерфейс». */
   protected readonly catalogPrefs = inject(CatalogPrefs);
+  protected readonly comicsPrefs = inject(ComicsPrefs);
   protected readonly readingPrefs = inject(ReadingPrefs);
   protected readonly language = inject(LanguageService);
   protected readonly theme = inject(ThemeService);
@@ -203,6 +205,17 @@ export class ProfilePage {
   /** Вид карточек каталога: сетка/список. */
   protected onCatalogViewChange(value: string): void {
     this.catalogPrefs.setListView(value === 'list');
+  }
+
+  /** Вид ленты каталога комиксов. */
+  protected onComicsFeedChange(value: string): void {
+    this.comicsPrefs.setInfiniteScroll(value === 'infinite');
+  }
+
+  /** Вид карточек каталога комиксов: сетка/список/компактный. */
+  protected onComicsViewChange(value: string): void {
+    const layout: ComicsCardLayout = value === 'list' || value === 'compact' ? value : 'grid';
+    this.comicsPrefs.setCardLayout(layout);
   }
 
   /** Режим сохранения поиска/фильтров/позиции для выбранной области. */

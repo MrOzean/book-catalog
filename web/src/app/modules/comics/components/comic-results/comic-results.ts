@@ -1,0 +1,118 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  effect,
+  input,
+  output,
+  viewChild,
+} from '@angular/core';
+import { RouterLink } from '@angular/router';
+
+import { TranslocoPipe } from '@jsverse/transloco';
+import { NzAlertComponent } from 'ng-zorro-antd/alert';
+import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzEmptyComponent } from 'ng-zorro-antd/empty';
+import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
+import { NzSpinComponent } from 'ng-zorro-antd/spin';
+import { NzTagComponent } from 'ng-zorro-antd/tag';
+
+import type { catalog_ComicSeries } from '@app/api/generated/models/catalog_ComicSeries';
+import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { Cover } from '@app/ui/cover/cover';
+import { PublicationCard } from '@app/ui/publication-card/publication-card';
+import type { ComicsCardLayout } from '../../comics-prefs';
+import { COMICS_PAGE_SIZE, type ComicsView } from '../../comics-query';
+
+/** Запас защитника ленты: догружаем, когда до низа списка осталось меньше. */
+const SENTINEL_ROOT_MARGIN_PX = 600;
+
+/** Выдача каталога комиксов (серии или выпуски), пагинация и сентинел ленты. */
+@Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'bc-comic-results',
+  imports: [
+    RouterLink,
+    TranslocoPipe,
+    NzAlertComponent,
+    NzButtonComponent,
+    NzEmptyComponent,
+    NzPaginationComponent,
+    NzSpinComponent,
+    NzTagComponent,
+    Cover,
+    PublicationCard,
+  ],
+  templateUrl: './comic-results.html',
+  styleUrl: './comic-results.scss',
+})
+export class ComicResults {
+  readonly view = input<ComicsView>('series');
+  readonly cardLayout = input<ComicsCardLayout>('grid');
+  readonly seriesItems = input<catalog_ComicSeries[]>([]);
+  readonly issueItems = input<catalog_Publication[]>([]);
+  readonly total = input(0);
+  readonly page = input(1);
+  readonly pageSize = input(COMICS_PAGE_SIZE);
+  readonly loading = input(true);
+  readonly error = input(false);
+  readonly infinite = input(false);
+  readonly hasMore = input(false);
+  readonly loadingMore = input(false);
+  readonly moreError = input(false);
+  readonly returnUrl = input('');
+
+  readonly pageChange = output<number>();
+  readonly loadMore = output<void>();
+  readonly retry = output<void>();
+
+  /** Сентинел бесконечной ленты: пересечение с вьюпортом догружает порцию. */
+  private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
+
+  constructor() {
+    effect((onCleanup) => {
+      if (!this.infinite()) {
+        return;
+      }
+      const el = this.sentinel()?.nativeElement;
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            this.loadMore.emit();
+          }
+        },
+        { rootMargin: `${SENTINEL_ROOT_MARGIN_PX}px` },
+      );
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    });
+
+    // IntersectionObserver стреляет только на СМЕНЕ пересечения. Если после
+    // отрисовки порции сентинел остался видимым, повторного события не будет —
+    // проверяем его положение вручную на следующем кадре.
+    effect((onCleanup) => {
+      if (
+        !this.infinite() ||
+        this.loading() ||
+        this.loadingMore() ||
+        this.moreError() ||
+        !this.hasMore()
+      ) {
+        return;
+      }
+      const el = this.sentinel()?.nativeElement;
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
+      const frame = requestAnimationFrame(() => {
+        if (el.getBoundingClientRect().top <= window.innerHeight + SENTINEL_ROOT_MARGIN_PX) {
+          this.loadMore.emit();
+        }
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
+    });
+  }
+}

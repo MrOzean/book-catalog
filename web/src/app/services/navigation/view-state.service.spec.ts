@@ -83,10 +83,12 @@ describe('ViewStateService', () => {
 
   it('keeps modes independent for every area', () => {
     service.setMode('catalog', 'menu');
+    service.setMode('comics', 'none');
     service.setMode('reading', 'none');
     service.setMode('facets', 'always');
 
     expect(service.modeFor('catalog')).toBe('menu');
+    expect(service.modeFor('comics')).toBe('none');
     expect(service.modeFor('reading')).toBe('none');
     expect(service.modeFor('facets')).toBe('always');
     expect(service.modeFor('admin')).toBe('always');
@@ -94,17 +96,29 @@ describe('ViewStateService', () => {
 
   it('resets only sections whose area is in menu mode on menu navigation', () => {
     service.setMode('catalog', 'menu');
+    service.setMode('comics', 'menu');
     service.setMode('admin', 'menu');
     service.save('catalog', { query: { q: 'лем' }, scrollY: 100 });
+    service.save('comics:series', { query: { medium: 'manga' }, scrollY: 50 });
+    service.save('comics:issues', { query: { view: 'issues' }, scrollY: 20 });
     service.save('reading', { query: { tab: 'history' } });
     service.save('facets:authors', { query: { letter: 'А' } });
     service.save('admin.jobs', { query: { status: 'failed' } });
 
     service.onMenuNavigate('/catalog');
     expect(service.load('catalog')).toBeNull();
+    expect(service.load('comics:series')).not.toBeNull();
     expect(service.load('reading')).not.toBeNull();
     expect(service.load('facets:authors')).not.toBeNull();
     expect(service.load('admin.jobs')).not.toBeNull();
+
+    service.onMenuNavigate('/comics');
+    expect(service.load('comics:series')).toBeNull();
+    expect(service.load('comics:issues')).not.toBeNull();
+
+    service.onMenuNavigate('/comics/issues');
+    expect(service.load('comics:issues')).toBeNull();
+    expect(service.load('reading')).not.toBeNull();
 
     service.onMenuNavigate('/admin');
     expect(service.load('admin.jobs')).toBeNull();

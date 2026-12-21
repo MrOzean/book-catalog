@@ -1,0 +1,50 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="340"
+  [nzTitle]="'catalog.panel.title' | transloco"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <div class="panel-drawer">
+      <div class="panel-drawer__settings">
+        <label nz-checkbox [ngModel]="compactPanel()" (ngModelChange)="onCompactToggle($event)">
+          {{ 'catalog.panel.compact' | transloco }}
+        </label>
+        <label nz-checkbox [ngModel]="infinite()" (ngModelChange)="onInfiniteChange($event)">
+          {{ 'common.infiniteScroll' | transloco }}
+        </label>
+        <div class="panel-drawer__layout">
+          <span class="panel-drawer__label">{{ 'comics.panel.cardLayout' | transloco }}</span>
+          <bc-radio-group
+            [ariaLabel]="'comics.panel.cardLayout' | transloco"
+            [options]="[
+              { value: 'grid', label: 'profile.viewGrid' | transloco },
+              { value: 'list', label: 'profile.viewList' | transloco },
+              { value: 'compact', label: 'profile.viewCompact' | transloco }
+            ]"
+            [ngModel]="cardLayout()"
+            (ngModelChange)="onCardLayoutChange($event)"
+          />
+        </div>
+      </div>
+      <p class="panel-drawer__hint">{{ 'catalog.panel.hint' | transloco }}</p>
+      @for (group of quickGroups; track group.titleKey) {
+        <section class="panel-drawer__group">
+          <h4>{{ group.titleKey | transloco }}</h4>
+          @for (option of group.options; track option.key) {
+            @if (!option.issuesOnly || view() === 'issues') {
+              <label
+                nz-checkbox
+                [ngModel]="quickFilters().includes(option.key)"
+                (ngModelChange)="onQuickToggle(option.key, $event)"
+              >
+                {{ option.labelKey | transloco }}
+              </label>
+            }
+          }
+        </section>
+      }
+    </div>
+  </ng-container>
+</nz-drawer>

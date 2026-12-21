@@ -1,0 +1,77 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.filter-control__field,
+bc-suggest-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+
+  nz-select {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+label[nz-checkbox] {
+  margin: 0;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+:host(.filter-control--toolbar) label[nz-checkbox] {
+  white-space: nowrap;
+}
+
+// Контрол года: в дровере инпуты делят доступную ширину, на панели
+// используют компактные фиксированные размеры.
+.filter-control__year-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  nz-input-number {
+    width: 100%;
+  }
+}
+
+.filter-control__years {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+
+  .filter-control__year {
+    flex: 1;
+    min-width: 80px;
+  }
+}
+
+.filter-control__year-exact {
+  flex: 1;
+  min-width: 100px;
+}
+
+.filter-control__year-mode {
+  flex: none;
+  width: 32px;
+  height: var(--ant-control-height, 32px);
+  padding: 0;
+}
+
+:host(.filter-control--toolbar) {
+  .filter-control__years {
+    flex: 0 0 auto;
+
+    .filter-control__year {
+      flex: none;
+      width: 92px;
+    }
+  }
+
+  .filter-control__year-exact {
+    flex: none;
+    width: 120px;
+  }
+}

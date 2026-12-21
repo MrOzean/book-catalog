@@ -1,176 +1,45 @@
 <section class="comics">
-  <div class="comics__toolbar">
-    <bc-search-input
-      class="comics__search"
-      [value]="query().search"
-      [label]="(query().view === 'issues' ? 'comics.searchIssuesAria' : 'comics.searchAria') | transloco"
-      [ariaLabel]="(query().view === 'issues' ? 'comics.searchIssuesAria' : 'comics.searchAria') | transloco"
-      (valueChange)="onSearch($event)"
-    />
-    <div class="comics__switch">
-      <bc-radio-group
-        size="small"
-        [ariaLabel]="'comics.view.aria' | transloco"
-        [options]="[
-          { value: 'series', label: 'comics.view.series' | transloco },
-          { value: 'issues', label: 'comics.view.issues' | transloco }
-        ]"
-        [ngModel]="query().view"
-        (ngModelChange)="onViewChange($event)"
-      />
-    </div>
-    <div class="comics__switch">
-      <bc-radio-group
-        size="small"
-        [ariaLabel]="'comics.medium.aria' | transloco"
-        [options]="[
-          { value: '', label: 'comics.medium.all' | transloco },
-          { value: 'comic', label: 'comics.medium.comic' | transloco },
-          { value: 'manga', label: 'comics.medium.manga' | transloco }
-        ]"
-        [ngModel]="query().medium"
-        (ngModelChange)="onMediumChange($event)"
-      />
-    </div>
-    <bc-select class="comics__sort" [label]="'catalog.sort.aria' | transloco">
-      <nz-select
-        [ngModel]="activeSort()"
-        [attr.aria-label]="'catalog.sort.aria' | transloco"
-        (ngModelChange)="onSortChange($event)"
-      >
-        @if (query().search) {
-          <nz-option nzValue="relevance" [nzLabel]="'comics.sort.relevance' | transloco" />
-        }
-        @if (query().view === 'series') {
-          <nz-option nzValue="name" [nzLabel]="'comics.sort.name' | transloco" />
-          <nz-option nzValue="startingYear" [nzLabel]="'comics.sort.startingYear' | transloco" />
-          <nz-option nzValue="updatedAt" [nzLabel]="'comics.sort.updatedAt' | transloco" />
-        } @else {
-          <nz-option nzValue="title" [nzLabel]="'comics.sort.title' | transloco" />
-          <nz-option nzValue="createdAt" [nzLabel]="'comics.sort.createdAt' | transloco" />
-        }
-      </nz-select>
-    </bc-select>
-    <bc-select class="comics__order" [label]="'comics.sort.order' | transloco">
-      <nz-select
-        [ngModel]="query().order"
-        [attr.aria-label]="'comics.sort.order' | transloco"
-        (ngModelChange)="onOrderChange($event)"
-      >
-        <nz-option nzValue="asc" [nzLabel]="'comics.sort.asc' | transloco" />
-        <nz-option nzValue="desc" [nzLabel]="'comics.sort.desc' | transloco" />
-      </nz-select>
-    </bc-select>
-    <label
-      nz-checkbox
-      class="comics__toggle"
-      [ngModel]="query().hideRead"
-      (ngModelChange)="onHideReadChange($event)"
-    >
-      {{ 'filter.hideRead' | transloco }}
-    </label>
-    <nz-badge
-      [nzCount]="chips().length"
-      [nzShowZero]="false"
-      [nzOffset]="[0, 0]"
-      class="comics__filters-badge"
-    >
-      <button nz-button nzType="default" type="button" (click)="filtersOpen.set(true)">
-        <span nz-icon nzType="filter"></span>
-        {{ 'common.filters' | transloco }}
-      </button>
-    </nz-badge>
-  </div>
+  <bc-comic-toolbar
+    [query]="query()"
+    [activeFilterCount]="chips().length"
+    [libraries]="libraries()"
+    [yearRangeMode]="yearRangeMode()"
+    (filtersChange)="patch($event)"
+    (yearRangeModeChange)="yearRangeMode.set($event)"
+    (openFilters)="filtersOpen.set(true)"
+    (openPanel)="panelOpen.set(true)"
+  />
 
   @if (chips().length > 0) {
-    <bc-filter-chips [items]="chips()" (removed)="removeChip($event)" />
+    <bc-filter-chips
+      [items]="chips()"
+      [attr.aria-label]="'common.filtersAria' | transloco"
+      (removed)="removeChip($event)"
+    />
   }
 
   @if (!online()) {
     <nz-alert nzType="info" nzShowIcon [nzMessage]="'comics.offline' | transloco" />
-  } @else if (error()) {
-    <nz-alert
-      nzType="error"
-      nzShowIcon
-      [nzMessage]="'comics.loadError' | transloco"
-      [nzAction]="retryTpl"
-    />
-    <ng-template #retryTpl>
-      <button nz-button nzSize="small" type="button" (click)="retry()">
-        {{ 'common.retry' | transloco }}
-      </button>
-    </ng-template>
   } @else {
-    <nz-spin [nzSpinning]="loading()" [nzTip]="'comics.loading' | transloco">
-      @if (!loading() && total() === 0) {
-        <nz-empty [nzNotFoundContent]="'comics.empty' | transloco" />
-      } @else if (query().view === 'issues') {
-        <ul class="comics__grid comics__grid--issues">
-          @for (publication of issueItems(); track publication.id) {
-            <li class="comics__card">
-              <bc-publication-card [publication]="publication" />
-            </li>
-          }
-        </ul>
-      } @else {
-        <ul class="comics__grid">
-          @for (series of seriesItems(); track series.id) {
-            <li class="comics__card">
-              <a
-                class="comics__card-link"
-                [routerLink]="['/comics', 'series', series.id]"
-                [queryParams]="{ returnTo: returnUrl() }"
-              >
-                <div class="comics__cover">
-                  <bc-cover
-                    [fileId]="series.coverFileId"
-                    [alt]="series.name ?? ''"
-                    [attr.aria-hidden]="true"
-                  >
-                    <div class="comics__cover-placeholder" aria-hidden="true">
-                      {{ 'comics.noCover' | transloco }}
-                    </div>
-                  </bc-cover>
-                </div>
-                <div class="comics__card-body">
-                  <h2 class="comics__card-title" [title]="series.name">{{ series.name }}</h2>
-                  @if (series.localizedName && series.localizedName !== series.name) {
-                    <p class="comics__card-subtitle" [title]="series.localizedName">{{ series.localizedName }}</p>
-                  }
-                  <p class="comics__card-meta">
-                    @if (series.publisher) {
-                      <span>{{ series.publisher }}</span>
-                    }
-                    @if (series.startingYear) {
-                      <span>{{ series.startingYear }}</span>
-                    }
-                  </p>
-                  <div class="comics__tags">
-                    @if (series.medium === 'manga') {
-                      <nz-tag color="purple">{{ 'comics.medium.manga' | transloco }}</nz-tag>
-                    }
-                    @if (series.ageRating) {
-                      <nz-tag>{{ series.ageRating }}</nz-tag>
-                    }
-                  </div>
-                </div>
-              </a>
-            </li>
-          }
-        </ul>
-      }
-      @if (total() > pageSize) {
-        <div class="comics__pagination">
-          <nz-pagination
-            [nzPageIndex]="query().page"
-            [nzTotal]="total()"
-            [nzPageSize]="pageSize"
-            [nzShowSizeChanger]="false"
-            (nzPageIndexChange)="onPageChange($event)"
-          />
-        </div>
-      }
-    </nz-spin>
+    <bc-comic-results
+      [view]="query().view"
+      [cardLayout]="cardLayout()"
+      [seriesItems]="seriesItems()"
+      [issueItems]="issueItems()"
+      [total]="total()"
+      [page]="query().page"
+      [pageSize]="pageSize"
+      [loading]="loading()"
+      [error]="error()"
+      [infinite]="infinite()"
+      [hasMore]="hasMore()"
+      [loadingMore]="loadingMore()"
+      [moreError]="moreError()"
+      [returnUrl]="returnUrl()"
+      (pageChange)="goToPage($event)"
+      (loadMore)="loadMore()"
+      (retry)="retry()"
+    />
   }
 
   <bc-comic-filters-drawer
@@ -179,7 +48,17 @@
     [query]="query()"
     [activeFilterCount]="chips().length"
     [libraries]="libraries()"
+    [yearRangeMode]="yearRangeMode()"
     (openChange)="filtersOpen.set($event)"
+    (filtersChange)="patch($event)"
+    (yearRangeModeChange)="yearRangeMode.set($event)"
+  />
+
+  <bc-comic-panel-drawer
+    [open]="panelOpen()"
+    [view]="query().view"
+    [queryPage]="query().page"
+    (openChange)="panelOpen.set($event)"
     (filtersChange)="patch($event)"
   />
 </section>

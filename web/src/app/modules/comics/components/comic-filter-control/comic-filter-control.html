@@ -1,0 +1,152 @@
+@if (suggestField(); as field) {
+  <bc-suggest-input
+    source="comics"
+    [field]="field"
+    [values]="listValues()"
+    [libraryId]="query().libraryId"
+    [label]="'comics.filter.' + kind() | transloco"
+    (valuesChange)="onListValuesChange($event)"
+  />
+} @else {
+  @switch (kind()) {
+    @case ('library') {
+      <bc-select class="filter-control__field" [label]="'filter.library' | transloco">
+        <nz-select
+          nzAllowClear
+          [ngModel]="query().libraryId || null"
+          [attr.aria-label]="'filter.library' | transloco"
+          (ngModelChange)="onLibraryChange($event)"
+        >
+          @for (library of comicLibraries(); track library.id) {
+            <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
+          }
+        </nz-select>
+      </bc-select>
+    }
+    @case ('medium') {
+      <bc-radio-group
+        size="small"
+        [ariaLabel]="'comics.medium.aria' | transloco"
+        [options]="[
+          { value: '', label: 'comics.medium.all' | transloco },
+          { value: 'comic', label: 'comics.medium.comic' | transloco },
+          { value: 'manga', label: 'comics.medium.manga' | transloco }
+        ]"
+        [ngModel]="query().medium"
+        (ngModelChange)="onMediumChange($event)"
+      />
+    }
+    @case ('readingStatus') {
+      <bc-select class="filter-control__field" [label]="'filter.readingStatus' | transloco">
+        <nz-select
+          nzMode="multiple"
+          [nzMaxTagCount]="1"
+          nzAllowClear
+          [ngModel]="query().readingStatuses"
+          [attr.aria-label]="'filter.readingStatus' | transloco"
+          (ngModelChange)="onReadingStatusesChange($event)"
+        >
+          @for (status of ['notstarted', 'want', 'reading', 'done']; track status) {
+            <nz-option
+              [nzValue]="status"
+              [nzLabel]="(status === 'notstarted' ? 'reading.filterStatus.notstarted' : 'reading.status.' + status) | transloco"
+            />
+          }
+        </nz-select>
+      </bc-select>
+    }
+    @case ('readingDirection') {
+      <bc-select class="filter-control__field" [label]="'comics.filter.readingDirection' | transloco">
+        <nz-select
+          nzMode="multiple"
+          [nzMaxTagCount]="1"
+          nzAllowClear
+          [ngModel]="listValues()"
+          [attr.aria-label]="'comics.filter.readingDirection' | transloco"
+          (ngModelChange)="onListValuesChange($event)"
+        >
+          <nz-option nzValue="ltr" [nzLabel]="'comics.enum.readingDirection.ltr' | transloco" />
+          <nz-option nzValue="rtl" [nzLabel]="'comics.enum.readingDirection.rtl' | transloco" />
+        </nz-select>
+      </bc-select>
+    }
+    @case ('issueKind') {
+      <bc-select class="filter-control__field" [label]="'comics.filter.issueKind' | transloco">
+        <nz-select
+          nzMode="multiple"
+          [nzMaxTagCount]="1"
+          nzAllowClear
+          [ngModel]="listValues()"
+          [attr.aria-label]="'comics.filter.issueKind' | transloco"
+          (ngModelChange)="onListValuesChange($event)"
+        >
+          @for (issueKind of issueKinds; track issueKind) {
+            <nz-option [nzValue]="issueKind" [nzLabel]="'comics.enum.issueKind.' + issueKind | transloco" />
+          }
+        </nz-select>
+      </bc-select>
+    }
+    @case ('year') {
+      <!-- Год: точное значение или диапазон (переключатель справа). -->
+      <div class="filter-control__year-control">
+        @if (yearRangeMode()) {
+          <div class="filter-control__years">
+            <bc-number-input class="filter-control__year" [label]="'filter.yearMin' | transloco">
+              <nz-input-number
+                [ngModel]="yearMinValue()"
+                [nzMin]="0"
+                [nzMax]="2100"
+                [nzPrecision]="0"
+                [attr.aria-label]="'filter.yearMin' | transloco"
+                (ngModelChange)="onYearMinChange($event)"
+              />
+            </bc-number-input>
+            <bc-number-input class="filter-control__year" [label]="'filter.yearMax' | transloco">
+              <nz-input-number
+                [ngModel]="yearMaxValue()"
+                [nzMin]="0"
+                [nzMax]="2100"
+                [nzPrecision]="0"
+                [attr.aria-label]="'filter.yearMax' | transloco"
+                (ngModelChange)="onYearMaxChange($event)"
+              />
+            </bc-number-input>
+          </div>
+        } @else {
+          <bc-number-input class="filter-control__year-exact" [label]="'filter.year' | transloco">
+            <nz-input-number
+              [ngModel]="yearExactValue()"
+              [nzMin]="0"
+              [nzMax]="2100"
+              [nzPrecision]="0"
+              [attr.aria-label]="'filter.year' | transloco"
+              (ngModelChange)="onExactYearChange($event)"
+            />
+          </bc-number-input>
+        }
+        <button
+          nz-button
+          nzType="default"
+          type="button"
+          class="filter-control__year-mode"
+          [title]="(yearRangeMode() ? 'catalog.yearMode.toExact' : 'catalog.yearMode.toRange') | transloco"
+          [attr.aria-pressed]="yearRangeMode()"
+          [attr.aria-label]="'catalog.yearMode.toggle' | transloco"
+          (click)="yearRangeModeChange.emit(!yearRangeMode())"
+        >
+          <span nz-icon [nzType]="yearRangeMode() ? 'minus' : 'column-width'"></span>
+        </button>
+      </div>
+    }
+    @case ('hideRead') {
+      <label nz-checkbox [ngModel]="query().hideRead" (ngModelChange)="onHideReadChange($event)">
+        {{ 'filter.hideRead' | transloco }}
+      </label>
+    }
+    @case ('specialOnly') {
+      <label nz-checkbox [ngModel]="query().specialOnly" (ngModelChange)="onSpecialOnlyChange($event)">
+        {{ 'comics.filter.specialOnly' | transloco }}
+      </label>
+    }
+  }
+}
