@@ -212,7 +212,7 @@ INPX-источник:
 }
 ```
 
-Комиксный источник:
+Комиксный источник (сканер CBZ/CBR/CB7/ZIP/RAR/7z, профили парсинга, ComicInfo и API — в [docs/agents/comics.md](agents/comics.md)):
 
 ```json
 {
