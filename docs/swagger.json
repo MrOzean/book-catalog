@@ -5780,6 +5780,9 @@
                 "issueKind": {
                     "$ref": "#/definitions/catalog.ComicIssueKind"
                 },
+                "nextFileFormat": {
+                    "type": "string"
+                },
                 "nextFileId": {
                     "type": "string"
                 },
@@ -5794,6 +5797,9 @@
                     "items": {
                         "$ref": "#/definitions/catalog.ComicPage"
                     }
+                },
+                "previousFileFormat": {
+                    "type": "string"
                 },
                 "previousFileId": {
                     "type": "string"

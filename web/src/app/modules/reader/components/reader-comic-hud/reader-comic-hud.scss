@@ -1,0 +1,78 @@
+:host {
+  display: contents;
+}
+
+.comic-hud__zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 20px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--reader-chrome-border, var(--color-border));
+  border-radius: var(--radius-card);
+  background: var(--reader-chrome-solid-bg, var(--color-surface));
+  box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
+
+  .ant-btn {
+    color: var(--reader-chrome-text, var(--color-text));
+
+    &:not(:disabled):hover {
+      color: var(--reader-chrome-accent, var(--color-accent));
+    }
+  }
+}
+
+.comic-hud__zoom-reset {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+
+  &--active {
+    color: var(--reader-chrome-accent, var(--color-accent)) !important;
+  }
+}
+
+.comic-hud__issues {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+}
+
+// Крупные контрастные кнопки в палитре читалки: не тонут ни в белых, ни в чёрных страницах манги.
+.comic-hud__issue-btn.ant-btn {
+  min-height: 44px;
+  padding-inline: 18px;
+  border: 1px solid var(--reader-chrome-accent, var(--color-accent));
+  border-radius: var(--radius-card);
+  background: var(--reader-chrome-solid-bg, var(--color-surface));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  color: var(--reader-chrome-text, var(--color-text));
+  font-weight: 500;
+
+  &:not(:disabled):hover {
+    border-color: var(--reader-chrome-accent, var(--color-accent));
+    background: var(--reader-chrome-solid-bg, var(--color-surface));
+    color: var(--reader-chrome-accent, var(--color-accent));
+  }
+}
+
+@media (max-width: 576px) {
+  .comic-hud__zoom {
+    right: 8px;
+    bottom: 12px;
+  }
+
+  .comic-hud__issues {
+    bottom: 56px;
+  }
+}

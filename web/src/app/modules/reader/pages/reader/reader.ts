@@ -12,7 +12,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 
-import { TranslocoPipe } from '@jsverse/transloco';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { readerBackTarget } from '../../readable-formats';
 import { ReaderAnnotationSession } from '../../reader-annotation-session';
@@ -34,6 +33,7 @@ import { FoliateInputController } from '../../viewers/foliate/foliate-input';
 import { ReaderAnnotationsDrawer } from '../../components/annotations-drawer/annotations-drawer';
 import { ReaderAnnotationNoteDialog } from '../../components/annotation-note-dialog/annotation-note-dialog';
 import { ReaderAnnotationOverlay } from '../../components/annotation-overlay/annotation-overlay';
+import { ReaderComicHud } from '../../components/reader-comic-hud/reader-comic-hud';
 import { ReaderFootnoteSheet } from '../../components/reader-footnote-sheet/reader-footnote-sheet';
 import { ReaderFooter } from '../../components/reader-footer/reader-footer';
 import { ReaderHeader } from '../../components/reader-header/reader-header';
@@ -56,7 +56,6 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
   ],
   imports: [
     NgStyle,
-    TranslocoPipe,
     ReaderHeader,
     ReaderFooter,
     ReaderTocDrawer,
@@ -65,6 +64,7 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
     ReaderAnnotationsDrawer,
     ReaderSearchDrawer,
     ReaderAnnotationOverlay,
+    ReaderComicHud,
     ReaderAnnotationNoteDialog,
     ReaderFootnoteSheet
   ],
@@ -94,6 +94,16 @@ export class ReaderPage {
   private started = false;
   private readonly input: FoliateInputController;
 
+  protected readonly activeHeader = computed(() =>
+    this.session.capabilities().comicLayout ? this.prefsService.prefs().comic.header : this.prefsService.prefs().header
+  );
+  protected readonly activeFooter = computed(() =>
+    this.session.capabilities().comicLayout ? this.prefsService.prefs().comic.footer : this.prefsService.prefs().footer
+  );
+  protected readonly isFirstSection = computed(
+    () => this.session.currentLocator() !== null && this.session.currentSectionIndex() === 0
+  );
+
   /** Цвета панелей и неподвижная фоновая картинка вне документа книги. */
   protected readonly chromeVars = computed<Record<string, string>>(() => {
     const prefs = this.prefsService.prefs();
@@ -105,6 +115,7 @@ export class ReaderPage {
       vars['background-size'] = prefs.custom.imageMode === 'cover' ? 'cover' : 'auto';
       vars['background-position'] = 'center';
     }
+    vars['--reader-chrome-solid-bg'] = palette.background;
     if (prefs.chrome === 'app') {
       return vars;
     }
@@ -226,15 +237,26 @@ export class ReaderPage {
   protected goToNextIssue(): void {
     const fileId = this.session.nextIssueFileId();
     if (fileId) {
-      this.navigateToIssue(fileId);
+      this.navigateToIssue(fileId, this.session.nextIssueFormat());
     }
   }
 
-  private navigateToIssue(fileId: string, publicationId?: string): void {
+  protected goToPreviousIssue(): void {
+    const fileId = this.session.previousIssueFileId();
+    if (fileId) {
+      this.navigateToIssue(fileId, this.session.previousIssueFormat());
+    }
+  }
+
+  protected toggleComicZoomPan(): void {
+    this.prefsService.updateComic({ zoomPanEnabled: !this.prefsService.prefs().comic.zoomPanEnabled });
+  }
+
+  private navigateToIssue(fileId: string, format?: string | null, publicationId?: string): void {
     const params = this.route.snapshot.queryParamMap;
     void this.router.navigate(['/read', fileId], {
       queryParams: {
-        format: params.get('format') ?? 'cbz',
+        format: format || params.get('format') || 'cbz',
         publication: publicationId ?? undefined,
         returnTo: params.get('returnTo') ?? undefined
       }
@@ -344,17 +366,49 @@ export class ReaderPage {
     if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) {
       return;
     }
+    if (
+      this.session.capabilities().zoom &&
+      this.prefsService.prefs().comic.zoomPanEnabled &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        this.session.zoomIn();
+        return;
+      }
+      if (event.key === '-' || event.key === '_') {
+        event.preventDefault();
+        this.session.zoomOut();
+        return;
+      }
+      if (event.key === '0') {
+        event.preventDefault();
+        this.session.resetZoom();
+        return;
+      }
+    }
+    const comic = this.session.capabilities().comicLayout;
     switch (event.key) {
       case 'ArrowLeft':
       case 'PageUp':
         event.preventDefault();
-        this.session.prev();
+        if (comic) {
+          this.session.goLeft();
+        } else {
+          this.session.prev();
+        }
         break;
       case 'ArrowRight':
       case 'PageDown':
       case ' ':
         event.preventDefault();
-        this.session.next();
+        if (comic) {
+          this.session.goRight();
+        } else {
+          this.session.next();
+        }
         break;
     }
   }
@@ -383,7 +437,7 @@ export class ReaderPage {
       onFootnote: (detail) => this.footnote.set(detail),
       navigateFootnotes: () => this.prefsService.prefs().footnoteMode === 'navigate',
       onAnnotationHit: (hit) => this.annotations.onAnnotationHit(hit),
-      onNavigateFile: (fileId, publicationId) => this.navigateToIssue(fileId, publicationId)
+      onNavigateFile: (fileId, publicationId) => this.navigateToIssue(fileId, null, publicationId)
     };
   }
 
@@ -405,7 +459,7 @@ export class ReaderPage {
   }
 
   private topInset(): number {
-    if (this.prefsService.prefs().header !== 'hidden' || !this.headerPeek()) {
+    if (this.activeHeader() !== 'hidden' || !this.headerPeek()) {
       return 0;
     }
     return this.host.nativeElement.querySelector<HTMLElement>('.reader__bar')?.offsetHeight ?? 0;

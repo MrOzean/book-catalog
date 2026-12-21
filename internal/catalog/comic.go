@@ -255,9 +255,11 @@ type ComicManifest struct {
 	IssueKind        ComicIssueKind        `json:"issueKind"`
 	ReadingDirection ComicReadingDirection `json:"readingDirection"`
 	Pages            []ComicPage           `json:"pages"`
-	PreviousFileID   *uuid.UUID            `json:"previousFileId,omitempty"`
-	NextFileID       *uuid.UUID            `json:"nextFileId,omitempty"`
-	NextUnreadFileID *uuid.UUID            `json:"nextUnreadFileId,omitempty"`
+	PreviousFileID     *uuid.UUID            `json:"previousFileId,omitempty"`
+	PreviousFileFormat string                `json:"previousFileFormat,omitempty"`
+	NextFileID         *uuid.UUID            `json:"nextFileId,omitempty"`
+	NextFileFormat     string                `json:"nextFileFormat,omitempty"`
+	NextUnreadFileID   *uuid.UUID            `json:"nextUnreadFileId,omitempty"`
 }
 
 // ComicSeriesQuery — параметры списка серий комиксов.

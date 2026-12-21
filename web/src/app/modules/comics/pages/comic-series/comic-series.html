@@ -4,71 +4,75 @@
     {{ 'comics.back' | transloco }}
   </a>
 
-  <nz-spin [nzSpinning]="loading()" [nzTip]="'comics.loading' | transloco">
-    @if (notFound() || (!loading() && !detail())) {
-      <nz-result nzStatus="404" [nzTitle]="'comics.notFound' | transloco" />
-    } @else if (detail(); as data) {
+  @if (loading()) {
+    <div class="series__loading">
+      <nz-spin nzSimple [nzTip]="'comics.loading' | transloco" />
+    </div>
+  } @else if (notFound() || !detail()) {
+    <nz-result nzStatus="404" [nzTitle]="'comics.notFound' | transloco" />
+  } @else if (detail(); as data) {
+    <div class="series__body">
       @if (data.series; as seriesInfo) {
-      <div class="series__header">
-        <div class="series__cover">
-          <bc-cover
-            [fileId]="seriesInfo.coverFileId"
-            [alt]="seriesInfo.name ?? ''"
-            eager
-          >
-            <div class="series__cover-placeholder" aria-hidden="true">
-              {{ 'comics.noCover' | transloco }}
-            </div>
-          </bc-cover>
-        </div>
-
-        <div class="series__info">
-          <h1>{{ seriesInfo.name }}</h1>
-          @if (seriesInfo.localizedName && seriesInfo.localizedName !== seriesInfo.name) {
-            <p class="series__localized">{{ seriesInfo.localizedName }}</p>
-          }
-
-          <div class="series__meta">
-            @if (seriesInfo.publisher) {
-              <span>{{ seriesInfo.publisher }}</span>
-            }
-            @if (seriesInfo.imprint) {
-              <span>{{ seriesInfo.imprint }}</span>
-            }
-            @if (seriesInfo.startingYear) {
-              <span>{{ seriesInfo.startingYear }}</span>
-            }
-            @if (seriesInfo.medium === 'manga') {
-              <nz-tag color="purple">{{ 'comics.medium.manga' | transloco }}</nz-tag>
-            }
-            @if (seriesInfo.ageRating) {
-              <nz-tag>{{ seriesInfo.ageRating }}</nz-tag>
-            }
+        <div class="series__header">
+          <div class="series__cover">
+            <bc-cover
+              [fileId]="seriesInfo.coverFileId"
+              [alt]="seriesInfo.name ?? ''"
+              eager
+            >
+              <div class="series__cover-placeholder" aria-hidden="true">
+                {{ 'comics.noCover' | transloco }}
+              </div>
+            </bc-cover>
           </div>
 
-          @if (seriesInfo.summary) {
-            <p class="series__summary">{{ seriesInfo.summary }}</p>
-          }
+          <div class="series__info">
+            <h1>{{ seriesInfo.name }}</h1>
+            @if (seriesInfo.localizedName && seriesInfo.localizedName !== seriesInfo.name) {
+              <p class="series__localized">{{ seriesInfo.localizedName }}</p>
+            }
 
-          @if ((data.totalPages ?? 0) > 0) {
-            <div class="series__progress">
-              <nz-progress [nzPercent]="progressPercent()" nzSize="small" />
-              <span class="series__progress-text">
-                {{ 'comics.progress' | transloco: { read: data.readPages, total: data.totalPages } }}
-              </span>
+            <div class="series__meta">
+              @if (seriesInfo.publisher) {
+                <span>{{ seriesInfo.publisher }}</span>
+              }
+              @if (seriesInfo.imprint) {
+                <span>{{ seriesInfo.imprint }}</span>
+              }
+              @if (seriesInfo.startingYear) {
+                <span>{{ seriesInfo.startingYear }}</span>
+              }
+              @if (seriesInfo.medium === 'manga') {
+                <nz-tag color="purple">{{ 'comics.medium.manga' | transloco }}</nz-tag>
+              }
+              @if (seriesInfo.ageRating) {
+                <nz-tag>{{ seriesInfo.ageRating }}</nz-tag>
+              }
             </div>
-          }
 
-          @if (continueLink(); as link) {
-            <div class="series__actions">
-              <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
-                <span nz-icon nzType="read"></span>
-                {{ (hasUnread() ? 'comics.continueSeries' : 'comics.readFromStart') | transloco }}
-              </a>
-            </div>
-          }
+            @if (seriesInfo.summary) {
+              <p class="series__summary">{{ seriesInfo.summary }}</p>
+            }
+
+            @if (issuesProgress().total > 0) {
+              <div class="series__progress">
+                <nz-progress [nzPercent]="progressPercent()" nzSize="small" />
+                <span class="series__progress-text">
+                  {{ 'comics.progress' | transloco: { read: issuesProgress().read, total: issuesProgress().total } }}
+                </span>
+              </div>
+            }
+
+            @if (continueLink(); as link) {
+              <div class="series__actions">
+                <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
+                  <span nz-icon nzType="read"></span>
+                  {{ primaryActionKey() | transloco }}
+                </a>
+              </div>
+            }
+          </div>
         </div>
-      </div>
       }
 
       @if (data.missingIssues?.length) {
@@ -80,7 +84,7 @@
       }
 
       <div class="series__issues-head">
-        <h2>{{ 'comics.issues' | transloco: { count: issues().length } }}</h2>
+        <h2>{{ 'comics.issues' | transloco: { count: filteredIssues().length } }}</h2>
         @if ((data.volumes?.length ?? 0) > 1) {
           <bc-select class="series__volume-filter" [label]="'comics.volume' | transloco">
             <nz-select
@@ -88,7 +92,7 @@
               nzAllowClear
               nzBlock
               [ngModel]="selectedVolume() || null"
-              (ngModelChange)="selectedVolume.set($event ?? '')"
+              (ngModelChange)="onVolumeChange($event)"
             >
               @for (volume of data.volumes; track volume) {
                 <nz-option [nzValue]="volume" [nzLabel]="'comics.volumeNumber' | transloco: { volume }" />
@@ -98,7 +102,7 @@
         }
       </div>
 
-      @if (issues().length === 0) {
+      @if (filteredIssues().length === 0) {
         <nz-empty [nzNotFoundContent]="'comics.issuesEmpty' | transloco" />
       } @else {
         <ul class="series__issues">
@@ -148,7 +152,15 @@
             </li>
           }
         </ul>
+        @if (hasMoreIssues()) {
+          <div class="series__more">
+            <button nz-button type="button" (click)="showMoreIssues()">
+              {{ 'comics.showMore' | transloco: { count: remainingIssuesCount() } }}
+            </button>
+          </div>
+          <div #issuesSentinel class="series__sentinel" aria-hidden="true"></div>
+        }
       }
-    }
-  </nz-spin>
+    </div>
+  }
 </section>

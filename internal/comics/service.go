@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,9 +199,15 @@ func (s *Service) GetSeries(ctx context.Context, seriesID, userID uuid.UUID) (ca
 			detail.TotalPages += issue.Comic.PageCount
 			if prog.IsRead {
 				detail.ReadPages += issue.Comic.PageCount
-			} else if nextUnread == nil && !issue.Comic.IsSpecial {
-				id := issue.File.ID
-				nextUnread = &id
+			} else {
+				// Частичный прогресс выпуска тоже учитываем в суммарных страницах серии.
+				if p, ok := progressMap[issue.ID]; ok && issue.Comic.PageCount > 0 {
+					detail.ReadPages += int(math.Round(p.Fraction * float64(issue.Comic.PageCount)))
+				}
+				if nextUnread == nil && !issue.Comic.IsSpecial {
+					id := issue.File.ID
+					nextUnread = &id
+				}
 			}
 		}
 		if issue.Comic != nil {
@@ -276,7 +283,9 @@ func (s *Service) GetManifest(ctx context.Context, fileID, userID uuid.UUID) (ca
 		}
 		issues, err := s.repo.ListComicSeriesIssues(ctx, *pub.Comic.SeriesID)
 		if err == nil {
-			manifest.PreviousFileID, manifest.NextFileID, manifest.NextUnreadFileID = s.neighbours(ctx, issues, pub.ID, userID)
+			manifest.PreviousFileID, manifest.PreviousFileFormat,
+				manifest.NextFileID, manifest.NextFileFormat,
+				manifest.NextUnreadFileID = s.neighbours(ctx, issues, pub.ID, userID)
 		}
 	}
 	return manifest, nil
@@ -287,7 +296,7 @@ func (s *Service) neighbours(
 	issues []catalog.Publication,
 	currentID uuid.UUID,
 	userID uuid.UUID,
-) (prev, next, nextUnread *uuid.UUID) {
+) (prev *uuid.UUID, prevFormat string, next *uuid.UUID, nextFormat string, nextUnread *uuid.UUID) {
 	var readSet map[uuid.UUID]struct{}
 	if userID != uuid.Nil && s.progress != nil {
 		if set, err := s.progress.ReadSet(ctx, userID); err == nil {
@@ -302,12 +311,13 @@ func (s *Service) neighbours(
 		}
 	}
 	if idx < 0 {
-		return nil, nil, nil
+		return nil, "", nil, "", nil
 	}
 	for i := idx - 1; i >= 0; i-- {
 		if issues[i].File != nil {
 			id := issues[i].File.ID
 			prev = &id
+			prevFormat = issues[i].File.Format
 			break
 		}
 	}
@@ -315,6 +325,7 @@ func (s *Service) neighbours(
 		if issues[i].File != nil {
 			id := issues[i].File.ID
 			next = &id
+			nextFormat = issues[i].File.Format
 			break
 		}
 	}
@@ -329,7 +340,7 @@ func (s *Service) neighbours(
 		}
 		_ = i
 	}
-	return prev, next, nextUnread
+	return prev, prevFormat, next, nextFormat, nextUnread
 }
 
 // findMissingIssues ищет пропуски в нумерации обычных выпусков.

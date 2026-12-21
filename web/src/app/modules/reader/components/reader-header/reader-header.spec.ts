@@ -13,7 +13,8 @@ import {
   RightOutline,
   SearchOutline,
   SettingOutline,
-  UpOutline
+  UpOutline,
+  ZoomInOutline
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
@@ -76,7 +77,8 @@ describe('ReaderHeader', () => {
           RightOutline,
           SearchOutline,
           SettingOutline,
-          UpOutline
+          UpOutline,
+          ZoomInOutline
         ])
       ]
     }).compileComponents();

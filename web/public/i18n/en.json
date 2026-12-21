@@ -310,9 +310,11 @@
     "noCover": "No cover",
     "back": "Back to series",
     "notFound": "Series not found.",
-    "continueSeries": "Continue series",
+    "startReading": "Start reading",
+    "continueReading": "Continue reading",
     "readFromStart": "Read from start",
-    "progress": "{{read}} of {{total}} pages read",
+    "progress": "{{read}} of {{total}} issues read",
+    "showMore": "Show more ({{count}} left)",
     "missingIssues": "Missing issues: {{issues}}",
     "issues": "Issues ({{count}})",
     "issuesEmpty": "No issues.",
@@ -441,21 +443,48 @@
         "double": "2 pages"
       },
       "direction": {
-        "title": "Direction",
+        "title": "Spread page order",
         "auto": "Auto",
         "ltr": "Left to right",
         "rtl": "Right to left"
+      },
+      "turnDirection": {
+        "title": "Page turning direction",
+        "ltr": "Left to right",
+        "rtl": "Right to left",
+        "auto": "Auto"
       },
       "fit": {
         "title": "Page fit",
         "screen": "Fit screen",
         "width": "Fit width",
         "height": "Fit height",
-        "original": "Original"
+        "original": "Original",
+        "custom": "Custom width"
       },
       "pageLabel": "Page {{page}} / {{total}}{{name}}",
       "pageAlt": "Page {{page}}",
-      "nextIssue": "Next issue"
+      "loading": "Loading comic…",
+      "pageError": "Failed to load page {{page}}",
+      "prevIssue": "Previous issue",
+      "nextIssue": "Next issue",
+      "zoom": {
+        "title": "Page zoom",
+        "in": "Zoom in",
+        "out": "Zoom out",
+        "reset": "Reset zoom"
+      },
+      "input": {
+        "click": "Click page edges — turn pages",
+        "swipePaged": "Horizontal swipe at 1× — pages",
+        "swipeScrolled": "Horizontal swipe at 1× — chapters"
+      },
+      "zoomPan": {
+        "title": "Zoom & pan",
+        "enabled": "Zoom & pan gestures",
+        "toggle": "Toggle zoom & pan mode",
+        "hint": "Pinch, Ctrl+wheel, double-tap/click and drag to pan. Disabling resets zoom; mouse wheel and scrollbars still scroll tall pages."
+      }
     },
     "theme": {
       "title": "Theme",

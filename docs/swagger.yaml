@@ -133,6 +133,8 @@ definitions:
         type: string
       issueKind:
         $ref: '#/definitions/catalog.ComicIssueKind'
+      nextFileFormat:
+        type: string
       nextFileId:
         type: string
       nextUnreadFileId:
@@ -143,6 +145,8 @@ definitions:
         items:
           $ref: '#/definitions/catalog.ComicPage'
         type: array
+      previousFileFormat:
+        type: string
       previousFileId:
         type: string
       publicationId:

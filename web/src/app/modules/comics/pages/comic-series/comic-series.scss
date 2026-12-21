@@ -16,6 +16,21 @@
     }
   }
 
+  &__loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 240px;
+  }
+
+  // nz-spin больше не оборачивает контент: .ant-spin-container разрывал
+  // flex-цепочку и схлопывал отступы между секциями (в т.ч. перед сеткой).
+  &__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
   &__header {
     display: grid;
     grid-template-columns: 200px 1fr;
@@ -90,7 +105,6 @@
     gap: 12px;
     align-items: center;
     justify-content: space-between;
-    margin-top: 8px;
 
     h2 {
       margin: 0;
@@ -112,6 +126,8 @@
 
   &__issue {
     min-width: 0;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 84px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-card);
     background: var(--color-surface);
@@ -178,6 +194,15 @@
 
   &__issue-status {
     flex-shrink: 0;
+  }
+
+  &__more {
+    display: flex;
+    justify-content: center;
+  }
+
+  &__sentinel {
+    height: 1px;
   }
 }
 

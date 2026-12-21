@@ -14,6 +14,41 @@
   color: var(--color-muted);
 }
 
+.reader__setting-hint {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.reader__checkboxes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+
+  // У NG-ZORRO соседние чекбоксы получают margin-left: 8px (расчёт на
+  // горизонтальный ряд) — в колонке они уезжают «лесенкой».
+  .ant-checkbox-wrapper,
+  .ant-checkbox-wrapper + .ant-checkbox-wrapper {
+    margin-left: 0;
+  }
+}
+
+.reader__fit-width {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  nz-slider {
+    flex: 1;
+  }
+}
+
+.reader__fit-width-value {
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .reader__font-size {
   display: flex;
   align-items: center;

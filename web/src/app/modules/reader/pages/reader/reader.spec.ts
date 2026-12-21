@@ -835,6 +835,17 @@ describe('ReaderPage', () => {
     expect(sessionOf(fixture).progress()).toBe(25);
   });
 
+  it('never exposes NaN progress when the renderer reports NaN fraction', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+
+    const onRelocate = engine.open.mock.calls[0]?.[2].onRelocate as (location: unknown) => void;
+    onRelocate({ locator: toLocator('cfi-nan'), fraction: Number.NaN, tocHref: '', tocLabel: '' });
+    expect(sessionOf(fixture).progress()).toBe(0);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('NaN');
+  });
+
   /** Аутентифицирует пользователя: включает серверную синхронизацию позиции. */
   function authenticate(): void {
     const authStore = TestBed.inject(AuthStore);

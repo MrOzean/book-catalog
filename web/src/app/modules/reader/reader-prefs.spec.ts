@@ -44,7 +44,9 @@ describe('parseReaderPrefs', () => {
       lineHeight: READER_LINE_HEIGHT_MIN,
       columns: 1,
       margin: READER_MARGIN_MAX,
-      maxInlineSize: READER_INLINE_SIZE_MIN
+      maxInlineSize: READER_INLINE_SIZE_MIN,
+      // До выделения comic-объекта общие flow/columns мигрируют и в настройки комиксов.
+      comic: { ...DEFAULT_READER_PREFS.comic, flow: 'scrolled', columns: 1 }
     });
   });
 
@@ -89,6 +91,32 @@ describe('parseReaderPrefs', () => {
       wheelTurn: true,
       swipeTurn: true
     });
+  });
+
+  it('migrates legacy shared comic settings once and then keeps them isolated', () => {
+    const migrated = parseReaderPrefs(
+      '{"flow":"scrolled","columns":1,"comicDirection":"rtl","comicFit":"width"}'
+    );
+    expect(migrated.flow).toBe('scrolled');
+    expect(migrated.comic).toEqual({
+      flow: 'scrolled',
+      columns: 1,
+      direction: 'rtl',
+      turnDirection: 'ltr',
+      zoomPanEnabled: true,
+      fit: 'width',
+      fitWidth: 100,
+      header: 'full',
+      footer: 'full'
+    });
+
+    // Книжный flow больше не перетягивает комиксный, если объект comic уже сохранён.
+    const isolated = parseReaderPrefs(
+      '{"flow":"scrolled","comic":{"flow":"paginated","columns":2,"fit":"custom","fitWidth":999}}'
+    );
+    expect(isolated.comic.flow).toBe('paginated');
+    expect(isolated.comic.fit).toBe('custom');
+    expect(isolated.comic.fitWidth).toBe(250);
   });
 
   it('parses font weight, italics and uploaded fonts', () => {
@@ -183,6 +211,26 @@ describe('ReaderPrefsService', () => {
       color: DEFAULT_READER_PREFS.custom.color,
       image: 'https://x/bg.png',
       imageMode: 'cover'
+    });
+  });
+
+  it('updates comic prefs without touching book flow, columns, header and footer', () => {
+    service.update({ flow: 'scrolled', columns: 1, header: 'full', footer: 'bar' });
+    service.updateComic({ flow: 'paginated', columns: 2, direction: 'rtl', turnDirection: 'ltr', zoomPanEnabled: false, fit: 'custom', fitWidth: 140, header: 'hidden', footer: 'off' });
+    expect(service.prefs().flow).toBe('scrolled');
+    expect(service.prefs().columns).toBe(1);
+    expect(service.prefs().header).toBe('full');
+    expect(service.prefs().footer).toBe('bar');
+    expect(service.prefs().comic).toEqual({
+      flow: 'paginated',
+      columns: 2,
+      direction: 'rtl',
+      turnDirection: 'ltr',
+      zoomPanEnabled: false,
+      fit: 'custom',
+      fitWidth: 140,
+      header: 'hidden',
+      footer: 'off'
     });
   });
 

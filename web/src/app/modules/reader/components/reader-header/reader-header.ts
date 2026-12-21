@@ -5,6 +5,7 @@ import { RouterLink, UrlTree } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 export type ReaderHeaderMode = 'full' | 'compact' | 'hidden';
 export type ReaderHeaderFooterMode = 'full' | 'bar' | 'off';
@@ -13,7 +14,7 @@ export type ReaderHeaderFooterMode = 'full' | 'bar' | 'off';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-reader-header',
-  imports: [NgTemplateOutlet, RouterLink, TranslocoPipe, NzButtonComponent, NzIconDirective],
+  imports: [NgTemplateOutlet, RouterLink, TranslocoPipe, NzButtonComponent, NzIconDirective, NzTooltipDirective],
   templateUrl: './reader-header.html',
   styleUrl: './reader-header.scss'
 })
@@ -29,6 +30,10 @@ export class ReaderHeader {
   readonly bookmarked = input(false);
   readonly searchAvailable = input(false);
   readonly tocAvailable = input(false);
+  readonly previousIssueAvailable = input(false);
+  readonly nextIssueAvailable = input(false);
+  readonly zoomPanAvailable = input(false);
+  readonly zoomPanEnabled = input(true);
   readonly headerPeek = input(false);
 
   readonly historyBack = output<void>();
@@ -37,6 +42,9 @@ export class ReaderHeader {
   readonly bookmark = output<void>();
   readonly annotations = output<void>();
   readonly toc = output<void>();
+  readonly previousIssue = output<void>();
+  readonly nextIssue = output<void>();
+  readonly toggleZoomPan = output<void>();
   readonly settings = output<void>();
   readonly headerPeekChange = output<boolean>();
 }

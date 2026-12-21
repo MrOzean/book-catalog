@@ -1,7 +1,7 @@
 <section class="reader" [ngStyle]="chromeVars()" [attr.lang]="languageService.current()">
   <bc-reader-header
-    [headerMode]="prefsService.prefs().header"
-    [footerMode]="prefsService.prefs().footer"
+    [headerMode]="activeHeader()"
+    [footerMode]="activeFooter()"
     [title]="session.title()"
     [progress]="session.progress()"
     [backLink]="backLink()"
@@ -11,6 +11,10 @@
     [bookmarked]="annotations.bookmarked()"
     [searchAvailable]="session.capabilities().search"
     [tocAvailable]="session.toc().length > 0"
+    [previousIssueAvailable]="!!session.previousIssueFileId()"
+    [nextIssueAvailable]="!!session.nextIssueFileId()"
+    [zoomPanAvailable]="!!session.capabilities().zoom && session.state() === 'ready'"
+    [zoomPanEnabled]="prefsService.prefs().comic.zoomPanEnabled"
     [headerPeek]="headerPeek()"
     (historyBack)="session.historyBack()"
     (historyForward)="session.historyForward()"
@@ -18,6 +22,9 @@
     (bookmark)="annotations.toggleBookmark()"
     (annotations)="annotations.open.set(true)"
     (toc)="tocOpen.set(true)"
+    (toggleZoomPan)="toggleComicZoomPan()"
+    (previousIssue)="goToPreviousIssue()"
+    (nextIssue)="goToNextIssue()"
     (settings)="settingsOpen.set(true)"
     (headerPeekChange)="headerPeek.set($event)"
   />
@@ -46,16 +53,24 @@
       (dismissed)="annotations.dismissPopups()"
     />
 
-    @if (session.state() === 'ready' && session.progress() >= 100 && session.nextIssueFileId()) {
-      <div class="reader__next-issue">
-        <button nz-button nzType="primary" type="button" (click)="goToNextIssue()">
-          <span nz-icon nzType="right"></span>
-          {{ 'reader.comic.nextIssue' | transloco }}
-        </button>
-      </div>
-    }
+    <bc-reader-comic-hud
+      [zoomVisible]="!!session.capabilities().zoom && session.state() === 'ready' && prefsService.prefs().comic.zoomPanEnabled"
+      [zoom]="session.zoom()"
+      [previousIssueVisible]="session.state() === 'ready' && !!session.previousIssueFileId() && (session.progress() >= 100 || isFirstSection())"
+      [nextIssueVisible]="session.state() === 'ready' && session.progress() >= 100 && !!session.nextIssueFileId()"
+      (zoomIn)="session.zoomIn()"
+      (zoomOut)="session.zoomOut()"
+      (zoomReset)="session.resetZoom()"
+      (previousIssue)="goToPreviousIssue()"
+      (nextIssue)="goToNextIssue()"
+    />
 
-    <bc-reader-state-overlay [state]="session.state()" (retry)="retry()" />
+    <bc-reader-state-overlay
+      [state]="session.state()"
+      [chromeVars]="chromeVars()"
+      [comic]="session.capabilities().comicLayout"
+      (retry)="retry()"
+    />
   </div>
 
   <bc-reader-footnote-sheet
@@ -68,7 +83,7 @@
 
   @if (session.state() === 'ready') {
     <bc-reader-footer
-      [mode]="prefsService.prefs().footer"
+      [mode]="activeFooter()"
       [progress]="session.progress()"
       (previous)="session.prev()"
       (next)="session.next()"

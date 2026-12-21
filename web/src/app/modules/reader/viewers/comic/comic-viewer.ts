@@ -2,7 +2,7 @@ import type { catalog_ComicManifest } from '@app/api/generated/models/catalog_Co
 import type { catalog_ComicPage } from '@app/api/generated/models/catalog_ComicPage';
 import type { ReaderLocator } from '@app/services/reading/reader-locator';
 
-import type { ReaderPrefs } from '../../reader-prefs';
+import { DEFAULT_READER_COMIC, type ReaderComicPrefs, type ReaderPrefs } from '../../reader-prefs';
 import type {
   ReaderBookManifest,
   ReaderCapabilities,
@@ -12,17 +12,13 @@ import type {
   ReaderSource,
   ReaderTextAnnotationEngine,
   ReaderTocItem,
-  ReaderViewer
+  ReaderViewer,
+  ReaderZoomEngine
 } from '../../reader-contract';
 import { throwReaderIfAborted } from '../../reader-contract';
 import { readCbzEntries, readCbzEntry, type CbzEntry } from './comic-archive';
 import { ComicPageCache } from './comic-page-cache';
-
-const WHEEL_THRESHOLD = 50;
-const WHEEL_COOLDOWN_MS = 220;
-const SWIPE_MIN_PX = 50;
-const SWIPE_MAX_MS = 600;
-const CLICK_ZONE_FRACTION = 0.3;
+import { ComicGestureController } from './comic-gestures';
 
 export interface ComicViewerDeps {
   /** Загрузка страницы с сервера (для онлайн-чтения без скачивания архива). */
@@ -33,8 +29,9 @@ export interface ComicViewerDeps {
 
 /**
  * Постраничная читалка комиксов и манги: single/double разворот, LTR/RTL,
- * вписывание в экран/ширину/высоту и непрерывная лента (webtoon).
- * Онлайн страницы подгружаются по одной с сервера, офлайн — из локального CBZ.
+ * вписывание в экран/ширину/высоту/свою ширину, зум с панорамированием
+ * и непрерывная лента (webtoon). Онлайн страницы подгружаются по одной
+ * с сервера, офлайн — из локального CBZ.
  */
 export class ComicViewer implements ReaderViewer {
   readonly capabilities: ReaderCapabilities = {
@@ -44,7 +41,8 @@ export class ComicViewer implements ReaderViewer {
     textAnnotations: true,
     footnotes: false,
     search: false,
-    comicLayout: true
+    comicLayout: true,
+    zoom: true
   };
 
   readonly textAnnotations: ReaderTextAnnotationEngine = {
@@ -61,6 +59,12 @@ export class ComicViewer implements ReaderViewer {
     removeAnnotation: () => undefined
   };
 
+  readonly zoom: ReaderZoomEngine = {
+    zoomIn: () => this.gestures?.zoomBy(1.25),
+    zoomOut: () => this.gestures?.zoomBy(0.8),
+    resetZoom: () => this.gestures?.reset()
+  };
+
   private manifest: catalog_ComicManifest | null = null;
   private localEntries: CbzEntry[] = [];
   private localFile: Blob | null = null;
@@ -70,15 +74,17 @@ export class ComicViewer implements ReaderViewer {
 
   private host: HTMLElement | null = null;
   private root: HTMLElement | null = null;
-  private scrollContainer: HTMLElement | null = null;
+  private viewport: HTMLElement | null = null;
+  private spread: HTMLElement | null = null;
+  private scroller: HTMLElement | null = null;
+  private strip: HTMLElement | null = null;
+  private spreadLoader: HTMLElement | null = null;
   private pageImages = new Map<number, HTMLImageElement>();
+  private failedPages = new Set<number>();
+  private gestures: ComicGestureController | null = null;
 
   private currentPage = 0;
   private generation = 0;
-  private wheelAccum = 0;
-  private wheelCooldownUntil = 0;
-  private swipeStart: { x: number; y: number; time: number } | null = null;
-  private suppressClick = false;
   private resizeObserver: ResizeObserver | null = null;
   private scrollFrame = 0;
 
@@ -131,18 +137,38 @@ export class ComicViewer implements ReaderViewer {
     root.className = 'comic-viewer';
     this.root = root;
     host.replaceChildren(root);
-    this.bindInput(root);
+    this.gestures = new ComicGestureController(root, {
+      flow: () => this.comicPrefs.flow,
+      clickTurn: () => this.prefs?.clickTurn ?? true,
+      wheelTurn: () => this.prefs?.wheelTurn ?? true,
+      swipeTurn: () => this.prefs?.swipeTurn ?? true,
+      zoomPanEnabled: () => this.comicPrefs.zoomPanEnabled,
+      goLeft: () => this.goLeft(),
+      goRight: () => this.goRight(),
+      viewport: () => (this.comicPrefs.flow === 'scrolled' ? this.scroller : this.viewport),
+      content: () => (this.comicPrefs.flow === 'scrolled' ? this.strip : this.spread),
+      applyZoom: (zoom) => this.applyZoom(zoom),
+      onZoomChange: (zoom) => this.callbacks?.onZoomChange?.(zoom),
+      onViewChange: () => this.updatePanState()
+    });
 
-    if (this.localFile && typeof ResizeObserver !== 'undefined') {
-      // В scrolled-режиме локальный файл отслеживает размеры через ResizeObserver.
-      this.resizeObserver = new ResizeObserver(() => this.scheduleScrolledSync());
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.comicPrefs.flow === 'scrolled') {
+          this.scheduleScrolledSync();
+        }
+        this.gestures?.refresh();
+      });
       this.resizeObserver.observe(root);
     }
 
     return {
       title: this.displayTitle(source.file.name),
       toc: this.buildToc(),
-      nextIssueFileId: this.manifest?.nextFileId ?? this.manifest?.nextUnreadFileId
+      previousIssueFileId: this.manifest?.previousFileId ?? undefined,
+      previousIssueFormat: this.manifest?.previousFileFormat ?? undefined,
+      nextIssueFileId: this.manifest?.nextFileId ?? this.manifest?.nextUnreadFileId ?? undefined,
+      nextIssueFormat: this.manifest?.nextFileFormat ?? undefined
     };
   }
 
@@ -152,43 +178,48 @@ export class ComicViewer implements ReaderViewer {
   }
 
   setPreferences(prefs: ReaderPrefs): void {
-    const previous = this.prefs;
+    const previous = this.prefs?.comic;
+    const next = prefs.comic;
     this.prefs = prefs;
     if (!this.root || !this.manifestReady) {
       return;
     }
-    const directionChanged =
-      previous && this.resolveDirection(previous) !== this.resolveDirection(prefs);
-    const flowChanged = previous?.flow !== prefs.flow;
-    const columnsChanged = previous?.columns !== prefs.columns;
-    if (!previous || flowChanged) {
-      this.render();
-    } else if (directionChanged || columnsChanged) {
+    const layoutChanged =
+      !previous ||
+      previous.flow !== next.flow ||
+      previous.columns !== next.columns ||
+      this.resolveDirection(previous) !== this.resolveDirection(next);
+    const fitChanged = !previous || previous.fit !== next.fit || previous.fitWidth !== next.fitWidth;
+    if (layoutChanged || fitChanged) {
+      this.gestures?.reset();
       this.render();
     } else {
+      if (previous.zoomPanEnabled !== next.zoomPanEnabled) {
+        this.gestures?.reset();
+      }
       this.applyFit(this.root);
+      this.updatePanState();
     }
   }
 
   next(): void {
-    const step = this.prefs?.flow === 'scrolled' ? 1 : (this.prefs?.columns ?? 1);
-    if (this.prefs?.flow === 'scrolled') {
-      this.scrollContainer?.scrollBy({ top: this.pageHeight(), behavior: 'smooth' });
+    if (this.comicPrefs.flow === 'scrolled') {
+      this.scroller?.scrollBy({ top: this.pageHeight(), behavior: 'smooth' });
       return;
     }
-    this.goToPage(this.currentPage + step);
+    this.goToPage(this.currentPage + this.comicPrefs.columns);
   }
 
   prev(): void {
-    if (this.prefs?.flow === 'scrolled') {
-      this.scrollContainer?.scrollBy({ top: -this.pageHeight(), behavior: 'smooth' });
+    if (this.comicPrefs.flow === 'scrolled') {
+      this.scroller?.scrollBy({ top: -this.pageHeight(), behavior: 'smooth' });
       return;
     }
-    this.goToPage(this.currentPage - (this.prefs?.columns ?? 1));
+    this.goToPage(this.currentPage - this.comicPrefs.columns);
   }
 
   goLeft(): void {
-    if (this.resolveDirection() === 'rtl') {
+    if (this.resolveTurnDirection() === 'rtl') {
       this.next();
     } else {
       this.prev();
@@ -196,7 +227,7 @@ export class ComicViewer implements ReaderViewer {
   }
 
   goRight(): void {
-    if (this.resolveDirection() === 'rtl') {
+    if (this.resolveTurnDirection() === 'rtl') {
       this.prev();
     } else {
       this.next();
@@ -234,7 +265,7 @@ export class ComicViewer implements ReaderViewer {
   }
 
   scrollBy(delta: number): void {
-    this.scrollContainer?.scrollBy({ top: delta });
+    this.scroller?.scrollBy({ top: delta });
   }
 
   destroy(): void {
@@ -245,18 +276,29 @@ export class ComicViewer implements ReaderViewer {
       cancelAnimationFrame(this.scrollFrame);
       this.scrollFrame = 0;
     }
-    this.unbindInput();
+    this.unbindScroll();
+    this.gestures?.destroy();
+    this.gestures = null;
     this.cache?.destroy();
     this.cache = null;
     this.host?.replaceChildren();
     this.root = null;
-    this.scrollContainer = null;
+    this.viewport = null;
+    this.spread = null;
+    this.scroller = null;
+    this.strip = null;
+    this.spreadLoader = null;
     this.pageImages.clear();
+    this.failedPages.clear();
     this.manifest = null;
     this.localEntries = [];
     this.localFile = null;
     this.callbacks = null;
     this.host = null;
+  }
+
+  private get comicPrefs(): ReaderComicPrefs {
+    return this.prefs?.comic ?? DEFAULT_READER_COMIC;
   }
 
   private get totalPages(): number {
@@ -267,16 +309,18 @@ export class ComicViewer implements ReaderViewer {
     return this.totalPages > 0;
   }
 
-  private get effectiveDirection(): 'ltr' | 'rtl' {
-    return this.resolveDirection();
-  }
-
-  private resolveDirection(prefs: ReaderPrefs | null = this.prefs): 'ltr' | 'rtl' {
-    const pref = prefs?.comicDirection ?? 'auto';
-    if (pref === 'ltr' || pref === 'rtl') {
-      return pref;
+  private resolveDirection(prefs: ReaderComicPrefs = this.comicPrefs): 'ltr' | 'rtl' {
+    if (prefs.direction === 'ltr' || prefs.direction === 'rtl') {
+      return prefs.direction;
     }
     return this.manifest?.readingDirection === 'rtl' ? 'rtl' : 'ltr';
+  }
+
+  private resolveTurnDirection(prefs: ReaderComicPrefs = this.comicPrefs): 'ltr' | 'rtl' {
+    if (prefs.turnDirection === 'ltr' || prefs.turnDirection === 'rtl') {
+      return prefs.turnDirection;
+    }
+    return this.resolveDirection(prefs);
   }
 
   private displayTitle(fileName: string): string {
@@ -328,10 +372,47 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private applyFit(root: HTMLElement): void {
-    const fit = this.prefs?.comicFit ?? 'screen';
-    root.dataset['fit'] = fit;
-    root.dataset['flow'] = this.prefs?.flow ?? 'paginated';
-    root.dataset['dir'] = this.effectiveDirection;
+    const comic = this.comicPrefs;
+    root.dataset['fit'] = comic.fit;
+    root.dataset['flow'] = comic.flow;
+    root.dataset['dir'] = this.resolveDirection(comic);
+    root.dataset['columns'] = String(comic.flow === 'paginated' ? comic.columns : 1);
+    root.style.touchAction = comic.zoomPanEnabled ? 'none' : 'pan-y';
+    if (comic.fit === 'custom') {
+      root.style.setProperty('--comic-fit-width', `${comic.fitWidth}%`);
+    } else {
+      root.style.removeProperty('--comic-fit-width');
+    }
+  }
+
+  private applyZoom(zoom: number): void {
+    this.root?.classList.toggle('comic-viewer--zoomed', zoom > 1.001);
+    if (this.comicPrefs.flow === 'scrolled') {
+      if (this.strip) {
+        const basePct = this.comicPrefs.fit === 'custom' ? this.comicPrefs.fitWidth : 100;
+        if (this.comicPrefs.fit === 'original' && zoom === 1) {
+          this.strip.style.width = 'max-content';
+          this.strip.style.maxWidth = 'none';
+        } else if (this.comicPrefs.fit === 'custom' || zoom !== 1) {
+          this.strip.style.width = `${basePct * zoom}%`;
+          this.strip.style.maxWidth = 'none';
+        } else {
+          this.strip.style.width = '';
+          this.strip.style.maxWidth = '';
+        }
+      }
+      return;
+    }
+    if (this.spread) {
+      this.spread.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
+    }
+  }
+
+  private updatePanState(): void {
+    const vp = this.comicPrefs.flow === 'scrolled' ? this.scroller : this.viewport;
+    const pannable =
+      this.comicPrefs.zoomPanEnabled && !!vp && (vp.scrollWidth > vp.clientWidth + 1 || vp.scrollHeight > vp.clientHeight + 1);
+    this.root?.classList.toggle('comic-viewer--pannable', pannable);
   }
 
   private render(): void {
@@ -342,31 +423,47 @@ export class ComicViewer implements ReaderViewer {
     this.applyFit(this.root);
     this.unbindScroll();
     this.pageImages.clear();
+    this.failedPages.clear();
     this.root.replaceChildren();
 
-    if (this.prefs?.flow === 'scrolled') {
+    if (this.comicPrefs.flow === 'scrolled') {
       const scroller = document.createElement('div');
       scroller.className = 'comic-viewer__scroller';
+      const strip = document.createElement('div');
+      strip.className = 'comic-viewer__strip';
       for (let index = 0; index < this.totalPages; index += 1) {
         const wrapper = document.createElement('div');
         wrapper.className = 'comic-viewer__scrolled-page';
         wrapper.dataset['page'] = String(index);
+        const page = this.manifest?.pages?.[index];
+        if (page?.width && page.height) {
+          wrapper.style.aspectRatio = `${page.width} / ${page.height}`;
+        }
         const img = document.createElement('img');
         img.alt = this.deps.translate('reader.comic.pageAlt', { page: index + 1 });
         img.draggable = false;
         wrapper.append(img);
-        scroller.append(wrapper);
+        strip.append(wrapper);
         this.pageImages.set(index, img);
       }
+      scroller.append(strip);
       this.root.append(scroller);
-      this.scrollContainer = scroller;
+      this.scroller = scroller;
+      this.strip = strip;
+      this.viewport = null;
+      this.spread = null;
+      this.spreadLoader = null;
+      this.applyZoom(1);
       this.bindScroll(scroller);
       void this.renderScrolledWindow(generation);
       this.goToPage(this.currentPage, false);
       return;
     }
 
-    this.scrollContainer = null;
+    this.scroller = null;
+    this.strip = null;
+    const viewport = document.createElement('div');
+    viewport.className = 'comic-viewer__viewport';
     const spread = document.createElement('div');
     spread.className = 'comic-viewer__spread';
     for (const index of this.visibleSpread()) {
@@ -378,7 +475,17 @@ export class ComicViewer implements ReaderViewer {
       spread.append(img);
       this.pageImages.set(index, img);
     }
-    this.root.append(spread);
+    const loader = document.createElement('div');
+    loader.className = 'comic-viewer__loader';
+    loader.hidden = true;
+    loader.innerHTML = '<span class="comic-viewer__spinner" aria-hidden="true"></span>';
+    spread.append(loader);
+    viewport.append(spread);
+    this.root.append(viewport);
+    this.viewport = viewport;
+    this.spread = spread;
+    this.spreadLoader = loader;
+    this.updatePanState();
     // Позицию сообщаем сразу при переключении страницы, не дожидаясь сети:
     // восстановление прогресса и кнопки навигации не должны зависеть от загрузки картинки.
     this.emitRelocate();
@@ -386,13 +493,13 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private visibleSpread(): number[] {
-    const count = this.prefs?.columns === 2 ? 2 : 1;
+    const count = this.comicPrefs.columns === 2 ? 2 : 1;
     const start = count === 2 ? Math.floor(this.currentPage / 2) * 2 : this.currentPage;
     const indices: number[] = [];
     for (let i = start; i < start + count && i < this.totalPages; i += 1) {
       indices.push(i);
     }
-    if (count === 2 && this.effectiveDirection === 'rtl') {
+    if (count === 2 && this.resolveDirection() === 'rtl') {
       indices.reverse();
     }
     return indices;
@@ -403,30 +510,72 @@ export class ComicViewer implements ReaderViewer {
     if (!cache) {
       return;
     }
+    if (this.spreadLoader) {
+      this.spreadLoader.hidden = false;
+    }
     await Promise.all(
       indices.map(async (index) => {
         const img = this.pageImages.get(index);
         if (!img) {
           return;
         }
+        this.failedPages.delete(index);
         try {
           const url = await cache.get(index);
           if (generation === this.generation && this.pageImages.get(index) === img) {
+            img.onload = () => {
+              if (generation === this.generation) {
+                this.gestures?.refresh();
+              }
+            };
             img.src = url;
             img.classList.add('is-loaded');
+            img.parentElement?.classList.add('is-loaded');
+            img.parentElement?.querySelector('.comic-viewer__page-error')?.remove();
           }
         } catch {
-          // Отмена при перелистывании/уничтожении — не ошибка отображения.
+          if (generation === this.generation && this.pageImages.get(index) === img && this.cache === cache) {
+            this.failedPages.add(index);
+            this.showPageError(index);
+          }
         }
       })
     );
+    if (generation === this.generation && this.spreadLoader) {
+      this.spreadLoader.hidden = true;
+      this.gestures?.refresh();
+    }
+  }
+
+  private showPageError(index: number): void {
+    const img = this.pageImages.get(index);
+    const host = img?.parentElement;
+    if (!host || host.querySelector('.comic-viewer__page-error')) {
+      return;
+    }
+    const box = document.createElement('div');
+    box.className = 'comic-viewer__page-error';
+    const label = document.createElement('span');
+    label.textContent = this.deps.translate('reader.comic.pageError', { page: index + 1 });
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'comic-viewer__retry';
+    retry.setAttribute('data-comic-controls', '');
+    retry.textContent = this.deps.translate('common.retry');
+    retry.addEventListener('click', (event) => {
+      event.stopPropagation();
+      box.remove();
+      void this.fillImages([index], this.generation);
+    });
+    box.append(label, retry);
+    host.append(box);
   }
 
   private async renderScrolledWindow(generation: number): Promise<void> {
-    if (!this.cache || !this.scrollContainer) {
+    if (!this.cache || !this.scroller) {
       return;
     }
-    const viewport = this.scrollContainer.getBoundingClientRect();
+    const viewport = this.scroller.getBoundingClientRect();
     const preloadBefore = viewport.height * 2;
     const preloadAfter = viewport.height * 3;
     const wanted: number[] = [];
@@ -441,13 +590,15 @@ export class ComicViewer implements ReaderViewer {
         wanted.push(index);
       } else if (img.src) {
         img.removeAttribute('src');
+        img.classList.remove('is-loaded');
+        wrapper.classList.remove('is-loaded');
       }
     }
     await this.fillImages(wanted, generation);
   }
 
   private scheduleScrolledSync(): void {
-    if (this.prefs?.flow !== 'scrolled' || typeof requestAnimationFrame !== 'function' || this.scrollFrame) {
+    if (this.comicPrefs.flow !== 'scrolled' || typeof requestAnimationFrame !== 'function' || this.scrollFrame) {
       return;
     }
     this.scrollFrame = requestAnimationFrame(() => {
@@ -462,10 +613,10 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private syncCurrentFromScroll(): void {
-    if (!this.scrollContainer || this.prefs?.flow !== 'scrolled') {
+    if (!this.scroller || this.comicPrefs.flow !== 'scrolled') {
       return;
     }
-    const viewport = this.scrollContainer.getBoundingClientRect();
+    const viewport = this.scroller.getBoundingClientRect();
     const centerY = viewport.top + viewport.height / 2;
     let best = 0;
     let bestDistance = Number.POSITIVE_INFINITY;
@@ -487,7 +638,7 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private pageHeight(): number {
-    return this.scrollContainer?.clientHeight || 600;
+    return this.scroller?.clientHeight || 600;
   }
 
   private goToPage(page: number, userInitiated = true): void {
@@ -497,14 +648,14 @@ export class ComicViewer implements ReaderViewer {
     const nextPage = Math.min(this.totalPages - 1, Math.max(0, Math.round(page)));
     const changed = nextPage !== this.currentPage;
     this.currentPage = nextPage;
-    if (this.prefs?.flow === 'scrolled') {
+    if (this.comicPrefs.flow === 'scrolled') {
       const wrapper = this.pageImages.get(nextPage)?.parentElement;
-      if (wrapper && this.scrollContainer) {
+      if (wrapper && this.scroller) {
         const top =
           wrapper.getBoundingClientRect().top -
-          this.scrollContainer.getBoundingClientRect().top +
-          this.scrollContainer.scrollTop;
-        this.scrollContainer.scrollTo({ top, behavior: userInitiated && changed ? 'smooth' : 'auto' });
+          this.scroller.getBoundingClientRect().top +
+          this.scroller.scrollTop;
+        this.scroller.scrollTo?.({ top, behavior: userInitiated && changed ? 'smooth' : 'auto' });
       }
       if (changed) {
         this.scheduleScrolledSync();
@@ -515,6 +666,7 @@ export class ComicViewer implements ReaderViewer {
       this.cache?.prefetch(nextPage);
       return;
     }
+    this.gestures?.reset();
     this.render();
   }
 
@@ -539,114 +691,15 @@ export class ComicViewer implements ReaderViewer {
     this.callbacks?.onRelocate(location);
   }
 
-  private bindInput(root: HTMLElement): void {
-    root.addEventListener('click', this.onClick);
-    root.addEventListener('wheel', this.onWheel, { passive: false });
-    root.addEventListener('pointerdown', this.onPointerDown);
-    root.addEventListener('pointerup', this.onPointerUp);
-    root.addEventListener('pointercancel', this.onPointerCancel);
-  }
-
-  private unbindInput(): void {
-    this.root?.removeEventListener('click', this.onClick);
-    this.root?.removeEventListener('wheel', this.onWheel);
-    this.root?.removeEventListener('pointerdown', this.onPointerDown);
-    this.root?.removeEventListener('pointerup', this.onPointerUp);
-    this.root?.removeEventListener('pointercancel', this.onPointerCancel);
-  }
-
   private bindScroll(scroller: HTMLElement): void {
     scroller.addEventListener('scroll', this.onScroll, { passive: true });
   }
 
   private unbindScroll(): void {
-    this.scrollContainer?.removeEventListener('scroll', this.onScroll);
+    this.scroller?.removeEventListener('scroll', this.onScroll);
   }
 
   private onScroll = (): void => {
     this.scheduleScrolledSync();
-  };
-
-  private onClick = (event: MouseEvent): void => {
-    // Собственная обработка краёв: не всплываем до stage-обработчика Foliate.
-    event.stopPropagation();
-    if (this.suppressClick) {
-      this.suppressClick = false;
-      return;
-    }
-    if (!this.prefs?.clickTurn || !this.root) {
-      return;
-    }
-    const rect = this.root.getBoundingClientRect();
-    if (!rect.width) {
-      return;
-    }
-    const x = (event.clientX - rect.left) / rect.width;
-    if (x <= CLICK_ZONE_FRACTION) {
-      this.goLeft();
-    } else if (x >= 1 - CLICK_ZONE_FRACTION) {
-      this.goRight();
-    }
-  };
-
-  private onWheel = (event: WheelEvent): void => {
-    if (event.ctrlKey || !this.prefs?.wheelTurn) {
-      return;
-    }
-    if (this.prefs.flow === 'scrolled') {
-      // В ленте колесо крутит нативный скролл-контейнер.
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const now = Date.now();
-    if (now < this.wheelCooldownUntil) {
-      return;
-    }
-    this.wheelAccum += event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-    if (Math.abs(this.wheelAccum) >= WHEEL_THRESHOLD) {
-      if (this.wheelAccum > 0) {
-        this.goRight();
-      } else {
-        this.goLeft();
-      }
-      this.wheelAccum = 0;
-      this.wheelCooldownUntil = now + WHEEL_COOLDOWN_MS;
-    }
-  };
-
-  private onPointerDown = (event: PointerEvent): void => {
-    if (!this.prefs?.swipeTurn || !event.isPrimary) {
-      return;
-    }
-    this.swipeStart = { x: event.clientX, y: event.clientY, time: Date.now() };
-  };
-
-  private onPointerUp = (event: PointerEvent): void => {
-    const start = this.swipeStart;
-    this.swipeStart = null;
-    if (!start || !this.prefs?.swipeTurn) {
-      return;
-    }
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (Date.now() - start.time > SWIPE_MAX_MS) {
-      return;
-    }
-    if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) >= Math.abs(dy) * 1.5) {
-      this.suppressClick = true;
-      setTimeout(() => {
-        this.suppressClick = false;
-      }, 0);
-      if (dx < 0) {
-        this.goRight();
-      } else {
-        this.goLeft();
-      }
-    }
-  };
-
-  private onPointerCancel = (): void => {
-    this.swipeStart = null;
   };
 }

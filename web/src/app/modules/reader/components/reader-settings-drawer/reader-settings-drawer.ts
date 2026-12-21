@@ -25,6 +25,9 @@ import { Confirm } from '@app/ui/confirm/confirm';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { customFontFaceCss, fontStack, READER_FONTS } from '../../reader-theme';
 import {
+  COMIC_FIT_WIDTH_MAX,
+  COMIC_FIT_WIDTH_MIN,
+  COMIC_FIT_WIDTH_STEP,
   customFontNameOf,
   defaultCustomFontName,
   fontFormatOf,
@@ -44,6 +47,8 @@ import {
   READER_MARGIN_STEP,
   ReaderBuiltinFont,
   ReaderCustomFont,
+  ReaderHeaderMode,
+  ReaderFooterMode,
   ReaderPrefsService
 } from '../../reader-prefs';
 
@@ -97,6 +102,9 @@ export class ReaderSettingsDrawer {
   protected readonly inlineSizeMin = READER_INLINE_SIZE_MIN;
   protected readonly inlineSizeMax = READER_INLINE_SIZE_MAX;
   protected readonly inlineSizeStep = READER_INLINE_SIZE_STEP;
+  protected readonly comicFitWidthMin = COMIC_FIT_WIDTH_MIN;
+  protected readonly comicFitWidthMax = COMIC_FIT_WIDTH_MAX;
+  protected readonly comicFitWidthStep = COMIC_FIT_WIDTH_STEP;
 
   /** Встроенные варианты шрифта + системный по имени. */
   protected readonly fontOptions: readonly { value: ReaderBuiltinFont | 'system'; labelKey: string }[] = [
@@ -222,6 +230,32 @@ export class ReaderSettingsDrawer {
 
   protected changeFontSize(delta: number): void {
     this.prefsService.update({ fontSize: this.prefsService.prefs().fontSize + delta });
+  }
+
+  protected headerMode(): ReaderHeaderMode {
+    const prefs = this.prefsService.prefs();
+    return this.comicLayout() ? prefs.comic.header : prefs.header;
+  }
+
+  protected setHeaderMode(header: ReaderHeaderMode): void {
+    if (this.comicLayout()) {
+      this.prefsService.updateComic({ header });
+    } else {
+      this.prefsService.update({ header });
+    }
+  }
+
+  protected footerMode(): ReaderFooterMode {
+    const prefs = this.prefsService.prefs();
+    return this.comicLayout() ? prefs.comic.footer : prefs.footer;
+  }
+
+  protected setFooterMode(footer: ReaderFooterMode): void {
+    if (this.comicLayout()) {
+      this.prefsService.updateComic({ footer });
+    } else {
+      this.prefsService.update({ footer });
+    }
   }
 
   /** Файл фон-картинки произвольной темы → dataURL в настройках. */

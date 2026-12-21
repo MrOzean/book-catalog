@@ -12,6 +12,8 @@ export interface ReaderCapabilities {
   search: boolean;
   /** Постраничный движок комиксов: настройки разворота, направления и fit. */
   comicLayout: boolean;
+  /** Масштабирование страниц и панорамирование зажатой мышью/тачем. */
+  zoom?: boolean;
 }
 
 /** Пункт оглавления. href — непрозрачная цель навигации конкретного движка. */
@@ -25,8 +27,12 @@ export interface ReaderTocItem {
 export interface ReaderBookManifest {
   title: string;
   toc: ReaderTocItem[];
+  /** Предыдущий выпуск серии комиксов. */
+  previousIssueFileId?: string;
+  previousIssueFormat?: string;
   /** Следующий выпуск серии комиксов (для кнопки продолжения на последней странице). */
   nextIssueFileId?: string;
+  nextIssueFormat?: string;
 }
 
 /** Текущая позиция в книге. */
@@ -91,6 +97,8 @@ export interface ReaderOpenCallbacks {
   onAnnotationHit?: (hit: ReaderAnnotationHit) => void;
   /** Переход к соседнему выпуску серии комиксов. */
   onNavigateFile?: (fileId: string, publicationId?: string) => void;
+  /** Изменение масштаба страницы комикса (1 — вписывание). */
+  onZoomChange?: (zoom: number) => void;
 }
 
 /** Аннотация, переданная в renderer движка. */
@@ -195,11 +203,19 @@ export interface ReaderSearchEngine {
   clearHighlights(): void;
 }
 
+/** Масштабирование страниц (комиксы/манга). */
+export interface ReaderZoomEngine {
+  zoomIn(): void;
+  zoomOut(): void;
+  resetZoom(): void;
+}
+
 /** Узкий общий контракт viewer'а. Специфика форматов — в capability-интерфейсах. */
 export interface ReaderViewer {
   readonly capabilities: ReaderCapabilities;
   readonly textAnnotations?: ReaderTextAnnotationEngine;
   readonly search?: ReaderSearchEngine;
+  readonly zoom?: ReaderZoomEngine;
 
   open(
     host: HTMLElement,

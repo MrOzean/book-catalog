@@ -4,6 +4,9 @@
     nzType="text"
     [routerLink]="backLink()"
     class="reader__back"
+    nz-tooltip
+    nzPlacement="bottom"
+    [nzTooltipTitle]="headerMode() === 'full' ? '' : ('reader.back' | transloco)"
     [attr.aria-label]="'reader.back' | transloco"
   >
     <span nz-icon nzType="close"></span>
@@ -16,6 +19,9 @@
     nzType="text"
     type="button"
     [disabled]="!canGoBack()"
+    nz-tooltip
+    nzPlacement="bottom"
+    [nzTooltipTitle]="'reader.historyBack' | transloco"
     [attr.aria-label]="'reader.historyBack' | transloco"
     (click)="historyBack.emit()"
   >
@@ -26,6 +32,9 @@
     nzType="text"
     type="button"
     [disabled]="!canGoForward()"
+    nz-tooltip
+    nzPlacement="bottom"
+    [nzTooltipTitle]="'reader.historyForward' | transloco"
     [attr.aria-label]="'reader.historyForward' | transloco"
     (click)="historyForward.emit()"
   >
@@ -41,6 +50,9 @@
         nz-button
         nzType="text"
         type="button"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="'reader.search.open' | transloco"
         [attr.aria-label]="'reader.search.open' | transloco"
         (click)="search.emit()"
       >
@@ -53,6 +65,9 @@
         nzType="text"
         type="button"
         [class.reader__action--active]="bookmarked()"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="(bookmarked() ? 'reader.annotations.removeBookmark' : 'reader.annotations.addBookmark') | transloco"
         [attr.aria-label]="(bookmarked() ? 'reader.annotations.removeBookmark' : 'reader.annotations.addBookmark') | transloco"
         (click)="bookmark.emit()"
       >
@@ -62,10 +77,30 @@
         nz-button
         nzType="text"
         type="button"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="'reader.annotations.title' | transloco"
         [attr.aria-label]="'reader.annotations.title' | transloco"
         (click)="annotations.emit()"
       >
         <span nz-icon nzType="highlight"></span>
+      </button>
+    }
+    @if (zoomPanAvailable()) {
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        class="reader__zoom-pan-toggle"
+        [class.reader__action--active]="zoomPanEnabled()"
+        [attr.aria-pressed]="zoomPanEnabled()"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="'reader.comic.zoomPan.toggle' | transloco"
+        [attr.aria-label]="'reader.comic.zoomPan.toggle' | transloco"
+        (click)="toggleZoomPan.emit()"
+      >
+        <span nz-icon nzType="zoom-in"></span>
       </button>
     }
     <button
@@ -73,15 +108,51 @@
       nzType="text"
       type="button"
       [disabled]="!tocAvailable()"
+      nz-tooltip
+      nzPlacement="bottom"
+      [nzTooltipTitle]="'reader.toc' | transloco"
       [attr.aria-label]="'reader.toc' | transloco"
       (click)="toc.emit()"
     >
       <span nz-icon nzType="menu"></span>
     </button>
+    @if (previousIssueAvailable()) {
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        class="reader__issue-prev"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="'reader.comic.prevIssue' | transloco"
+        [attr.aria-label]="'reader.comic.prevIssue' | transloco"
+        (click)="previousIssue.emit()"
+      >
+        <span nz-icon nzType="double-left"></span>
+      </button>
+    }
+    @if (nextIssueAvailable()) {
+      <button
+        nz-button
+        nzType="text"
+        type="button"
+        class="reader__issue-next"
+        nz-tooltip
+        nzPlacement="bottom"
+        [nzTooltipTitle]="'reader.comic.nextIssue' | transloco"
+        [attr.aria-label]="'reader.comic.nextIssue' | transloco"
+        (click)="nextIssue.emit()"
+      >
+        <span nz-icon nzType="double-right"></span>
+      </button>
+    }
     <button
       nz-button
       nzType="text"
       type="button"
+      nz-tooltip
+      nzPlacement="bottom"
+      [nzTooltipTitle]="'reader.settings' | transloco"
       [attr.aria-label]="'reader.settings' | transloco"
       (click)="settings.emit()"
     >
@@ -105,6 +176,9 @@
       nz-button
       nzType="text"
       type="button"
+      nz-tooltip
+      nzPlacement="bottom"
+      [nzTooltipTitle]="'reader.headerHide' | transloco"
       [attr.aria-label]="'reader.headerHide' | transloco"
       (click)="headerPeekChange.emit(false)"
     >

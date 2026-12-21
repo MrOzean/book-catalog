@@ -58,6 +58,10 @@ export class ReaderSession {
   readonly capabilities = signal<ReaderCapabilities>(NO_CAPABILITIES);
   readonly sectionMetas = signal<ReaderSectionInfo[]>([]);
   readonly nextIssueFileId = signal<string | null>(null);
+  readonly nextIssueFormat = signal<string | null>(null);
+  readonly previousIssueFileId = signal<string | null>(null);
+  readonly previousIssueFormat = signal<string | null>(null);
+  readonly zoom = signal(1);
 
   private viewer: import('./reader-contract').ReaderViewer | null = null;
   private abort: AbortController | null = null;
@@ -88,6 +92,18 @@ export class ReaderSession {
     return this.viewer?.search;
   }
 
+  zoomIn(): void {
+    this.viewer?.zoom?.zoomIn();
+  }
+
+  zoomOut(): void {
+    this.viewer?.zoom?.zoomOut();
+  }
+
+  resetZoom(): void {
+    this.viewer?.zoom?.resetZoom();
+  }
+
   /** Индекс текущего раздела книги (для области поиска «текущая глава»). */
   currentSectionIndex(): number | null {
     const locator = this.currentLocator();
@@ -106,8 +122,15 @@ export class ReaderSession {
     this.viewer = null;
     this.capabilities.set(NO_CAPABILITIES);
     this.state.set('loading');
+    this.progress.set(0);
+    this.canGoBack.set(false);
+    this.canGoForward.set(false);
     this.sectionMetas.set([]);
     this.nextIssueFileId.set(null);
+    this.nextIssueFormat.set(null);
+    this.previousIssueFileId.set(null);
+    this.previousIssueFormat.set(null);
+    this.zoom.set(1);
 
     try {
       const source = await this.sources.load(request.fileId, request.format, request.publicationId, abort.signal);
@@ -152,7 +175,13 @@ export class ReaderSession {
           : undefined,
         onNavigateFile: callbacks.onNavigateFile
           ? (fileId, publicationId) => isCurrent() && callbacks.onNavigateFile?.(fileId, publicationId)
-          : undefined
+          : undefined,
+        onZoomChange: (zoom) => {
+          if (isCurrent()) {
+            this.zoom.set(zoom);
+            callbacks.onZoomChange?.(zoom);
+          }
+        }
       };
       const manifest = await withReaderTimeout(
         viewer.open(host, source, guarded, abort.signal),
@@ -163,6 +192,9 @@ export class ReaderSession {
       this.title.set(manifest.title);
       this.toc.set(manifest.toc);
       this.nextIssueFileId.set(manifest.nextIssueFileId ?? null);
+      this.nextIssueFormat.set(manifest.nextIssueFormat ?? null);
+      this.previousIssueFileId.set(manifest.previousIssueFileId ?? null);
+      this.previousIssueFormat.set(manifest.previousIssueFormat ?? null);
       this.sectionMetas.set(viewer.textAnnotations?.sectionMetas() ?? []);
       viewer.setPreferences?.(this.prefs.prefs());
       await withReaderTimeout(viewer.init(saved?.locator ?? null), ENGINE_TIMEOUT_MS, 'показ первой страницы');
@@ -242,7 +274,8 @@ export class ReaderSession {
   }
 
   private onRelocate(location: ReaderLocation): void {
-    this.progress.set(Math.round(location.fraction * 100));
+    const fraction = Number.isFinite(location.fraction) ? Math.min(1, Math.max(0, location.fraction)) : 0;
+    this.progress.set(Math.round(fraction * 100));
     this.currentTocHref.set(location.tocHref);
     this.currentTocLabel.set(location.tocLabel);
     this.currentLocator.set(location.locator);

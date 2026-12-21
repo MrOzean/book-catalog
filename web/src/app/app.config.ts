@@ -63,7 +63,8 @@ import {
   TableOutline,
   UpOutline,
   UserOutline,
-  WarningFill
+  WarningFill,
+  ZoomInOutline
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { en_US, provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
@@ -134,7 +135,8 @@ const APP_ICONS = [
   TableOutline,
   UpOutline,
   UserOutline,
-  WarningFill
+  WarningFill,
+  ZoomInOutline
 ];
 
 const initialLanguage = detectLanguage();

@@ -93,9 +93,14 @@ export class FoliateViewer implements ReaderViewer {
     throwReaderIfAborted(signal);
     const book = await this.engine.open(host, source.file, {
       onRelocate: (location) => {
+        // paginator может прислать NaN на одноэкранной секции ((page-1)/(pages-2) = 0/0):
+        // оператор ?? такое не ловит, а Math.round(NaN) показывал «NaN%» в хроме.
+        const raw = location.fraction;
+        const fraction =
+          typeof raw === 'number' && Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
         const normalized: ReaderLocation = {
           locator: location.cfi ? toLocator(location.cfi) : null,
-          fraction: location.fraction ?? 0,
+          fraction,
           tocHref: location.tocItem?.href ?? '',
           tocLabel: location.tocItem?.label ?? ''
         };

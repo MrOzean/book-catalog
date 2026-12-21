@@ -78,6 +78,7 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 		}
 	}
 	i1 := mkIssue("21", 21, false)
+	i1.File.Format = "cbr"
 	i2 := mkIssue("22", 22, false)
 	i4 := mkIssue("24", 24, false)
 	i5 := mkIssue("SP1", 0, true)
@@ -104,8 +105,9 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 	if len(detail.MissingIssues) != 1 || detail.MissingIssues[0] != "23" {
 		t.Fatalf("MissingIssues = %v, want [23]", detail.MissingIssues)
 	}
-	if detail.ReadPages != 20 || detail.TotalPages != 40 {
-		t.Fatalf("pages = %d/%d, want 20/40", detail.ReadPages, detail.TotalPages)
+	// Два прочитанных выпуска по 10 страниц + частичные 40% десятистраничного выпуска.
+	if detail.ReadPages != 24 || detail.TotalPages != 40 {
+		t.Fatalf("pages = %d/%d, want 24/40", detail.ReadPages, detail.TotalPages)
 	}
 	if detail.NextUnreadID == nil || *detail.NextUnreadID != i4.File.ID {
 		t.Fatalf("NextUnreadID = %v, want %v", detail.NextUnreadID, i4.File.ID)
@@ -119,6 +121,9 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 		manifest.NextFileID == nil || *manifest.NextFileID != i4.File.ID ||
 		manifest.NextUnreadFileID == nil || *manifest.NextUnreadFileID != i4.File.ID {
 		t.Fatalf("unexpected neighbours: %+v", manifest)
+	}
+	if manifest.PreviousFileFormat != "cbr" || manifest.NextFileFormat != "cbz" {
+		t.Fatalf("neighbour formats = %q/%q, want cbr/cbz", manifest.PreviousFileFormat, manifest.NextFileFormat)
 	}
 	if len(manifest.Pages) != 2 {
 		t.Fatalf("pages = %d, want 2", len(manifest.Pages))

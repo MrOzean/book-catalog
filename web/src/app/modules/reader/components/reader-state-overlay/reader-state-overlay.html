@@ -1,7 +1,10 @@
 @if (state() !== 'ready') {
-  <div class="reader__overlay">
+  <div class="reader__overlay" [ngStyle]="chromeVars()">
     @if (state() === 'loading') {
-      <nz-spin nzSimple [nzTip]="'reader.loading' | transloco">{{ 'reader.loading' | transloco }}</nz-spin>
+      <div class="reader__loading" role="status" aria-live="polite">
+        <span class="reader__loading-spinner" aria-hidden="true"></span>
+        <span class="reader__loading-text">{{ (comic() ? 'reader.comic.loading' : 'reader.loading') | transloco }}</span>
+      </div>
     }
     @if (state() === 'missing') {
       <nz-result nzStatus="404" [nzTitle]="'reader.missing' | transloco" />

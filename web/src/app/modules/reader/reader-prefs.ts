@@ -64,11 +64,33 @@ export type ReaderAnnotationPopupMode = 'floating' | 'bottom';
 /** Режим фон-картинки: мостить текстурой или растянуть на весь экран. */
 export type ReaderImageMode = 'tile' | 'cover';
 
-/** Направление листания комикса: из метаданных или принудительно. */
+/** Порядок страниц в развороте или направление листания: из метаданных или принудительно. */
 export type ComicReadingDirectionPref = 'auto' | 'ltr' | 'rtl';
 
 /** Вписывание страниц комикса в область чтения. */
-export type ComicFitMode = 'screen' | 'width' | 'height' | 'original';
+export type ComicFitMode = 'screen' | 'width' | 'height' | 'original' | 'custom';
+
+/** Настройки комиксов и манги, независимые от режима чтения текстовых книг. */
+export interface ReaderComicPrefs {
+  /** Режим чтения: постраничный разворот или непрерывная лента webtoon. */
+  flow: ReaderFlow;
+  /** Страниц в развороте: 1 или 2. */
+  columns: 1 | 2;
+  /** Порядок страниц в двухстраничном развороте (auto — из ComicInfo/профиля библиотеки). */
+  direction: ComicReadingDirectionPref;
+  /** Направление листания: ltr — вперёд справа/вниз, rtl — слева/вверх, auto — как порядок разворота. */
+  turnDirection: ComicReadingDirectionPref;
+  /** Жесты зума и перетаскивания страницы (pinch, Ctrl+wheel, двойной тап, drag). */
+  zoomPanEnabled: boolean;
+  /** Вписывание страницы (экран, ширина, высота, оригинал, своя ширина). */
+  fit: ComicFitMode;
+  /** Ширина страницы в % от области чтения для fit='custom'. */
+  fitWidth: number;
+  /** Вид шапки в комиксной читалке. */
+  header: ReaderHeaderMode;
+  /** Вид панели прогресса в комиксной читалке. */
+  footer: ReaderFooterMode;
+}
 
 /** Произвольная тема: свои цвета и необязательная фон-картинка. */
 export interface ReaderCustomTheme {
@@ -122,10 +144,8 @@ export interface ReaderPrefs {
   wheelTurn: boolean;
   /** Листание свайпом (тач в прокрутке) / перетаскиванием мышью. */
   swipeTurn: boolean;
-  /** Комиксы: направление листания (auto — из ComicInfo/профиля библиотеки). */
-  comicDirection: ComicReadingDirectionPref;
-  /** Комиксы: вписывание страницы (экран, ширина, высота, оригинал). */
-  comicFit: ComicFitMode;
+  /** Отдельные настройки режима чтения, разворота и вписывания комиксов. */
+  comic: ReaderComicPrefs;
 }
 
 export const READER_FONT_SIZE_MIN = 50;
@@ -139,6 +159,9 @@ export const READER_MARGIN_STEP = 8;
 export const READER_INLINE_SIZE_MIN = 480;
 export const READER_INLINE_SIZE_MAX = 2400;
 export const READER_INLINE_SIZE_STEP = 8;
+export const COMIC_FIT_WIDTH_MIN = 20;
+export const COMIC_FIT_WIDTH_MAX = 250;
+export const COMIC_FIT_WIDTH_STEP = 5;
 
 /** dataURL картинки живёт в документе настроек — ограничиваем размер. */
 export const READER_CUSTOM_IMAGE_MAX_CHARS = 4_000_000;
@@ -192,6 +215,18 @@ export const DEFAULT_READER_CUSTOM: ReaderCustomTheme = {
   imageMode: 'tile'
 };
 
+export const DEFAULT_READER_COMIC: ReaderComicPrefs = {
+  flow: 'paginated',
+  columns: 2,
+  direction: 'auto',
+  turnDirection: 'ltr',
+  zoomPanEnabled: true,
+  fit: 'screen',
+  fitWidth: 100,
+  header: 'full',
+  footer: 'full'
+};
+
 export const DEFAULT_READER_PREFS: ReaderPrefs = {
   theme: 'light',
   flow: 'paginated',
@@ -217,8 +252,7 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   clickTurn: true,
   wheelTurn: true,
   swipeTurn: true,
-  comicDirection: 'auto',
-  comicFit: 'screen'
+  comic: { ...DEFAULT_READER_COMIC }
 };
 
 const THEMES: readonly ReaderTheme[] = ['light', 'sepia', 'dark', 'custom'];
@@ -243,16 +277,22 @@ const FOOTERS: readonly ReaderFooterMode[] = ['full', 'bar', 'off'];
 const CHROMES: readonly ReaderChrome[] = ['app', 'book', 'transparent'];
 const IMAGE_MODES: readonly ReaderImageMode[] = ['tile', 'cover'];
 const COMIC_DIRECTIONS: readonly ComicReadingDirectionPref[] = ['auto', 'ltr', 'rtl'];
-const COMIC_FITS: readonly ComicFitMode[] = ['screen', 'width', 'height', 'original'];
+const COMIC_FITS: readonly ComicFitMode[] = ['screen', 'width', 'height', 'original', 'custom'];
 const FOOTNOTE_MODES: readonly ReaderFootnoteMode[] = ['popup', 'navigate'];
 const ANNOTATION_POPUP_MODES: readonly ReaderAnnotationPopupMode[] = ['floating', 'bottom'];
 
 /** Дефолты с учётом класса устройства: на телефоне — лента и компактный хром. */
 export function defaultReaderPrefs(formFactor: DeviceFormFactor): ReaderPrefs {
   if (formFactor === 'mobile') {
-    return { ...DEFAULT_READER_PREFS, flow: 'scrolled', header: 'compact', footer: 'bar' };
+    return {
+      ...DEFAULT_READER_PREFS,
+      flow: 'scrolled',
+      header: 'compact',
+      footer: 'bar',
+      comic: { ...DEFAULT_READER_COMIC, flow: 'scrolled', header: 'compact', footer: 'bar' }
+    };
   }
-  return { ...DEFAULT_READER_PREFS };
+  return { ...DEFAULT_READER_PREFS, custom: { ...DEFAULT_READER_CUSTOM }, comic: { ...DEFAULT_READER_COMIC } };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -352,14 +392,41 @@ function parseCustom(value: unknown): ReaderCustomTheme {
   };
 }
 
+/** Разбор настроек комиксов; при первом открытии переносит прежние общие flow/columns. */
+function parseComicPrefs(
+  value: unknown,
+  legacy: { flow?: unknown; columns?: unknown; direction?: unknown; fit?: unknown; header?: unknown; footer?: unknown },
+  defaults: ReaderComicPrefs
+): ReaderComicPrefs {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Partial<
+    Record<keyof ReaderComicPrefs, unknown>
+  >;
+  const columns = raw.columns ?? legacy.columns;
+  return {
+    flow: enumOf(raw.flow ?? legacy.flow, FLOWS, defaults.flow),
+    columns: columns === 1 ? 1 : columns === 2 ? 2 : defaults.columns,
+    direction: enumOf(raw.direction ?? legacy.direction, COMIC_DIRECTIONS, defaults.direction),
+    turnDirection: enumOf(raw.turnDirection, COMIC_DIRECTIONS, defaults.turnDirection),
+    zoomPanEnabled: booleanOf(raw.zoomPanEnabled, defaults.zoomPanEnabled),
+    fit: enumOf(raw.fit ?? legacy.fit, COMIC_FITS, defaults.fit),
+    fitWidth: numberOf(raw.fitWidth, COMIC_FIT_WIDTH_MIN, COMIC_FIT_WIDTH_MAX, defaults.fitWidth),
+    header: enumOf(raw.header ?? legacy.header, HEADERS, defaults.header),
+    footer: enumOf(raw.footer ?? legacy.footer, FOOTERS, defaults.footer)
+  };
+}
+
 /** Разбор сохранённых настроек: битые данные не должны ломать читалку. */
 export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEFAULT_READER_PREFS): ReaderPrefs {
   if (!raw) {
-    return { ...defaults, custom: { ...defaults.custom } };
+    return { ...defaults, custom: { ...defaults.custom }, comic: { ...defaults.comic } };
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<Record<keyof ReaderPrefs, unknown>>;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof ReaderPrefs, unknown>> & {
+      comicDirection?: unknown;
+      comicFit?: unknown;
+    };
     const customFonts = parsed.customFonts === undefined ? defaults.customFonts : parseCustomFonts(parsed.customFonts);
+    const hasComic = parsed.comic !== undefined && parsed.comic !== null;
     return {
       theme: enumOf(parsed.theme, THEMES, defaults.theme),
       flow: enumOf(parsed.flow, FLOWS, defaults.flow),
@@ -395,11 +462,23 @@ export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEF
       clickTurn: booleanOf(parsed.clickTurn, defaults.clickTurn),
       wheelTurn: booleanOf(parsed.wheelTurn, defaults.wheelTurn),
       swipeTurn: booleanOf(parsed.swipeTurn, defaults.swipeTurn),
-      comicDirection: enumOf(parsed.comicDirection, COMIC_DIRECTIONS, defaults.comicDirection),
-      comicFit: enumOf(parsed.comicFit, COMIC_FITS, defaults.comicFit)
+      comic: parseComicPrefs(
+        parsed.comic,
+        hasComic
+          ? {}
+          : {
+              flow: parsed.flow,
+              columns: parsed.columns,
+              direction: parsed.comicDirection,
+              fit: parsed.comicFit,
+              header: parsed.header,
+              footer: parsed.footer
+            },
+        defaults.comic
+      )
     };
   } catch {
-    return { ...defaults, custom: { ...defaults.custom } };
+    return { ...defaults, custom: { ...defaults.custom }, comic: { ...defaults.comic } };
   }
 }
 
@@ -468,6 +547,11 @@ export class ReaderPrefsService {
   /** Точечное обновление произвольной темы. */
   updateCustom(patch: Partial<ReaderCustomTheme>): void {
     this.update({ custom: { ...this.prefs().custom, ...patch } });
+  }
+
+  /** Точечное обновление настроек комиксов (не влияет на книжный режим). */
+  updateComic(patch: Partial<ReaderComicPrefs>): void {
+    this.update({ comic: { ...this.prefs().comic, ...patch } });
   }
 
   /** Переименование загруженного шрифта (имя семейства в @font-face). */

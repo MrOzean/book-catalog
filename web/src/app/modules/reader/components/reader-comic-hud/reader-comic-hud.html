@@ -1,0 +1,56 @@
+@if (zoomVisible()) {
+  <div class="comic-hud__zoom" role="group" [attr.aria-label]="'reader.comic.zoom.title' | transloco">
+    <button
+      nz-button
+      nzType="text"
+      nzSize="small"
+      type="button"
+      [attr.aria-label]="'reader.comic.zoom.out' | transloco"
+      [title]="'reader.comic.zoom.out' | transloco"
+      (click)="zoomOut.emit()"
+    >
+      <span nz-icon nzType="minus"></span>
+    </button>
+    <button
+      nz-button
+      nzType="text"
+      nzSize="small"
+      type="button"
+      class="comic-hud__zoom-reset"
+      [class.comic-hud__zoom-reset--active]="zoom() !== 1"
+      [attr.aria-label]="'reader.comic.zoom.reset' | transloco"
+      [title]="'reader.comic.zoom.reset' | transloco"
+      (click)="zoomReset.emit()"
+    >
+      {{ zoomPercent() }}%
+    </button>
+    <button
+      nz-button
+      nzType="text"
+      nzSize="small"
+      type="button"
+      [attr.aria-label]="'reader.comic.zoom.in' | transloco"
+      [title]="'reader.comic.zoom.in' | transloco"
+      (click)="zoomIn.emit()"
+    >
+      <span nz-icon nzType="plus"></span>
+    </button>
+  </div>
+}
+
+@if (previousIssueVisible() || nextIssueVisible()) {
+  <div class="comic-hud__issues">
+    @if (previousIssueVisible()) {
+      <button nz-button nzSize="large" type="button" class="comic-hud__issue-btn" (click)="previousIssue.emit()">
+        <span nz-icon nzType="left"></span>
+        {{ 'reader.comic.prevIssue' | transloco }}
+      </button>
+    }
+    @if (nextIssueVisible()) {
+      <button nz-button nzSize="large" type="button" class="comic-hud__issue-btn" (click)="nextIssue.emit()">
+        {{ 'reader.comic.nextIssue' | transloco }}
+        <span nz-icon nzType="right"></span>
+      </button>
+    }
+  </div>
+}

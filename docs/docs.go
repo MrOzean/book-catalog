@@ -5786,6 +5786,9 @@ const docTemplate = `{
                 "issueKind": {
                     "$ref": "#/definitions/catalog.ComicIssueKind"
                 },
+                "nextFileFormat": {
+                    "type": "string"
+                },
                 "nextFileId": {
                     "type": "string"
                 },
@@ -5800,6 +5803,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/catalog.ComicPage"
                     }
+                },
+                "previousFileFormat": {
+                    "type": "string"
                 },
                 "previousFileId": {
                     "type": "string"
