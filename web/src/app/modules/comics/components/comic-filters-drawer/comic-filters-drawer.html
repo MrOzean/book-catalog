@@ -1,0 +1,158 @@
+<nz-drawer
+  [nzVisible]="open()"
+  nzPlacement="right"
+  [nzWidth]="420"
+  [nzTitle]="'common.filters' | transloco"
+  [nzFooter]="filtersFooterTpl"
+  (nzOnClose)="openChange.emit(false)"
+>
+  <ng-container *nzDrawerContent>
+    <!-- Контролы подсказок создаются только при открытии дровера: иначе
+         nz-drawer монтирует их при закрытой панели и шлёт 15 запросов фасетов. -->
+    @if (open()) {
+    <div class="comic-filters">
+      <section class="comic-filters__group">
+        <h3>{{ 'comics.groups.main' | transloco }}</h3>
+        @if (libraries().length > 1) {
+          <bc-select [label]="'filter.library' | transloco">
+            <nz-select
+              nzAllowClear
+              [ngModel]="query().libraryId || null"
+              (ngModelChange)="onLibraryChange($event)"
+            >
+              @for (library of libraries(); track library.id) {
+                @if (library.kind === 'comics') {
+                  <nz-option [nzValue]="library.id ?? ''" [nzLabel]="library.name ?? ''" />
+                }
+              }
+            </nz-select>
+          </bc-select>
+        }
+        <bc-select [label]="'filter.readingStatus' | transloco">
+          <nz-select
+            nzMode="multiple"
+            [nzMaxTagCount]="1"
+            nzAllowClear
+            [ngModel]="query().readingStatuses"
+            (ngModelChange)="filtersChange.emit({ readingStatuses: $event, page: 1 })"
+          >
+            @for (status of ['notstarted', 'want', 'reading', 'done']; track status) {
+              <nz-option [nzValue]="status" [nzLabel]="'reading.filterStatus.' + status | transloco" />
+            }
+          </nz-select>
+        </bc-select>
+        <label
+          nz-checkbox
+          class="comic-filters__check"
+          [ngModel]="query().hideRead"
+          (ngModelChange)="filtersChange.emit({ hideRead: $event, page: 1 })"
+        >
+          {{ 'filter.hideRead' | transloco }}
+        </label>
+        @if (view() === 'issues') {
+          <label
+            nz-checkbox
+            class="comic-filters__check"
+            [ngModel]="query().specialOnly"
+            (ngModelChange)="filtersChange.emit({ specialOnly: $event, page: 1 })"
+          >
+            {{ 'comics.filter.specialOnly' | transloco }}
+          </label>
+        }
+        <div class="comic-filters__years">
+          <bc-number-input [label]="'comics.filter.yearMin' | transloco">
+            <nz-input-number
+              [nzMin]="0"
+              [nzMax]="9999"
+              [ngModel]="query().yearMin || null"
+              (ngModelChange)="onYearChange('yearMin', $event)"
+            />
+          </bc-number-input>
+          <bc-number-input [label]="'comics.filter.yearMax' | transloco">
+            <nz-input-number
+              [nzMin]="0"
+              [nzMax]="9999"
+              [ngModel]="query().yearMax || null"
+              (ngModelChange)="onYearChange('yearMax', $event)"
+            />
+          </bc-number-input>
+        </div>
+      </section>
+
+      <section class="comic-filters__group">
+        <h3>{{ 'comics.groups.metadata' | transloco }}</h3>
+        @for (item of metadataFilters; track item.paramKey) {
+          <bc-suggest-input
+            source="comics"
+            [field]="item.field"
+            [values]="valuesOf(stateKeyOf(item.paramKey))"
+            [libraryId]="facetLibraryId()"
+            [label]="'comics.filter.' + item.paramKey | transloco"
+            (valuesChange)="onValuesChange(stateKeyOf(item.paramKey), $event)"
+          />
+        }
+        <bc-select [label]="'comics.filter.readingDirection' | transloco">
+          <nz-select
+            nzMode="multiple"
+            [nzMaxTagCount]="1"
+            nzAllowClear
+            [ngModel]="query().readingDirections"
+            (ngModelChange)="onValuesChange('readingDirections', $event)"
+          >
+            <nz-option nzValue="ltr" [nzLabel]="'comics.enum.readingDirection.ltr' | transloco" />
+            <nz-option nzValue="rtl" [nzLabel]="'comics.enum.readingDirection.rtl' | transloco" />
+          </nz-select>
+        </bc-select>
+        <bc-select [label]="'comics.filter.issueKind' | transloco">
+          <nz-select
+            nzMode="multiple"
+            [nzMaxTagCount]="1"
+            nzAllowClear
+            [ngModel]="query().issueKinds"
+            (ngModelChange)="onValuesChange('issueKinds', $event)"
+          >
+            @for (kind of ['regular', 'special', 'annual', 'one_shot', 'tpb', 'omnibus', 'extra', 'artbook']; track kind) {
+              <nz-option [nzValue]="kind" [nzLabel]="'comics.enum.issueKind.' + kind | transloco" />
+            }
+          </nz-select>
+        </bc-select>
+      </section>
+
+      <details class="comic-filters__advanced">
+        <summary>
+          <span>{{ 'comics.groups.credits' | transloco }}</span>
+          @if (creditActiveCount() > 0) {
+            <nz-badge [nzCount]="creditActiveCount()" />
+          }
+        </summary>
+        <div class="comic-filters__group comic-filters__advanced-body">
+          @for (item of creditFilters; track item.paramKey) {
+            <bc-suggest-input
+              source="comics"
+              [field]="item.field"
+              [values]="valuesOf(stateKeyOf(item.paramKey))"
+              [libraryId]="facetLibraryId()"
+              [label]="'comics.filter.' + item.paramKey | transloco"
+              (valuesChange)="onValuesChange(stateKeyOf(item.paramKey), $event)"
+            />
+          }
+        </div>
+      </details>
+    </div>
+    }
+  </ng-container>
+</nz-drawer>
+
+<ng-template #filtersFooterTpl>
+  <div class="comic-filters__footer">
+    <button
+      nz-button
+      nzType="default"
+      type="button"
+      [disabled]="activeFilterCount() === 0"
+      (click)="resetAllFilters()"
+    >
+      {{ 'catalog.resetAll' | transloco }}
+    </button>
+  </div>
+</ng-template>

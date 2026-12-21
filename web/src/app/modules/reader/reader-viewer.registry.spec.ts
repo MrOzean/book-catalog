@@ -1,12 +1,24 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
+import { TranslocoTestingModule } from '@jsverse/transloco';
 import { ReaderViewerRegistry, UnsupportedReaderFormatError } from './reader-viewer.registry';
 
 describe('ReaderViewerRegistry', () => {
   let registry: ReaderViewerRegistry;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [ReaderViewerRegistry] });
+    TestBed.configureTestingModule({
+      imports: [
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [ReaderViewerRegistry, provideHttpClient(), provideHttpClientTesting()]
+    });
     registry = TestBed.inject(ReaderViewerRegistry);
   });
 
@@ -21,8 +33,23 @@ describe('ReaderViewerRegistry', () => {
     second.destroy();
   });
 
+  it('creates a fresh ComicViewer for CBZ without downloading the archive', async () => {
+    const first = await registry.create('cbz');
+    const second = await registry.create('cbz');
+
+    expect(first).not.toBe(second);
+    expect(first.capabilities).toMatchObject({
+      typography: false,
+      comicLayout: true,
+      seek: true,
+      search: false
+    });
+    expect(first.textAnnotations).toBeDefined();
+    first.destroy();
+    second.destroy();
+  });
+
   it('rejects a format without a registered viewer', async () => {
     await expect(registry.create('pdf')).rejects.toBeInstanceOf(UnsupportedReaderFormatError);
-    await expect(registry.create('cbz')).rejects.toMatchObject({ format: 'cbz' });
   });
 });

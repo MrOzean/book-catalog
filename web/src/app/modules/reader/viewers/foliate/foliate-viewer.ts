@@ -41,7 +41,8 @@ export class FoliateViewer implements ReaderViewer {
     typography: true,
     textAnnotations: true,
     footnotes: true,
-    search: true
+    search: true,
+    comicLayout: false
   };
 
   readonly search: ReaderSearchEngine = {

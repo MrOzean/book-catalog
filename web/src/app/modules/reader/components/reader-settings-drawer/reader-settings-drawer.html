@@ -63,6 +63,61 @@
         }
       </div>
 
+      @if (comicLayout()) {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.comic.flow.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'paginated', label: 'reader.comic.flow.paged' | transloco },
+              { value: 'scrolled', label: 'reader.comic.flow.webtoon' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().flow"
+            (ngModelChange)="prefsService.update({ flow: $event })"
+          />
+        </div>
+
+        @if (prefsService.prefs().flow === 'paginated') {
+          <div class="reader__setting">
+            <span class="reader__setting-label">{{ 'reader.comic.columns.title' | transloco }}</span>
+            <bc-radio-group
+              [options]="[
+                { value: 1, label: 'reader.comic.columns.single' | transloco },
+                { value: 2, label: 'reader.comic.columns.double' | transloco }
+              ]"
+              [ngModel]="prefsService.prefs().columns"
+              (ngModelChange)="prefsService.update({ columns: $event })"
+            />
+          </div>
+        }
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.comic.direction.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'auto', label: 'reader.comic.direction.auto' | transloco },
+              { value: 'ltr', label: 'reader.comic.direction.ltr' | transloco },
+              { value: 'rtl', label: 'reader.comic.direction.rtl' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().comicDirection"
+            (ngModelChange)="prefsService.update({ comicDirection: $event })"
+          />
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.comic.fit.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'screen', label: 'reader.comic.fit.screen' | transloco },
+              { value: 'width', label: 'reader.comic.fit.width' | transloco },
+              { value: 'height', label: 'reader.comic.fit.height' | transloco },
+              { value: 'original', label: 'reader.comic.fit.original' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().comicFit"
+            (ngModelChange)="prefsService.update({ comicFit: $event })"
+          />
+        </div>
+      }
+
       @if (typography()) {
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
@@ -338,17 +393,19 @@
         </div>
       }
 
-      <div class="reader__setting">
-        <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
-        <bc-radio-group
-          [options]="[
-            { value: 'floating', label: 'reader.annotations.popupFloating' | transloco },
-            { value: 'bottom', label: 'reader.annotations.popupBottom' | transloco }
-          ]"
-          [ngModel]="prefsService.prefs().annotationPopup"
-          (ngModelChange)="prefsService.update({ annotationPopup: $event })"
-        />
-      </div>
+      @if (typography()) {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.annotations.popupTitle' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'floating', label: 'reader.annotations.popupFloating' | transloco },
+              { value: 'bottom', label: 'reader.annotations.popupBottom' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().annotationPopup"
+            (ngModelChange)="prefsService.update({ annotationPopup: $event })"
+          />
+        </div>
+      }
 
       <div class="reader__setting">
         <span class="reader__setting-label">{{ 'reader.header.title' | transloco }}</span>

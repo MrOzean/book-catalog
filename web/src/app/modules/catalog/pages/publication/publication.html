@@ -60,7 +60,13 @@
           }
 
           <nz-descriptions [nzColumn]="descriptionColumns" nzSize="small" nzBordered>
-            @if (book.seriesName) {
+            @if (book.comic?.seriesId) {
+              <nz-descriptions-item [nzTitle]="'publication.comicSeries' | transloco">
+                <a [routerLink]="['/comics', 'series', book.comic.seriesId]">{{
+                  book.seriesName || book.title
+                }}</a>
+              </nz-descriptions-item>
+            } @else if (book.seriesName) {
               <nz-descriptions-item [nzTitle]="'publication.series' | transloco">
                 <a [routerLink]="['/catalog']" [queryParams]="{ series: book.seriesName }">{{
                   book.seriesName
@@ -69,6 +75,26 @@
                   · {{ 'card.seriesNumber' | transloco: { number: book.seriesNumber } }}
                 }
               </nz-descriptions-item>
+            }
+            @if (book.comic; as comic) {
+              @if (comic.volume || comic.number || comic.chapter) {
+                <nz-descriptions-item [nzTitle]="'publication.comicIssue' | transloco">
+                  @if (comic.volume) {
+                    {{ 'comics.volumeNumber' | transloco: { volume: comic.volume } }}
+                  }
+                  @if (comic.number) {
+                    · {{ 'comics.issue.number' | transloco: { number: comic.number } }}
+                  }
+                  @if (comic.chapter) {
+                    · {{ 'comics.issue.chapter' | transloco: { chapter: comic.chapter } }}
+                  }
+                </nz-descriptions-item>
+              }
+              @if (comic.pageCount) {
+                <nz-descriptions-item [nzTitle]="'publication.comicPages' | transloco">
+                  {{ comic.pageCount }}
+                </nz-descriptions-item>
+              }
             }
             @if (book.year) {
               <nz-descriptions-item [nzTitle]="'publication.year' | transloco">

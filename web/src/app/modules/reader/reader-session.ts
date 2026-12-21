@@ -33,7 +33,8 @@ const NO_CAPABILITIES: ReaderCapabilities = {
   typography: false,
   textAnnotations: false,
   footnotes: false,
-  search: false
+  search: false,
+  comicLayout: false
 };
 
 /** Координатор открытой книги: source → viewer → restore, навигация и lifecycle. */
@@ -56,6 +57,7 @@ export class ReaderSession {
   readonly canGoForward = signal(false);
   readonly capabilities = signal<ReaderCapabilities>(NO_CAPABILITIES);
   readonly sectionMetas = signal<ReaderSectionInfo[]>([]);
+  readonly nextIssueFileId = signal<string | null>(null);
 
   private viewer: import('./reader-contract').ReaderViewer | null = null;
   private abort: AbortController | null = null;
@@ -105,6 +107,7 @@ export class ReaderSession {
     this.capabilities.set(NO_CAPABILITIES);
     this.state.set('loading');
     this.sectionMetas.set([]);
+    this.nextIssueFileId.set(null);
 
     try {
       const source = await this.sources.load(request.fileId, request.format, request.publicationId, abort.signal);
@@ -146,6 +149,9 @@ export class ReaderSession {
         },
         onAnnotationHit: callbacks.onAnnotationHit
           ? (hit) => isCurrent() && callbacks.onAnnotationHit?.(hit)
+          : undefined,
+        onNavigateFile: callbacks.onNavigateFile
+          ? (fileId, publicationId) => isCurrent() && callbacks.onNavigateFile?.(fileId, publicationId)
           : undefined
       };
       const manifest = await withReaderTimeout(
@@ -156,6 +162,7 @@ export class ReaderSession {
       this.ensureCurrent(generation, abort.signal);
       this.title.set(manifest.title);
       this.toc.set(manifest.toc);
+      this.nextIssueFileId.set(manifest.nextIssueFileId ?? null);
       this.sectionMetas.set(viewer.textAnnotations?.sectionMetas() ?? []);
       viewer.setPreferences?.(this.prefs.prefs());
       await withReaderTimeout(viewer.init(saved?.locator ?? null), ENGINE_TIMEOUT_MS, 'показ первой страницы');

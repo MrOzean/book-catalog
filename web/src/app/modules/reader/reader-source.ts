@@ -1,5 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { ComicsService } from '@app/api/generated/services/ComicsService';
+import type { catalog_ComicManifest } from '@app/api/generated/models/catalog_ComicManifest';
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { resolveBookSource, type BookSourceDescriptor } from '@app/services/books/book-source-resolver';
 import { DownloadManager } from '@app/services/books/download-manager.service';
@@ -26,6 +28,7 @@ export class ReaderSourceError extends Error {
 @Injectable()
 export class ReaderSourceService {
   private readonly http = inject(HttpClient);
+  private readonly comics = inject(ComicsService);
   private readonly bookFiles = inject(BookFileStore);
   private readonly downloads = inject(DownloadManager);
   private readonly network = inject(NetworkStatus);
@@ -63,6 +66,12 @@ export class ReaderSourceService {
       throw new ReaderSourceError('offline', 'файл отсутствует в OPFS, сеть недоступна');
     }
 
+    // Комиксы онлайн читаем постранично с сервера, не скачивая весь архив
+    // в память. Полный CBZ попадает в OPFS только по явной загрузке.
+    if (descriptor.localFormat === 'cbz') {
+      return this.loadRemoteComic(descriptor, publicationId, signal);
+    }
+
     let blob: Blob;
     try {
       blob = await this.fetchBlob(descriptor.downloadUrl, signal);
@@ -82,7 +91,8 @@ export class ReaderSourceService {
 
   /** Регистрирует уже скачанный blob при включённом autoDownloadOnRead. */
   registerOpened(source: ReaderSource, title: string): void {
-    if (!this.readingPrefs.autoDownloadOnRead() || !this.reading.enabled()) {
+    // Удалённый комикс — это поток отдельных страниц, а не скачанный файл.
+    if (source.remote || !this.readingPrefs.autoDownloadOnRead() || !this.reading.enabled()) {
       return;
     }
     void this.downloads.registerDownloaded(
@@ -93,6 +103,53 @@ export class ReaderSourceService {
         title
       },
       source.blob
+    );
+  }
+
+  private async loadRemoteComic(
+    descriptor: BookSourceDescriptor,
+    publicationId: string,
+    signal: AbortSignal
+  ): Promise<ReaderSource> {
+    this.throwIfAborted(signal);
+    try {
+      const manifest = await this.fetchComicManifest(descriptor.fileId, signal);
+      this.throwIfAborted(signal);
+      return {
+        fileId: descriptor.fileId,
+        publicationId: manifest.publicationId ?? publicationId,
+        sourceFormat: descriptor.sourceFormat,
+        localFormat: descriptor.localFormat,
+        blob: new Blob(),
+        file: new File([], 'remote.cbz'),
+        remote: true,
+        comicManifest: manifest
+      };
+    } catch (error) {
+      if (error instanceof ReaderSourceError) {
+        throw error;
+      }
+      const status = error instanceof HttpErrorResponse ? error.status : 0;
+      const state = status === 0 ? 'offline' : status === 404 || status === 410 ? 'missing' : 'error';
+      throw new ReaderSourceError(state, 'не удалось загрузить манифест комикса', { cause: error });
+    }
+  }
+
+  private fetchComicManifest(fileId: string, signal: AbortSignal): Promise<catalog_ComicManifest> {
+    this.throwIfAborted(signal);
+    return new Promise<catalog_ComicManifest>(
+      (resolve, reject) => {
+        const subscription = this.comics.getApiV1ComicsManifest({ fileId }).subscribe({
+          next: resolve,
+          error: reject
+        });
+        const abort = (): void => {
+          subscription.unsubscribe();
+          reject(new ReaderSourceError('error', 'открытие книги отменено'));
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        subscription.add(() => signal.removeEventListener('abort', abort));
+      }
     );
   }
 

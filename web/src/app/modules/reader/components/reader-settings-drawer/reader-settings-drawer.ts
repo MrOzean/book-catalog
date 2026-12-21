@@ -81,6 +81,8 @@ export class ReaderSettingsDrawer {
   readonly chromeVars = input<Record<string, string>>({});
   /** Отключает только типографику движка; общие настройки читалки остаются доступны. */
   readonly typography = input(true);
+  /** Постраничный движок комиксов: разворот, направление LTR/RTL и fit. */
+  readonly comicLayout = input(false);
 
   readonly openChange = output<boolean>();
 

@@ -4,6 +4,7 @@
     "catalog": "Catalog",
     "authors": "Authors",
     "series": "Series",
+    "comics": "Comics",
     "reading": "My reading",
     "admin": "Administration"
   },
@@ -291,7 +292,106 @@
     "saving": "Saving…",
     "offlineSaved": "Saved on this device",
     "offlineFallback": "Offline: showing the downloaded book card",
-    "read": "Read"
+    "read": "Read",
+    "comicSeries": "Comic series",
+    "comicIssue": "Issue",
+    "comicPages": "Pages"
+  },
+  "comics": {
+    "searchAria": "Search series and ComicInfo",
+    "searchIssuesAria": "Search comic and manga issues",
+    "library": "Library",
+    "publisher": "Publisher",
+    "loading": "Loading comics…",
+    "loadError": "Failed to load the comics catalog.",
+    "offline": "The comics catalog is unavailable offline.",
+    "empty": "Nothing matched the current filters.",
+    "noCover": "No cover",
+    "back": "Back to series",
+    "notFound": "Series not found.",
+    "continueSeries": "Continue series",
+    "readFromStart": "Read from start",
+    "progress": "{{read}} of {{total}} pages read",
+    "missingIssues": "Missing issues: {{issues}}",
+    "issues": "Issues ({{count}})",
+    "issuesEmpty": "No issues.",
+    "volume": "Volume",
+    "volumeNumber": "Vol. {{volume}}",
+    "pagesCount": "{{count}} pages",
+    "issueRead": "Read",
+    "view": {
+      "aria": "Comics catalog mode",
+      "series": "Series",
+      "issues": "Issues"
+    },
+    "medium": {
+      "aria": "Publication medium",
+      "all": "All",
+      "comic": "Comics",
+      "manga": "Manga"
+    },
+    "sort": {
+      "order": "Order",
+      "asc": "Ascending",
+      "desc": "Descending",
+      "relevance": "By relevance",
+      "name": "Series title",
+      "title": "Issue title",
+      "startingYear": "Starting year",
+      "updatedAt": "Updated date",
+      "createdAt": "Date added"
+    },
+    "groups": {
+      "main": "General",
+      "metadata": "ComicInfo metadata",
+      "credits": "Credits and world"
+    },
+    "filter": {
+      "searchChip": "Search",
+      "year": "Year",
+      "yearMin": "Year from",
+      "yearMax": "Year to",
+      "publisher": "Publisher",
+      "imprint": "Imprint",
+      "ageRating": "Age rating",
+      "comicFormat": "ComicInfo format",
+      "storyArc": "Story arc",
+      "character": "Character",
+      "team": "Team",
+      "location": "Location",
+      "writer": "Writer",
+      "artist": "Artist",
+      "inker": "Inker",
+      "colorist": "Colorist",
+      "letterer": "Letterer",
+      "editor": "Editor",
+      "translator": "Translator",
+      "issueKind": "Issue kind",
+      "readingDirection": "Reading direction",
+      "specialOnly": "Specials and one-shots only"
+    },
+    "enum": {
+      "issueKind": {
+        "regular": "Regular",
+        "special": "Special",
+        "annual": "Annual",
+        "one_shot": "One-shot",
+        "tpb": "Trade paperback",
+        "omnibus": "Omnibus",
+        "extra": "Extra",
+        "artbook": "Artbook"
+      },
+      "readingDirection": {
+        "ltr": "Left to right",
+        "rtl": "Right to left"
+      }
+    },
+    "issue": {
+      "chapter": "Chapter {{chapter}}",
+      "volumeNumber": "Vol. {{volume}} #{{number}}",
+      "number": "#{{number}}",
+      "untitled": "Untitled"
+    }
   },
   "downloads": {
     "title": "On device",
@@ -323,6 +423,34 @@
     "settings": "Reading settings",
     "prevPage": "Previous page",
     "nextPage": "Next page",
+    "comic": {
+      "flow": {
+        "title": "Reading mode",
+        "paged": "Paged",
+        "webtoon": "Webtoon"
+      },
+      "columns": {
+        "title": "Pages per spread",
+        "single": "1 page",
+        "double": "2 pages"
+      },
+      "direction": {
+        "title": "Direction",
+        "auto": "Auto",
+        "ltr": "Left to right",
+        "rtl": "Right to left"
+      },
+      "fit": {
+        "title": "Page fit",
+        "screen": "Fit screen",
+        "width": "Fit width",
+        "height": "Fit height",
+        "original": "Original"
+      },
+      "pageLabel": "Page {{page}} / {{total}}{{name}}",
+      "pageAlt": "Page {{page}}",
+      "nextIssue": "Next issue"
+    },
     "theme": {
       "title": "Theme",
       "light": "Light",

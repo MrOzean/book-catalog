@@ -7,12 +7,36 @@ import { catchError, debounce, switchMap } from 'rxjs/operators';
 
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
+import { ComicsService } from '@app/api/generated/services/ComicsService';
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { Select } from '@app/ui/select/select';
 
-/** Поля каталога, для которых есть серверные подсказки значений. */
-export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'languages';
+/** Поля каталога книг, для которых есть серверные подсказки значений. */
+export type BookSuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'languages';
+
+/** Поля фасетов серий/выпусков комиксов (/api/v1/comics/filters). */
+export type ComicSuggestField =
+  | 'comicMediums'
+  | 'comicPublishers'
+  | 'comicImprints'
+  | 'comicAgeRatings'
+  | 'comicFormats'
+  | 'comicStoryArcs'
+  | 'comicCharacters'
+  | 'comicTeams'
+  | 'comicLocations'
+  | 'comicWriters'
+  | 'comicArtists'
+  | 'comicInkers'
+  | 'comicColorists'
+  | 'comicLetterers'
+  | 'comicEditors'
+  | 'comicTranslators'
+  | 'comicIssueKinds'
+  | 'comicReadingDirections';
+
+export type SuggestField = BookSuggestField | ComicSuggestField;
 
 /**
  * Мультизначное поле фильтра (nz-select в режиме tags) с серверными
@@ -37,6 +61,8 @@ export type SuggestField = 'authors' | 'series' | 'genres' | 'keywords' | 'langu
 export class SuggestInput {
   /** Поле подсказок; пустое — без автоподсказок (свободный ввод тегов). */
   readonly field = input<SuggestField | ''>('');
+  /** Источник подсказок: книжный /search/filters или комиксный /comics/filters. */
+  readonly source = input<'books' | 'comics'>('books');
   readonly values = input<string[]>([]);
   /** Плавающий лейбл; задан — заменяет плейсхолдер (обёртка bc-select). */
   readonly label = input('');
@@ -58,6 +84,7 @@ export class SuggestInput {
   protected readonly loading = signal(false);
 
   private readonly searchService = inject(SearchService);
+  private readonly comicsService = inject(ComicsService);
   private readonly network = inject(NetworkStatus);
   private readonly search$ = new Subject<string>();
   private lastQuery = '';
@@ -68,6 +95,7 @@ export class SuggestInput {
     // видеть хотя бы топ, а не пустую панель. Офлайн запросы не шлём.
     effect(() => {
       this.field();
+      this.source();
       this.libraryId();
       this.disabled();
       this.localOptions();
@@ -105,14 +133,22 @@ export class SuggestInput {
           this.loading.set(true);
           // Пустой запрос — топ значений фасетки (initial-наполнение дропдауна).
           const query = value.trim();
-          return this.searchService
-            .getApiV1SearchFilters({
-              field: this.field() as SuggestField,
-              query: query || undefined,
-              libraryId: this.libraryId() || undefined,
-              limit: this.limit()
-            })
-            .pipe(catchError(() => of(null)));
+          const field = this.field() as SuggestField;
+          const request =
+            this.source() === 'comics'
+              ? this.comicsService.getApiV1ComicsFilters({
+                  field: field as ComicSuggestField,
+                  query: query || undefined,
+                  libraryId: this.libraryId() || undefined,
+                  limit: this.limit()
+                })
+              : this.searchService.getApiV1SearchFilters({
+                  field: field as BookSuggestField,
+                  query: query || undefined,
+                  libraryId: this.libraryId() || undefined,
+                  limit: this.limit()
+                });
+          return request.pipe(catchError(() => of(null)));
         }),
         takeUntilDestroyed()
       )

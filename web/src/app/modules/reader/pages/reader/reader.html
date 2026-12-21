@@ -46,6 +46,15 @@
       (dismissed)="annotations.dismissPopups()"
     />
 
+    @if (session.state() === 'ready' && session.progress() >= 100 && session.nextIssueFileId()) {
+      <div class="reader__next-issue">
+        <button nz-button nzType="primary" type="button" (click)="goToNextIssue()">
+          <span nz-icon nzType="right"></span>
+          {{ 'reader.comic.nextIssue' | transloco }}
+        </button>
+      </div>
+    }
+
     <bc-reader-state-overlay [state]="session.state()" (retry)="retry()" />
   </div>
 
@@ -117,6 +126,7 @@
     [open]="settingsOpen()"
     [chromeVars]="chromeVars()"
     [typography]="session.capabilities().typography"
+    [comicLayout]="session.capabilities().comicLayout"
     (openChange)="settingsOpen.set($event)"
   />
 </section>

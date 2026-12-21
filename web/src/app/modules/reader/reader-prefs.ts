@@ -64,6 +64,12 @@ export type ReaderAnnotationPopupMode = 'floating' | 'bottom';
 /** Режим фон-картинки: мостить текстурой или растянуть на весь экран. */
 export type ReaderImageMode = 'tile' | 'cover';
 
+/** Направление листания комикса: из метаданных или принудительно. */
+export type ComicReadingDirectionPref = 'auto' | 'ltr' | 'rtl';
+
+/** Вписывание страниц комикса в область чтения. */
+export type ComicFitMode = 'screen' | 'width' | 'height' | 'original';
+
 /** Произвольная тема: свои цвета и необязательная фон-картинка. */
 export interface ReaderCustomTheme {
   background: string;
@@ -116,6 +122,10 @@ export interface ReaderPrefs {
   wheelTurn: boolean;
   /** Листание свайпом (тач в прокрутке) / перетаскиванием мышью. */
   swipeTurn: boolean;
+  /** Комиксы: направление листания (auto — из ComicInfo/профиля библиотеки). */
+  comicDirection: ComicReadingDirectionPref;
+  /** Комиксы: вписывание страницы (экран, ширина, высота, оригинал). */
+  comicFit: ComicFitMode;
 }
 
 export const READER_FONT_SIZE_MIN = 50;
@@ -206,7 +216,9 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   custom: { ...DEFAULT_READER_CUSTOM },
   clickTurn: true,
   wheelTurn: true,
-  swipeTurn: true
+  swipeTurn: true,
+  comicDirection: 'auto',
+  comicFit: 'screen'
 };
 
 const THEMES: readonly ReaderTheme[] = ['light', 'sepia', 'dark', 'custom'];
@@ -230,6 +242,8 @@ const HEADERS: readonly ReaderHeaderMode[] = ['full', 'compact', 'hidden'];
 const FOOTERS: readonly ReaderFooterMode[] = ['full', 'bar', 'off'];
 const CHROMES: readonly ReaderChrome[] = ['app', 'book', 'transparent'];
 const IMAGE_MODES: readonly ReaderImageMode[] = ['tile', 'cover'];
+const COMIC_DIRECTIONS: readonly ComicReadingDirectionPref[] = ['auto', 'ltr', 'rtl'];
+const COMIC_FITS: readonly ComicFitMode[] = ['screen', 'width', 'height', 'original'];
 const FOOTNOTE_MODES: readonly ReaderFootnoteMode[] = ['popup', 'navigate'];
 const ANNOTATION_POPUP_MODES: readonly ReaderAnnotationPopupMode[] = ['floating', 'bottom'];
 
@@ -380,7 +394,9 @@ export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEF
       custom: parsed.custom === undefined ? { ...defaults.custom } : parseCustom(parsed.custom),
       clickTurn: booleanOf(parsed.clickTurn, defaults.clickTurn),
       wheelTurn: booleanOf(parsed.wheelTurn, defaults.wheelTurn),
-      swipeTurn: booleanOf(parsed.swipeTurn, defaults.swipeTurn)
+      swipeTurn: booleanOf(parsed.swipeTurn, defaults.swipeTurn),
+      comicDirection: enumOf(parsed.comicDirection, COMIC_DIRECTIONS, defaults.comicDirection),
+      comicFit: enumOf(parsed.comicFit, COMIC_FITS, defaults.comicFit)
     };
   } catch {
     return { ...defaults, custom: { ...defaults.custom } };

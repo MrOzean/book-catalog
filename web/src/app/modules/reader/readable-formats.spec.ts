@@ -6,7 +6,8 @@ describe('readable formats facade', () => {
     expect(isReadableFormat('txt')).toBe(true);
     expect(isReadableFormat('md')).toBe(true);
     expect(isReadableFormat('pdf')).toBe(false);
-    expect(isReadableFormat('cbz')).toBe(false);
+    expect(isReadableFormat('cbz')).toBe(true);
+    expect(isReadableFormat('cbr')).toBe(true);
     expect(isReadableFormat('djvu')).toBe(false);
   });
 

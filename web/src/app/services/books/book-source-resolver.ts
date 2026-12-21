@@ -1,7 +1,10 @@
 import { downloadUrl as buildDownloadUrl } from '@app/services/format';
 
-/** Форматы, которые текущая читалка может получить как FB2/EPUB. */
-export const BOOK_SOURCE_FORMATS: readonly string[] = ['fb2', 'epub', 'txt', 'md'];
+/** Комиксные контейнеры, которые сканирует бэкенд и отдаёт постранично. */
+export const COMIC_SOURCE_FORMATS: readonly string[] = ['cbz', 'cbr', 'cb7', 'zip', 'rar', '7z'];
+
+/** Форматы, которые текущая читалка открывает как FB2/EPUB/CBZ. */
+export const BOOK_SOURCE_FORMATS: readonly string[] = ['fb2', 'epub', 'txt', 'md', ...COMIC_SOURCE_FORMATS];
 
 /** Полностью разрешённый источник книги для сети, OPFS и читалки. */
 export interface BookSourceDescriptor {
@@ -29,7 +32,8 @@ export function isBookSourceFormat(format?: string | null): boolean {
 
 /**
  * Единая точка правил источника книги. Неподдерживаемые форматы (включая
- * PDF/CBZ/DJVU) не угадываются и не попадают в OPFS читалки.
+ * PDF/DJVU) не угадываются и не попадают в OPFS читалки. Комиксы открываются
+ * в ComicViewer: онлайн — постранично с сервера, офлайн — из CBZ в OPFS.
  */
 export function resolveBookSource(
   fileId: string,
@@ -39,7 +43,12 @@ export function resolveBookSource(
   if (!fileId || !isBookSourceFormat(normalized)) {
     return null;
   }
-  const convert = normalized === 'txt' || normalized === 'md' ? 'fb2' : undefined;
+  const convert =
+    normalized === 'txt' || normalized === 'md'
+      ? 'fb2'
+      : normalized !== 'cbz' && COMIC_SOURCE_FORMATS.includes(normalized)
+        ? 'cbz'
+        : undefined;
   const localFormat = convert ?? normalized;
   const downloadUrl = buildDownloadUrl(fileId, normalized, convert);
   if (!downloadUrl) {

@@ -25,6 +25,10 @@ export const routes: Routes = [
         loadChildren: () => import('./modules/catalog/catalog.routes').then((m) => m.CATALOG_ROUTES)
       },
       {
+        path: 'comics',
+        loadChildren: () => import('./modules/comics/comics.routes').then((m) => m.COMICS_ROUTES)
+      },
+      {
         path: 'read',
         loadChildren: () => import('./modules/reader/reader.routes').then((m) => m.READER_ROUTES)
       },

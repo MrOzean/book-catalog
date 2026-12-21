@@ -61,7 +61,9 @@ ui/                          — переиспользуемые компоне
                                --input-label-left, чтобы не налезать на
                                иконку-префикс
   suggest-input/             — мультизначное поле фильтра: nz-select в режиме tags
-                               с серверными подсказками (/search/filters), debounce +
+                               с серверными подсказками (source="books" — /search/filters,
+                               source="comics" — /comics/filters для фасетов ComicInfo
+                               серий), debounce +
                                switchMap отменяет устаревшие запросы; Enter со свободным
                                текстом добавляет тег; valuesChange — нормализованный
                                список (трим, без пустых и дубликатов); без field —

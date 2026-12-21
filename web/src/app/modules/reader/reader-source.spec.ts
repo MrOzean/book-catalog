@@ -7,6 +7,7 @@ import { DownloadManager } from '@app/services/books/download-manager.service';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
+import { OpenAPI } from '@app/api/generated';
 import { ReaderSourceService } from './reader-source';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -18,6 +19,7 @@ describe('ReaderSourceService', () => {
   let cached: Blob | null;
 
   beforeEach(() => {
+    OpenAPI.BASE = '';
     online = true;
     cached = null;
     TestBed.configureTestingModule({
@@ -64,6 +66,38 @@ describe('ReaderSourceService', () => {
     online = false;
     const promise = service.load('file-1', 'fb2', 'pub-1', new AbortController().signal);
     await expect(promise).rejects.toMatchObject({ state: 'offline' });
+  });
+
+  it('opens a remote comic through the manifest without downloading the archive', async () => {
+    const promise = service.load('file-cbz', 'cbr', 'pub-c', new AbortController().signal);
+    await tick();
+    const request = http.expectOne('/api/v1/comics/manifest?fileId=file-cbz');
+    request.flush({
+      fileId: 'file-cbz',
+      publicationId: 'pub-c',
+      title: 'Punisher 001',
+      issueKind: 'regular',
+      readingDirection: 'rtl',
+      pages: [{ index: 0, name: '1.jpg', width: 800, height: 1200, size: 1000, format: 'jpg' }]
+    });
+    const source = await promise;
+
+    expect(source).toMatchObject({
+      fileId: 'file-cbz',
+      publicationId: 'pub-c',
+      sourceFormat: 'cbr',
+      localFormat: 'cbz',
+      remote: true,
+      comicManifest: { readingDirection: 'rtl' }
+    });
+    expect(TestBed.inject(DownloadManager).registerDownloaded).not.toHaveBeenCalled();
+  });
+
+  it('opens an explicitly downloaded CBZ from OPFS without network', async () => {
+    online = false;
+    cached = new Blob(['zip-bytes']);
+    const source = await service.load('file-cbz', 'cbz', 'pub-c', new AbortController().signal);
+    expect(source).toMatchObject({ sourceFormat: 'cbz', localFormat: 'cbz', blob: cached });
   });
 
   it('does not request unsupported formats', async () => {

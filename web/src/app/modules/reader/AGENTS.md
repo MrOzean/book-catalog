@@ -2,7 +2,7 @@
 
 Встроенная читалка `/read/:fileId?format=&publication=`. Общие правила репозитория — в [корневой](../../../../../AGENTS.md), стек и карта UI — в [web/AGENTS.md](../../../../AGENTS.md), UI-конвенции, темы и грабли — в [web/src/AGENTS.md](../../../AGENTS.md); здесь зафиксированы только границы и инварианты читалки.
 
-Сейчас зарегистрирован `FoliateViewer` (FB2/EPUB); TXT/Markdown через общий `BookSourceResolver` конвертируются сервером в FB2, поэтому OPFS-ключ (`<fileId>.fb2`) и CFI относятся к результату конвертации. Вендоренный `foliate-js` и его патчи — только по `vendor/foliate-js/VENDORED.md`. Наличие fixed-layout/comic-book в апстриме НЕ означает готовность comic reader; PDF/CBZ/CBR/CB7/DJVU в allowlist не добавлены.
+Зарегистрированы `FoliateViewer` (FB2/EPUB) и `ComicViewer` (CBZ/CBR/CB7/ZIP/RAR/7z, первая версия). TXT/Markdown через общий `BookSourceResolver` конвертируются сервером в FB2, поэтому OPFS-ключ (`<fileId>.fb2`) и CFI относятся к результату конвертации. Вендоренный `foliate-js` и его патчи — только по `vendor/foliate-js/VENDORED.md`. PDF/DJVU в allowlist не добавлены.
 
 ## Архитектура
 
@@ -52,7 +52,15 @@ viewer → собственные адаптеры; viewer ↛ другой view
 
 - `viewers/foliate/foliate-engine.ts` владеет `<foliate-view>`; `foliate-viewer.ts` преобразует его в общий контракт. `foliate-input.ts` — click/wheel/swipe/edges, `book-styles.ts` — CSS документа книги, `cfi-progress.ts` — CFI-only прогресс.
 - Вендоренный код в `vendor/foliate-js` не редактировать. Коммит, локальные патчи и обновление — только по [VENDORED.md](vendor/foliate-js/VENDORED.md).
-- Наличие `fixed-layout.js`/`comic-book.js` НЕ означает поддержку comic: текущие text styles, overlayer и CFI рассчитаны на paginator. CBZ/CBR/CB7 не добавлять в allowlist без отдельного viewer.
+- Наличие `fixed-layout.js`/`comic-book.js` НЕ означает поддержку comic: текущие text styles, overlayer и CFI рассчитаны на paginator. Комиксы открывает только `ComicViewer` (вендоренный `comic-book.js` не используется — его кэш не ограничен).
+
+## ComicViewer (`viewers/comic/`)
+
+- Форматы `cbz`/`cbr`/`cb7`/`zip`/`rar`/`7z` из `BOOK_SOURCE_FORMATS` открываются как `localFormat='cbz'` (для CBR/CB7/RAR/7z `convert=cbz` при явном скачивании в OPFS).
+- Источник: если `<fileId>.cbz` есть в OPFS — читается локально (`comic-archive.ts`: центральный каталог ZIP + нативный `DecompressionStream('deflate-raw')`, архив в память не грузится). Иначе онлайн `ReaderSourceService` загружает только манифест `/api/v1/comics/manifest` (`source.remote=true`, без скачивания архива и без регистрации в `autoDownloadOnRead`), а страницы подгружаются по одной через `HttpClient` с `responseType: 'blob'` (`/api/v1/comics/page`; сгенерированный `getApiV1ComicsPage` для бинарных данных не использовать — он типизирован как `string`).
+- Кэш `ComicPageCache`: ограниченный LRU на 8 object URL + prefetch соседних ±2 страниц, отмена in-flight запросов при перелистывании/уничтожении через `AbortController`.
+- Режимы: single/double (`prefs.columns`), направление `auto/ltr/rtl` (`prefs.comicDirection`, RTL меняет порядок страниц в развороте и зоны `goLeft/goRight`), вписывание `screen/width/height/original` (`prefs.comicFit`), постранично или непрерывная лента webtoon (`prefs.flow`). Настройки — в секции `comicLayout` общего дровера настроек.
+- Локатор `{type:'page',page,total}`, `fraction=(page+1)/total` (на последней странице 1.0 ≥ 0.98 → автостатус «прочитано»). Закладки страниц работают через `textAnnotations`-адаптер (подсветки текста нет). На последней странице при наличии `nextIssueFileId` оболочка показывает кнопку перехода к следующему выпуску (переоткрытие сессии по смене `fileId` в маршруте).
 - Scrolled paginator использует локальные патчи `scrollBy`, `atStart/atEnd`, fraction/seek. Переход главы на краю — осознанный дополнительный жест, не auto-advance.
 - События не всплывают через iframe: обработчики вешаются на документ каждой секции. Click в paginated переводится во viewport родителя через `frameElement`; внешние margin clicks обрабатываются на stage.
 - Сохранять подавление click после swipe, выделение текста, быстрый flick и RTL `goLeft/goRight`.

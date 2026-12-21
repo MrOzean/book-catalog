@@ -43,6 +43,7 @@ npx ng test --watch=false # тесты одним прогоном
 | Сервисы личного чтения, полки/умные списки, сторы читалки | [web/src/app/services/reading/AGENTS.md](src/app/services/reading/AGENTS.md) |
 | UI-kit (`ui/*`: data-table, filter-drawer, cover, confirm, контролы…) | [web/src/app/ui/AGENTS.md](src/app/ui/AGENTS.md) |
 | Модуль каталога (`catalog`, публикация, фасетки) | [web/src/app/modules/catalog/AGENTS.md](src/app/modules/catalog/AGENTS.md) |
+| Модуль комиксов и манги (`/comics`) | [web/src/app/modules/comics/AGENTS.md](src/app/modules/comics/AGENTS.md) |
 | Модуль «Моё чтение» (`/reading`) | [web/src/app/modules/reading/AGENTS.md](src/app/modules/reading/AGENTS.md) |
 | Модуль админки (`/admin`: библиотеки, задачи, пользователи, жанры) | [web/src/app/modules/admin/AGENTS.md](src/app/modules/admin/AGENTS.md) |
 | Модуль входа / OIDC | [web/src/app/modules/auth/AGENTS.md](src/app/modules/auth/AGENTS.md) |

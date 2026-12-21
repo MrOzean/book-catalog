@@ -28,8 +28,29 @@ describe('book source resolver', () => {
     });
   });
 
+  it.each(['cbr', 'cb7', 'zip', 'rar', '7z'])('converts comic %s to CBZ for OPFS and the comic viewer', (format) => {
+    expect(resolveBookSource('file-1', format)).toEqual({
+      fileId: 'file-1',
+      sourceFormat: format,
+      localFormat: 'cbz',
+      convert: 'cbz',
+      downloadUrl: `/api/v1/publications/file?fileId=file-1&format=${format}&convert=cbz`,
+      opfsFormat: 'cbz',
+    });
+  });
+
+  it('keeps CBZ unconverted', () => {
+    expect(resolveBookSource('file-1', 'CBZ')).toEqual({
+      fileId: 'file-1',
+      sourceFormat: 'cbz',
+      localFormat: 'cbz',
+      downloadUrl: '/api/v1/publications/file?fileId=file-1&format=cbz',
+      opfsFormat: 'cbz',
+    });
+  });
+
   it('does not guess unsupported sources or an empty file id', () => {
-    for (const format of ['pdf', 'cbz', 'djvu', 'mobi', '']) {
+    for (const format of ['pdf', 'djvu', 'mobi', '']) {
       expect(resolveBookSource('file-1', format)).toBeNull();
     }
     expect(resolveBookSource('', 'fb2')).toBeNull();
@@ -40,8 +61,10 @@ describe('book source resolver', () => {
     expect(isBookSourceFormat(' EPUB ')).toBe(true);
     expect(isBookSourceFormat('txt')).toBe(true);
     expect(isBookSourceFormat('md')).toBe(true);
+    expect(isBookSourceFormat('cbz')).toBe(true);
+    expect(isBookSourceFormat('CBR')).toBe(true);
+    expect(isBookSourceFormat('cb7')).toBe(true);
     expect(isBookSourceFormat('pdf')).toBe(false);
-    expect(isBookSourceFormat('cbz')).toBe(false);
     expect(isBookSourceFormat('djvu')).toBe(false);
     expect(isBookSourceFormat()).toBe(false);
     expect(isBookSourceFormat(null)).toBe(false);

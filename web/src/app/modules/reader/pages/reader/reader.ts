@@ -9,8 +9,10 @@ import {
   signal,
   viewChild
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 
+import { TranslocoPipe } from '@jsverse/transloco';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { readerBackTarget } from '../../readable-formats';
 import { ReaderAnnotationSession } from '../../reader-annotation-session';
@@ -54,6 +56,7 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
   ],
   imports: [
     NgStyle,
+    TranslocoPipe,
     ReaderHeader,
     ReaderFooter,
     ReaderTocDrawer,
@@ -165,14 +168,35 @@ export class ReaderPage {
       this.session.setPreferences(prefs);
       this.footnote()?.view.renderer.setStyles(bookStyles(prefs));
     });
+    // Переход на соседний выпуск серии переиспользует компонент читалки:
+    // при смене fileId в маршруте открываем новый источник той же сессией.
+    this.route.paramMap?.pipe(takeUntilDestroyed()).subscribe((params) => {
+      const fileId = params.get('fileId') ?? '';
+      if (!fileId || fileId === this.currentRouteFileId) {
+        return;
+      }
+      this.currentRouteFileId = fileId;
+      this.closeFootnote();
+      this.search.clear();
+      this.annotations.dismissPopups();
+      this.annotations.open.set(false);
+      const stage = this.stage()?.nativeElement;
+      if (stage) {
+        void this.open(stage);
+      }
+    });
+
     effect(() => {
       const stage = this.stage();
       if (stage && !this.started) {
         this.started = true;
+        this.currentRouteFileId = this.route.snapshot.paramMap.get('fileId') ?? '';
         void this.open(stage.nativeElement);
       }
     });
   }
+
+  private currentRouteFileId = '';
 
   protected backLink(): string | string[] | UrlTree {
     const params = this.route.snapshot.queryParamMap;
@@ -192,7 +216,29 @@ export class ReaderPage {
   }
 
   protected onStageClick(event: MouseEvent): void {
+    // Комиксный viewer сам обрабатывает клики по своим зонам и гасит всплытие.
+    if (this.session.capabilities().comicLayout) {
+      return;
+    }
     this.input.onStageClick(event);
+  }
+
+  protected goToNextIssue(): void {
+    const fileId = this.session.nextIssueFileId();
+    if (fileId) {
+      this.navigateToIssue(fileId);
+    }
+  }
+
+  private navigateToIssue(fileId: string, publicationId?: string): void {
+    const params = this.route.snapshot.queryParamMap;
+    void this.router.navigate(['/read', fileId], {
+      queryParams: {
+        format: params.get('format') ?? 'cbz',
+        publication: publicationId ?? undefined,
+        returnTo: params.get('returnTo') ?? undefined
+      }
+    });
   }
 
   protected onSeek(value: number): void {
@@ -336,7 +382,8 @@ export class ReaderPage {
       onFootnoteBeforeRender: (view) => this.onFootnoteBeforeRender(view),
       onFootnote: (detail) => this.footnote.set(detail),
       navigateFootnotes: () => this.prefsService.prefs().footnoteMode === 'navigate',
-      onAnnotationHit: (hit) => this.annotations.onAnnotationHit(hit)
+      onAnnotationHit: (hit) => this.annotations.onAnnotationHit(hit),
+      onNavigateFile: (fileId, publicationId) => this.navigateToIssue(fileId, publicationId)
     };
   }
 

@@ -1,5 +1,6 @@
 import type { ReaderPrefs } from './reader-prefs';
 import type { ReaderLocator } from '@app/services/reading/reader-locator';
+import type { catalog_ComicManifest } from '@app/api/generated/models/catalog_ComicManifest';
 
 /** Возможности движка, доступные общей оболочке читалки. */
 export interface ReaderCapabilities {
@@ -9,6 +10,8 @@ export interface ReaderCapabilities {
   textAnnotations: boolean;
   footnotes: boolean;
   search: boolean;
+  /** Постраничный движок комиксов: настройки разворота, направления и fit. */
+  comicLayout: boolean;
 }
 
 /** Пункт оглавления. href — непрозрачная цель навигации конкретного движка. */
@@ -22,6 +25,8 @@ export interface ReaderTocItem {
 export interface ReaderBookManifest {
   title: string;
   toc: ReaderTocItem[];
+  /** Следующий выпуск серии комиксов (для кнопки продолжения на последней странице). */
+  nextIssueFileId?: string;
 }
 
 /** Текущая позиция в книге. */
@@ -46,6 +51,10 @@ export interface ReaderSource {
   localFormat: string;
   blob: Blob;
   file: File;
+  /** Комикс без локального OPFS-файла: страницы подгружаются с сервера по одной. */
+  remote?: boolean;
+  /** Уже загруженный серверный манифест удалённого комикса. */
+  comicManifest?: catalog_ComicManifest;
 }
 
 /** Клик по нарисованной аннотации в документе движка. */
@@ -80,6 +89,8 @@ export interface ReaderOpenCallbacks {
   navigateFootnotes?: () => boolean;
   onHistoryChange?: (canGoBack: boolean, canGoForward: boolean) => void;
   onAnnotationHit?: (hit: ReaderAnnotationHit) => void;
+  /** Переход к соседнему выпуску серии комиксов. */
+  onNavigateFile?: (fileId: string, publicationId?: string) => void;
 }
 
 /** Аннотация, переданная в renderer движка. */

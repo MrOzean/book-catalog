@@ -4,6 +4,7 @@
     "catalog": "Каталог",
     "authors": "Авторы",
     "series": "Серии",
+    "comics": "Комиксы",
     "reading": "Моё чтение",
     "admin": "Администрирование"
   },
@@ -291,7 +292,106 @@
     "saving": "Сохранение…",
     "offlineSaved": "Сохранено на этом устройстве",
     "offlineFallback": "Нет сети: показана карточка скачанной книги",
-    "read": "Читать"
+    "read": "Читать",
+    "comicSeries": "Серия комиксов",
+    "comicIssue": "Выпуск",
+    "comicPages": "Страниц"
+  },
+  "comics": {
+    "searchAria": "Поиск серий и по ComicInfo",
+    "searchIssuesAria": "Поиск по выпускам комиксов и манги",
+    "library": "Библиотека",
+    "publisher": "Издатель",
+    "loading": "Загружаем комиксы…",
+    "loadError": "Не удалось загрузить каталог комиксов.",
+    "offline": "Без сети каталог комиксов недоступен.",
+    "empty": "По заданным условиям ничего не найдено.",
+    "noCover": "Нет обложки",
+    "back": "К сериям",
+    "notFound": "Серия не найдена.",
+    "continueSeries": "Продолжить серию",
+    "readFromStart": "Читать с начала",
+    "progress": "Прочитано {{read}} из {{total}} страниц",
+    "missingIssues": "Отсутствуют выпуски: {{issues}}",
+    "issues": "Выпуски ({{count}})",
+    "issuesEmpty": "Выпусков нет.",
+    "volume": "Том",
+    "volumeNumber": "Том {{volume}}",
+    "pagesCount": "{{count}} стр.",
+    "issueRead": "Прочитано",
+    "view": {
+      "aria": "Режим каталога комиксов",
+      "series": "Серии",
+      "issues": "Выпуски"
+    },
+    "medium": {
+      "aria": "Тип издания",
+      "all": "Все",
+      "comic": "Комиксы",
+      "manga": "Манга"
+    },
+    "sort": {
+      "order": "Порядок",
+      "asc": "По возрастанию",
+      "desc": "По убыванию",
+      "relevance": "По релевантности",
+      "name": "Название серии",
+      "title": "Название выпуска",
+      "startingYear": "Год начала",
+      "updatedAt": "Дата обновления",
+      "createdAt": "Дата добавления"
+    },
+    "groups": {
+      "main": "Основные",
+      "metadata": "Метаданные ComicInfo",
+      "credits": "Создатели и мир"
+    },
+    "filter": {
+      "searchChip": "Поиск",
+      "year": "Год",
+      "yearMin": "Год от",
+      "yearMax": "Год до",
+      "publisher": "Издатель",
+      "imprint": "Импринт",
+      "ageRating": "Возрастной рейтинг",
+      "comicFormat": "Формат ComicInfo",
+      "storyArc": "Сюжетная арка",
+      "character": "Персонаж",
+      "team": "Команда",
+      "location": "Локация",
+      "writer": "Сценарист",
+      "artist": "Художник",
+      "inker": "Тушевщик",
+      "colorist": "Колорист",
+      "letterer": "Леттерер",
+      "editor": "Редактор",
+      "translator": "Переводчик",
+      "issueKind": "Вид выпуска",
+      "readingDirection": "Направление чтения",
+      "specialOnly": "Только спешлы и one-shot"
+    },
+    "enum": {
+      "issueKind": {
+        "regular": "Обычный",
+        "special": "Спешл",
+        "annual": "Ежегодник",
+        "one_shot": "Ваншот",
+        "tpb": "Том (TPB)",
+        "omnibus": "Омнибус",
+        "extra": "Дополнение",
+        "artbook": "Артбук"
+      },
+      "readingDirection": {
+        "ltr": "Слева направо",
+        "rtl": "Справа налево"
+      }
+    },
+    "issue": {
+      "chapter": "Глава {{chapter}}",
+      "volumeNumber": "Том {{volume}} · №{{number}}",
+      "number": "№{{number}}",
+      "untitled": "Без названия"
+    }
   },
   "downloads": {
     "title": "На устройстве",
@@ -323,6 +423,34 @@
     "settings": "Настройки чтения",
     "prevPage": "Предыдущая страница",
     "nextPage": "Следующая страница",
+    "comic": {
+      "flow": {
+        "title": "Режим чтения",
+        "paged": "Постранично",
+        "webtoon": "Вебтун"
+      },
+      "columns": {
+        "title": "Страниц в развороте",
+        "single": "1 страница",
+        "double": "2 страницы"
+      },
+      "direction": {
+        "title": "Направление",
+        "auto": "Авто",
+        "ltr": "Слева направо",
+        "rtl": "Справа налево"
+      },
+      "fit": {
+        "title": "Вписывание страницы",
+        "screen": "В экран",
+        "width": "По ширине",
+        "height": "По высоте",
+        "original": "Оригинал"
+      },
+      "pageLabel": "Стр. {{page}} / {{total}}{{name}}",
+      "pageAlt": "Страница {{page}}",
+      "nextIssue": "Следующий выпуск"
+    },
     "theme": {
       "title": "Тема",
       "light": "Светлая",

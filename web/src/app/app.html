@@ -29,6 +29,11 @@
           (click)="onMenuNavigate('/catalog/series')"
         >{{ 'nav.series' | transloco }}</a>
         <a
+          routerLink="/comics"
+          routerLinkActive="is-active"
+          (click)="onMenuNavigate('/comics')"
+        >{{ 'nav.comics' | transloco }}</a>
+        <a
           routerLink="/reading"
           routerLinkActive="is-active"
           (click)="onMenuNavigate('/reading')"
