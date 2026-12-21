@@ -44,6 +44,7 @@ const (
 	MsgPreviousPage      Message = "previous_page"
 	MsgNextPage          Message = "next_page"
 	MsgComics            Message = "comics"
+	MsgManga             Message = "manga"
 	MsgComicSeries       Message = "comic_series"
 	MsgPublishers        Message = "publishers"
 	MsgComicsSummary     Message = "comics_summary"
@@ -89,6 +90,7 @@ var catalogs = map[Lang]map[Message]string{
 		MsgPreviousPage:      "← Назад (стр. %d)",
 		MsgNextPage:          "Далее (стр. %d) →",
 		MsgComics:            "Комиксы",
+		MsgManga:             "Манга",
 		MsgComicSeries:       "Серии комиксов",
 		MsgPublishers:        "Издатели",
 		MsgComicsSummary:     "Комиксы и манга",
@@ -132,6 +134,7 @@ var catalogs = map[Lang]map[Message]string{
 		MsgPreviousPage:      "← Previous (page %d)",
 		MsgNextPage:          "Next (page %d) →",
 		MsgComics:            "Comics",
+		MsgManga:             "Manga",
 		MsgComicSeries:       "Comic series",
 		MsgPublishers:        "Publishers",
 		MsgComicsSummary:     "Comics and manga",

@@ -289,6 +289,22 @@ func run() error {
 	}()
 	logger.Info("search index opened", "path", filepath.Join(cfg.DataDir, "search", "publications.bleve"))
 	searchService := search.NewService(searchEngine, publicationStore, libraryStore)
+	comicSeriesIndex, comicSeriesIndexCreated, err := search.OpenComicSeriesIndex(
+		filepath.Join(cfg.DataDir, "search", "comics.bleve"),
+		publicationStore,
+	)
+	if err != nil {
+		return err
+	}
+	comicSearchService := search.NewComicSearchService(comicSeriesIndex, libraryStore, publicationStore)
+	defer func() {
+		if err := comicSearchService.Close(); err != nil {
+			logger.Error("close comic series search service", "error", err)
+		}
+	}()
+	// Первичное наполнение или миграция схемы индекса серий идёт в фоне
+	// внутри сервиса, не блокируя запуск HTTP-сервера и импорт.
+	comicSearchService.StartInitialSync(comicSeriesIndexCreated)
 	genresService.SetIndexUpdater(searchService.PublicationsChanged)
 	// Старый индекс без точных полей ранжирования требует полного пересоздания
 	// (как и backfill жанров): запускаем один фоновый reindex.
@@ -345,9 +361,9 @@ func run() error {
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
-		comics.Scanner{States: publicationStore},
+		comics.Scanner{States: publicationStore, Workers: cfg.ComicScanWorkers},
 		importing.OSINPXScanner{},
-		searchService,
+		librarySearchSyncer{libraries: libraryStore, publications: searchService, comics: comicSearchService},
 	)
 	// Фоновая приборка staging-поколений, оставшихся от прерванных импортов
 	// (падение процесса): чанкованный импорт коммитит порциями, поэтому
@@ -377,12 +393,14 @@ func run() error {
 	readingStateService := reading.NewService(
 		readingStore,
 		readingStore,
-		searchService,
+		search.MultiReadChangeNotifier{searchService, comicSearchService},
 		cfg.ReadingSessionGap,
 	)
-	// Проекция «прочитано» обслуживает персональный фильтр поиска hideRead:
-	// read-set для SQLite-browse и декорация readUsers при индексации.
+	// Проекция «прочитано» обслуживает персональные фильтры hideRead и
+	// readingStatus: read-set для SQLite-browse и декорация документов
+	// выпусков и серий комиксов при индексации.
 	searchService.SetReadSetProvider(readingStateService)
+	comicSearchService.SetReadSetProvider(readingStateService)
 
 	// Cursor-based синхронизация личных данных (M3): журнал sync_journal
 	// пишется в транзакциях readingsqlite/userssqlite, push идёт через те же
@@ -455,23 +473,28 @@ func run() error {
 	)
 	opdsService.SetReading(readingStateService)
 	opdsService.SetComicSeries(publicationStore)
+	opdsService.SetComicSeriesSearch(comicSearchService)
 
 	webUI, err := webui.Handler()
 	if err != nil {
 		return fmt.Errorf("load embedded web UI: %w", err)
 	}
 
+	comicService := comicsservice.NewService(publicationStore, contentService, readingStateService)
+	comicService.SetSeriesSearch(comicSearchService)
+	comicService.SetIssueSearch(searchService)
+
 	server := &http.Server{
 		Addr: cfg.Address(),
 		Handler: httpserver.New(logger, httpserver.Dependencies{
 			Catalog:              catalogService,
 			Importer:             importer,
-			Search:               searchService,
+			Search:               unifiedSearchService{Service: searchService, comics: comicSearchService},
 			Content:              contentService,
 			Origin:               contentService,
 			Covers:               coverService,
 			BookImages:           bookImagesService,
-			Comics:               comicsservice.NewService(publicationStore, contentService, readingStateService),
+			Comics:               comicService,
 			ComicPages:           contentService,
 			Maintenance:          maintenanceService,
 			ReadingState:         readingStateService,
@@ -535,4 +558,44 @@ func run() error {
 		}
 		return fmt.Errorf("HTTP server: %w", err)
 	}
+}
+
+// librarySearchSyncer синхронизирует после импорта и книжный индекс Bleve,
+// и — для библиотек kind=comics — отдельный индекс комиксных серий.
+type librarySearchSyncer struct {
+	libraries    catalog.LibraryRepository
+	publications importing.SearchSync
+	comics       importing.SearchSync
+}
+
+func (s librarySearchSyncer) SyncLibrary(ctx context.Context, libraryID uuid.UUID) error {
+	if err := s.publications.SyncLibrary(ctx, libraryID); err != nil {
+		return err
+	}
+	library, err := s.libraries.Get(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	if library.Kind != catalog.LibraryKindComics {
+		return nil
+	}
+	return s.comics.SyncLibrary(ctx, libraryID)
+}
+
+// unifiedSearchService объединяет админскую реиндексацию книжного индекса и
+// индекса серий комиксов в одной фоновой задаче search.reindex.
+type unifiedSearchService struct {
+	*search.Service
+	comics *search.ComicSearchService
+}
+
+func (service unifiedSearchService) Reindex(ctx context.Context, request search.ReindexRequest) (search.ReindexResult, error) {
+	result, err := service.Service.Reindex(ctx, request)
+	if err != nil {
+		return result, err
+	}
+	if _, err := service.comics.Reindex(ctx, request); err != nil {
+		return result, fmt.Errorf("reindex comic series: %w", err)
+	}
+	return result, nil
 }

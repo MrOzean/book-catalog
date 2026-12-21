@@ -26,7 +26,12 @@ const (
 	DefaultMaxPageBytes      = 128 << 20 // 128 МБ на распакованную страницу
 	DefaultMaxTotalPageBytes = 4 << 30   // 4 ГБ суммарного распакованного объёма
 	DefaultMaxImagePixels    = 100000000 // 100 мегапикселей на страницу
-	maxImageHeaderBytes      = 256 << 10 // достаточно для EXIF + SOF JPEG
+	// maxImageHeaderBytes — быстрый заголовок: PNG/WebP/BMP/AVIF и типичный
+	// JPEG (SOF до EXIF-миниатюр) читаются за один сетевой запрос.
+	maxImageHeaderBytes = 16 << 10
+	// maxImageHeaderExtendedBytes — запасной лимит для JPEG с крупным
+	// EXIF/ICC-профилем, из-за которого маркер SOF лежит дальше 16 КБ.
+	maxImageHeaderExtendedBytes = 256 << 10
 )
 
 // ErrArchiveLimitExceeded — архив превысил один из лимитов безопасности.
@@ -128,11 +133,27 @@ func IndexArchive(archive archives.Archive, limits Limits) (*PageIndex, error) {
 		if entry.Size > limits.MaxPageBytes {
 			return fmt.Errorf("%w: page %q size %d > %d", ErrArchiveLimitExceeded, name, entry.Size, limits.MaxPageBytes)
 		}
+		if isNonImageExtension(name) {
+			// Не открываем поток текстовых/служебных записей: на сетевых
+			// библиотеках каждое чтение — лишний round-trip, а страницами
+			// .txt/.nfo/.xml всё равно не являются.
+			return nil
+		}
 		header, err := io.ReadAll(io.LimitReader(reader, maxImageHeaderBytes))
 		if err != nil {
 			return fmt.Errorf("read page header %q: %w", name, err)
 		}
-		width, height, format, ok := sniffImage(header)
+		width, height, format, ok, truncatedJPEG := sniffImage(header)
+		if truncatedJPEG && int64(len(header)) >= maxImageHeaderBytes {
+			// Маркер SOF JPEG за крупным EXIF/ICC: дочитываем хвост
+			// заголовка только для этого редкого случая, а не для всех страниц.
+			extra, err := io.ReadAll(io.LimitReader(reader, maxImageHeaderExtendedBytes-int64(len(header))))
+			if err != nil {
+				return fmt.Errorf("read extended page header %q: %w", name, err)
+			}
+			header = append(header, extra...)
+			width, height, format, ok, _ = sniffImage(header)
+		}
 		if !ok {
 			// Служебные/текстовые файлы (.txt, .nfo, .xml, посторонние
 			// файлы) не считаются страницами.
@@ -188,6 +209,18 @@ func IsSystemEntry(name string) bool {
 	return isSystemEntry(name)
 }
 
+// isNonImageExtension отсекает записи, которые заведомо не могут быть
+// растровой страницей. Неизвестные и безрасширительные имена всё равно
+// проверяются по сигнатуре (в коллекциях встречаются страницы без .jpg).
+func isNonImageExtension(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".txt", ".nfo", ".xml", ".json", ".ini", ".url", ".html", ".htm", ".md":
+		return true
+	default:
+		return false
+	}
+}
+
 func isSystemEntry(name string) bool {
 	parts := strings.Split(name, "/")
 	for _, part := range parts {
@@ -210,39 +243,41 @@ func isSystemEntry(name string) bool {
 }
 
 // sniffImage определяет формат и размеры изображения по заголовку без
-// декодирования полного растра. Возвращает ok=false для не-изображений.
-func sniffImage(header []byte) (width, height int, format string, ok bool) {
+// декодирования полного растра. Возвращает ok=false для не-изображений и
+// truncatedJPEG=true, если это JPEG, но SOF-маркер не поместился в буфер
+// (нужно дочитать заголовок до maxImageHeaderExtendedBytes).
+func sniffImage(header []byte) (width, height int, format string, ok, truncatedJPEG bool) {
 	if len(header) < 10 {
-		return 0, 0, "", false
+		return 0, 0, "", false, false
 	}
 	switch {
 	case header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff:
 		cfg, _, err := image.DecodeConfig(bytes.NewReader(header))
 		if err != nil {
 			// Обрезанный заголовок (большой EXIF): формат всё равно JPEG.
-			return 0, 0, "jpg", true
+			return 0, 0, "jpg", true, true
 		}
-		return cfg.Width, cfg.Height, "jpg", true
+		return cfg.Width, cfg.Height, "jpg", true, false
 	case bytes.HasPrefix(header, []byte("\x89PNG\r\n\x1a\n")):
 		cfg, _, err := image.DecodeConfig(bytes.NewReader(header))
 		if err != nil {
-			return 0, 0, "png", true
+			return 0, 0, "png", true, false
 		}
-		return cfg.Width, cfg.Height, "png", true
+		return cfg.Width, cfg.Height, "png", true, false
 	case bytes.HasPrefix(header, []byte("GIF87a")) || bytes.HasPrefix(header, []byte("GIF89a")):
 		cfg, _, err := image.DecodeConfig(bytes.NewReader(header))
 		if err != nil {
-			return 0, 0, "gif", true
+			return 0, 0, "gif", true, false
 		}
-		return cfg.Width, cfg.Height, "gif", true
+		return cfg.Width, cfg.Height, "gif", true, false
 	case len(header) >= 30 && string(header[:4]) == "RIFF" && string(header[8:12]) == "WEBP":
 		w, h := parseWebPSize(header)
-		return w, h, "webp", true
+		return w, h, "webp", true, false
 	case len(header) >= 24 && string(header[4:8]) == "ftyp":
 		brand := string(header[8:12])
 		if brand == "avif" || brand == "avis" || brand == "mif1" {
 			w, h := parseBMFFImageSize(header)
-			return w, h, "avif", true
+			return w, h, "avif", true, false
 		}
 	case len(header) >= 26 && string(header[:2]) == "BM":
 		w := int(int32(binary.LittleEndian.Uint32(header[18:22])))
@@ -250,9 +285,9 @@ func sniffImage(header []byte) (width, height int, format string, ok bool) {
 		if h < 0 {
 			h = -h
 		}
-		return w, h, "bmp", true
+		return w, h, "bmp", true, false
 	}
-	return 0, 0, "", false
+	return 0, 0, "", false, false
 }
 
 // parseWebPSize извлекает размеры из контейнеров VP8 , VP8L и VP8X.

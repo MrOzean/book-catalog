@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -567,7 +568,8 @@ func isBrowseQuery(query catalog.PublicationQuery) bool {
 		query.YearMin == 0 &&
 		query.YearMax == 0 &&
 		query.Rating == 0 &&
-		query.RatingMin == 0
+		query.RatingMin == 0 &&
+		query.Comic.Empty()
 }
 
 // lookupFilterCache читает значение из кэша; просроченную запись удаляет.
@@ -622,6 +624,15 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 		catalog.FilterValueGenres,
 		catalog.FilterValueKeywords,
 		catalog.FilterValueFormats,
+		catalog.FilterValueComicMediums,
+		catalog.FilterValueComicPublishers,
+		catalog.FilterValueComicImprints,
+		catalog.FilterValueComicAgeRatings,
+		catalog.FilterValueComicFormats,
+		catalog.FilterValueComicStoryArcs,
+		catalog.FilterValueComicWriters,
+		catalog.FilterValueComicArtists,
+		catalog.FilterValueComicCharacters,
 	}
 	scopes := []uuid.UUID{libraryID, uuid.Nil}
 	if libraryID == uuid.Nil {
@@ -638,6 +649,11 @@ func (service *Service) warmFilterCache(libraryID uuid.UUID) {
 			}
 			page, err := service.engine.FilterValues(ctx, query)
 			if err != nil {
+				if errors.Is(err, ErrIndexSchemaMismatchComic) {
+					// Старый индекс ещё не перестроен: комиксные поля появятся
+					// после фонового Reindex, прогрев книжных полей не срываем.
+					continue
+				}
 				// Прогрев — оптимизация: его ошибки не ломают синхронизацию,
 				// первый реальный запрос просто выполнит фасет сам.
 				logger().WarnContext(ctx, "filter cache warmup aborted",

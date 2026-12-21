@@ -69,7 +69,7 @@ func WriteCBZ(ctx context.Context, archive archives.Archive, out io.Writer, limi
 		if err != nil {
 			return fmt.Errorf("read page header %q: %w", name, err)
 		}
-		width, height, format, ok := sniffImage(headerBytes)
+		width, height, format, ok, _ := sniffImage(headerBytes)
 		if !ok {
 			// Посторонние файлы (текст, служебные xml, битые данные) не переносим.
 			return nil

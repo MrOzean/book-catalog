@@ -3,6 +3,7 @@ package comics
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"bookcatalog/internal/catalog"
@@ -102,6 +103,41 @@ func TestParseFileRealWorldCases(t *testing.T) {
 			series:  "Real Series",
 			kind:    catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
 		},
+		{
+			name:    "onepunchman XX volume original",
+			profile: catalog.ParserProfileManga,
+			path:    "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch200 (245) [Japit Comics].zip",
+			series:  "Onepunchman", number: "200", title: "245",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "onepunchman XX volume v1 revision",
+			profile: catalog.ParserProfileManga,
+			path:    "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch200 (245) (v1) [Japit Comics].zip",
+			series:  "Onepunchman", number: "200", title: "245",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingRTL,
+		},
+		{
+			name:    "western trailing revision after number",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/Punisher/Punisher 001 v2.cbr",
+			series:  "Punisher", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "standalone graphic novel without number",
+			profile: catalog.ParserProfileComic,
+			path:    "Image Comics (rus)/Afar/Afar.cbr",
+			series:  "Afar", number: "", title: "Afar",
+			kind: catalog.ComicIssueOneShot, special: true, dir: catalog.ComicReadingLTR,
+		},
+		{
+			name:    "numbered volume folder inside special container",
+			profile: catalog.ParserProfileComic,
+			path:    "Marvel Universe/!!! Spider-Man (core titles)/!LS & OS/(1995-1996) Amazing Fantasy v1/Amazing Fantasy 001.cbr",
+			series:  "!!! Spider-Man (core titles)", volume: "1", number: "1",
+			kind: catalog.ComicIssueRegular, dir: catalog.ComicReadingLTR,
+		},
 	}
 
 	for _, tc := range cases {
@@ -135,6 +171,12 @@ func TestParseFileRealWorldCases(t *testing.T) {
 			if got.Unparsed != tc.unparsed {
 				t.Errorf("Unparsed = %v, want %v", got.Unparsed, tc.unparsed)
 			}
+			if strings.Contains(tc.name, "v1 revision") && got.Version != 1 {
+				t.Errorf("Version = %d, want 1", got.Version)
+			}
+			if strings.Contains(tc.name, "trailing revision") && (got.Version != 2 || got.Volume != "") {
+				t.Errorf("Version = %d, Volume = %q, want version 2 without volume", got.Version, got.Volume)
+			}
 		})
 	}
 }
@@ -158,5 +200,17 @@ func TestBuildSortKeyOrdering(t *testing.T) {
 	want := []string{"1", "2", "10", "11", "11a"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reading order = %v, want %v", got, want)
+	}
+}
+
+func TestBuildSortKeyOrdersRevisionsAfterOriginal(t *testing.T) {
+	original := ParseFile(catalog.ParserProfileManga, "S/S_Ch200 (245) [Team].zip", nil)
+	v1 := ParseFile(catalog.ParserProfileManga, "S/S_Ch200 (245) (v1) [Team].zip", nil)
+	v2 := ParseFile(catalog.ParserProfileManga, "S/S_Ch200 (245) (v2) [Team].zip", nil)
+	if original.Version != 0 || v1.Version != 1 || v2.Version != 2 {
+		t.Fatalf("versions = %d, %d, %d", original.Version, v1.Version, v2.Version)
+	}
+	if !(BuildSortKey(original) < BuildSortKey(v1) && BuildSortKey(v1) < BuildSortKey(v2)) {
+		t.Fatalf("unexpected sort order: %q, %q, %q", BuildSortKey(original), BuildSortKey(v1), BuildSortKey(v2))
 	}
 }

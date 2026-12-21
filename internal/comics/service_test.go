@@ -27,6 +27,12 @@ func (f fakeComicRepo) ListPublicationsByIDs(_ context.Context, ids []uuid.UUID)
 func (f fakeComicRepo) ListComicSeries(_ context.Context, _ catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error) {
 	return catalog.ComicSeriesPage{Items: []catalog.ComicSeries{f.series}, Total: 1}, nil
 }
+func (f fakeComicRepo) ListComicSeriesByIDs(_ context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error) {
+	if len(ids) == 0 || f.series.ID == uuid.Nil {
+		return nil, nil
+	}
+	return []catalog.ComicSeries{f.series}, nil
+}
 func (f fakeComicRepo) GetComicSeries(_ context.Context, _ uuid.UUID) (catalog.ComicSeries, error) {
 	return f.series, nil
 }
@@ -116,6 +122,37 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 	}
 	if len(manifest.Pages) != 2 {
 		t.Fatalf("pages = %d, want 2", len(manifest.Pages))
+	}
+}
+
+type fakeSeriesSearch struct {
+	ids   []uuid.UUID
+	total int
+}
+
+func (f fakeSeriesSearch) Search(_ context.Context, _ catalog.ComicSeriesQuery) ([]uuid.UUID, int, bool, error) {
+	return f.ids, f.total, false, nil
+}
+
+func (f fakeSeriesSearch) ListFilterValues(_ context.Context, _ catalog.FilterValueQuery) (catalog.FilterValuePage, error) {
+	return catalog.FilterValuePage{}, nil
+}
+
+func TestListSeriesUsesBleveForTextSearch(t *testing.T) {
+	seriesID := uuid.Must(uuid.NewV7())
+	coverID := uuid.Must(uuid.NewV7())
+	repo := fakeComicRepo{series: catalog.ComicSeries{
+		ID: seriesID, Name: "Berserk", CoverFileID: &coverID,
+	}}
+	service := NewService(repo, nil, nil)
+	service.SetSeriesSearch(fakeSeriesSearch{ids: []uuid.UUID{seriesID}, total: 1})
+
+	page, err := service.ListSeries(context.Background(), catalog.ComicSeriesQuery{Search: "bers", PageSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != seriesID || page.Total != 1 {
+		t.Fatalf("unexpected Bleve series page: %+v", page)
 	}
 }
 

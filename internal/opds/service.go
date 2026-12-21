@@ -109,8 +109,14 @@ type Searcher interface {
 // ComicSeriesStore — чтение комиксных серий и их выпусков (M5).
 type ComicSeriesStore interface {
 	ListComicSeries(ctx context.Context, query catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error)
+	ListComicSeriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error)
 	GetComicSeries(ctx context.Context, id uuid.UUID) (catalog.ComicSeries, error)
 	ListComicSeriesIssues(ctx context.Context, seriesID uuid.UUID) ([]catalog.Publication, error)
+}
+
+// ComicSeriesSearcher — поисковый сервис серий для OPDS-листинга.
+type ComicSeriesSearcher interface {
+	Search(ctx context.Context, query catalog.ComicSeriesQuery) ([]uuid.UUID, int, bool, error)
 }
 
 // GenreStore — справочник жанров для локализованных названий.
@@ -129,15 +135,16 @@ type Options struct {
 
 // Service строит OPDS-ленты и записи поверх каталога.
 type Service struct {
-	libraries    LibraryStore
-	publications PublicationStore
-	search       Searcher
-	genres       GenreStore
-	reading      ReadingStore
-	comicSeries  ComicSeriesStore
-	baseURL      string
-	defaultLang  i18n.Lang
-	now          func() time.Time
+	libraries         LibraryStore
+	publications      PublicationStore
+	search            Searcher
+	genres            GenreStore
+	reading           ReadingStore
+	comicSeries       ComicSeriesStore
+	comicSeriesSearch ComicSeriesSearcher
+	baseURL           string
+	defaultLang       i18n.Lang
+	now               func() time.Time
 }
 
 // SetReading подключает персональные ленты чтения (прогресс, статусы, полки,
@@ -149,6 +156,11 @@ func (s *Service) SetReading(readingStore ReadingStore) {
 // SetComicSeries подключает навигацию по комиксным сериям (M5).
 func (s *Service) SetComicSeries(store ComicSeriesStore) {
 	s.comicSeries = store
+}
+
+// SetComicSeriesSearch подключает поисковый сервис серий для ленты серий.
+func (s *Service) SetComicSeriesSearch(searcher ComicSeriesSearcher) {
+	s.comicSeriesSearch = searcher
 }
 
 // NewService создаёт сервис OPDS.
@@ -585,27 +597,37 @@ func effectiveSort(sort, defaultSort string) string {
 	return defaultSort
 }
 
-// ComicRoot возвращает корневую навигационную ленту комиксов (M5).
+// ComicRoot возвращает корневую навигационную ленту комиксов (M5) с
+// разделением «Комиксы» и «Манга».
 func (s *Service) ComicRoot(_ context.Context, request Request) (Feed, error) {
 	lang := s.language(request.Language)
 	base := s.base(request)
 	prefix := request.prefix()
 	now := opdsStaticUpdated
 	acqType := request.feedMediaType(FeedKindAcquisition)
-	feed := s.newFeed(base, prefix+"/comics", i18n.Text(lang, i18n.MsgComics), FeedKindNavigation, request, now)
+	feed := s.newFeed(base, request.withMedium(prefix+"/comics"), request.comicsTitle(lang), FeedKindNavigation, request, now)
 	feed.Entries = []Entry{
-		s.navEntry(base, base+prefix+"/comics/new", i18n.Text(lang, i18n.MsgNewArrivals),
+		s.navEntry(base, base+request.withMedium(prefix+"/comics/new"), i18n.Text(lang, i18n.MsgNewArrivals),
 			i18n.Text(lang, i18n.MsgRecentlyAdded),
 			RelSortNew, acqType, now),
-		s.navEntry(base, base+prefix+"/comics/titles", i18n.Text(lang, i18n.MsgTitles),
+		s.navEntry(base, base+request.withMedium(prefix+"/comics/titles"), i18n.Text(lang, i18n.MsgTitles),
 			i18n.Text(lang, i18n.MsgAllByTitle),
 			RelSubsection, acqType, now),
 	}
 	if s.comicSeries != nil {
-		feed.Entries = append(feed.Entries, s.navEntry(base, base+prefix+"/comics/series",
+		feed.Entries = append(feed.Entries, s.navEntry(base, base+request.withMedium(prefix+"/comics/series"),
 			i18n.Text(lang, i18n.MsgComicSeries),
-			i18n.Text(lang, i18n.MsgComicsSummary),
+			request.comicsTitle(lang),
 			RelSubsection, request.feedMediaType(FeedKindNavigation), now))
+	}
+	if request.Medium == "" {
+		for _, medium := range []catalog.ComicMedium{catalog.ComicMediumComic, catalog.ComicMediumManga} {
+			subRequest := request
+			subRequest.Medium = medium
+			title := subRequest.comicsTitle(lang)
+			feed.Entries = append(feed.Entries, s.navEntry(base, base+subRequest.withMedium(prefix+"/comics"),
+				title, title, RelSubsection, request.feedMediaType(FeedKindNavigation), now))
+		}
 	}
 	return feed, nil
 }
@@ -622,16 +644,44 @@ func (s *Service) ComicSeriesList(ctx context.Context, request Request) (Feed, e
 	if err != nil {
 		return Feed{}, err
 	}
-	pageResult, err := s.comicSeries.ListComicSeries(ctx, catalog.ComicSeriesQuery{
+	query := catalog.ComicSeriesQuery{
 		Page:     page,
 		PageSize: pageSize,
-	})
-	if err != nil {
-		return Feed{}, err
+		Medium:   request.Medium,
+	}
+	var pageResult catalog.ComicSeriesPage
+	if s.comicSeriesSearch != nil {
+		if err := catalog.NormalizeComicSeriesQuery(&query); err != nil {
+			return Feed{}, err
+		}
+		ids, total, hasMore, err := s.comicSeriesSearch.Search(ctx, query)
+		if err != nil {
+			return Feed{}, err
+		}
+		series, err := s.comicSeries.ListComicSeriesByIDs(ctx, ids)
+		if err != nil {
+			return Feed{}, err
+		}
+		byID := make(map[uuid.UUID]catalog.ComicSeries, len(series))
+		for _, item := range series {
+			byID[item.ID] = item
+		}
+		ordered := make([]catalog.ComicSeries, 0, len(ids))
+		for _, id := range ids {
+			if item, ok := byID[id]; ok {
+				ordered = append(ordered, item)
+			}
+		}
+		pageResult = catalog.ComicSeriesPage{Items: ordered, Page: page, PageSize: pageSize, HasMore: hasMore, Total: total}
+	} else {
+		pageResult, err = s.comicSeries.ListComicSeries(ctx, query)
+		if err != nil {
+			return Feed{}, err
+		}
 	}
 	path := prefix + "/comics/series"
 	mediaType := request.feedMediaType(FeedKindAcquisition)
-	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgComicSeries), FeedKindNavigation, request, opdsStaticUpdated)
+	feed := s.newFeed(base, request.withMedium(path), i18n.Text(lang, i18n.MsgComicSeries)+" — "+request.comicsTitle(lang), FeedKindNavigation, request, opdsStaticUpdated)
 	feed.Entries = make([]Entry, 0, len(pageResult.Items))
 	for _, series := range pageResult.Items {
 		summary := series.Publisher
@@ -642,9 +692,10 @@ func (s *Service) ComicSeriesList(ctx context.Context, request Request) (Feed, e
 			series.Name, summary, RelSubsection, mediaType, series.UpdatedAt))
 	}
 	feed.Updated = latestUpdated(feed.Entries)
-	s.addPaging(&feed, base, path, page, pageSize, pageResult.HasMore, nil, request.feedMediaType(FeedKindNavigation))
+	extra := request.mediumValues()
+	s.addPaging(&feed, base, path, page, pageSize, pageResult.HasMore, extra, request.feedMediaType(FeedKindNavigation))
 	if request.NavigationPagingEntries {
-		s.addNavigationPaging(&feed, base, path, page, pageSize, pageResult.HasMore, lang, nil, mediaType)
+		s.addNavigationPaging(&feed, base, path, page, pageSize, pageResult.HasMore, lang, extra, mediaType)
 	}
 	return feed, nil
 }
@@ -698,6 +749,9 @@ func (s *Service) NewFeed(ctx context.Context, request Request) (Feed, error) {
 		Page:         page,
 		PageSize:     pageSize,
 	}
+	if request.Kind == catalog.LibraryKindComics && request.Medium != "" {
+		query.Comic.Mediums = []catalog.ComicMedium{request.Medium}
+	}
 	applyFacetQuery(&query, format, facetSort, "new")
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		return Feed{}, err
@@ -707,12 +761,16 @@ func (s *Service) NewFeed(ctx context.Context, request Request) (Feed, error) {
 		return Feed{}, err
 	}
 	path := request.prefix() + "/new"
+	title := i18n.Text(lang, i18n.MsgNewArrivals)
 	if request.Kind == catalog.LibraryKindComics {
 		path = request.prefix() + "/comics/new"
+		if request.Medium != "" {
+			title += " — " + request.comicsTitle(lang)
+		}
 	}
 	mediaType := request.feedMediaType(FeedKindAcquisition)
-	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgNewArrivals), FeedKindAcquisition, request, opdsStaticUpdated)
-	extra := facetQuery(format, facetSort, nil)
+	feed := s.newFeed(base, request.withMedium(path), title, FeedKindAcquisition, request, opdsStaticUpdated)
+	extra := facetQuery(format, facetSort, request.mediumValues())
 	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType, request.Kind)
 	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {
@@ -742,6 +800,9 @@ func (s *Service) TitlesFeed(ctx context.Context, request Request) (Feed, error)
 		Page:         page,
 		PageSize:     pageSize,
 	}
+	if request.Kind == catalog.LibraryKindComics && request.Medium != "" {
+		query.Comic.Mediums = []catalog.ComicMedium{request.Medium}
+	}
 	applyFacetQuery(&query, format, facetSort, "title")
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		return Feed{}, err
@@ -751,12 +812,16 @@ func (s *Service) TitlesFeed(ctx context.Context, request Request) (Feed, error)
 		return Feed{}, err
 	}
 	path := request.prefix() + "/titles"
+	title := i18n.Text(lang, i18n.MsgTitles)
 	if request.Kind == catalog.LibraryKindComics {
 		path = request.prefix() + "/comics/titles"
+		if request.Medium != "" {
+			title += " — " + request.comicsTitle(lang)
+		}
 	}
 	mediaType := request.feedMediaType(FeedKindAcquisition)
-	feed := s.newFeed(base, path, i18n.Text(lang, i18n.MsgTitles), FeedKindAcquisition, request, opdsStaticUpdated)
-	extra := facetQuery(format, facetSort, nil)
+	feed := s.newFeed(base, request.withMedium(path), title, FeedKindAcquisition, request, opdsStaticUpdated)
+	extra := facetQuery(format, facetSort, request.mediumValues())
 	s.addFacets(&feed, base, path, nil, format, facetSort, true, lang, mediaType, request.Kind)
 	feed.Entries, err = s.buildEntries(ctx, lang, base, result.Items, request)
 	if err != nil {

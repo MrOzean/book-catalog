@@ -387,6 +387,8 @@ func (s *Server) routes() {
 	}
 	if s.deps.Comics != nil && s.deps.Users != nil {
 		s.mux.HandleFunc("GET /api/v1/comics/series", s.requireAuth(s.handleListComicSeries))
+		s.mux.HandleFunc("GET /api/v1/comics/issues", s.requireAuth(s.handleSearchComicIssues))
+		s.mux.HandleFunc("GET /api/v1/comics/filters", s.requireAuth(s.handleListComicFilters))
 		s.mux.HandleFunc("GET /api/v1/comics/publishers", s.requireAuth(s.handleListComicPublishers))
 		s.mux.HandleFunc("GET /api/v1/comics/series/detail", s.requireAuth(s.handleGetComicSeries))
 		s.mux.HandleFunc("GET /api/v1/comics/manifest", s.requireAuth(s.handleGetComicManifest))
@@ -887,6 +889,25 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			hideDuplicates	query	bool	false	"Скрыть дубликаты: одна запись на группу «название + язык + авторы»;"
 //	@Param			hideRead	query		bool		false	"Скрыть прочитанные текущим пользователем (статус done или fraction ≥ 0.98)"
 //	@Param			readingStatus	query		[]string	false	"Эффективный статус чтения (notstarted/want/reading/done); параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			medium		query		[]string	false	"Вид издания: comic или manga; параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			publisher	query		[]string	false	"Издатель ComicInfo (по подстроке); параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			imprint		query		[]string	false	"Импринт ComicInfo (по подстроке)"	collectionFormat(multi)
+//	@Param			ageRating	query		[]string	false	"Возрастной рейтинг ComicInfo"	collectionFormat(multi)
+//	@Param			comicFormat	query		[]string	false	"Формат ComicInfo (например, web, tpb)"	collectionFormat(multi)
+//	@Param			storyArc	query		[]string	false	"Сюжетная арка ComicInfo"	collectionFormat(multi)
+//	@Param			character	query		[]string	false	"Персонаж ComicInfo"	collectionFormat(multi)
+//	@Param			team		query		[]string	false	"Команда ComicInfo"	collectionFormat(multi)
+//	@Param			location	query		[]string	false	"Локация ComicInfo"	collectionFormat(multi)
+//	@Param			writer		query		[]string	false	"Сценарист ComicInfo"	collectionFormat(multi)
+//	@Param			artist		query		[]string	false	"Художник ComicInfo (Penciller или CoverArtist)"	collectionFormat(multi)
+//	@Param			inker		query		[]string	false	"Тушевщик ComicInfo"	collectionFormat(multi)
+//	@Param			colorist	query		[]string	false	"Колорист ComicInfo"	collectionFormat(multi)
+//	@Param			letterer	query		[]string	false	"Леттерер ComicInfo"	collectionFormat(multi)
+//	@Param			editor		query		[]string	false	"Редактор ComicInfo"	collectionFormat(multi)
+//	@Param			translator	query		[]string	false	"Переводчик ComicInfo"	collectionFormat(multi)
+//	@Param			issueKind	query		[]string	false	"Вид выпуска (regular/special/annual/one_shot/tpb/omnibus/extra/artbook)"	collectionFormat(multi)
+//	@Param			readingDirection	query	[]string	false	"Направление чтения (ltr/rtl)"	collectionFormat(multi)
+//	@Param			specialOnly	query		bool	false	"Только специальные выпуски и one-shot"
 //	@Success		200			{object}	catalog.PublicationPage
 //	@Failure		400			{object}	ErrorResponse
 //	@Failure		409			{object}	ErrorResponse
@@ -1405,11 +1426,32 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 		YearMax:          yearMax,
 		Rating:           rating,
 		RatingMin:        ratingMin,
-		Sort:             catalog.PublicationSort(queryValues.Get("sort")),
-		Order:            catalog.SortOrder(queryValues.Get("order")),
-		Page:             page,
-		PageSize:         pageSize,
-		Cursor:           cursor,
+		Comic: catalog.ComicIssueFilter{
+			Mediums:           comicMediumsFromStrings(queryValues["medium"]),
+			Publishers:        queryValues["publisher"],
+			Imprints:          queryValues["imprint"],
+			AgeRatings:        queryValues["ageRating"],
+			Formats:           queryValues["comicFormat"],
+			StoryArcs:         queryValues["storyArc"],
+			Characters:        queryValues["character"],
+			Teams:             queryValues["team"],
+			Locations:         queryValues["location"],
+			Writers:           queryValues["writer"],
+			Artists:           queryValues["artist"],
+			Inkers:            queryValues["inker"],
+			Colorists:         queryValues["colorist"],
+			Letterers:         queryValues["letterer"],
+			Editors:           queryValues["editor"],
+			Translators:       queryValues["translator"],
+			IssueKinds:        comicIssueKindsFromStrings(queryValues["issueKind"]),
+			ReadingDirections: comicReadingDirectionsFromStrings(queryValues["readingDirection"]),
+			SpecialOnly:       queryValues.Get("specialOnly") == "true",
+		},
+		Sort:     catalog.PublicationSort(queryValues.Get("sort")),
+		Order:    catalog.SortOrder(queryValues.Get("order")),
+		Page:     page,
+		PageSize: pageSize,
+		Cursor:   cursor,
 	}
 	if err := catalog.NormalizePublicationQuery(&query); err != nil {
 		var validationErr catalog.ValidationError
@@ -1421,6 +1463,39 @@ func parsePublicationQuery(w http.ResponseWriter, r *http.Request) (catalog.Publ
 		return catalog.PublicationQuery{}, false
 	}
 	return query, true
+}
+
+func comicMediumsFromStrings(values []string) []catalog.ComicMedium {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make([]catalog.ComicMedium, len(values))
+	for i, value := range values {
+		result[i] = catalog.ComicMedium(value)
+	}
+	return result
+}
+
+func comicIssueKindsFromStrings(values []string) []catalog.ComicIssueKind {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make([]catalog.ComicIssueKind, len(values))
+	for i, value := range values {
+		result[i] = catalog.ComicIssueKind(value)
+	}
+	return result
+}
+
+func comicReadingDirectionsFromStrings(values []string) []catalog.ComicReadingDirection {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make([]catalog.ComicReadingDirection, len(values))
+	for i, value := range values {
+		result[i] = catalog.ComicReadingDirection(value)
+	}
+	return result
 }
 
 // handleListGenerations возвращает историю импортов каталога.
@@ -1781,7 +1856,11 @@ func (s *Server) writeCatalogError(w http.ResponseWriter, err error, operation s
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
 		return
 	}
-	if errors.Is(err, search.ErrIndexSchemaMismatch) || errors.Is(err, search.ErrIndexSchemaMismatchReadUsers) {
+	if errors.Is(err, search.ErrIndexSchemaMismatch) ||
+		errors.Is(err, search.ErrIndexSchemaMismatchReadUsers) ||
+		errors.Is(err, search.ErrIndexSchemaMismatchReadingStatus) ||
+		errors.Is(err, search.ErrIndexSchemaMismatchComic) ||
+		errors.Is(err, search.ErrComicIndexSchemaMismatch) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}

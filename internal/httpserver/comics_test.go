@@ -37,6 +37,12 @@ func (f fakeComicService) GetManifest(_ context.Context, _, _ uuid.UUID) (catalo
 func (f fakeComicService) ListPublishers(_ context.Context, _ uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
 	return []catalog.ComicPublisherFacet{{Name: "Marvel", SeriesCount: 1, IssuesCount: 1}}, nil
 }
+func (f fakeComicService) ListFilterValues(_ context.Context, _ catalog.FilterValueQuery) (catalog.FilterValuePage, error) {
+	return catalog.FilterValuePage{}, nil
+}
+func (f fakeComicService) SearchIssues(_ context.Context, _ catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	return catalog.PublicationPage{}, nil
+}
 
 type fakeComicPages struct {
 	data []byte

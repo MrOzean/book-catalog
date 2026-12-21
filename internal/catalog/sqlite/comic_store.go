@@ -41,13 +41,16 @@ func upsertComicSeries(
 	}
 	var idBytes, createdAtRaw []byte
 	var createdAt string
+	// Серия остаётся мангой, если хотя бы один её выпуск определён как манга:
+	// ComicInfo.xml часто заполнен не во всех архивах серии, и пустой тег
+	// Manga у соседнего выпуска не должен сбрасывать тип серии в comic.
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO comic_series (
 			id, library_id, generation_id, source_key,
 			name, localized_name, sort_name, publisher, imprint, folder_path,
-			starting_year, summary, age_rating, language, deleted,
+			starting_year, summary, age_rating, language, medium, deleted,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		ON CONFLICT (library_id, source_key) DO UPDATE SET
 			generation_id = excluded.generation_id,
 			name = excluded.name,
@@ -63,6 +66,10 @@ func upsertComicSeries(
 			END,
 			age_rating = excluded.age_rating,
 			language = excluded.language,
+			medium = CASE
+				WHEN comic_series.medium = 'manga' OR excluded.medium = 'manga' THEN 'manga'
+				ELSE excluded.medium
+			END,
 			deleted = 0,
 			updated_at = excluded.updated_at
 		RETURNING id, created_at
@@ -81,6 +88,7 @@ func upsertComicSeries(
 		series.Summary,
 		series.AgeRating,
 		series.Language,
+		string(series.Medium),
 		formatTime(now),
 		formatTime(now),
 	).Scan(&idBytes, &createdAt)
@@ -120,10 +128,10 @@ func upsertComicMetadata(
 		INSERT INTO comic_publication_metadata (
 			publication_id, series_id, publisher, imprint,
 			volume, volume_sort, number, number_sort, chapter, chapter_sort,
-			issue_kind, is_special, format, story_arc, story_arc_number,
-			age_rating, page_count, reading_direction, sort_key,
+			version, issue_kind, is_special, format, story_arc, story_arc_number,
+			age_rating, page_count, reading_direction, medium, sort_key,
 			parser_version, comic_info_json, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (publication_id) DO UPDATE SET
 			series_id = excluded.series_id,
 			publisher = excluded.publisher,
@@ -134,6 +142,7 @@ func upsertComicMetadata(
 			number_sort = excluded.number_sort,
 			chapter = excluded.chapter,
 			chapter_sort = excluded.chapter_sort,
+			version = excluded.version,
 			issue_kind = excluded.issue_kind,
 			is_special = excluded.is_special,
 			format = excluded.format,
@@ -142,6 +151,7 @@ func upsertComicMetadata(
 			age_rating = excluded.age_rating,
 			page_count = excluded.page_count,
 			reading_direction = excluded.reading_direction,
+			medium = excluded.medium,
 			sort_key = excluded.sort_key,
 			parser_version = excluded.parser_version,
 			comic_info_json = excluded.comic_info_json,
@@ -157,6 +167,7 @@ func upsertComicMetadata(
 		meta.NumberSort,
 		meta.Chapter,
 		meta.ChapterSort,
+		meta.Version,
 		string(meta.IssueKind),
 		meta.IsSpecial,
 		meta.Format,
@@ -165,6 +176,7 @@ func upsertComicMetadata(
 		meta.AgeRating,
 		meta.PageCount,
 		string(meta.ReadingDirection),
+		string(meta.Medium),
 		meta.SortKey,
 		meta.ParserVersion,
 		meta.ComicInfoJSON,
@@ -252,8 +264,8 @@ func (store *PublicationStore) loadPublicationComicMetadata(
 		SELECT
 			m.publication_id, m.series_id, m.publisher, m.imprint,
 			m.volume, m.volume_sort, m.number, m.number_sort, m.chapter, m.chapter_sort,
-			m.issue_kind, m.is_special, m.format, m.story_arc, m.story_arc_number,
-			m.age_rating, m.page_count, m.reading_direction, m.sort_key,
+			m.version, m.issue_kind, m.is_special, m.format, m.story_arc, m.story_arc_number,
+			m.age_rating, m.page_count, m.reading_direction, m.medium, m.sort_key,
 			m.parser_version, m.comic_info_json
 		FROM comic_publication_metadata m
 		WHERE m.publication_id IN (`+placeholders+`)
@@ -269,12 +281,13 @@ func (store *PublicationStore) loadPublicationComicMetadata(
 			volumeSort, numberSort    sql.NullFloat64
 			chapterSort               sql.NullFloat64
 			issueKind, readingDir     string
+			medium                    string
 		)
 		if err := rows.Scan(
 			&pubIDBytes, &seriesIDBytes, &meta.Publisher, &meta.Imprint,
 			&meta.Volume, &volumeSort, &meta.Number, &numberSort, &meta.Chapter, &chapterSort,
-			&issueKind, &meta.IsSpecial, &meta.Format, &meta.StoryArc, &meta.StoryArcNumber,
-			&meta.AgeRating, &meta.PageCount, &readingDir, &meta.SortKey,
+			&meta.Version, &issueKind, &meta.IsSpecial, &meta.Format, &meta.StoryArc, &meta.StoryArcNumber,
+			&meta.AgeRating, &meta.PageCount, &readingDir, &medium, &meta.SortKey,
 			&meta.ParserVersion, &meta.ComicInfoJSON,
 		); err != nil {
 			return fmt.Errorf("scan comic metadata: %w", err)
@@ -305,6 +318,7 @@ func (store *PublicationStore) loadPublicationComicMetadata(
 		meta.PublicationID = pubID
 		meta.IssueKind = catalog.ComicIssueKind(issueKind)
 		meta.ReadingDirection = catalog.ComicReadingDirection(readingDir)
+		meta.Medium = catalog.ComicMedium(medium)
 		if pub, ok := byID[pubID]; ok {
 			pub.Comic = &meta
 		}
@@ -343,6 +357,10 @@ func (store *PublicationStore) ListComicSeries(
 		where += " AND s.publisher = ?"
 		args = append(args, p)
 	}
+	if query.Medium != "" {
+		where += " AND s.medium = ?"
+		args = append(args, string(query.Medium))
+	}
 
 	var total int
 	if err := store.db.Reader().QueryRowContext(ctx,
@@ -353,7 +371,8 @@ func (store *PublicationStore) ListComicSeries(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT s.id, s.library_id, s.source_key, s.name, s.localized_name, s.sort_name,
 			s.publisher, s.imprint, s.folder_path, s.starting_year, s.summary,
-			s.age_rating, s.language, s.created_at, s.updated_at
+			s.age_rating, s.language, s.medium, s.created_at, s.updated_at,
+			`+comicSeriesCoverFileSubquery+`
 		FROM comic_series s
 		`+where+`
 		ORDER BY s.sort_name, s.name, s.id
@@ -388,12 +407,87 @@ func (store *PublicationStore) ListComicSeries(
 	}, nil
 }
 
+// ListComicSeriesForIndex читает активные серии библиотеки порциями по
+// возрастанию ID (keyset) для индексации Bleve — без COUNT(*) и без
+// коррелированного подзапроса обложки на каждую строку.
+func (store *PublicationStore) ListComicSeriesForIndex(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	afterID uuid.UUID,
+	limit int,
+) ([]catalog.ComicSeries, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT s.id, s.library_id, s.source_key, s.name, s.localized_name, s.sort_name,
+			s.publisher, s.imprint, s.folder_path, s.starting_year, s.summary,
+			s.age_rating, s.language, s.medium, s.created_at, s.updated_at, NULL
+		FROM comic_series s
+		WHERE s.deleted = 0 AND s.library_id = ? AND s.id > ?
+		ORDER BY s.id
+		LIMIT ?
+	`, encodeUUID(libraryID), encodeUUID(afterID), limit)
+	if err != nil {
+		return nil, fmt.Errorf("query comic series for index: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]catalog.ComicSeries, 0, limit)
+	for rows.Next() {
+		series, err := scanComicSeries(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, series)
+	}
+	return items, rows.Err()
+}
+
+// ListComicSeriesByIDs загружает серии по списку ID (порядок не сохраняется —
+// вызывающий восстанавливает порядок выдачи поискового движка).
+func (store *PublicationStore) ListComicSeriesByIDs(
+	ctx context.Context,
+	ids []uuid.UUID,
+) ([]catalog.ComicSeries, error) {
+	if len(ids) == 0 {
+		return []catalog.ComicSeries{}, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = encodeUUID(id)
+	}
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT s.id, s.library_id, s.source_key, s.name, s.localized_name, s.sort_name,
+			s.publisher, s.imprint, s.folder_path, s.starting_year, s.summary,
+			s.age_rating, s.language, s.medium, s.created_at, s.updated_at,
+			`+comicSeriesCoverFileSubquery+`
+		FROM comic_series s
+		WHERE s.deleted = 0 AND s.id IN (`+sqlPlaceholders(len(ids))+`)
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query comic series by IDs: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]catalog.ComicSeries, 0, len(ids))
+	for rows.Next() {
+		series, err := scanComicSeries(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, series)
+	}
+	return items, rows.Err()
+}
+
 // GetComicSeries возвращает серию по UUID.
 func (store *PublicationStore) GetComicSeries(ctx context.Context, id uuid.UUID) (catalog.ComicSeries, error) {
 	series, err := scanComicSeries(store.db.Reader().QueryRowContext(ctx, `
 		SELECT s.id, s.library_id, s.source_key, s.name, s.localized_name, s.sort_name,
 			s.publisher, s.imprint, s.folder_path, s.starting_year, s.summary,
-			s.age_rating, s.language, s.created_at, s.updated_at
+			s.age_rating, s.language, s.medium, s.created_at, s.updated_at,
+			`+comicSeriesCoverFileSubquery+`
 		FROM comic_series s
 		WHERE s.id = ? AND s.deleted = 0
 	`, encodeUUID(id)))
@@ -447,6 +541,85 @@ func (store *PublicationStore) ListComicSeriesIssues(
 	return issues, nil
 }
 
+// ListComicSeriesIssueSummaries загружает метаданные выпусков сразу для
+// пачки серий (keyset-батч индексации Bleve), чтобы не открывать архивы и не
+// выполнять N+1 запросов по одной серии.
+func (store *PublicationStore) ListComicSeriesIssueSummaries(
+	ctx context.Context,
+	seriesIDs []uuid.UUID,
+) (map[uuid.UUID][]catalog.ComicSeriesIssueSummary, error) {
+	result := make(map[uuid.UUID][]catalog.ComicSeriesIssueSummary, len(seriesIDs))
+	if len(seriesIDs) == 0 {
+		return result, nil
+	}
+	args := make([]any, len(seriesIDs))
+	for i, id := range seriesIDs {
+		args[i] = encodeUUID(id)
+	}
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT
+			m.series_id, m.publication_id, m.medium, m.publisher, m.imprint,
+			m.age_rating, m.format, m.story_arc, m.volume, m.issue_kind, m.is_special,
+			m.reading_direction, m.comic_info_json,
+			p.genres, p.keywords,
+			CASE WHEN COALESCE(f.availability, '') = 'available' THEN 1 ELSE 0 END
+		FROM comic_publication_metadata m
+		JOIN publications p ON p.id = m.publication_id AND p.deleted = 0
+		LEFT JOIN media_files f ON f.publication_id = p.id AND f.generation_id = p.generation_id
+		WHERE m.series_id IN (`+sqlPlaceholders(len(seriesIDs))+`)
+		ORDER BY m.series_id, m.sort_key, p.id
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query comic series issue summaries: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			seriesIDBytes, pubIDBytes []byte
+			item                      catalog.ComicSeriesIssueSummary
+			medium, issueKind         string
+			readingDir                string
+			available                 bool
+			genresJSON, keywordsJSON  string
+		)
+		if err := rows.Scan(
+			&seriesIDBytes, &pubIDBytes, &medium, &item.Publisher, &item.Imprint,
+			&item.AgeRating, &item.Format, &item.StoryArc, &item.Volume, &issueKind, &item.IsSpecial,
+			&readingDir, &item.ComicInfoJSON,
+			&genresJSON, &keywordsJSON,
+			&available,
+		); err != nil {
+			return nil, fmt.Errorf("scan comic series issue summary: %w", err)
+		}
+		seriesID, err := decodeUUID(seriesIDBytes)
+		if err != nil {
+			return nil, err
+		}
+		publicationID, err := decodeUUID(pubIDBytes)
+		if err != nil {
+			return nil, err
+		}
+		item.SeriesID = seriesID
+		item.PublicationID = publicationID
+		item.Medium = catalog.ComicMedium(medium)
+		item.IssueKind = catalog.ComicIssueKind(issueKind)
+		item.ReadingDirection = catalog.ComicReadingDirection(readingDir)
+		item.Available = available
+		if item.Genres, err = decodeStringListJSON(genresJSON); err != nil {
+			return nil, fmt.Errorf("decode series issue genres: %w", err)
+		}
+		if item.Keywords, err = decodeStringListJSON(keywordsJSON); err != nil {
+			return nil, fmt.Errorf("decode series issue keywords: %w", err)
+		}
+		result[seriesID] = append(result[seriesID], item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate comic series issue summaries: %w", err)
+	}
+	return result, nil
+}
+
 // ListComicPublishers возвращает издателей комиксов с числом активных серий
 // и доступных выпусков.
 func (store *PublicationStore) ListComicPublishers(
@@ -486,20 +659,34 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// comicSeriesCoverFileSubquery — обложка серии: первый доступный файл выпуска
+// в порядке чтения. Используется списком и карточкой серии для UI.
+const comicSeriesCoverFileSubquery = `(
+	SELECT f.id
+	FROM comic_publication_metadata m
+	JOIN publications p ON p.id = m.publication_id AND p.deleted = 0
+	JOIN media_files f ON f.publication_id = p.id AND f.generation_id = p.generation_id
+	WHERE m.series_id = s.id AND f.availability = 'available'
+	ORDER BY m.sort_key, p.id
+	LIMIT 1
+)`
+
 func scanComicSeries(scanner rowScanner) (catalog.ComicSeries, error) {
 	var (
 		series       catalog.ComicSeries
 		idBytes      []byte
 		libraryBytes []byte
+		coverBytes   []byte
 		startingYear sql.NullInt64
 		createdAt    string
 		updatedAt    string
 	)
+	var medium string
 	if err := scanner.Scan(
 		&idBytes, &libraryBytes, &series.SourceKey, &series.Name, &series.LocalizedName,
 		&series.SortName, &series.Publisher, &series.Imprint, &series.FolderPath,
-		&startingYear, &series.Summary, &series.AgeRating, &series.Language,
-		&createdAt, &updatedAt,
+		&startingYear, &series.Summary, &series.AgeRating, &series.Language, &medium,
+		&createdAt, &updatedAt, &coverBytes,
 	); err != nil {
 		return catalog.ComicSeries{}, err
 	}
@@ -513,6 +700,14 @@ func scanComicSeries(scanner rowScanner) (catalog.ComicSeries, error) {
 	}
 	series.ID = id
 	series.LibraryID = libraryID
+	series.Medium = catalog.ComicMedium(medium)
+	if len(coverBytes) > 0 {
+		coverID, err := decodeUUID(coverBytes)
+		if err != nil {
+			return catalog.ComicSeries{}, err
+		}
+		series.CoverFileID = &coverID
+	}
 	if startingYear.Valid {
 		series.StartingYear = int(startingYear.Int64)
 	}

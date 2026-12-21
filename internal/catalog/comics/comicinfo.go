@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html/charset"
+
+	"bookcatalog/internal/catalog"
 )
 
 // MaxComicInfoBytes — максимальный размер ComicInfo.xml (2 МБ с запасом
@@ -172,24 +174,7 @@ func ParseComicInfo(reader io.Reader) (*ComicInfo, error) {
 // SplitCredits разбивает поле участников ComicInfo (обычно через запятую
 // или точку с запятой) в список имён без дубликатов.
 func SplitCredits(value string) []string {
-	fields := strings.FieldsFunc(value, func(r rune) bool {
-		return r == ',' || r == ';'
-	})
-	seen := make(map[string]struct{}, len(fields))
-	names := make([]string, 0, len(fields))
-	for _, field := range fields {
-		name := strings.TrimSpace(field)
-		if name == "" {
-			continue
-		}
-		key := strings.ToLower(name)
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		names = append(names, name)
-	}
-	return names
+	return catalog.SplitComicList(value)
 }
 
 // SplitTags разбивает Genre/Tags ComicInfo по запятым.

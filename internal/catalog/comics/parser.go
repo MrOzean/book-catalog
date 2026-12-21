@@ -25,12 +25,18 @@ type FileMatch struct {
 	NumberSort    *float64
 	Chapter       string
 	ChapterSort   *float64
-	IssueKind     catalog.ComicIssueKind
-	IsSpecial     bool
-	Title         string
-	Year          int
-	Unparsed      bool
-	ReadingDir    catalog.ComicReadingDirection
+	Version       int
+	// FileSeries — название серии/арки, извлечённое из имени файла до
+	// привязки к папке. Используется для различения спин-оффов в одной папке
+	// ('68 #1 vs '68 - Scars #1) при детекции дубликатов.
+	FileSeries string
+	IssueKind  catalog.ComicIssueKind
+	IsSpecial  bool
+	Title      string
+	Year       int
+	Unparsed   bool
+	ReadingDir catalog.ComicReadingDirection
+	Medium     catalog.ComicMedium
 }
 
 var (
@@ -48,6 +54,12 @@ var (
 	reTrailingNum   = regexp.MustCompile(`(?i)(?:^|[\s._\-])(\d+(?:\.\d+)?[a-z]?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?)(?:\s*\([^)]*\))*\s*$`)
 	reSpecialWord   = regexp.MustCompile(`(?i)\b(special|annual|extra|one[\s._\-]?shot|oneshot|tpb|omnibus|artbook|preview|double\s+shot)\b`)
 	reSeparators    = regexp.MustCompile(`[_\s./\\]+`)
+	// Маркеры ревизии выпуска: "(v1)", "(V2)", "(ver 2)" в скобках и
+	// суффикс после номера ("Series 001 v2", "Series Ch10 v1"). В отличие
+	// от "Series v2 001" (том 2), ревизия идёт строго после номера выпуска.
+	reParenVersion     = regexp.MustCompile(`(?i)^v(?:er(?:sion)?)?[\s._\-]*(\d+)$`)
+	reTrailingVersion  = regexp.MustCompile(`(?i)^(.+?\d(?:\.\d+)?[a-z]?)\s+v(?:er)?[\s._\-]*(\d+)$`)
+	reUnknownVolFolder = regexp.MustCompile(`(?i)(?:^|[\s._\-])(?:vol(?:ume)?|том)[\s._\-]*(?:x+|v?x+|\?+)(?:$|[\s._\-])`)
 )
 
 var specialWords = map[string]catalog.ComicIssueKind{
@@ -77,8 +89,11 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 	if isVolumeFolder && dir != "." {
 		seriesDir = path.Dir(dir)
 	}
-	if isSpecialContainer(path.Base(dir)) && dir != "." {
-		seriesDir = path.Dir(dir)
+	if isSpecialContainer(path.Base(seriesDir)) && seriesDir != "." {
+		// Проверяем именно seriesDir: внутри "!LS & OS" могла лежать папка
+		// тома ("(1995-1996) amazing fantasy v1"), иначе все такие папки
+		// схлопывались бы в фиктивную серию "!LS & OS".
+		seriesDir = path.Dir(seriesDir)
 	}
 
 	match := FileMatch{
@@ -86,6 +101,11 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 		ReadingDir: defaultReadingDirection(profile, info),
 		FolderPath: seriesDir,
 		Publisher:  publisher,
+	}
+	if info != nil {
+		match.Medium = catalog.ResolveComicMedium(profile, info.Manga, match.ReadingDir)
+	} else {
+		match.Medium = catalog.ResolveComicMedium(profile, "", match.ReadingDir)
 	}
 	if info != nil {
 		match.Publisher = firstNonEmpty(info.Publisher, publisher)
@@ -102,6 +122,15 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 		}
 	}
 	stem = reBracketTag.ReplaceAllString(stem, " ")
+
+	// Суффикс ревизии после номера ("Series 001 v2") снимаем до разбора
+	// тома/главы, чтобы "v2" не был ошибочно принят за том.
+	if m := reTrailingVersion.FindStringSubmatch(stem); m != nil {
+		if v, err := strconv.Atoi(m[2]); err == nil && v > 0 {
+			match.Version = v
+			stem = m[1]
+		}
+	}
 
 	// Маркеры главы, тома и номера извлекаем ДО очистки круглых скобок:
 	// буквенная глава манги может быть записана как "Chapter (O0)".
@@ -123,6 +152,10 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 		if kind, ok := matchSpecialKind(content); ok {
 			match.IssueKind = kind
 			match.IsSpecial = true
+		}
+		if v, ok := matchVersionString(content); ok {
+			match.Version = v
+			continue
 		}
 		if subtitle == "" {
 			subtitle = content
@@ -161,6 +194,7 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 
 	// Оставшийся префикс — название серии из имени файла.
 	fileSeries := cleanSeriesName(stem)
+	match.FileSeries = fileSeries
 	if match.IssueKind == catalog.ComicIssueOneShot || (match.IsSpecial && issueNumber.raw == "" && fileSeries != "") {
 		// Самостоятельный one-shot без номера: название файла без служебных
 		// слов является названием выпуска.
@@ -264,6 +298,14 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 		}
 	}
 
+	if match.Number == "" && match.IssueKind == catalog.ComicIssueRegular && !match.Unparsed {
+		// Файл без номера внутри папки серии — самостоятельный графический
+		// роман/one-shot/сборник ('68 (2007).cbz, '68 - Hardship.cbr, Afar.cbr).
+		// Это штатный выпуск вне основной нумерации, а не ошибка разбора.
+		match.IssueKind = catalog.ComicIssueOneShot
+		match.IsSpecial = true
+		match.Title = firstNonEmpty(match.Title, fileSeries, match.SeriesName)
+	}
 	match.Unparsed = match.Unparsed || (match.Number == "" && match.IssueKind == catalog.ComicIssueRegular)
 	if seriesDir == "." {
 		match.FolderPath = ""
@@ -288,6 +330,11 @@ func parseVolumeFolder(name string) (volumeFolderInfo, bool, bool) {
 	if v, sortVal, ok := matchVolString(rest); ok {
 		out.volume = v
 		out.volumeSort = sortVal
+		return out, false, true
+	}
+	if reUnknownVolFolder.MatchString(" " + rest + " ") {
+		// "Onepunchman_VolXX" — папка глав без выходных томов той же серии,
+		// а не самостоятельная серия "Onepunchman VolXX".
 		return out, false, true
 	}
 	if strings.EqualFold(strings.TrimSpace(rest), "Specials") || strings.EqualFold(strings.TrimSpace(rest), "!LS & OS") {
@@ -414,6 +461,15 @@ func matchSpecialKind(text string) (catalog.ComicIssueKind, bool) {
 	}
 	kind, ok := specialWords[strings.ToLower(m[1])]
 	return kind, ok
+}
+
+func matchVersionString(text string) (int, bool) {
+	m := reParenVersion.FindStringSubmatch(strings.TrimSpace(text))
+	if m == nil {
+		return 0, false
+	}
+	v, err := strconv.Atoi(m[1])
+	return v, err == nil && v > 0
 }
 
 func cleanSeriesName(value string) string {
@@ -553,10 +609,11 @@ func BuildSortKey(match FileMatch) string {
 	} else if match.IsSpecial {
 		num = 0
 	}
-	return fmt.Sprintf("%d:%015d:%015d:%s:%s",
+	return fmt.Sprintf("%d:%015d:%015d:%04d:%s:%s",
 		kindRank,
 		int64(vol*10000+0.5),
 		int64(num*10000+0.5),
+		match.Version,
 		match.Number,
 		match.Title,
 	)

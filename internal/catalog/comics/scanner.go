@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +20,27 @@ import (
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 )
+
+// Границы автоматического числа параллельных читателей архивов.
+const (
+	DefaultMinScanWorkers = 2
+	DefaultMaxScanWorkers = 8
+)
+
+// DefaultScanWorkers подбирает число параллельных читателей архивов по
+// числу ядер CPU (2..8). Сетевые/SMB-библиотеки упираются в latency
+// открытия и чтения заголовков, поэтому параллелизм даже на 2–4 ядрах
+// кратно ускоряет индексацию.
+func DefaultScanWorkers() int {
+	workers := runtime.NumCPU()
+	if workers < DefaultMinScanWorkers {
+		workers = DefaultMinScanWorkers
+	}
+	if workers > DefaultMaxScanWorkers {
+		workers = DefaultMaxScanWorkers
+	}
+	return workers
+}
 
 // PreviousComicState — состояние ранее проиндексированного архива:
 // позволяет не открывать неизменённый файл повторно.
@@ -39,6 +62,10 @@ type StateProvider interface {
 type Scanner struct {
 	Limits Limits
 	States StateProvider
+	// Workers — число параллельных читателей архивов; <= 0 выбирает
+	// DefaultScanWorkers(). Эмиссия публикаций и диагностики всегда идёт
+	// последовательно в порядке NaturalLess от координатора.
+	Workers int
 }
 
 type candidateFile struct {
@@ -166,171 +193,328 @@ func (s Scanner) Scan(
 		parsed = append(parsed, cand)
 	}
 
+	// Одна диагностика на коллизию названия серии, а не на каждый файл в
+	// папках (иначе большая коллекция с кроссоверами в двух разделах давала
+	// тысячи одинаковых предупреждений на каждом сканировании).
+	collidingNames := make([]string, 0, len(keysBySeriesName))
 	for seriesName, keys := range keysBySeriesName {
-		if len(keys) <= 1 {
-			continue
+		if len(keys) > 1 {
+			collidingNames = append(collidingNames, seriesName)
 		}
+	}
+	sort.Strings(collidingNames)
+	for _, seriesName := range collidingNames {
+		keys := keysBySeriesName[seriesName]
 		keyList := make([]string, 0, len(keys))
 		for k := range keys {
 			keyList = append(keyList, k)
 		}
 		sort.Strings(keyList)
-		for _, cand := range parsed {
-			if _, ok := keys[cand.match.SeriesKey]; !ok {
-				continue
-			}
-			if err := emitIssue(catalog.ScanIssue{
-				Path: cand.match.FolderPath,
-				Code: string(catalog.ScanIssueCodeParallelSeriesDir),
-				Message: fmt.Sprintf("series %q appears in parallel directories %v; kept separate",
-					seriesName, keyList),
-			}); err != nil {
-				return err
-			}
-			issues++
+		if err := emitIssue(catalog.ScanIssue{
+			Path: keyList[0],
+			Code: string(catalog.ScanIssueCodeParallelSeriesDir),
+			Message: fmt.Sprintf("series %q appears in parallel directories %v; kept separate",
+				seriesName, keyList),
+		}); err != nil {
+			return err
 		}
+		issues++
 	}
 
-	// Фаза 3: индексация новых/изменённых архивов и эмиссия публикаций.
-	// Сортировка по пути делает порядок коммитов и диагностики детерминированным.
+	// Фаза 3: параллельная индексация новых/изменённых архивов пулом воркеров.
+	// Сортировка по пути и упорядоченная эмиссия через reorder-буфер делают
+	// порядок коммитов, детекцию дубликатов и диагностики детерминированными.
 	sort.SliceStable(parsed, func(i, j int) bool {
 		return NaturalLess(parsed[i].relPath, parsed[j].relPath)
 	})
 
-	for _, cand := range parsed {
+	workers := s.Workers
+	if workers <= 0 {
+		workers = DefaultScanWorkers()
+	}
+	if workers > len(parsed) {
+		workers = len(parsed)
+	}
+	if workers > 0 {
+		phaseIssues, err := s.indexAndEmit(ctx, library, parsed, previous, limits, workers, seenIssueNumbers, emitPublication, emitIssue)
+		issues += phaseIssues
+		if err != nil {
+			return err
+		}
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		match := ParseFile(library.ParserProfile, cand.relPath, nil)
-		var comicInfo *ComicInfo
-		comicInfoJSON := "{}"
-		pageCount := 0
-		reused := false
-
-		if prev, ok := previous[cand.relPath]; ok &&
-			prev.ParserVersion == catalog.ComicParserVersion &&
-			prev.Size == cand.size &&
-			prev.Mtime.Equal(cand.mtime) {
-			reused = true
-			comicInfo = prev.ComicInfo
-			comicInfoJSON = prev.ComicInfoJSON
-			pageCount = prev.PageCount
-		} else {
-			archivePath := path.Join(library.RootPath, cand.relPath)
-			archive, err := archives.Open(archivePath)
-			if err != nil {
-				if err := emitIssue(catalog.ScanIssue{
-					Path:    cand.relPath,
-					Code:    string(catalog.ScanIssueCodeArchiveReadError),
-					Message: err.Error(),
-				}); err != nil {
-					return err
-				}
-				issues++
-				continue
-			}
-			index, err := IndexArchive(archive, limits)
-			_ = archive.Close()
-			if err != nil {
-				if err := emitIssue(catalog.ScanIssue{
-					Path:    cand.relPath,
-					Code:    string(catalog.ScanIssueCodeArchiveReadError),
-					Message: err.Error(),
-				}); err != nil {
-					return err
-				}
-				issues++
-				continue
-			}
-			pageCount = len(index.Pages)
-			comicInfo = index.ComicInfo
-			if len(index.Pages) == 0 {
-				if err := emitIssue(catalog.ScanIssue{
-					Path:    cand.relPath,
-					Code:    string(catalog.ScanIssueCodeNoPages),
-					Message: "archive contains no supported page images",
-				}); err != nil {
-					return err
-				}
-				issues++
-			}
-			for _, warning := range index.Warnings {
-				if err := emitIssue(catalog.ScanIssue{
-					Path:    cand.relPath,
-					Code:    string(catalog.ScanIssueCodeComicInfoParseError),
-					Message: warning,
-				}); err != nil {
-					return err
-				}
-				issues++
-			}
-			if comicInfo != nil {
-				data, err := json.Marshal(comicInfo)
-				if err != nil {
-					return fmt.Errorf("encode ComicInfo %q: %w", cand.relPath, err)
-				}
-				comicInfoJSON = string(data)
-			}
-		}
-
-		if comicInfo != nil {
-			match = ParseFile(library.ParserProfile, cand.relPath, comicInfo)
-		}
-		if match.Unparsed {
-			if err := emitIssue(catalog.ScanIssue{
-				Path:    cand.relPath,
-				Code:    string(catalog.ScanIssueCodeUnparsedFilename),
-				Message: "could not determine issue/chapter number or series mismatch",
-			}); err != nil {
-				return err
-			}
-			issues++
-		}
-		if comicInfo != nil && comicInfo.Series != "" &&
-			library.ParserProfile != catalog.ParserProfileComicVine &&
-			!strings.EqualFold(match.SeriesName, comicInfo.Series) {
-			if err := emitIssue(catalog.ScanIssue{
-				Path:    cand.relPath,
-				Code:    string(catalog.ScanIssueCodeMetadataDirConflict),
-				Message: fmt.Sprintf("ComicInfo series %q differs from folder series %q", comicInfo.Series, match.SeriesName),
-			}); err != nil {
-				return err
-			}
-			issues++
-		}
-
-		issueIdentity := fmt.Sprintf("%s|%s|%s", match.SeriesKey, match.Volume, match.Number)
-		if match.Number != "" && !match.IsSpecial {
-			if other, exists := seenIssueNumbers[issueIdentity]; exists {
-				if err := emitIssue(catalog.ScanIssue{
-					Path:    cand.relPath,
-					Code:    string(catalog.ScanIssueCodeDuplicateIssueNumber),
-					Message: fmt.Sprintf("duplicate issue number %s in series (already seen in %s)", match.Number, other),
-				}); err != nil {
-					return err
-				}
-				issues++
-			} else {
-				seenIssueNumbers[issueIdentity] = cand.relPath
-			}
-		}
-
-		publication := buildPublication(cand, match, comicInfo, comicInfoJSON, pageCount)
-		if err := emitPublication(publication); err != nil {
-			return err
-		}
-		if reused {
-			logger().Debug("reused unchanged comic archive index", "path", cand.relPath)
 		}
 	}
 
 	logger().Info("comic library scan finished",
 		"library_id", library.ID,
 		"files", len(parsed),
+		"workers", workers,
 		"issues", issues,
 		"duration", time.Since(startedAt),
 	)
 	return nil
+}
+
+// archiveIndexResult — результат чтения одного архива воркером. Колбэки
+// emit* из воркеров не вызываются: сессия импорта и счётчики диагностики
+// живут в координаторе.
+type archiveIndexResult struct {
+	index         int
+	cand          candidateFile
+	comicInfo     *ComicInfo
+	comicInfoJSON string
+	pageCount     int
+	reused        bool
+	readErr       error
+	noPages       bool
+	warnings      []string
+}
+
+// indexAndEmit запускает пул воркеров с ограниченным окном незавершённых
+// задач и передаёт результаты в координатор строго в порядке NaturalLess.
+// Возвращает число зафиксированных проблем сканирования.
+func (s Scanner) indexAndEmit(
+	ctx context.Context,
+	library catalog.Library,
+	parsed []candidateFile,
+	previous map[string]PreviousComicState,
+	limits Limits,
+	workers int,
+	seenIssueNumbers map[string]string,
+	emitPublication func(catalog.Publication) error,
+	emitIssue func(catalog.ScanIssue) error,
+) (int, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	window := workers * 4
+	if window < 8 {
+		window = 8
+	}
+	jobs := make(chan int, window)
+	results := make(chan archiveIndexResult, window)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				res := indexCandidate(ctx, library, index, parsed[index], previous, limits)
+				select {
+				case results <- res:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for index := range parsed {
+			select {
+			case jobs <- index:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	issues := 0
+	pending := make(map[int]archiveIndexResult, window)
+	next := 0
+	var fatalErr error
+
+	for res := range results {
+		if fatalErr != nil {
+			continue
+		}
+		pending[res.index] = res
+		for {
+			ready, ok := pending[next]
+			if !ok {
+				break
+			}
+			delete(pending, next)
+			count, err := emitIndexedArchive(ready, library.ParserProfile, seenIssueNumbers, emitPublication, emitIssue)
+			issues += count
+			next++
+			if err != nil {
+				fatalErr = err
+				cancel()
+				break
+			}
+		}
+	}
+	if fatalErr != nil {
+		// Отменяем воркеров и ждём завершения уже открытых архивов, чтобы
+		// не оставлять горутины и хэндлы файлов после ошибки записи в БД.
+		cancel()
+		return issues, fatalErr
+	}
+	if err := ctx.Err(); err != nil {
+		return issues, err
+	}
+	return issues, nil
+}
+
+func indexCandidate(
+	ctx context.Context,
+	library catalog.Library,
+	index int,
+	cand candidateFile,
+	previous map[string]PreviousComicState,
+	limits Limits,
+) archiveIndexResult {
+	res := archiveIndexResult{index: index, cand: cand, comicInfoJSON: "{}"}
+	if err := ctx.Err(); err != nil {
+		res.readErr = err
+		return res
+	}
+	if prev, ok := previous[cand.relPath]; ok &&
+		prev.ParserVersion == catalog.ComicParserVersion &&
+		prev.Size == cand.size &&
+		prev.Mtime.Equal(cand.mtime) {
+		res.reused = true
+		res.comicInfo = prev.ComicInfo
+		res.comicInfoJSON = prev.ComicInfoJSON
+		res.pageCount = prev.PageCount
+		return res
+	}
+
+	archivePath := path.Join(library.RootPath, cand.relPath)
+	archive, err := archives.Open(archivePath)
+	if err != nil {
+		res.readErr = err
+		return res
+	}
+	pageIndex, err := IndexArchive(archive, limits)
+	_ = archive.Close()
+	if err != nil {
+		res.readErr = err
+		return res
+	}
+	res.pageCount = len(pageIndex.Pages)
+	res.comicInfo = pageIndex.ComicInfo
+	res.noPages = len(pageIndex.Pages) == 0
+	res.warnings = pageIndex.Warnings
+	if res.comicInfo != nil {
+		data, err := json.Marshal(res.comicInfo)
+		if err != nil {
+			res.readErr = fmt.Errorf("encode ComicInfo: %w", err)
+			return res
+		}
+		res.comicInfoJSON = string(data)
+	}
+	return res
+}
+
+// emitIndexedArchive выполняет разбор метаданных, диагностику и эмиссию
+// одного проиндексированного архива из горутины координатора.
+func emitIndexedArchive(
+	res archiveIndexResult,
+	profile catalog.ParserProfile,
+	seenIssueNumbers map[string]string,
+	emitPublication func(catalog.Publication) error,
+	emitIssue func(catalog.ScanIssue) error,
+) (int, error) {
+	cand := res.cand
+	if res.readErr != nil {
+		if errors.Is(res.readErr, context.Canceled) {
+			return 0, res.readErr
+		}
+		err := emitIssue(catalog.ScanIssue{
+			Path:    cand.relPath,
+			Code:    string(catalog.ScanIssueCodeArchiveReadError),
+			Message: res.readErr.Error(),
+		})
+		return 1, err
+	}
+
+	issues := 0
+	if res.noPages {
+		if err := emitIssue(catalog.ScanIssue{
+			Path:    cand.relPath,
+			Code:    string(catalog.ScanIssueCodeNoPages),
+			Message: "archive contains no supported page images",
+		}); err != nil {
+			return issues, err
+		}
+		issues++
+	}
+	for _, warning := range res.warnings {
+		if err := emitIssue(catalog.ScanIssue{
+			Path:    cand.relPath,
+			Code:    string(catalog.ScanIssueCodeComicInfoParseError),
+			Message: warning,
+		}); err != nil {
+			return issues, err
+		}
+		issues++
+	}
+
+	match := ParseFile(profile, cand.relPath, res.comicInfo)
+	if match.Unparsed {
+		if err := emitIssue(catalog.ScanIssue{
+			Path:    cand.relPath,
+			Code:    string(catalog.ScanIssueCodeUnparsedFilename),
+			Message: "could not determine issue/chapter number or series mismatch",
+		}); err != nil {
+			return issues, err
+		}
+		issues++
+	}
+	if res.comicInfo != nil && res.comicInfo.Series != "" &&
+		profile != catalog.ParserProfileComicVine &&
+		!strings.EqualFold(match.SeriesName, res.comicInfo.Series) {
+		if err := emitIssue(catalog.ScanIssue{
+			Path:    cand.relPath,
+			Code:    string(catalog.ScanIssueCodeMetadataDirConflict),
+			Message: fmt.Sprintf("ComicInfo series %q differs from folder series %q", res.comicInfo.Series, match.SeriesName),
+		}); err != nil {
+			return issues, err
+		}
+		issues++
+	}
+
+	// Маркер ревизии ((v1), "001 v2") отличает обновлённую версию выпуска
+	// от настоящего дубликата: обе копии импортируются и идут подряд в
+	// порядке чтения, а предупреждение остаётся для одинаковых ревизий.
+	// Подсерии/спин-оффы в одной папке ('68 - Scars #1 vs '68 #1,
+	// American Jesus - Revelation #1 vs Chosen #1) тоже не дублируют друг друга.
+	subSeries := ""
+	if match.FileSeries != "" && !strings.EqualFold(match.FileSeries, match.SeriesName) {
+		subSeries = strings.ToLower(match.FileSeries)
+	}
+	issueIdentity := fmt.Sprintf("%s|%s|%s|%s|%d", match.SeriesKey, match.Volume, match.Number, subSeries, match.Version)
+	if match.Number != "" && !match.IsSpecial {
+		if other, exists := seenIssueNumbers[issueIdentity]; exists {
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    string(catalog.ScanIssueCodeDuplicateIssueNumber),
+				Message: fmt.Sprintf("duplicate issue number %s in series (already seen in %s)", match.Number, other),
+			}); err != nil {
+				return issues, err
+			}
+			issues++
+		} else {
+			seenIssueNumbers[issueIdentity] = cand.relPath
+		}
+	}
+
+	publication := buildPublication(cand, match, res.comicInfo, res.comicInfoJSON, res.pageCount)
+	if err := emitPublication(publication); err != nil {
+		return issues, err
+	}
+	if res.reused {
+		logger().Debug("reused unchanged comic archive index", "path", cand.relPath)
+	}
+	return issues, nil
 }
 
 func buildPublication(
@@ -368,6 +552,7 @@ func buildPublication(
 			Summary:       seriesSummary,
 			AgeRating:     ageRatingOf(info),
 			Language:      languageOf(info),
+			Medium:        match.Medium,
 		}
 		_ = seriesID
 	}
@@ -403,12 +588,14 @@ func buildPublication(
 		NumberSort:       match.NumberSort,
 		Chapter:          match.Chapter,
 		ChapterSort:      match.ChapterSort,
+		Version:          match.Version,
 		IssueKind:        match.IssueKind,
 		IsSpecial:        match.IsSpecial,
 		Format:           format,
 		AgeRating:        ageRatingOf(info),
 		PageCount:        pageCount,
 		ReadingDirection: match.ReadingDir,
+		Medium:           match.Medium,
 		SortKey:          BuildSortKey(match),
 		ParserVersion:    catalog.ComicParserVersion,
 		ComicInfoJSON:    comicInfoJSON,

@@ -5,6 +5,8 @@ package opds
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 	"time"
 
 	"bookcatalog/internal/catalog"
@@ -161,6 +163,42 @@ type Request struct {
 	V2 bool
 	// Kind ограничивает ленту типом библиотеки ("comics" для комиксных веток).
 	Kind catalog.LibraryKind
+	// Medium разделяет комиксные ленты на западные комиксы ("comic") и мангу
+	// ("manga"); пустое значение — все издания.
+	Medium catalog.ComicMedium
+}
+
+// mediumValues возвращает query-параметры пагинации с сохранением medium.
+func (request Request) mediumValues() url.Values {
+	if request.Medium == "" {
+		return nil
+	}
+	values := make(url.Values, 1)
+	values.Set("medium", string(request.Medium))
+	return values
+}
+
+// withMedium добавляет medium=… к пути ленты, если фильтр задан.
+func (request Request) withMedium(path string) string {
+	if request.Medium == "" {
+		return path
+	}
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + "medium=" + url.QueryEscape(string(request.Medium))
+}
+
+func (request Request) comicsTitle(lang i18n.Lang) string {
+	switch request.Medium {
+	case catalog.ComicMediumComic:
+		return i18n.Text(lang, i18n.MsgComics)
+	case catalog.ComicMediumManga:
+		return i18n.Text(lang, i18n.MsgManga)
+	default:
+		return i18n.Text(lang, i18n.MsgComicsSummary)
+	}
 }
 
 // prefix возвращает корневой путь каталога для текущей версии OPDS.

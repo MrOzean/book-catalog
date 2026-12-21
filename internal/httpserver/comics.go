@@ -21,6 +21,139 @@ type ComicService interface {
 	GetSeries(ctx context.Context, seriesID, userID uuid.UUID) (catalog.ComicSeriesDetail, error)
 	GetManifest(ctx context.Context, fileID, userID uuid.UUID) (catalog.ComicManifest, error)
 	ListPublishers(ctx context.Context, libraryID uuid.UUID) ([]catalog.ComicPublisherFacet, error)
+	ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error)
+	SearchIssues(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+}
+
+// handleSearchComicIssues возвращает страницу выпусков комиксов и манги.
+//
+//	@Summary		Поиск выпусков комиксов
+//	@Description	Ищет выпуски по названию серии, метаданным ComicInfo и статусам чтения (аналог /search/publications?kind=comics).
+//	@Tags			comics
+//	@Produce		json
+//	@Param			libraryId	query		[]string	false	"UUID комикс-библиотек"	collectionFormat(multi)
+//	@Param			query		query		string		false	"Поисковый запрос"
+//	@Param			medium		query		[]string	false	"Вид издания: comic или manga"	collectionFormat(multi)
+//	@Param			publisher	query		[]string	false	"Издатель ComicInfo"	collectionFormat(multi)
+//	@Param			imprint		query		[]string	false	"Импринт ComicInfo"	collectionFormat(multi)
+//	@Param			ageRating	query		[]string	false	"Возрастной рейтинг ComicInfo"	collectionFormat(multi)
+//	@Param			comicFormat	query		[]string	false	"Формат ComicInfo"	collectionFormat(multi)
+//	@Param			storyArc	query		[]string	false	"Сюжетная арка ComicInfo"	collectionFormat(multi)
+//	@Param			character	query		[]string	false	"Персонаж ComicInfo"	collectionFormat(multi)
+//	@Param			team		query		[]string	false	"Команда ComicInfo"	collectionFormat(multi)
+//	@Param			location	query		[]string	false	"Локация ComicInfo"	collectionFormat(multi)
+//	@Param			writer		query		[]string	false	"Сценарист ComicInfo"	collectionFormat(multi)
+//	@Param			artist		query		[]string	false	"Художник ComicInfo"	collectionFormat(multi)
+//	@Param			inker		query		[]string	false	"Тушевщик ComicInfo"	collectionFormat(multi)
+//	@Param			colorist	query		[]string	false	"Колорист ComicInfo"	collectionFormat(multi)
+//	@Param			letterer	query		[]string	false	"Леттерер ComicInfo"	collectionFormat(multi)
+//	@Param			editor		query		[]string	false	"Редактор ComicInfo"	collectionFormat(multi)
+//	@Param			translator	query		[]string	false	"Переводчик ComicInfo"	collectionFormat(multi)
+//	@Param			issueKind	query		[]string	false	"Вид выпуска"	collectionFormat(multi)
+//	@Param			readingDirection	query	[]string	false	"Направление чтения (ltr/rtl)"	collectionFormat(multi)
+//	@Param			specialOnly	query		bool	false	"Только специальные выпуски и one-shot"
+//	@Param			yearMin		query		int			false	"Минимальный год выпуска"	minimum(0)
+//	@Param			yearMax		query		int			false	"Максимальный год выпуска"	minimum(0)
+//	@Param			hideRead	query		bool		false	"Скрыть прочитанные выпуски"
+//	@Param			readingStatus	query	[]string	false	"Эффективный статус чтения (notstarted/want/reading/done)"	collectionFormat(multi)
+//	@Param			sort		query		string		false	"Поле сортировки"	Enums(id,title,createdAt,relevance)
+//	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
+//	@Param			page		query		int			false	"Номер страницы"	minimum(1)
+//	@Param			cursor		query		string		false	"Курсор продолжения"
+//	@Param			pageSize	query		int			false	"Размер страницы"	minimum(1)	maximum(200)
+//	@Success		200			{object}	catalog.PublicationPage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		409			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/comics/issues [get]
+func (s *Server) handleSearchComicIssues(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Comics == nil {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "comics service is not configured"})
+		return
+	}
+	query, ok := parsePublicationQuery(w, r)
+	if !ok {
+		return
+	}
+	hideRead, ok := parseReadingBool(w, r, "hideRead")
+	if !ok {
+		return
+	}
+	if hideRead || len(query.ReadingStatuses) > 0 {
+		if user, hasUser := userFromContext(r.Context()); hasUser {
+			query.HideRead = hideRead
+			query.ReaderID = user.ID
+		}
+	}
+	query.Kind = catalog.LibraryKindComics
+	page, err := s.deps.Comics.SearchIssues(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "search comic issues")
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// handleListComicFilters возвращает значения фасета серий комиксов.
+//
+//	@Summary		Фасеты серий комиксов
+//	@Description	Возвращает значения фильтра серий (comicPublishers, comicWriters, comicCharacters и др.) с учётом библиотеки.
+//	@Tags			comics
+//	@Produce		json
+//	@Param			field		query		string	true	"Поле фасета"	Enums(comicMediums,comicPublishers,comicImprints,comicAgeRatings,comicFormats,comicStoryArcs,comicCharacters,comicTeams,comicLocations,comicWriters,comicArtists,comicInkers,comicColorists,comicLetterers,comicEditors,comicTranslators,comicIssueKinds,comicReadingDirections)
+//	@Param			query		query		string	false	"Строка поиска значения"	maxlength(500)
+//	@Param			match		query		string	false	"Режим сопоставления"	Enums(contains,prefix)
+//	@Param			libraryId	query		string	false	"UUID библиотеки"
+//	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(2000)
+//	@Success		200			{object}	catalog.FilterValuePage
+//	@Failure		400			{object}	ErrorResponse
+//	@Failure		409			{object}	ErrorResponse
+//	@Failure		500			{object}	ErrorResponse
+//	@Router			/api/v1/comics/filters [get]
+func (s *Server) handleListComicFilters(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Comics == nil {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "comics service is not configured"})
+		return
+	}
+	queryValues := r.URL.Query()
+	query := catalog.FilterValueQuery{
+		Field:  catalog.FilterValueField(queryValues.Get("field")),
+		Search: queryValues.Get("query"),
+		Match:  catalog.FilterValueMatch(queryValues.Get("match")),
+	}
+	if query.Field == "" {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "field is required"})
+		return
+	}
+	if rawLibraryID := queryValues.Get("libraryId"); rawLibraryID != "" {
+		libraryID, err := uuid.Parse(rawLibraryID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "libraryId must be a valid UUID"})
+			return
+		}
+		query.LibraryID = libraryID
+	}
+	limit, err := parsePositiveQueryInt(queryValues.Get("limit"), 0)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "limit must be a positive integer"})
+		return
+	}
+	query.Limit = limit
+	if err := catalog.NormalizeFilterValueQuery(&query); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid comic filter value query"})
+		return
+	}
+	values, err := s.deps.Comics.ListFilterValues(r.Context(), query)
+	if err != nil {
+		s.writeCatalogError(w, err, "list comic filter values")
+		return
+	}
+	writeJSON(w, http.StatusOK, values)
 }
 
 // ComicPublishersResponse — список издателей комиксов.
@@ -72,16 +205,40 @@ type ComicPageService interface {
 // handleListComicSeries возвращает страницу серий комиксов.
 //
 //	@Summary		Список комиксных серий
-//	@Description	Возвращает серии комиксов и манги с фильтрами по библиотекам, издателю и названию.
+//	@Description	Возвращает серии комиксов и манги с поиском, фильтрами ComicInfo по выпускам и личным статусам чтения (агрегация по выпускам серии).
 //	@Tags			comics
 //	@Produce		json
 //	@Param			libraryId	query		[]string	false	"UUID комикс-библиотек"
-//	@Param			search		query		string		false	"Поиск по названию серии"
-//	@Param			publisher	query		string		false	"Издатель"
+//	@Param			search		query		string		false	"Поиск по названию серии, локализованному названию и метаданным выпусков"
+//	@Param			publisher	query		[]string	false	"Издатель (по подстроке); параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			medium		query		[]string	false	"Вид издания: comic или manga"	collectionFormat(multi)
+//	@Param			imprint		query		[]string	false	"Импринт ComicInfo"	collectionFormat(multi)
+//	@Param			ageRating	query		[]string	false	"Возрастной рейтинг ComicInfo"	collectionFormat(multi)
+//	@Param			comicFormat	query		[]string	false	"Формат ComicInfo"	collectionFormat(multi)
+//	@Param			storyArc	query		[]string	false	"Сюжетная арка ComicInfo"	collectionFormat(multi)
+//	@Param			character	query		[]string	false	"Персонаж ComicInfo"	collectionFormat(multi)
+//	@Param			team		query		[]string	false	"Команда ComicInfo"	collectionFormat(multi)
+//	@Param			location	query		[]string	false	"Локация ComicInfo"	collectionFormat(multi)
+//	@Param			writer		query		[]string	false	"Сценарист ComicInfo"	collectionFormat(multi)
+//	@Param			artist		query		[]string	false	"Художник ComicInfo"	collectionFormat(multi)
+//	@Param			inker		query		[]string	false	"Тушевщик ComicInfo"	collectionFormat(multi)
+//	@Param			colorist	query		[]string	false	"Колорист ComicInfo"	collectionFormat(multi)
+//	@Param			letterer	query		[]string	false	"Леттерер ComicInfo"	collectionFormat(multi)
+//	@Param			editor		query		[]string	false	"Редактор ComicInfo"	collectionFormat(multi)
+//	@Param			translator	query		[]string	false	"Переводчик ComicInfo"	collectionFormat(multi)
+//	@Param			issueKind	query		[]string	false	"Вид выпуска"	collectionFormat(multi)
+//	@Param			readingDirection	query	[]string	false	"Направление чтения (ltr/rtl)"	collectionFormat(multi)
+//	@Param			yearMin		query		int			false	"Минимальный год начала серии"	minimum(0)
+//	@Param			yearMax		query		int			false	"Максимальный год начала серии"	minimum(0)
+//	@Param			hideRead	query		bool		false	"Скрыть серии, в которых прочитаны все доступные обычные выпуски"
+//	@Param			readingStatus	query	[]string	false	"Статус чтения серии по выпускам (notstarted/want/reading/done)"	collectionFormat(multi)
+//	@Param			sort		query		string		false	"Поле сортировки"	Enums(name,startingYear,updatedAt,relevance)
+//	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			page		query		int			false	"Номер страницы"	minimum(1)
 //	@Param			pageSize	query		int			false	"Размер страницы"	minimum(1)	maximum(200)
 //	@Success		200			{object}	catalog.ComicSeriesPage
 //	@Failure		400			{object}	ErrorResponse
+//	@Failure		409			{object}	ErrorResponse
 //	@Failure		500			{object}	ErrorResponse
 //	@Router			/api/v1/comics/series [get]
 func (s *Server) handleListComicSeries(w http.ResponseWriter, r *http.Request) {
@@ -91,8 +248,30 @@ func (s *Server) handleListComicSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	queryValues := r.URL.Query()
 	query := catalog.ComicSeriesQuery{
-		Search:    queryValues.Get("search"),
-		Publisher: queryValues.Get("publisher"),
+		Search: queryValues.Get("search"),
+		Comic: catalog.ComicIssueFilter{
+			Mediums:           comicMediumsFromStrings(queryValues["medium"]),
+			Publishers:        queryValues["publisher"],
+			Imprints:          queryValues["imprint"],
+			AgeRatings:        queryValues["ageRating"],
+			Formats:           queryValues["comicFormat"],
+			StoryArcs:         queryValues["storyArc"],
+			Characters:        queryValues["character"],
+			Teams:             queryValues["team"],
+			Locations:         queryValues["location"],
+			Writers:           queryValues["writer"],
+			Artists:           queryValues["artist"],
+			Inkers:            queryValues["inker"],
+			Colorists:         queryValues["colorist"],
+			Letterers:         queryValues["letterer"],
+			Editors:           queryValues["editor"],
+			Translators:       queryValues["translator"],
+			IssueKinds:        comicIssueKindsFromStrings(queryValues["issueKind"]),
+			ReadingDirections: comicReadingDirectionsFromStrings(queryValues["readingDirection"]),
+		},
+		ReadingStatuses: queryValues["readingStatus"],
+		Sort:            queryValues.Get("sort"),
+		Order:           catalog.SortOrder(queryValues.Get("order")),
 	}
 	for _, raw := range queryValues["libraryId"] {
 		id, err := uuid.Parse(raw)
@@ -109,6 +288,33 @@ func (s *Server) handleListComicSeries(w http.ResponseWriter, r *http.Request) {
 	}
 	if query.PageSize, err = parsePositiveQueryInt(queryValues.Get("pageSize"), 0); err != nil {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "pageSize must be a positive integer"})
+		return
+	}
+	if query.YearMin, err = parseNonNegativeQueryInt(queryValues.Get("yearMin")); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "yearMin must be a non-negative integer"})
+		return
+	}
+	if query.YearMax, err = parseNonNegativeQueryInt(queryValues.Get("yearMax")); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "yearMax must be a non-negative integer"})
+		return
+	}
+	hideRead, ok := parseReadingBool(w, r, "hideRead")
+	if !ok {
+		return
+	}
+	if hideRead || len(query.ReadingStatuses) > 0 {
+		if user, hasUser := userFromContext(r.Context()); hasUser {
+			query.HideRead = hideRead
+			query.ReaderID = user.ID
+		}
+	}
+	if err := catalog.NormalizeComicSeriesQuery(&query); err != nil {
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: validationErr.Error()})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "invalid comic series query"})
 		return
 	}
 	page, err := s.deps.Comics.ListSeries(r.Context(), query)

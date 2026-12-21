@@ -5,7 +5,9 @@ package comics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"bookcatalog/internal/catalog"
 	catalogcomics "bookcatalog/internal/catalog/comics"
+	"bookcatalog/internal/catalog/search"
 	"bookcatalog/internal/reading"
 )
 
@@ -21,6 +24,7 @@ import (
 type Repository interface {
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
 	ListComicSeries(ctx context.Context, query catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error)
+	ListComicSeriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error)
 	GetComicSeries(ctx context.Context, id uuid.UUID) (catalog.ComicSeries, error)
 	ListComicSeriesIssues(ctx context.Context, seriesID uuid.UUID) ([]catalog.Publication, error)
 	ListComicPublishers(ctx context.Context, libraryID uuid.UUID) ([]catalog.ComicPublisherFacet, error)
@@ -37,11 +41,24 @@ type ProgressReader interface {
 	ReadSet(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]struct{}, error)
 }
 
+// SeriesSearchIndex — полнотекстовый поиск серий в Bleve и фасеты их полей.
+type SeriesSearchIndex interface {
+	Search(ctx context.Context, query catalog.ComicSeriesQuery) (ids []uuid.UUID, total int, hasMore bool, err error)
+	ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error)
+}
+
+// IssueSearcher — поисковый сервис выпусков комиксов (публикаций).
+type IssueSearcher interface {
+	Search(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+}
+
 // Service — прикладной сервис комиксов.
 type Service struct {
 	repo     Repository
 	pages    PageIndexReader
 	progress ProgressReader
+	search   SeriesSearchIndex
+	issues   IssueSearcher
 }
 
 // NewService собирает сервис комиксов; progress опционален.
@@ -49,10 +66,69 @@ func NewService(repo Repository, pages PageIndexReader, progress ProgressReader)
 	return &Service{repo: repo, pages: pages, progress: progress}
 }
 
-// ListSeries возвращает страницу серий комиксов.
+// SetSeriesSearch подключает Bleve-индекс серий для поиска по названию.
+func (s *Service) SetSeriesSearch(search SeriesSearchIndex) {
+	s.search = search
+}
+
+// SetIssueSearch подключает поисковый сервис выпусков комиксов.
+func (s *Service) SetIssueSearch(searcher IssueSearcher) {
+	s.issues = searcher
+}
+
+// SearchIssues возвращает страницу выпусков комиксов и манги с фильтрами
+// ComicInfo и личными статусами чтения (kind принудительно ограничен comics).
+func (s *Service) SearchIssues(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error) {
+	if s.issues == nil {
+		return catalog.PublicationPage{}, search.ErrComicIndexSchemaMismatch
+	}
+	query.Kind = catalog.LibraryKindComics
+	return s.issues.Search(ctx, query)
+}
+
+// ListSeries возвращает страницу серий комиксов. При подключённом поисковом
+// сервисе все запросы (и пустой листинг, и фильтры ComicInfo/статусов чтения)
+// обслуживаются Bleve с гидрацией карточек и обложек из SQLite. Откат на
+// SQLite допускается только для запросов без фильтров, чтобы не терять условия.
 func (s *Service) ListSeries(ctx context.Context, query catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error) {
 	if err := validateLibraryIDs(query.LibraryIDs); err != nil {
 		return catalog.ComicSeriesPage{}, err
+	}
+	if err := catalog.NormalizeComicSeriesQuery(&query); err != nil {
+		return catalog.ComicSeriesPage{}, err
+	}
+
+	if s.search != nil {
+		ids, total, hasMore, err := s.search.Search(ctx, query)
+		if err != nil {
+			if errors.Is(err, search.ErrComicIndexSchemaMismatch) ||
+				!query.Comic.Empty() || query.HideRead || len(query.ReadingStatuses) > 0 {
+				return catalog.ComicSeriesPage{}, err
+			}
+			slog.Default().WarnContext(ctx, "comic series Bleve search failed, falling back to SQLite", "error", err)
+		} else {
+			series, err := s.repo.ListComicSeriesByIDs(ctx, ids)
+			if err != nil {
+				return catalog.ComicSeriesPage{}, err
+			}
+			byID := make(map[uuid.UUID]catalog.ComicSeries, len(series))
+			for _, item := range series {
+				byID[item.ID] = item
+			}
+			ordered := make([]catalog.ComicSeries, 0, len(ids))
+			for _, id := range ids {
+				if item, ok := byID[id]; ok {
+					ordered = append(ordered, item)
+				}
+			}
+			return catalog.ComicSeriesPage{
+				Items:    ordered,
+				Page:     query.Page,
+				PageSize: query.PageSize,
+				HasMore:  hasMore,
+				Total:    total,
+			}, nil
+		}
 	}
 	return s.repo.ListComicSeries(ctx, query)
 }
@@ -60,6 +136,14 @@ func (s *Service) ListSeries(ctx context.Context, query catalog.ComicSeriesQuery
 // ListPublishers возвращает фасет издателей комиксов.
 func (s *Service) ListPublishers(ctx context.Context, libraryID uuid.UUID) ([]catalog.ComicPublisherFacet, error) {
 	return s.repo.ListComicPublishers(ctx, libraryID)
+}
+
+// ListFilterValues возвращает значения фасета серий (ComicInfo, жанры, теги).
+func (s *Service) ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error) {
+	if s.search == nil {
+		return catalog.FilterValuePage{}, search.ErrComicIndexSchemaMismatch
+	}
+	return s.search.ListFilterValues(ctx, query)
 }
 
 // GetSeries возвращает серию с выпусками в порядке чтения и прогрессом.

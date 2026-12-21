@@ -93,6 +93,7 @@ func isDefaultBrowseQuery(query catalog.PublicationQuery) bool {
 		query.YearMax == 0 &&
 		query.Rating == 0 &&
 		query.RatingMin == 0 &&
+		query.Comic.Empty() &&
 		!query.HideDuplicates
 }
 

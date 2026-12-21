@@ -274,12 +274,15 @@ type PublicationQuery struct {
 	Rating  int
 	// RatingMin — нижняя граница оценки («N и выше»).
 	RatingMin int
-	Sort      PublicationSort
-	Order     SortOrder
-	Page      int
-	PageSize  int
-	Cursor    string
-	Offset    int
+	// Comic — фильтры по метаданным ComicInfo и comic_publication_metadata
+	// для выпусков комиксов и манги.
+	Comic    ComicIssueFilter
+	Sort     PublicationSort
+	Order    SortOrder
+	Page     int
+	PageSize int
+	Cursor   string
+	Offset   int
 }
 
 // NormalizePublicationQuery нормализует и валидирует параметры запроса
@@ -355,26 +358,8 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	default:
 		return ValidationError("availability must be \"available\" or \"missing\"")
 	}
-	if len(query.ReadingStatuses) > 0 {
-		seen := make(map[string]struct{}, len(query.ReadingStatuses))
-		normalized := make([]string, 0, len(query.ReadingStatuses))
-		for _, rawStatus := range query.ReadingStatuses {
-			status := lowerValue(rawStatus)
-			if status == "" {
-				continue
-			}
-			switch status {
-			case ReadingStatusNotStarted, ReadingStatusWant, ReadingStatusReading, ReadingStatusDone:
-			default:
-				return ValidationError("readingStatus must be \"notStarted\", \"want\", \"reading\" or \"done\"")
-			}
-			if _, exists := seen[status]; exists {
-				continue
-			}
-			seen[status] = struct{}{}
-			normalized = append(normalized, status)
-		}
-		query.ReadingStatuses = normalized
+	if query.ReadingStatuses, err = normalizeReadingStatuses(query.ReadingStatuses); err != nil {
+		return err
 	}
 	if query.Year < 0 {
 		return ValidationError("year must be greater than or equal to 0")
@@ -398,6 +383,9 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	// и не участвует ни в валидации диапазона, ни в SQL-условиях.
 	if query.Rating != 0 && query.RatingMin != 0 && query.Rating < query.RatingMin {
 		return ValidationError("rating must be greater than or equal to ratingMin")
+	}
+	if err := normalizeComicIssueFilter(&query.Comic); err != nil {
+		return err
 	}
 
 	// Sort/Order тоже чистим от пробелов: значения приходят из query-string,
@@ -451,6 +439,116 @@ func NormalizePublicationQuery(query *PublicationQuery) error {
 	}
 	if query.PageSize < 1 || query.PageSize > MaxPublicationLimit {
 		return ValidationError(fmt.Sprintf("pageSize must be between 1 and %d", MaxPublicationLimit))
+	}
+	return nil
+}
+
+// normalizeReadingStatuses приводит фильтр эффективного статуса чтения
+// к нижнему регистру и проверяет допустимые значения.
+func normalizeReadingStatuses(statuses []string) ([]string, error) {
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(statuses))
+	normalized := make([]string, 0, len(statuses))
+	for _, rawStatus := range statuses {
+		status := strings.ToLower(strings.TrimSpace(rawStatus))
+		if status == "" {
+			continue
+		}
+		switch status {
+		case ReadingStatusNotStarted, ReadingStatusWant, ReadingStatusReading, ReadingStatusDone:
+		default:
+			return nil, ValidationError("readingStatus must be \"notStarted\", \"want\", \"reading\" or \"done\"")
+		}
+		if _, exists := seen[status]; exists {
+			continue
+		}
+		seen[status] = struct{}{}
+		normalized = append(normalized, status)
+	}
+	return normalized, nil
+}
+
+// normalizeComicIssueFilter нормализует и валидирует фильтры ComicInfo.
+func normalizeComicIssueFilter(filter *ComicIssueFilter) error {
+	lowerValue := func(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+	mediums := make([]string, 0, len(filter.Mediums))
+	for _, medium := range filter.Mediums {
+		mediums = append(mediums, string(medium))
+	}
+	normalizedMediums, err := normalizeFilterValues("medium", mediums, lowerValue)
+	if err != nil {
+		return err
+	}
+	filter.Mediums = filter.Mediums[:0]
+	for _, medium := range normalizedMediums {
+		switch ComicMedium(medium) {
+		case ComicMediumComic, ComicMediumManga:
+			filter.Mediums = append(filter.Mediums, ComicMedium(medium))
+		default:
+			return ValidationError("medium must be \"comic\" or \"manga\"")
+		}
+	}
+
+	textFilters := []struct {
+		name   string
+		target *[]string
+	}{
+		{"publisher", &filter.Publishers},
+		{"imprint", &filter.Imprints},
+		{"ageRating", &filter.AgeRatings},
+		{"comicFormat", &filter.Formats},
+		{"storyArc", &filter.StoryArcs},
+		{"character", &filter.Characters},
+		{"team", &filter.Teams},
+		{"location", &filter.Locations},
+		{"writer", &filter.Writers},
+		{"artist", &filter.Artists},
+		{"inker", &filter.Inkers},
+		{"colorist", &filter.Colorists},
+		{"letterer", &filter.Letterers},
+		{"editor", &filter.Editors},
+		{"translator", &filter.Translators},
+	}
+	for _, item := range textFilters {
+		values, err := normalizeFilterValues(item.name, *item.target, lowerValue)
+		if err != nil {
+			return err
+		}
+		*item.target = values
+	}
+
+	kinds := make([]string, 0, len(filter.IssueKinds))
+	for _, kind := range filter.IssueKinds {
+		kinds = append(kinds, string(kind))
+	}
+	normalizedKinds, err := normalizeFilterValues("issueKind", kinds, lowerValue)
+	if err != nil {
+		return err
+	}
+	filter.IssueKinds = filter.IssueKinds[:0]
+	for _, kind := range normalizedKinds {
+		if !ComicIssueKind(kind).Valid() {
+			return ValidationError("invalid issueKind")
+		}
+		filter.IssueKinds = append(filter.IssueKinds, ComicIssueKind(kind))
+	}
+
+	directions := make([]string, 0, len(filter.ReadingDirections))
+	for _, direction := range filter.ReadingDirections {
+		directions = append(directions, string(direction))
+	}
+	normalizedDirections, err := normalizeFilterValues("readingDirection", directions, lowerValue)
+	if err != nil {
+		return err
+	}
+	filter.ReadingDirections = filter.ReadingDirections[:0]
+	for _, direction := range normalizedDirections {
+		if !ComicReadingDirection(direction).Valid() {
+			return ValidationError("readingDirection must be \"ltr\" or \"rtl\"")
+		}
+		filter.ReadingDirections = append(filter.ReadingDirections, ComicReadingDirection(direction))
 	}
 	return nil
 }
@@ -546,6 +644,26 @@ const (
 	FilterValueGenres    FilterValueField = "genres"
 	FilterValueKeywords  FilterValueField = "keywords"
 	FilterValueFormats   FilterValueField = "formats"
+
+	// Фасеты выпусков комиксов и манги (заполняются только у комиксных документов).
+	FilterValueComicMediums           FilterValueField = "comicMediums"
+	FilterValueComicPublishers        FilterValueField = "comicPublishers"
+	FilterValueComicImprints          FilterValueField = "comicImprints"
+	FilterValueComicAgeRatings        FilterValueField = "comicAgeRatings"
+	FilterValueComicFormats           FilterValueField = "comicFormats"
+	FilterValueComicStoryArcs         FilterValueField = "comicStoryArcs"
+	FilterValueComicCharacters        FilterValueField = "comicCharacters"
+	FilterValueComicTeams             FilterValueField = "comicTeams"
+	FilterValueComicLocations         FilterValueField = "comicLocations"
+	FilterValueComicWriters           FilterValueField = "comicWriters"
+	FilterValueComicArtists           FilterValueField = "comicArtists"
+	FilterValueComicInkers            FilterValueField = "comicInkers"
+	FilterValueComicColorists         FilterValueField = "comicColorists"
+	FilterValueComicLetterers         FilterValueField = "comicLetterers"
+	FilterValueComicEditors           FilterValueField = "comicEditors"
+	FilterValueComicTranslators       FilterValueField = "comicTranslators"
+	FilterValueComicIssueKinds        FilterValueField = "comicIssueKinds"
+	FilterValueComicReadingDirections FilterValueField = "comicReadingDirections"
 )
 
 // Лимиты подсказок значений фильтров. Верхняя граница запасом выше объёма
@@ -581,9 +699,14 @@ type FilterValueQuery struct {
 // значений фильтра.
 func NormalizeFilterValueQuery(query *FilterValueQuery) error {
 	switch query.Field {
-	case FilterValueLanguages, FilterValueAuthors, FilterValueSeries, FilterValueGenres, FilterValueKeywords, FilterValueFormats:
+	case FilterValueLanguages, FilterValueAuthors, FilterValueSeries, FilterValueGenres, FilterValueKeywords, FilterValueFormats,
+		FilterValueComicMediums, FilterValueComicPublishers, FilterValueComicImprints, FilterValueComicAgeRatings,
+		FilterValueComicFormats, FilterValueComicStoryArcs, FilterValueComicCharacters, FilterValueComicTeams,
+		FilterValueComicLocations, FilterValueComicWriters, FilterValueComicArtists, FilterValueComicInkers,
+		FilterValueComicColorists, FilterValueComicLetterers, FilterValueComicEditors, FilterValueComicTranslators,
+		FilterValueComicIssueKinds, FilterValueComicReadingDirections:
 	default:
-		return ValidationError("field must be languages, authors, series, genres, keywords or formats")
+		return ValidationError("unsupported filter value field")
 	}
 	query.Search = strings.ToLower(strings.TrimSpace(query.Search))
 	if len(query.Search) > MaxPublicationSearch {

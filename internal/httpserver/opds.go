@@ -171,6 +171,11 @@ func (s *Server) parseOPDSRequest(w http.ResponseWriter, r *http.Request) (opds.
 		http.Error(w, "pageSize must be a positive integer", http.StatusBadRequest)
 		return opds.Request{}, false
 	}
+	medium := catalog.ComicMedium(strings.ToLower(strings.TrimSpace(values.Get("medium"))))
+	if medium != "" && medium != catalog.ComicMediumComic && medium != catalog.ComicMediumManga {
+		http.Error(w, "medium must be \"comic\" or \"manga\"", http.StatusBadRequest)
+		return opds.Request{}, false
+	}
 	language, _ := i18n.Negotiate(r.Header.Get("Accept-Language"))
 	return opds.Request{
 		BaseURL:                 s.opdsBaseURL(r),
@@ -180,6 +185,7 @@ func (s *Server) parseOPDSRequest(w http.ResponseWriter, r *http.Request) (opds.
 		Format:                  strings.TrimSpace(values.Get("format")),
 		Sort:                    strings.TrimSpace(values.Get("sort")),
 		NavigationPagingEntries: opdsClientNeedsNavigationPagingEntries(r.UserAgent()),
+		Medium:                  medium,
 	}, true
 }
 

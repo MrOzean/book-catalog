@@ -158,6 +158,14 @@ definitions:
       volume:
         type: string
     type: object
+  catalog.ComicMedium:
+    enum:
+    - comic
+    - manga
+    type: string
+    x-enum-varnames:
+    - ComicMediumComic
+    - ComicMediumManga
   catalog.ComicMetadata:
     properties:
       ageRating:
@@ -174,6 +182,8 @@ definitions:
         type: boolean
       issueKind:
         $ref: '#/definitions/catalog.ComicIssueKind'
+      medium:
+        $ref: '#/definitions/catalog.ComicMedium'
       number:
         type: string
       numberSort:
@@ -196,6 +206,11 @@ definitions:
         type: string
       storyArcNumber:
         type: string
+      version:
+        description: |-
+          Version — номер ревизии выпуска из имени файла ((v1), "001 v2");
+          0 — обычный (безымянная) выпуск.
+        type: integer
       volume:
         type: string
       volumeSort:
@@ -237,6 +252,10 @@ definitions:
     properties:
       ageRating:
         type: string
+      coverFileId:
+        description: CoverFileID — файл первого доступного выпуска в порядке чтения
+          (обложка серии в UI).
+        type: string
       createdAt:
         type: string
       folderPath:
@@ -251,6 +270,8 @@ definitions:
         type: string
       localizedName:
         type: string
+      medium:
+        $ref: '#/definitions/catalog.ComicMedium'
       name:
         type: string
       publisher:
@@ -1985,6 +2006,299 @@ paths:
       summary: Вход через OIDC
       tags:
       - auth
+  /api/v1/comics/filters:
+    get:
+      description: Возвращает значения фильтра серий (comicPublishers, comicWriters,
+        comicCharacters и др.) с учётом библиотеки.
+      parameters:
+      - description: Поле фасета
+        enum:
+        - comicMediums
+        - comicPublishers
+        - comicImprints
+        - comicAgeRatings
+        - comicFormats
+        - comicStoryArcs
+        - comicCharacters
+        - comicTeams
+        - comicLocations
+        - comicWriters
+        - comicArtists
+        - comicInkers
+        - comicColorists
+        - comicLetterers
+        - comicEditors
+        - comicTranslators
+        - comicIssueKinds
+        - comicReadingDirections
+        in: query
+        name: field
+        required: true
+        type: string
+      - description: Строка поиска значения
+        in: query
+        maxLength: 500
+        name: query
+        type: string
+      - description: Режим сопоставления
+        enum:
+        - contains
+        - prefix
+        in: query
+        name: match
+        type: string
+      - description: UUID библиотеки
+        in: query
+        name: libraryId
+        type: string
+      - description: Максимум значений
+        in: query
+        maximum: 2000
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.FilterValuePage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Фасеты серий комиксов
+      tags:
+      - comics
+  /api/v1/comics/issues:
+    get:
+      description: Ищет выпуски по названию серии, метаданным ComicInfo и статусам
+        чтения (аналог /search/publications?kind=comics).
+      parameters:
+      - collectionFormat: multi
+        description: UUID комикс-библиотек
+        in: query
+        items:
+          type: string
+        name: libraryId
+        type: array
+      - description: Поисковый запрос
+        in: query
+        name: query
+        type: string
+      - collectionFormat: multi
+        description: 'Вид издания: comic или manga'
+        in: query
+        items:
+          type: string
+        name: medium
+        type: array
+      - collectionFormat: multi
+        description: Издатель ComicInfo
+        in: query
+        items:
+          type: string
+        name: publisher
+        type: array
+      - collectionFormat: multi
+        description: Импринт ComicInfo
+        in: query
+        items:
+          type: string
+        name: imprint
+        type: array
+      - collectionFormat: multi
+        description: Возрастной рейтинг ComicInfo
+        in: query
+        items:
+          type: string
+        name: ageRating
+        type: array
+      - collectionFormat: multi
+        description: Формат ComicInfo
+        in: query
+        items:
+          type: string
+        name: comicFormat
+        type: array
+      - collectionFormat: multi
+        description: Сюжетная арка ComicInfo
+        in: query
+        items:
+          type: string
+        name: storyArc
+        type: array
+      - collectionFormat: multi
+        description: Персонаж ComicInfo
+        in: query
+        items:
+          type: string
+        name: character
+        type: array
+      - collectionFormat: multi
+        description: Команда ComicInfo
+        in: query
+        items:
+          type: string
+        name: team
+        type: array
+      - collectionFormat: multi
+        description: Локация ComicInfo
+        in: query
+        items:
+          type: string
+        name: location
+        type: array
+      - collectionFormat: multi
+        description: Сценарист ComicInfo
+        in: query
+        items:
+          type: string
+        name: writer
+        type: array
+      - collectionFormat: multi
+        description: Художник ComicInfo
+        in: query
+        items:
+          type: string
+        name: artist
+        type: array
+      - collectionFormat: multi
+        description: Тушевщик ComicInfo
+        in: query
+        items:
+          type: string
+        name: inker
+        type: array
+      - collectionFormat: multi
+        description: Колорист ComicInfo
+        in: query
+        items:
+          type: string
+        name: colorist
+        type: array
+      - collectionFormat: multi
+        description: Леттерер ComicInfo
+        in: query
+        items:
+          type: string
+        name: letterer
+        type: array
+      - collectionFormat: multi
+        description: Редактор ComicInfo
+        in: query
+        items:
+          type: string
+        name: editor
+        type: array
+      - collectionFormat: multi
+        description: Переводчик ComicInfo
+        in: query
+        items:
+          type: string
+        name: translator
+        type: array
+      - collectionFormat: multi
+        description: Вид выпуска
+        in: query
+        items:
+          type: string
+        name: issueKind
+        type: array
+      - collectionFormat: multi
+        description: Направление чтения (ltr/rtl)
+        in: query
+        items:
+          type: string
+        name: readingDirection
+        type: array
+      - description: Только специальные выпуски и one-shot
+        in: query
+        name: specialOnly
+        type: boolean
+      - description: Минимальный год выпуска
+        in: query
+        minimum: 0
+        name: yearMin
+        type: integer
+      - description: Максимальный год выпуска
+        in: query
+        minimum: 0
+        name: yearMax
+        type: integer
+      - description: Скрыть прочитанные выпуски
+        in: query
+        name: hideRead
+        type: boolean
+      - collectionFormat: multi
+        description: Эффективный статус чтения (notstarted/want/reading/done)
+        in: query
+        items:
+          type: string
+        name: readingStatus
+        type: array
+      - description: Поле сортировки
+        enum:
+        - id
+        - title
+        - createdAt
+        - relevance
+        in: query
+        name: sort
+        type: string
+      - description: Направление сортировки
+        enum:
+        - asc
+        - desc
+        in: query
+        name: order
+        type: string
+      - description: Номер страницы
+        in: query
+        minimum: 1
+        name: page
+        type: integer
+      - description: Курсор продолжения
+        in: query
+        name: cursor
+        type: string
+      - description: Размер страницы
+        in: query
+        maximum: 200
+        minimum: 1
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.PublicationPage'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Поиск выпусков комиксов
+      tags:
+      - comics
   /api/v1/comics/manifest:
     get:
       description: Возвращает упорядоченный список страниц архива без их байтов, направление
@@ -2091,8 +2405,8 @@ paths:
       - comics
   /api/v1/comics/series:
     get:
-      description: Возвращает серии комиксов и манги с фильтрами по библиотекам, издателю
-        и названию.
+      description: Возвращает серии комиксов и манги с поиском, фильтрами ComicInfo
+        по выпускам и личным статусам чтения (агрегация по выпускам серии).
       parameters:
       - collectionFormat: csv
         description: UUID комикс-библиотек
@@ -2101,13 +2415,173 @@ paths:
           type: string
         name: libraryId
         type: array
-      - description: Поиск по названию серии
+      - description: Поиск по названию серии, локализованному названию и метаданным
+          выпусков
         in: query
         name: search
         type: string
-      - description: Издатель
+      - collectionFormat: multi
+        description: Издатель (по подстроке); параметр повторяется (OR)
         in: query
+        items:
+          type: string
         name: publisher
+        type: array
+      - collectionFormat: multi
+        description: 'Вид издания: comic или manga'
+        in: query
+        items:
+          type: string
+        name: medium
+        type: array
+      - collectionFormat: multi
+        description: Импринт ComicInfo
+        in: query
+        items:
+          type: string
+        name: imprint
+        type: array
+      - collectionFormat: multi
+        description: Возрастной рейтинг ComicInfo
+        in: query
+        items:
+          type: string
+        name: ageRating
+        type: array
+      - collectionFormat: multi
+        description: Формат ComicInfo
+        in: query
+        items:
+          type: string
+        name: comicFormat
+        type: array
+      - collectionFormat: multi
+        description: Сюжетная арка ComicInfo
+        in: query
+        items:
+          type: string
+        name: storyArc
+        type: array
+      - collectionFormat: multi
+        description: Персонаж ComicInfo
+        in: query
+        items:
+          type: string
+        name: character
+        type: array
+      - collectionFormat: multi
+        description: Команда ComicInfo
+        in: query
+        items:
+          type: string
+        name: team
+        type: array
+      - collectionFormat: multi
+        description: Локация ComicInfo
+        in: query
+        items:
+          type: string
+        name: location
+        type: array
+      - collectionFormat: multi
+        description: Сценарист ComicInfo
+        in: query
+        items:
+          type: string
+        name: writer
+        type: array
+      - collectionFormat: multi
+        description: Художник ComicInfo
+        in: query
+        items:
+          type: string
+        name: artist
+        type: array
+      - collectionFormat: multi
+        description: Тушевщик ComicInfo
+        in: query
+        items:
+          type: string
+        name: inker
+        type: array
+      - collectionFormat: multi
+        description: Колорист ComicInfo
+        in: query
+        items:
+          type: string
+        name: colorist
+        type: array
+      - collectionFormat: multi
+        description: Леттерер ComicInfo
+        in: query
+        items:
+          type: string
+        name: letterer
+        type: array
+      - collectionFormat: multi
+        description: Редактор ComicInfo
+        in: query
+        items:
+          type: string
+        name: editor
+        type: array
+      - collectionFormat: multi
+        description: Переводчик ComicInfo
+        in: query
+        items:
+          type: string
+        name: translator
+        type: array
+      - collectionFormat: multi
+        description: Вид выпуска
+        in: query
+        items:
+          type: string
+        name: issueKind
+        type: array
+      - collectionFormat: multi
+        description: Направление чтения (ltr/rtl)
+        in: query
+        items:
+          type: string
+        name: readingDirection
+        type: array
+      - description: Минимальный год начала серии
+        in: query
+        minimum: 0
+        name: yearMin
+        type: integer
+      - description: Максимальный год начала серии
+        in: query
+        minimum: 0
+        name: yearMax
+        type: integer
+      - description: Скрыть серии, в которых прочитаны все доступные обычные выпуски
+        in: query
+        name: hideRead
+        type: boolean
+      - collectionFormat: multi
+        description: Статус чтения серии по выпускам (notstarted/want/reading/done)
+        in: query
+        items:
+          type: string
+        name: readingStatus
+        type: array
+      - description: Поле сортировки
+        enum:
+        - name
+        - startingYear
+        - updatedAt
+        - relevance
+        in: query
+        name: sort
+        type: string
+      - description: Направление сортировки
+        enum:
+        - asc
+        - desc
+        in: query
+        name: order
         type: string
       - description: Номер страницы
         in: query
@@ -2129,6 +2603,10 @@ paths:
             $ref: '#/definitions/catalog.ComicSeriesPage'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
@@ -4620,6 +5098,136 @@ paths:
           type: string
         name: readingStatus
         type: array
+      - collectionFormat: multi
+        description: 'Вид издания: comic или manga; параметр повторяется (OR)'
+        in: query
+        items:
+          type: string
+        name: medium
+        type: array
+      - collectionFormat: multi
+        description: Издатель ComicInfo (по подстроке); параметр повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: publisher
+        type: array
+      - collectionFormat: multi
+        description: Импринт ComicInfo (по подстроке)
+        in: query
+        items:
+          type: string
+        name: imprint
+        type: array
+      - collectionFormat: multi
+        description: Возрастной рейтинг ComicInfo
+        in: query
+        items:
+          type: string
+        name: ageRating
+        type: array
+      - collectionFormat: multi
+        description: Формат ComicInfo (например, web, tpb)
+        in: query
+        items:
+          type: string
+        name: comicFormat
+        type: array
+      - collectionFormat: multi
+        description: Сюжетная арка ComicInfo
+        in: query
+        items:
+          type: string
+        name: storyArc
+        type: array
+      - collectionFormat: multi
+        description: Персонаж ComicInfo
+        in: query
+        items:
+          type: string
+        name: character
+        type: array
+      - collectionFormat: multi
+        description: Команда ComicInfo
+        in: query
+        items:
+          type: string
+        name: team
+        type: array
+      - collectionFormat: multi
+        description: Локация ComicInfo
+        in: query
+        items:
+          type: string
+        name: location
+        type: array
+      - collectionFormat: multi
+        description: Сценарист ComicInfo
+        in: query
+        items:
+          type: string
+        name: writer
+        type: array
+      - collectionFormat: multi
+        description: Художник ComicInfo (Penciller или CoverArtist)
+        in: query
+        items:
+          type: string
+        name: artist
+        type: array
+      - collectionFormat: multi
+        description: Тушевщик ComicInfo
+        in: query
+        items:
+          type: string
+        name: inker
+        type: array
+      - collectionFormat: multi
+        description: Колорист ComicInfo
+        in: query
+        items:
+          type: string
+        name: colorist
+        type: array
+      - collectionFormat: multi
+        description: Леттерер ComicInfo
+        in: query
+        items:
+          type: string
+        name: letterer
+        type: array
+      - collectionFormat: multi
+        description: Редактор ComicInfo
+        in: query
+        items:
+          type: string
+        name: editor
+        type: array
+      - collectionFormat: multi
+        description: Переводчик ComicInfo
+        in: query
+        items:
+          type: string
+        name: translator
+        type: array
+      - collectionFormat: multi
+        description: Вид выпуска (regular/special/annual/one_shot/tpb/omnibus/extra/artbook)
+        in: query
+        items:
+          type: string
+        name: issueKind
+        type: array
+      - collectionFormat: multi
+        description: Направление чтения (ltr/rtl)
+        in: query
+        items:
+          type: string
+        name: readingDirection
+        type: array
+      - description: Только специальные выпуски и one-shot
+        in: query
+        name: specialOnly
+        type: boolean
       produces:
       - application/json
       responses:

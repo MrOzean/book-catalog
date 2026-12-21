@@ -98,6 +98,12 @@ var ErrIndexSchemaMismatchReadingStatus = errors.New(
 	"search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it",
 )
 
+// ErrIndexSchemaMismatchComic возвращается при фильтре по полям ComicInfo
+// на индексе, созданном схемой без полей комиксов и манги.
+var ErrIndexSchemaMismatchComic = errors.New(
+	"search index has an older schema without comic metadata fields; run POST /api/v1/search/reindex without libraryId to rebuild it",
+)
+
 // logger возвращает логгер пакета с меткой компонента.
 func logger() *slog.Logger { return slog.Default().With("component", "search") }
 
@@ -126,6 +132,7 @@ type Engine struct {
 	schemaHasReadUsers     bool
 	schemaHasReadingStatus bool
 	schemaHasExactSearch   bool
+	schemaHasComicInfo     bool
 
 	// dictSnapshots — кэш снимков словарей термов display-полей для глобальных
 	// подсказок значений фильтров: полный перебор словаря Bleve стоит около
@@ -224,6 +231,53 @@ type searchDocument struct {
 	KeywordsDe  []string `json:"keywords_de,omitempty"`
 	KeywordsEs  []string `json:"keywords_es,omitempty"`
 	KeywordsCJK []string `json:"keywords_cjk,omitempty"`
+
+	// Поля комиксов и манги (ComicInfo + comic_publication_metadata).
+	// *_raw — lowercase для фильтров-подстрок; *_display — канонический
+	// регистр с DocValues для фасетов; текстовые поля участвуют в поиске.
+	Medium            string   `json:"medium,omitempty"`
+	PageCount         int      `json:"pageCount,omitempty"`
+	IssueKinds        []string `json:"issueKinds,omitempty"`
+	ReadingDirections []string `json:"readingDirections,omitempty"`
+	IsSpecial         string   `json:"isSpecial,omitempty"`
+
+	PublishersRaw       []string `json:"comicPublishers_raw,omitempty"`
+	ImprintsRaw         []string `json:"comicImprints_raw,omitempty"`
+	AgeRatingsRaw       []string `json:"comicAgeRatings_raw,omitempty"`
+	ComicFormatsRaw     []string `json:"comicFormats_raw,omitempty"`
+	StoryArcsRaw        []string `json:"comicStoryArcs_raw,omitempty"`
+	CharactersRaw       []string `json:"comicCharacters_raw,omitempty"`
+	TeamsRaw            []string `json:"comicTeams_raw,omitempty"`
+	LocationsRaw        []string `json:"comicLocations_raw,omitempty"`
+	WritersRaw          []string `json:"comicWriters_raw,omitempty"`
+	ArtistsRaw          []string `json:"comicArtists_raw,omitempty"`
+	InkersRaw           []string `json:"comicInkers_raw,omitempty"`
+	ColoristsRaw        []string `json:"comicColorists_raw,omitempty"`
+	LetterersRaw        []string `json:"comicLetterers_raw,omitempty"`
+	EditorsRaw          []string `json:"comicEditors_raw,omitempty"`
+	TranslatorsRaw      []string `json:"comicTranslators_raw,omitempty"`
+	PublishersDisplay   []string `json:"comicPublishers_display,omitempty"`
+	ImprintsDisplay     []string `json:"comicImprints_display,omitempty"`
+	AgeRatingsDisplay   []string `json:"comicAgeRatings_display,omitempty"`
+	ComicFormatsDisplay []string `json:"comicFormats_display,omitempty"`
+	StoryArcsDisplay    []string `json:"comicStoryArcs_display,omitempty"`
+	CharactersDisplay   []string `json:"comicCharacters_display,omitempty"`
+	TeamsDisplay        []string `json:"comicTeams_display,omitempty"`
+	LocationsDisplay    []string `json:"comicLocations_display,omitempty"`
+	WritersDisplay      []string `json:"comicWriters_display,omitempty"`
+	ArtistsDisplay      []string `json:"comicArtists_display,omitempty"`
+	InkersDisplay       []string `json:"comicInkers_display,omitempty"`
+	ColoristsDisplay    []string `json:"comicColorists_display,omitempty"`
+	LetterersDisplay    []string `json:"comicLetterers_display,omitempty"`
+	EditorsDisplay      []string `json:"comicEditors_display,omitempty"`
+	TranslatorsDisplay  []string `json:"comicTranslators_display,omitempty"`
+	ComicText           string   `json:"comicText,omitempty"`
+	StoryArcsText       []string `json:"comicStoryArcs,omitempty"`
+	CharactersText      []string `json:"comicCharacters,omitempty"`
+	TeamsText           []string `json:"comicTeams,omitempty"`
+	LocationsText       []string `json:"comicLocations,omitempty"`
+	WritersExact        []string `json:"comicWriters_exact,omitempty"`
+	CharactersExact     []string `json:"comicCharacters_exact,omitempty"`
 }
 
 // Open открывает существующий Bleve-индекс по пути path или создаёт новый,
@@ -257,6 +311,7 @@ func Open(path string) (*Engine, error) {
 		schemaHasReadUsers:     indexMappingHasField(index, readUsersField),
 		schemaHasReadingStatus: indexMappingHasField(index, wantUsersField) && indexMappingHasField(index, readingUsersField),
 		schemaHasExactSearch:   indexMappingHasField(index, "title_exact") && indexMappingHasField(index, titleKeyField),
+		schemaHasComicInfo:     indexMappingHasField(index, "medium") && indexMappingHasField(index, "comicFormats_display"),
 	}
 	logger().Info("search index opened",
 		"path", path,
@@ -265,16 +320,18 @@ func Open(path string) (*Engine, error) {
 		"schema_has_read_users", engine.schemaHasReadUsers,
 		"schema_has_reading_status", engine.schemaHasReadingStatus,
 		"schema_has_exact_search", engine.schemaHasExactSearch,
+		"schema_has_comic_info", engine.schemaHasComicInfo,
 	)
 	return engine, nil
 }
 
 // NeedsReindex сообщает, что индекс создан старой схемой без точных полей
-// полнотекстового поиска и требует полного пересоздания (Reindex без libraryId).
+// полнотекстового поиска или полей ComicInfo и требует полного пересоздания
+// (Reindex без libraryId).
 func (engine *Engine) NeedsReindex() bool {
 	engine.indexMu.RLock()
 	defer engine.indexMu.RUnlock()
-	return !engine.schemaHasExactSearch
+	return !engine.schemaHasExactSearch || !engine.schemaHasComicInfo
 }
 
 // indexMappingHasField проверяет наличие поля в сохранённой в индексе схеме.
@@ -370,8 +427,36 @@ func buildIndexMapping() (*mapping.IndexMappingImpl, error) {
 	documentMapping.AddFieldMappingsAt("keywords_es", textField(es.AnalyzerName))
 	documentMapping.AddFieldMappingsAt("keywords_cjk", textField(cjk.AnalyzerName))
 
+	addComicFieldMappings(documentMapping)
+
 	indexMapping.DefaultMapping = documentMapping
 	return indexMapping, nil
+}
+
+// addComicFieldMappings регистрирует поля комиксов и манги в схеме индекса.
+func addComicFieldMappings(documentMapping *mapping.DocumentMapping) {
+	documentMapping.AddFieldMappingsAt("medium", keywordField(true))
+	documentMapping.AddFieldMappingsAt("pageCount", bleve.NewNumericFieldMapping())
+	documentMapping.AddFieldMappingsAt("issueKinds", keywordField(true))
+	documentMapping.AddFieldMappingsAt("readingDirections", keywordField(true))
+	documentMapping.AddFieldMappingsAt("isSpecial", keywordField(false))
+
+	for _, field := range []string{
+		"comicPublishers", "comicImprints", "comicAgeRatings", "comicFormats",
+		"comicStoryArcs", "comicCharacters", "comicTeams", "comicLocations",
+		"comicWriters", "comicArtists", "comicInkers", "comicColorists",
+		"comicLetterers", "comicEditors", "comicTranslators",
+	} {
+		documentMapping.AddFieldMappingsAt(field+"_raw", keywordField(false))
+		documentMapping.AddFieldMappingsAt(field+"_display", keywordField(true))
+	}
+	documentMapping.AddFieldMappingsAt("comicText", textField(""))
+	documentMapping.AddFieldMappingsAt("comicStoryArcs", textField(""))
+	documentMapping.AddFieldMappingsAt("comicCharacters", textField(""))
+	documentMapping.AddFieldMappingsAt("comicTeams", textField(""))
+	documentMapping.AddFieldMappingsAt("comicLocations", textField(""))
+	documentMapping.AddFieldMappingsAt("comicWriters_exact", textField(searchExactAnalyzerName))
+	documentMapping.AddFieldMappingsAt("comicCharacters_exact", textField(searchExactAnalyzerName))
 }
 
 // keywordField создаёт keyword-поле: значение индексируется одним термом без
@@ -466,6 +551,7 @@ func (engine *Engine) Recreate() error {
 	engine.schemaHasReadUsers = true
 	engine.schemaHasReadingStatus = true
 	engine.schemaHasExactSearch = true
+	engine.schemaHasComicInfo = true
 	engine.invalidateDictSnapshots()
 	logger().Info("search index recreated", "path", engine.path, "duration", time.Since(start))
 	return nil
@@ -662,6 +748,7 @@ func documentFromPublicationWithStatus(publication catalog.Publication, statusUs
 		document.Format = publication.File.Format
 		document.Availability = publication.File.Availability
 	}
+	populateComicDocumentFields(&document, publication.Comic)
 
 	authors := make([]string, 0, len(publication.Authors))
 	for _, author := range publication.Authors {
@@ -709,6 +796,172 @@ func documentFromPublicationWithStatus(publication catalog.Publication, statusUs
 		document.Keywords = publication.Keywords
 	}
 	return document
+}
+
+// comicInfoIndexSnapshot — поля ComicInfo.xml, индексируемые в Bleve.
+// Дублирует JSON-теги comics.ComicInfo без зависимости поискового пакета
+// от сканера архивов.
+type comicInfoIndexSnapshot struct {
+	Publisher           string `json:"publisher"`
+	Imprint             string `json:"imprint"`
+	Writer              string `json:"writer"`
+	Penciller           string `json:"penciller"`
+	Inker               string `json:"inker"`
+	Colorist            string `json:"colorist"`
+	Letterer            string `json:"letterer"`
+	CoverArtist         string `json:"coverArtist"`
+	Editor              string `json:"editor"`
+	Translator          string `json:"translator"`
+	AgeRating           string `json:"ageRating"`
+	Format              string `json:"format"`
+	StoryArc            string `json:"storyArc"`
+	Characters          string `json:"characters"`
+	Teams               string `json:"teams"`
+	Locations           string `json:"locations"`
+	MainCharacterOrTeam string `json:"mainCharacterOrTeam"`
+	Summary             string `json:"summary"`
+	Notes               string `json:"notes"`
+	SeriesGroup         string `json:"seriesGroup"`
+	Manga               string `json:"manga"`
+}
+
+// populateComicDocumentFields заполняет поля ComicInfo и метаданных выпуска.
+// Снимок ComicInfoJSON уже загружен из SQLite вместе с публикацией, поэтому
+// дополнительные обращения к диску при индексации не нужны.
+func populateComicDocumentFields(document *searchDocument, meta *catalog.ComicMetadata) {
+	if meta == nil {
+		return
+	}
+	var info comicInfoIndexSnapshot
+	if meta.ComicInfoJSON != "" && meta.ComicInfoJSON != "{}" {
+		_ = json.Unmarshal([]byte(meta.ComicInfoJSON), &info)
+	}
+
+	medium := meta.Medium
+	if medium == "" {
+		medium = catalog.ResolveComicMedium("", info.Manga, meta.ReadingDirection)
+	}
+	document.Medium = string(medium)
+	document.PageCount = meta.PageCount
+	if meta.IssueKind != "" {
+		document.IssueKinds = []string{string(meta.IssueKind)}
+	}
+	if meta.ReadingDirection != "" {
+		document.ReadingDirections = []string{string(meta.ReadingDirection)}
+	}
+	if meta.IsSpecial {
+		document.IsSpecial = "true"
+	}
+
+	publisher := firstNonEmptyTrimmed(meta.Publisher, info.Publisher)
+	imprint := firstNonEmptyTrimmed(meta.Imprint, info.Imprint)
+	ageRating := firstNonEmptyTrimmed(meta.AgeRating, info.AgeRating)
+	comicFormat := firstNonEmptyTrimmed(meta.Format, info.Format)
+	storyArc := firstNonEmptyTrimmed(meta.StoryArc, info.StoryArc)
+	writers := catalog.SplitComicList(info.Writer)
+	artists := appendUniqueFold(catalog.SplitComicList(info.Penciller), catalog.SplitComicList(info.CoverArtist)...)
+	storyArcs := singleComicList(storyArc)
+
+	setComicListFields(document, "comicPublishers", singleComicList(publisher))
+	setComicListFields(document, "comicImprints", singleComicList(imprint))
+	setComicListFields(document, "comicAgeRatings", singleComicList(ageRating))
+	setComicListFields(document, "comicFormats", singleComicList(comicFormat))
+	setComicListFields(document, "comicStoryArcs", storyArcs)
+	setComicListFields(document, "comicCharacters", catalog.SplitComicList(info.Characters))
+	setComicListFields(document, "comicTeams", catalog.SplitComicList(info.Teams))
+	setComicListFields(document, "comicLocations", catalog.SplitComicList(info.Locations))
+	setComicListFields(document, "comicWriters", writers)
+	setComicListFields(document, "comicArtists", artists)
+	setComicListFields(document, "comicInkers", catalog.SplitComicList(info.Inker))
+	setComicListFields(document, "comicColorists", catalog.SplitComicList(info.Colorist))
+	setComicListFields(document, "comicLetterers", catalog.SplitComicList(info.Letterer))
+	setComicListFields(document, "comicEditors", catalog.SplitComicList(info.Editor))
+	setComicListFields(document, "comicTranslators", catalog.SplitComicList(info.Translator))
+
+	document.StoryArcsText = storyArcs
+	document.CharactersText = catalog.SplitComicList(info.Characters)
+	document.TeamsText = catalog.SplitComicList(info.Teams)
+	document.LocationsText = catalog.SplitComicList(info.Locations)
+	document.WritersExact = writers
+	document.CharactersExact = catalog.SplitComicList(info.Characters)
+	document.ComicText = strings.Join(nonEmptyStrings([]string{
+		info.Summary, info.Notes, info.SeriesGroup, publisher, imprint, comicFormat,
+		storyArc, strings.Join(artists, " "),
+	}), " ")
+}
+
+func singleComicList(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return []string{strings.TrimSpace(value)}
+}
+
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func appendUniqueFold(base []string, extra ...string) []string {
+	result := append([]string(nil), base...)
+	seen := make(map[string]struct{}, len(result)+len(extra))
+	for _, value := range result {
+		seen[strings.ToLower(value)] = struct{}{}
+	}
+	for _, value := range extra {
+		key := strings.ToLower(value)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// setComicListFields заполняет lowercase *_raw и каноническое *_display поле
+// по имени префикса (например, comicPublishers).
+func setComicListFields(document *searchDocument, prefix string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	raw := lowerStrings(values)
+	display := nonEmptyStrings(values)
+	switch prefix {
+	case "comicPublishers":
+		document.PublishersRaw, document.PublishersDisplay = raw, display
+	case "comicImprints":
+		document.ImprintsRaw, document.ImprintsDisplay = raw, display
+	case "comicAgeRatings":
+		document.AgeRatingsRaw, document.AgeRatingsDisplay = raw, display
+	case "comicFormats":
+		document.ComicFormatsRaw, document.ComicFormatsDisplay = raw, display
+	case "comicStoryArcs":
+		document.StoryArcsRaw, document.StoryArcsDisplay = raw, display
+	case "comicCharacters":
+		document.CharactersRaw, document.CharactersDisplay = raw, display
+	case "comicTeams":
+		document.TeamsRaw, document.TeamsDisplay = raw, display
+	case "comicLocations":
+		document.LocationsRaw, document.LocationsDisplay = raw, display
+	case "comicWriters":
+		document.WritersRaw, document.WritersDisplay = raw, display
+	case "comicArtists":
+		document.ArtistsRaw, document.ArtistsDisplay = raw, display
+	case "comicInkers":
+		document.InkersRaw, document.InkersDisplay = raw, display
+	case "comicColorists":
+		document.ColoristsRaw, document.ColoristsDisplay = raw, display
+	case "comicLetterers":
+		document.LetterersRaw, document.LetterersDisplay = raw, display
+	case "comicEditors":
+		document.EditorsRaw, document.EditorsDisplay = raw, display
+	case "comicTranslators":
+		document.TranslatorsRaw, document.TranslatorsDisplay = raw, display
+	}
 }
 
 // duplicateKeyForPublication вычисляет стабильный ключ группы дубликатов:
@@ -900,6 +1153,8 @@ var searchExactFields = []searchFieldSpec{
 	{"authors_exact", 5},
 	{"series_exact", 2},
 	{"keywords_exact", 1},
+	{"comicWriters_exact", 3},
+	{"comicCharacters_exact", 3},
 }
 
 // searchTextFields — стеммированные и общие текстовые поля. Текст публикации
@@ -932,6 +1187,11 @@ var searchTextFields = []searchFieldSpec{
 	{"keywords_de", 0.5},
 	{"keywords_es", 0.5},
 	{"keywords_cjk", 0.5},
+	{"comicText", 1},
+	{"comicStoryArcs", 1.5},
+	{"comicCharacters", 1.5},
+	{"comicTeams", 0.8},
+	{"comicLocations", 0.8},
 }
 
 // Полевые наборы для расширенного поиска (OpenSearch): название и имена
@@ -1015,6 +1275,10 @@ func (engine *Engine) SearchWithTotal(
 	if len(publicationQuery.ReadingStatuses) > 0 && !engine.schemaHasReadingStatus {
 		logger().WarnContext(ctx, "search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, "", 0, ErrIndexSchemaMismatchReadingStatus
+	}
+	if !publicationQuery.Comic.Empty() && !engine.schemaHasComicInfo {
+		logger().WarnContext(ctx, "search index has an older schema without comic metadata fields; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, "", 0, ErrIndexSchemaMismatchComic
 	}
 
 	start := time.Now()
@@ -1118,6 +1382,10 @@ func (engine *Engine) SearchDeduplicated(
 	if len(publicationQuery.ReadingStatuses) > 0 && !engine.schemaHasReadingStatus {
 		logger().WarnContext(ctx, "search index has an older schema without reading status markers; run POST /api/v1/search/reindex without libraryId to rebuild it")
 		return nil, false, "", ErrIndexSchemaMismatchReadingStatus
+	}
+	if !publicationQuery.Comic.Empty() && !engine.schemaHasComicInfo {
+		logger().WarnContext(ctx, "search index has an older schema without comic metadata fields; run POST /api/v1/search/reindex without libraryId to rebuild it")
+		return nil, false, "", ErrIndexSchemaMismatchComic
 	}
 
 	cursor, err := decodeSearchCursor(publicationQuery)
@@ -1268,6 +1536,25 @@ var filterValueFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueGenres:    "genres_display",
 	catalog.FilterValueKeywords:  "keywords_display",
 	catalog.FilterValueFormats:   "format",
+
+	catalog.FilterValueComicMediums:           "medium",
+	catalog.FilterValueComicPublishers:        "comicPublishers_display",
+	catalog.FilterValueComicImprints:          "comicImprints_display",
+	catalog.FilterValueComicAgeRatings:        "comicAgeRatings_display",
+	catalog.FilterValueComicFormats:           "comicFormats_display",
+	catalog.FilterValueComicStoryArcs:         "comicStoryArcs_display",
+	catalog.FilterValueComicCharacters:        "comicCharacters_display",
+	catalog.FilterValueComicTeams:             "comicTeams_display",
+	catalog.FilterValueComicLocations:         "comicLocations_display",
+	catalog.FilterValueComicWriters:           "comicWriters_display",
+	catalog.FilterValueComicArtists:           "comicArtists_display",
+	catalog.FilterValueComicInkers:            "comicInkers_display",
+	catalog.FilterValueComicColorists:         "comicColorists_display",
+	catalog.FilterValueComicLetterers:         "comicLetterers_display",
+	catalog.FilterValueComicEditors:           "comicEditors_display",
+	catalog.FilterValueComicTranslators:       "comicTranslators_display",
+	catalog.FilterValueComicIssueKinds:        "issueKinds",
+	catalog.FilterValueComicReadingDirections: "readingDirections",
 }
 
 // filterMatchFields сопоставляет логическое поле фильтра «сырому»
@@ -1279,6 +1566,25 @@ var filterMatchFields = map[catalog.FilterValueField]string{
 	catalog.FilterValueGenres:    "genres_raw",
 	catalog.FilterValueKeywords:  "keywords_raw",
 	catalog.FilterValueFormats:   "format",
+
+	catalog.FilterValueComicMediums:           "medium",
+	catalog.FilterValueComicPublishers:        "comicPublishers_raw",
+	catalog.FilterValueComicImprints:          "comicImprints_raw",
+	catalog.FilterValueComicAgeRatings:        "comicAgeRatings_raw",
+	catalog.FilterValueComicFormats:           "comicFormats_raw",
+	catalog.FilterValueComicStoryArcs:         "comicStoryArcs_raw",
+	catalog.FilterValueComicCharacters:        "comicCharacters_raw",
+	catalog.FilterValueComicTeams:             "comicTeams_raw",
+	catalog.FilterValueComicLocations:         "comicLocations_raw",
+	catalog.FilterValueComicWriters:           "comicWriters_raw",
+	catalog.FilterValueComicArtists:           "comicArtists_raw",
+	catalog.FilterValueComicInkers:            "comicInkers_raw",
+	catalog.FilterValueComicColorists:         "comicColorists_raw",
+	catalog.FilterValueComicLetterers:         "comicLetterers_raw",
+	catalog.FilterValueComicEditors:           "comicEditors_raw",
+	catalog.FilterValueComicTranslators:       "comicTranslators_raw",
+	catalog.FilterValueComicIssueKinds:        "issueKinds",
+	catalog.FilterValueComicReadingDirections: "readingDirections",
 }
 
 // FilterValues возвращает страницу значений фильтра (подсказки для UI).
@@ -1294,10 +1600,20 @@ func (engine *Engine) FilterValues(
 	if !ok {
 		return catalog.FilterValuePage{}, catalog.ValidationError("unsupported filter value field")
 	}
+	engine.indexMu.RLock()
+	hasComicInfo := engine.schemaHasComicInfo
+	engine.indexMu.RUnlock()
+	if isComicFilterValueField(filterQuery.Field) && !hasComicInfo {
+		return catalog.FilterValuePage{}, ErrIndexSchemaMismatchComic
+	}
 	if filterQuery.LibraryID == uuid.Nil {
 		return engine.filterValuesFromDictionary(filterQuery, field)
 	}
 	return engine.filterValuesFromFacet(ctx, filterQuery, field)
+}
+
+func isComicFilterValueField(field catalog.FilterValueField) bool {
+	return strings.HasPrefix(string(field), "comic")
 }
 
 // filterValueMatches повторяет семантику match-режимов над lowercase-значением:
@@ -1568,6 +1884,9 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 	if publicationQuery.RatingMin != 0 {
 		must = append(must, numericFilter("rating", publicationQuery.RatingMin, 0))
 	}
+	if !publicationQuery.Comic.Empty() {
+		must = append(must, buildComicFilterQueries(publicationQuery.Comic)...)
+	}
 
 	var should []query.Query
 	hasTextCondition := false
@@ -1643,6 +1962,62 @@ func buildSearchQuery(publicationQuery catalog.PublicationQuery) query.Query {
 		}
 	}
 	return query.NewBooleanQuery(must, should, mustNot)
+}
+
+// buildComicFilterQueries переводит фильтры ComicInfo в Bleve-условия:
+// среди разных полей — AND, внутри списка значений — OR по подстроке.
+func buildComicFilterQueries(filter catalog.ComicIssueFilter) []query.Query {
+	queries := make([]query.Query, 0, 12)
+	if len(filter.Mediums) > 0 {
+		mediumQueries := make([]query.Query, 0, len(filter.Mediums))
+		for _, medium := range filter.Mediums {
+			mediumQueries = append(mediumQueries, termFilter("medium", string(medium)))
+		}
+		queries = append(queries, orFilters(mediumQueries))
+	}
+	listFilters := []struct {
+		field  string
+		values []string
+	}{
+		{"comicPublishers_raw", filter.Publishers},
+		{"comicImprints_raw", filter.Imprints},
+		{"comicAgeRatings_raw", filter.AgeRatings},
+		{"comicFormats_raw", filter.Formats},
+		{"comicStoryArcs_raw", filter.StoryArcs},
+		{"comicCharacters_raw", filter.Characters},
+		{"comicTeams_raw", filter.Teams},
+		{"comicLocations_raw", filter.Locations},
+		{"comicWriters_raw", filter.Writers},
+		{"comicArtists_raw", filter.Artists},
+		{"comicInkers_raw", filter.Inkers},
+		{"comicColorists_raw", filter.Colorists},
+		{"comicLetterers_raw", filter.Letterers},
+		{"comicEditors_raw", filter.Editors},
+		{"comicTranslators_raw", filter.Translators},
+	}
+	for _, item := range listFilters {
+		if len(item.values) > 0 {
+			queries = append(queries, orFilters(containsFilters(item.field, item.values)))
+		}
+	}
+	if len(filter.IssueKinds) > 0 {
+		kindQueries := make([]query.Query, 0, len(filter.IssueKinds))
+		for _, kind := range filter.IssueKinds {
+			kindQueries = append(kindQueries, termFilter("issueKinds", string(kind)))
+		}
+		queries = append(queries, orFilters(kindQueries))
+	}
+	if len(filter.ReadingDirections) > 0 {
+		directionQueries := make([]query.Query, 0, len(filter.ReadingDirections))
+		for _, direction := range filter.ReadingDirections {
+			directionQueries = append(directionQueries, termFilter("readingDirections", string(direction)))
+		}
+		queries = append(queries, orFilters(directionQueries))
+	}
+	if filter.SpecialOnly {
+		queries = append(queries, termFilter("isSpecial", "true"))
+	}
+	return queries
 }
 
 // searchPrefixMinLength — минимальная длина последнего слова запроса, при
@@ -1903,30 +2278,31 @@ func sortOrder(publicationQuery catalog.PublicationQuery) []string {
 // сортировки последнего отданного хита ([sortValue, id]) и передаётся
 // Bleve как SearchAfter: следующая страница читается без глубокого OFFSET.
 type searchCursor struct {
-	Version          int                     `json:"v"`
-	Sort             catalog.PublicationSort `json:"sort"`
-	Order            catalog.SortOrder       `json:"order"`
-	Search           string                  `json:"search,omitempty"`
-	LibraryIDs       []string                `json:"libraryIds,omitempty"`
-	Formats          []string                `json:"formats,omitempty"`
-	Availability     string                  `json:"availability,omitempty"`
-	Languages        []string                `json:"languages,omitempty"`
-	Authors          []string                `json:"authors,omitempty"`
-	Series           []string                `json:"series,omitempty"`
-	Genres           []string                `json:"genres,omitempty"`
-	Keywords         []string                `json:"keywords,omitempty"`
-	ISBNs            []string                `json:"isbns,omitempty"`
-	AuthorOperation  catalog.FilterOperation `json:"authorOp,omitempty"`
-	SeriesOperation  catalog.FilterOperation `json:"seriesOp,omitempty"`
-	GenreOperation   catalog.FilterOperation `json:"genreOp,omitempty"`
-	KeywordOperation catalog.FilterOperation `json:"keywordOp,omitempty"`
-	Year             int                     `json:"year,omitempty"`
-	YearMin          int                     `json:"yearMin,omitempty"`
-	YearMax          int                     `json:"yearMax,omitempty"`
-	Rating           int                     `json:"rating,omitempty"`
-	RatingMin        int                     `json:"ratingMin,omitempty"`
-	HideDuplicates   bool                    `json:"hideDup,omitempty"`
-	After            []string                `json:"after"`
+	Version          int                      `json:"v"`
+	Sort             catalog.PublicationSort  `json:"sort"`
+	Order            catalog.SortOrder        `json:"order"`
+	Search           string                   `json:"search,omitempty"`
+	LibraryIDs       []string                 `json:"libraryIds,omitempty"`
+	Formats          []string                 `json:"formats,omitempty"`
+	Availability     string                   `json:"availability,omitempty"`
+	Languages        []string                 `json:"languages,omitempty"`
+	Authors          []string                 `json:"authors,omitempty"`
+	Series           []string                 `json:"series,omitempty"`
+	Genres           []string                 `json:"genres,omitempty"`
+	Keywords         []string                 `json:"keywords,omitempty"`
+	ISBNs            []string                 `json:"isbns,omitempty"`
+	AuthorOperation  catalog.FilterOperation  `json:"authorOp,omitempty"`
+	SeriesOperation  catalog.FilterOperation  `json:"seriesOp,omitempty"`
+	GenreOperation   catalog.FilterOperation  `json:"genreOp,omitempty"`
+	KeywordOperation catalog.FilterOperation  `json:"keywordOp,omitempty"`
+	Year             int                      `json:"year,omitempty"`
+	YearMin          int                      `json:"yearMin,omitempty"`
+	YearMax          int                      `json:"yearMax,omitempty"`
+	Rating           int                      `json:"rating,omitempty"`
+	RatingMin        int                      `json:"ratingMin,omitempty"`
+	HideDuplicates   bool                     `json:"hideDup,omitempty"`
+	Comic            catalog.ComicIssueFilter `json:"comic,omitempty"`
+	After            []string                 `json:"after"`
 }
 
 // searchCursorVersion — версия протокола поискового курсора. Версия 2:
@@ -1973,7 +2349,8 @@ func (cursor *searchCursor) matches(query catalog.PublicationQuery) error {
 		cursor.KeywordOperation != query.KeywordOperation ||
 		cursor.Year != query.Year || cursor.YearMin != query.YearMin || cursor.YearMax != query.YearMax ||
 		cursor.Rating != query.Rating || cursor.RatingMin != query.RatingMin ||
-		cursor.HideDuplicates != query.HideDuplicates {
+		cursor.HideDuplicates != query.HideDuplicates ||
+		!cursor.Comic.Equal(query.Comic) {
 		return catalog.ValidationError("cursor does not match the current query")
 	}
 	return nil
@@ -2024,6 +2401,7 @@ func encodeSearchCursor(query catalog.PublicationQuery, after []string) string {
 		Rating:           query.Rating,
 		RatingMin:        query.RatingMin,
 		HideDuplicates:   query.HideDuplicates,
+		Comic:            query.Comic,
 		After:            after,
 	}
 	encoded, err := json.Marshal(cursor)

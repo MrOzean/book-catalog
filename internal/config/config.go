@@ -66,6 +66,11 @@ type Config struct {
 	// браузере), МБ. BOOKCATALOG_COMIC_CACHE_MAX_MB.
 	ComicCacheMaxMB int
 
+	// ComicScanWorkers — число параллельных читателей архивов при импорте
+	// комиксов/манги (BOOKCATALOG_COMIC_SCAN_WORKERS). 0 — автоматически
+	// по числу ядер CPU (2..8).
+	ComicScanWorkers int
+
 	// EnrichArchiveWorkers — сколько архивов фоновая задача library.enrich
 	// (хэши + аннотации) распаковывает одновременно: один воркер = один
 	// открытый архив со своим декомпрессором (LZMA/RAR/PPMd однопоточны,
@@ -247,6 +252,14 @@ func load(getenv func(string) string) (Config, error) {
 		cfg.ComicCacheMaxMB = size
 	}
 
+	if value := getenv("BOOKCATALOG_COMIC_SCAN_WORKERS"); value != "" {
+		workers, err := strconv.Atoi(value)
+		if err != nil || workers < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_COMIC_SCAN_WORKERS must be a positive number")
+		}
+		cfg.ComicScanWorkers = workers
+	}
+
 	if value := getenv("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS"); value != "" {
 		workers, err := strconv.Atoi(value)
 		if err != nil || workers < 1 {
@@ -371,6 +384,7 @@ func load(getenv func(string) string) (Config, error) {
 		"extract_timeout", cfg.ExtractTimeout,
 		"extract_max_parallel", cfg.ExtractMaxParallel,
 		"comic_cache_max_mb", cfg.ComicCacheMaxMB,
+		"comic_scan_workers", cfg.ComicScanWorkers,
 		"enrich_archive_workers", cfg.EnrichArchiveWorkers,
 		"background_max_cpu_percent", cfg.BackgroundMaxCPUPercent,
 		"import_chunk_size", cfg.ImportChunkSize,

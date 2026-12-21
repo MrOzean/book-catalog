@@ -76,6 +76,9 @@ func TestComicImportPreservesSeriesAndPublicationIdentity(t *testing.T) {
 	}
 	pubID := pubPage.Items[0].ID
 	fileID := pubPage.Items[0].File.ID
+	if seriesPage.Items[0].CoverFileID == nil || *seriesPage.Items[0].CoverFileID != fileID {
+		t.Fatalf("series coverFileId = %v, want %s", seriesPage.Items[0].CoverFileID, fileID)
+	}
 	if pubPage.Items[0].Comic.PageCount != 1 || pubPage.Items[0].Comic.SeriesID == nil || *pubPage.Items[0].Comic.SeriesID != seriesID {
 		t.Fatalf("unexpected comic metadata: %+v", pubPage.Items[0].Comic)
 	}

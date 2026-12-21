@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,6 +114,97 @@ func TestScannerGroupsSeriesAndReusesUnchanged(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("unchanged publication missing")
+	}
+}
+
+func TestScannerParallelPreservesOrderAndRevisionVersions(t *testing.T) {
+	root := t.TempDir()
+	writeComicZIP(t, filepath.Join(root, "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch2 (247) [Japit].zip"), "")
+	writeComicZIP(t, filepath.Join(root, "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch2 (247) (v1) [Japit].zip"), "")
+	writeComicZIP(t, filepath.Join(root, "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch10 (250) [Japit].zip"), "")
+	writeComicZIP(t, filepath.Join(root, "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch1 (246) [Japit].zip"), "")
+	// Настоящий дубликат без маркера ревизии — должен остаться диагностикой.
+	writeComicZIP(t, filepath.Join(root, "Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch10 (250) [Other].zip"), "")
+
+	var pubs []catalog.Publication
+	var issues []catalog.ScanIssue
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileManga,
+		Enabled:       true,
+	}
+	opts := catalog.DefaultImportOptions()
+	opts.Formats = []string{"cbz", "zip"}
+
+	err := (Scanner{Workers: 4}).Scan(context.Background(), lib, opts,
+		func(p catalog.Publication) error { pubs = append(pubs, p); return nil },
+		func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+	)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	var paths []string
+	for _, p := range pubs {
+		paths = append(paths, p.SourceItemKey)
+	}
+	wantOrder := []string{
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch1 (246) [Japit].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch2 (247) (v1) [Japit].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch2 (247) [Japit].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch10 (250) [Japit].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch10 (250) [Other].zip",
+	}
+	if len(paths) != len(wantOrder) {
+		t.Fatalf("paths = %v, want %v", paths, wantOrder)
+	}
+	for i := range wantOrder {
+		if paths[i] != wantOrder[i] {
+			t.Fatalf("paths[%d] = %q, want %q (all: %v)", i, paths[i], wantOrder[i], paths)
+		}
+	}
+	if pubs[1].Comic.Version != 1 || pubs[2].Comic.Version != 0 {
+		t.Fatalf("versions = %d, %d, want 1 and 0", pubs[1].Comic.Version, pubs[2].Comic.Version)
+	}
+	duplicates := 0
+	for _, issue := range issues {
+		if issue.Code == string(catalog.ScanIssueCodeDuplicateIssueNumber) {
+			duplicates++
+		}
+	}
+	if duplicates != 1 {
+		t.Fatalf("duplicate issues = %d, want 1 (true duplicate only): %+v", duplicates, issues)
+	}
+}
+
+func BenchmarkScannerArchiveIndexing(b *testing.B) {
+	root := b.TempDir()
+	for i := 0; i < 40; i++ {
+		writeComicZIP(&testing.T{}, filepath.Join(root, "Series", fmt.Sprintf("Series %03d.cbz", i)), "")
+	}
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileComic,
+		Enabled:       true,
+	}
+	opts := catalog.DefaultImportOptions()
+	opts.Formats = []string{"cbz"}
+	emitPub := func(catalog.Publication) error { return nil }
+	emitIssue := func(catalog.ScanIssue) error { return nil }
+
+	for _, workers := range []int{1, 4} {
+		b.Run(fmt.Sprintf("workers=%d", workers), func(b *testing.B) {
+			for b.Loop() {
+				if err := (Scanner{Workers: workers}).Scan(context.Background(), lib, opts, emitPub, emitIssue); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
