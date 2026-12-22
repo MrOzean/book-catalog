@@ -57,6 +57,17 @@ export class ComicGestureController {
   private wheelAccum = 0;
   private wheelCooldownUntil = 0;
   private destroyed = false;
+  /** Накопленный зум-фактор тиков колеса/кнопок: применяется одним setZoom на кадр. */
+  private pendingZoomFactor = 1;
+  private pendingZoomOrigin: { x: number; y: number } | null = null;
+  /** Абсолютная цель пинча последнего pointermove — тоже одним setZoom на кадр. */
+  private pendingAbsoluteZoom: { zoom: number; fx: number; fy: number } | null = null;
+  /** Сдвиг середины щипка, накопленный между кадрами (пан двумя пальцами). */
+  private pinchPanX = 0;
+  private pinchPanY = 0;
+  private pinchMidLast: { x: number; y: number } | null = null;
+  private zoomFlushScheduled = false;
+  private zoomFrame = 0;
 
   constructor(
     private readonly root: HTMLElement,
@@ -70,6 +81,13 @@ export class ComicGestureController {
     root.addEventListener('pointerup', this.onPointerUp);
     root.addEventListener('pointercancel', this.onPointerCancel);
     root.addEventListener('pointerleave', this.onPointerLeave);
+    // Системный зум страницы недопустим: пинч на Android приходит как
+    // Ctrl+колесо, на iOS — gesture*-события; Chrome игнорирует
+    // user-scalable=no, поэтому гасим явно и на document (жест может
+    // начаться над HUD/панелями вне root).
+    document.addEventListener('wheel', this.onDocumentWheel, { capture: true, passive: false });
+    document.addEventListener('gesturestart', this.onGestureZoom, true);
+    document.addEventListener('gesturechange', this.onGestureZoom, true);
   }
 
   get zoom(): number {
@@ -79,6 +97,9 @@ export class ComicGestureController {
   /** Сброс к вписыванию (при перелистывании или смене режима). */
   reset(): void {
     this.cancelPendingClick();
+    this.pendingZoomFactor = 1;
+    this.pendingZoomOrigin = null;
+    this.pendingAbsoluteZoom = null;
     this.zoomValue = 1;
     this.options.applyZoom(1);
     const vp = this.options.viewport();
@@ -96,15 +117,30 @@ export class ComicGestureController {
   }
 
   zoomBy(factor: number, origin?: { x: number; y: number }): void {
-    const rect = this.root.getBoundingClientRect();
-    const fx = origin?.x ?? rect.width / 2;
-    const fy = origin?.y ?? rect.height / 2;
-    this.setZoom(this.zoomValue * factor, fx, fy);
+    // Коалесцируем тики колеса/кнопок в один setZoom на кадр: каждый тик
+    // вызывает reflow ленты и O(всех страниц) проходы скролл-синка, из-за
+    // чего вебтун-зум проседал по кадрам (постраничный зум — transform, ему
+    // reflow не нужен).
+    this.pendingZoomFactor *= factor;
+    if (origin) {
+      this.pendingZoomOrigin = origin;
+    }
+    this.scheduleZoomFlush();
   }
 
   destroy(): void {
     this.destroyed = true;
     this.cancelPendingClick();
+    if (this.zoomFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.zoomFrame);
+      this.zoomFrame = 0;
+    }
+    this.pendingZoomFactor = 1;
+    this.pendingZoomOrigin = null;
+    this.pendingAbsoluteZoom = null;
+    document.removeEventListener('wheel', this.onDocumentWheel, { capture: true });
+    document.removeEventListener('gesturestart', this.onGestureZoom, true);
+    document.removeEventListener('gesturechange', this.onGestureZoom, true);
     this.root.removeEventListener('click', this.onClick);
     this.root.removeEventListener('dblclick', this.onDoubleClick);
     this.root.removeEventListener('wheel', this.onWheel);
@@ -116,6 +152,67 @@ export class ComicGestureController {
     this.setHoverZone(null);
     this.pointers.clear();
   }
+
+  private scheduleZoomFlush(): void {
+    if (typeof requestAnimationFrame !== 'function') {
+      this.flushZoom();
+      return;
+    }
+    if (this.zoomFlushScheduled) {
+      return;
+    }
+    this.zoomFlushScheduled = true;
+    this.zoomFrame = requestAnimationFrame(() => {
+      this.zoomFrame = 0;
+      this.zoomFlushScheduled = false;
+      if (!this.destroyed) {
+        this.flushZoom();
+      }
+    });
+  }
+
+  private flushZoom(): void {
+    const absolute = this.pendingAbsoluteZoom;
+    this.pendingAbsoluteZoom = null;
+    if (absolute && !this.destroyed) {
+      this.setZoom(absolute.zoom, absolute.fx, absolute.fy);
+      // Сдвиг середины щипка с прошлого кадра: содержимое следует за пальцами.
+      const vp = this.options.viewport();
+      if (vp && (this.pinchPanX !== 0 || this.pinchPanY !== 0)) {
+        vp.scrollLeft -= this.pinchPanX;
+        vp.scrollTop -= this.pinchPanY;
+      }
+    }
+    this.pinchPanX = 0;
+    this.pinchPanY = 0;
+    const factor = this.pendingZoomFactor;
+    const origin = this.pendingZoomOrigin;
+    this.pendingZoomFactor = 1;
+    this.pendingZoomOrigin = null;
+    if (factor === 1 || this.destroyed) {
+      return;
+    }
+    const rect = this.root.getBoundingClientRect();
+    const fx = origin?.x ?? rect.width / 2;
+    const fy = origin?.y ?? rect.height / 2;
+    this.setZoom(this.zoomValue * factor, fx, fy);
+  }
+
+  /** Гасим системный зум страницы вне root (HUD, панели): пинч на Android
+   * приходит как Ctrl+колесо, и без preventDefault браузер зумит вьюпорт. */
+  private onDocumentWheel = (event: WheelEvent): void => {
+    if (!(event.ctrlKey || event.metaKey) || !this.options.zoomPanEnabled()) {
+      return;
+    }
+    event.preventDefault();
+  };
+
+  /** iOS Safari: пинч страницы идёт через gesture*, а не wheel/pointer. */
+  private onGestureZoom = (event: Event): void => {
+    if (this.options.zoomPanEnabled()) {
+      event.preventDefault();
+    }
+  };
 
   private setZoom(rawZoom: number, focalX: number, focalY: number): void {
     const nextZoom = Math.min(COMIC_MAX_ZOOM, Math.max(COMIC_MIN_ZOOM, rawZoom));
@@ -226,6 +323,11 @@ export class ComicGestureController {
       }
       event.preventDefault();
       event.stopPropagation();
+      if (this.pinchStart || this.pointers.size > 1) {
+        // Активный щипок уже ведёт pointer-жест — не дублируем его колесом,
+        // иначе два контура зума дёргают друг друга рывками.
+        return;
+      }
       const rect = this.root.getBoundingClientRect();
       const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
       this.zoomBy(Math.exp(-delta * 0.0022), { x: event.clientX - rect.left, y: event.clientY - rect.top });
@@ -310,6 +412,9 @@ export class ComicGestureController {
         midY: (a.y + b.y) / 2,
         zoom: this.zoomValue
       };
+      this.pinchMidLast = { x: this.pinchStart.midX, y: this.pinchStart.midY };
+      this.pinchPanX = 0;
+      this.pinchPanY = 0;
     }
   };
 
@@ -331,9 +436,19 @@ export class ComicGestureController {
       const rect = this.root.getBoundingClientRect();
       const fx = (a.x + b.x) / 2 - rect.left;
       const fy = (a.y + b.y) / 2 - rect.top;
+      // Пан за серединой щипка накапливаем между кадрами: содержимое должно
+      // следовать за пальцами и во время самого зума, а не только на нём.
+      if (this.pinchMidLast) {
+        this.pinchPanX += fx - this.pinchMidLast.x;
+        this.pinchPanY += fy - this.pinchMidLast.y;
+      }
+      this.pinchMidLast = { x: fx, y: fy };
       const target = Math.min(COMIC_MAX_ZOOM, Math.max(COMIC_MIN_ZOOM, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
       if (target !== this.zoomValue) {
-        this.setZoom(target, fx, fy);
+        // Абсолютную цель пинча дожимаем в rAF: события указателя быстрее
+        // кадров, а каждый setZoom — чтение геометрии и подстройка скролла.
+        this.pendingAbsoluteZoom = { zoom: target, fx, fy };
+        this.scheduleZoomFlush();
       } else {
         const vp = this.options.viewport();
         if (vp) {
@@ -360,7 +475,9 @@ export class ComicGestureController {
     // скролл высоких страниц работает через touch-action: pan-y.
     if (this.options.zoomPanEnabled()) {
       const vp = this.options.viewport();
-      if (vp) {
+      // Тач-пан отдаём браузеру (pan-x pan-y на скроллере — композитор,
+      // momentum); мышью двигаем сами: у неё нет нативного drag-pan.
+      if (vp && this.lastPointerType === 'mouse') {
         vp.scrollLeft -= stepX;
         vp.scrollTop -= stepY;
       }
@@ -372,6 +489,9 @@ export class ComicGestureController {
     this.pointers.delete(event.pointerId);
     if (wasPinching) {
       this.suppressNextClick();
+      this.pinchMidLast = null;
+      this.pinchPanX = 0;
+      this.pinchPanY = 0;
       if (this.pointers.size === 1) {
         const remaining = Array.from(this.pointers.values())[0];
         this.pinchStart = null;
@@ -413,6 +533,7 @@ export class ComicGestureController {
     this.pointers.delete(event.pointerId);
     if (this.pointers.size === 0) {
       this.pinchStart = null;
+      this.pinchMidLast = null;
       this.dragStart = null;
       this.dragging = false;
     }

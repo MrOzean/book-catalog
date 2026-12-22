@@ -32,6 +32,12 @@ describe('ComicGestureController', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // zoomBy коалесцирует через rAF: в тестах применяем фактор синхронно.
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
     zoom = 1;
     zoomPan = true;
     scrollLeft = 0;

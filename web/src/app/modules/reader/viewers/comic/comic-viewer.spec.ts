@@ -170,6 +170,14 @@ describe('ComicViewer', () => {
     Object.defineProperties(img, { offsetLeft: { value: 300 }, offsetTop: { value: 100 }, offsetWidth: { value: 400 }, offsetHeight: { value: 600 } });
 
     viewer.zoom.zoomIn();
+    // zoomBy коалесцируется в rAF-кadр.
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 20);
+      }
+    });
     expect(zooms.at(-1)).toBeCloseTo(1.25);
     expect(spread.style.transform).toContain('scale(1.25)');
     expect(host.querySelector('.comic-viewer--zoomed')).not.toBeNull();
@@ -200,6 +208,92 @@ describe('ComicViewer', () => {
     retry.click();
     await vi.waitFor(() => expect(host.querySelector('.comic-viewer__page-error')).toBeNull());
     await vi.waitFor(() => expect(host.querySelector('.comic-viewer__page.is-loaded')).not.toBeNull());
+    viewer.destroy();
+  });
+
+  it('anchors the webtoon scroll while page heights settle after load', async () => {
+    const { viewer } = await openViewer(makeManifest(), withComic({ flow: 'scrolled' }));
+    const scroller = host.querySelector<HTMLElement>('.comic-viewer__scroller')!;
+    const wrappers = Array.from(host.querySelectorAll<HTMLElement>('.comic-viewer__scrolled-page'));
+    const imgs = wrappers.map((w) => w.querySelector('img')!);
+
+    // Жестов зума не было, но applyZoom при рендере открыл 250-мс окно
+    // подавления якоря — выжидаем его, как в реальности выжидает пользователь.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // jsdom без layout: эмулируем его сами. Скроллер 600px, обёртки изначально
+    // «схлопнуты» до 48px (как у локального CBZ без манифеста до загрузки).
+    let scrollTopValue = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTopValue,
+      set: (value: number) => {
+        scrollTopValue = value;
+      }
+    });
+    Object.defineProperty(scroller, 'scrollTo', {
+      value: (options: ScrollToOptions) => {
+        scrollTopValue = options.top ?? scrollTopValue;
+      }
+    });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    const heights = wrappers.map(() => 48);
+    const applyLayout = (): void => {
+      let top = 0;
+      wrappers.forEach((wrapper, index) => {
+        const height = heights[index];
+        const wrapperTop = top;
+        wrapper.getBoundingClientRect = () => new DOMRect(0, wrapperTop - scrollTopValue, 800, height);
+        top += height + 4;
+      });
+    };
+    applyLayout();
+
+    // Читатель на странице 3 (top = 2 * (48 + 4) = 104).
+    scrollTopValue = 104;
+    scroller.dispatchEvent(new Event('scroll'));
+
+    // Картинки догрузились — высоты «вспыхнули» до реальных.
+    heights.fill(1000);
+    applyLayout();
+    await vi.waitFor(() => expect(imgs.every((img) => typeof img.onload === 'function')).toBe(true));
+    imgs.forEach((img) => img.onload!(new Event('load')));
+
+    // Скролл остался у страницы 3: её новый top = 2 * 1004 = 2008.
+    expect(scrollTopValue).toBe(2008);
+    viewer.destroy();
+  });
+
+  it('keeps the current page when toggling zoom-pan in webtoon', async () => {
+    const { viewer } = await openViewer(makeManifest(), withComic({ flow: 'scrolled' }));
+    const scroller = host.querySelector<HTMLElement>('.comic-viewer__scroller')!;
+    const wrappers = Array.from(host.querySelectorAll<HTMLElement>('.comic-viewer__scrolled-page'));
+
+    let scrollTopValue = 0;
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => scrollTopValue,
+      set: (value: number) => {
+        scrollTopValue = value;
+      }
+    });
+    Object.defineProperty(scroller, 'scrollTo', {
+      value: (options: ScrollToOptions) => {
+        scrollTopValue = options.top ?? scrollTopValue;
+      }
+    });
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+    wrappers.forEach((wrapper, index) => {
+      wrapper.getBoundingClientRect = () => new DOMRect(0, index * 52 - scrollTopValue, 800, 48);
+    });
+
+    viewer.goToLocator({ type: 'page', page: 2, total: 4 });
+    expect(scrollTopValue).toBe(104);
+
+    // Выключение жестов зума раньше обнуляло скролл ленты (сброс на 1-ю страницу).
+    viewer.setPreferences({
+      ...DEFAULT_READER_PREFS,
+      ...withComic({ flow: 'scrolled', zoomPanEnabled: false })
+    });
+    expect(scrollTopValue).toBe(104);
     viewer.destroy();
   });
 

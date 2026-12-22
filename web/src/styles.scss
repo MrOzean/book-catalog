@@ -74,6 +74,18 @@ body {
   color: var(--color-text);
 }
 
+// Читалка (/read) занимает весь вьюпорт: скролл самого документа недопустим —
+// иначе на телефоне тач-жест цепляется за body и «утаскивает» читалку вверх,
+// оголяя фон под ней. Класс ставит App по isReaderPage. Пинч в pan-список
+// не входит: системный pinch-zoom страницы запрещён везде, жест уходит в
+// pointer-события ComicGestureController (Chrome игнорирует
+// user-scalable=no, поэтому блокируем именно touch-action).
+body.bc-reader-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
 button,
 a {
   -webkit-tap-highlight-color: transparent;

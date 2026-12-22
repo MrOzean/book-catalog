@@ -14,6 +14,8 @@ export class ComicPageCache {
   private readonly entries = new Map<number, CacheEntry>();
   private readonly abort = new AbortController();
   private destroyed = false;
+  /** «Живое» окно вьюпорта: эти страницы вытеснение не отзывает. */
+  private retained = new Set<number>();
 
   constructor(
     private readonly total: number,
@@ -46,6 +48,16 @@ export class ComicPageCache {
   /** Синхронно возвращает уже закэшированный URL (для повторного рендера). */
   peek(pageIndex: number): string | undefined {
     return this.entries.get(pageIndex)?.url;
+  }
+
+  /**
+   * Фиксирует набор страниц текущего окна вьюпорта: их object URL не
+   * отзываются при вытеснении. Иначе <img> в DOM остаётся с revoked URL
+   * и рисует иконку битой картинки, хотя страница на экране.
+   */
+  retainOnly(indices: Iterable<number>): void {
+    this.retained = new Set(indices);
+    this.evict();
   }
 
   destroy(): void {
@@ -105,17 +117,27 @@ export class ComicPageCache {
 
   private evict(): void {
     while (this.entries.size > this.maxEntries) {
-      const oldestKey = this.entries.keys().next().value as number | undefined;
+      const oldestKey = this.firstEvictableKey();
       if (oldestKey === undefined) {
+        // Все записи — в закреплённом окне (или догружаются): пусть кэш
+        // временно растёт, рабочий набор и есть размер окна.
         break;
       }
       const oldest = this.entries.get(oldestKey);
-      // Не вытесняем запись, которую ещё догружаем: снимем её при завершении.
-      if (!oldest?.url) {
-        break;
+      if (oldest?.url) {
+        URL.revokeObjectURL(oldest.url);
       }
-      URL.revokeObjectURL(oldest.url);
       this.entries.delete(oldestKey);
     }
+  }
+
+  /** Первый по LRU ключ, который не закреплён и не догружается. */
+  private firstEvictableKey(): number | undefined {
+    for (const [key, entry] of this.entries) {
+      if (!this.retained.has(key) && entry.url) {
+        return key;
+      }
+    }
+    return undefined;
   }
 }

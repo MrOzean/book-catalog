@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -81,6 +81,14 @@ export class App {
         this.isLoginPage.set(event.urlAfterRedirects.startsWith('/login'));
         this.isReaderPage.set(isReaderUrl(event.urlAfterRedirects));
       });
+
+    // Читалка full-bleed: гасим скролл самого документа, иначе тач-жест
+    // на телефоне «утаскивает» читалку, оголяя фон (см. body.bc-reader-open
+    // в styles.scss). Класс живёт на body, чтобы правило работало глобально.
+    effect(() => {
+      document.body.classList.toggle('bc-reader-open', this.isReaderPage());
+    });
+    inject(DestroyRef).onDestroy(() => document.body.classList.remove('bc-reader-open'));
 
     // Настройки, изменённые на другом устройстве, применяем по мере pull.
     this.sync.onDidApply((event) => {

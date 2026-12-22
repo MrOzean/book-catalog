@@ -9,6 +9,12 @@
 
 .reader {
   position: relative;
+  // Пинч над хромом (HUD-панели, шапка, футер) не должен становиться
+  // системным зумом браузера: жест решает БЛИЖАЙШИЙ scroll-контейнер
+  // цепочки от точки касания, поэтому pan-правило обязано покрывать всю
+  // читалку, а не только скроллер ленты. Пинч в список не отдаём —
+  // он идёт в pointer-жесты ComicGestureController.
+  touch-action: pan-x pan-y;
 }
 
 .reader__stage-wrap {
@@ -66,8 +72,7 @@
     min-height: 100%;
   }
 
-  &[data-fit='custom'] .comic-viewer__spread,
-  &[data-fit='custom'] .comic-viewer__strip {
+  &[data-fit='custom'] .comic-viewer__spread {
     width: var(--comic-fit-width, 100%);
   }
 
@@ -122,27 +127,53 @@
   &__scroller {
     width: 100%;
     height: 100%;
-    overflow: hidden auto;
+    // Обе оси: при зуме spacer шире вьюпорта — горизонталь панорамируется
+    // НАТИВНО (тач/drag, композитор, momentum), ручной scrollLeft только для
+    // мыши. touch-action выставляет ComicViewer (pan-x pan-y при зум-пане).
+    overflow: auto;
+    // Горизонтальный скроллбар не нужен: панорама жестом/драгом.
+    scrollbar-width: thin;
+
+    &::-webkit-scrollbar:horizontal {
+      display: none;
+    }
+  }
+
+  // Spacer задаёт layout-диапазон скролла под масштабированный transform'ом
+  // strip (сам transform scroll overflow не создаёт). Размеры выставляет
+  // ComicViewer: base × zoom.
+  &__spacer {
+    position: relative;
+    margin: 0 auto;
   }
 
   &__strip {
+    position: absolute;
+    top: 0;
+    left: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    width: 100%;
-    margin: 0 auto;
+    transform-origin: 0 0;
+    will-change: transform;
+    // Базовая ширина — инлайном в px от ширины скроллера и fit; зум —
+    // только transform: scale, без reflow обёрток на каждый кадр.
   }
 
   &__scrolled-page {
     position: relative;
+    // Лента — fit width: капа нет намеренно. Он ломал зум (ширина strip
+    // росла, а картинки — нет, и скролл-математика «листала» ленту) и
+    // рассинхронизировал плейсхолдеры aspect-ratio с реальными высотами.
+    // Обёртки без манифеста до загрузки — 48px, пропорции пиним по onload.
+    width: 100%;
     min-height: 48px;
     flex-shrink: 0;
 
     img {
       display: block;
       width: 100%;
-      max-width: 1400px;
       height: auto;
       opacity: 0.01;
 
@@ -152,13 +183,8 @@
     }
   }
 
-  &[data-fit='original'] .comic-viewer__scrolled-page img {
+  &[data-fit='original'] &__scrolled-page img {
     width: auto;
-  }
-
-  &[data-fit='original'] .comic-viewer__scrolled-page img,
-  &[data-fit='custom'] .comic-viewer__scrolled-page img {
-    max-width: none;
   }
 
   &__loader,

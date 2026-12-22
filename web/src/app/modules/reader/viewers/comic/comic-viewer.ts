@@ -77,6 +77,7 @@ export class ComicViewer implements ReaderViewer {
   private viewport: HTMLElement | null = null;
   private spread: HTMLElement | null = null;
   private scroller: HTMLElement | null = null;
+  private spacer: HTMLElement | null = null;
   private strip: HTMLElement | null = null;
   private spreadLoader: HTMLElement | null = null;
   private pageImages = new Map<number, HTMLImageElement>();
@@ -87,6 +88,23 @@ export class ComicViewer implements ReaderViewer {
   private generation = 0;
   private resizeObserver: ResizeObserver | null = null;
   private scrollFrame = 0;
+  /** Текущий зум ленты (spacer пересчитывается по нему после загрузок/ресайза). */
+  private stripZoom = 1;
+  /** До какого момента якорь не трогаем: setZoom сам балансирует скролл. */
+  private anchorSuppressedUntil = 0;
+  /**
+   * Якорь скролла ленты: страница + её смещение от верха вьюпорта на момент
+   * скролла. Пока страницы догружаются и их высоты «вспыхивают» от 48px
+   * (локальный CBZ без манифеста) или меняются от снятия max-width при зуме,
+   * якорь возвращает скролл на то место, где читатель реально находился.
+   */
+  private scrollAnchor: { index: number; offset: number } | null = null;
+  /** Индекс якоря прошлого кадра: сканирования стартуют от него, а не от 0. */
+  private lastAnchorIndex = 0;
+  /** Полный проход окна нужен после программного прыжка (сик/оглавление). */
+  private needsFullWindowPass = true;
+  /** Курсор амортизованной разгрузки src выше окна (пачка на кадр). */
+  private unloadAboveCursor: number | null = null;
 
   constructor(private readonly deps: ComicViewerDeps) {}
 
@@ -155,6 +173,8 @@ export class ComicViewer implements ReaderViewer {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
         if (this.comicPrefs.flow === 'scrolled') {
+          // Базовая ширина strip зависит от ширины скроллера.
+          this.applyZoom(this.stripZoom);
           this.scheduleScrolledSync();
         }
         this.gestures?.refresh();
@@ -196,6 +216,11 @@ export class ComicViewer implements ReaderViewer {
     } else {
       if (previous.zoomPanEnabled !== next.zoomPanEnabled) {
         this.gestures?.reset();
+        if (next.flow === 'scrolled') {
+          // reset() обнуляет скролл ленты — возвращаемся к странице,
+          // которую читали, а не на первую.
+          this.goToPage(this.currentPage, false);
+        }
       }
       this.applyFit(this.root);
       this.updatePanState();
@@ -286,6 +311,7 @@ export class ComicViewer implements ReaderViewer {
     this.viewport = null;
     this.spread = null;
     this.scroller = null;
+    this.spacer = null;
     this.strip = null;
     this.spreadLoader = null;
     this.pageImages.clear();
@@ -378,6 +404,12 @@ export class ComicViewer implements ReaderViewer {
     root.dataset['dir'] = this.resolveDirection(comic);
     root.dataset['columns'] = String(comic.flow === 'paginated' ? comic.columns : 1);
     root.style.touchAction = comic.zoomPanEnabled ? 'none' : 'pan-y';
+    // Скроллер ленты — сам scroll-контейнер: по цепочке touch-action жест
+    // решает ОН (не корень). Паны отдаём браузеру (pan-x pan-y — нативно,
+    // с momentum), пинч остаётся нашему pointer-жесту.
+    if (this.scroller) {
+      this.scroller.style.touchAction = comic.zoomPanEnabled ? 'pan-x pan-y' : 'pan-y';
+    }
     if (comic.fit === 'custom') {
       root.style.setProperty('--comic-fit-width', `${comic.fitWidth}%`);
     } else {
@@ -386,20 +418,30 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private applyZoom(zoom: number): void {
+    this.stripZoom = zoom;
+    // Во время жеста зума скролл балансирует сам setZoom вокруг фокусной
+    // точки — если якорь тут же «дожмёт» scrollTop к старому смещению,
+    // получаются рывки/ступени на пинче.
+    this.anchorSuppressedUntil = Date.now() + 250;
     this.root?.classList.toggle('comic-viewer--zoomed', zoom > 1.001);
     if (this.comicPrefs.flow === 'scrolled') {
-      if (this.strip) {
-        const basePct = this.comicPrefs.fit === 'custom' ? this.comicPrefs.fitWidth : 100;
-        if (this.comicPrefs.fit === 'original' && zoom === 1) {
+      if (this.strip && this.spacer && this.scroller) {
+        // Базовая ширина фиксируется в px: зум — только transform на strip,
+        // а реальный диапазон скролла задаёт spacer. На кадр зума нет reflow
+        // обёрток и перерисовки страниц — только композитор (как в paginated).
+        const scrollerWidth = this.scroller.clientWidth || 800;
+        const fit = this.comicPrefs.fit;
+        if (fit === 'custom') {
+          this.strip.style.width = `${Math.round((scrollerWidth * this.comicPrefs.fitWidth) / 100)}px`;
+        } else if (fit === 'original') {
           this.strip.style.width = 'max-content';
-          this.strip.style.maxWidth = 'none';
-        } else if (this.comicPrefs.fit === 'custom' || zoom !== 1) {
-          this.strip.style.width = `${basePct * zoom}%`;
-          this.strip.style.maxWidth = 'none';
         } else {
-          this.strip.style.width = '';
-          this.strip.style.maxWidth = '';
+          this.strip.style.width = `${scrollerWidth}px`;
         }
+        this.strip.style.transform = Math.abs(zoom - 1) > 0.001 ? `scale(${zoom})` : '';
+        const base = this.strip.offsetWidth || scrollerWidth;
+        this.spacer.style.width = `${base * zoom}px`;
+        this.spacer.style.height = `${this.strip.offsetHeight * zoom}px`;
       }
       return;
     }
@@ -424,11 +466,20 @@ export class ComicViewer implements ReaderViewer {
     this.unbindScroll();
     this.pageImages.clear();
     this.failedPages.clear();
+    this.scrollAnchor = null;
+    this.lastAnchorIndex = 0;
+    this.needsFullWindowPass = true;
+    this.unloadAboveCursor = null;
     this.root.replaceChildren();
 
     if (this.comicPrefs.flow === 'scrolled') {
       const scroller = document.createElement('div');
       scroller.className = 'comic-viewer__scroller';
+      // Нативные паны (обе оси при зуме) — браузеру на композиторе; щипок и
+      // прочие жесты — нашему ComicGestureController (pinch-zoom не отдан).
+      scroller.style.touchAction = this.comicPrefs.zoomPanEnabled ? 'pan-x pan-y' : 'pan-y';
+      const spacer = document.createElement('div');
+      spacer.className = 'comic-viewer__spacer';
       const strip = document.createElement('div');
       strip.className = 'comic-viewer__strip';
       for (let index = 0; index < this.totalPages; index += 1) {
@@ -446,9 +497,11 @@ export class ComicViewer implements ReaderViewer {
         strip.append(wrapper);
         this.pageImages.set(index, img);
       }
-      scroller.append(strip);
+      spacer.append(strip);
+      scroller.append(spacer);
       this.root.append(scroller);
       this.scroller = scroller;
+      this.spacer = spacer;
       this.strip = strip;
       this.viewport = null;
       this.spread = null;
@@ -461,6 +514,7 @@ export class ComicViewer implements ReaderViewer {
     }
 
     this.scroller = null;
+    this.spacer = null;
     this.strip = null;
     const viewport = document.createElement('div');
     viewport.className = 'comic-viewer__viewport';
@@ -525,7 +579,7 @@ export class ComicViewer implements ReaderViewer {
           if (generation === this.generation && this.pageImages.get(index) === img) {
             img.onload = () => {
               if (generation === this.generation) {
-                this.gestures?.refresh();
+                this.onPageLayoutSettled(img);
               }
             };
             img.src = url;
@@ -579,22 +633,72 @@ export class ComicViewer implements ReaderViewer {
     const preloadBefore = viewport.height * 2;
     const preloadAfter = viewport.height * 3;
     const wanted: number[] = [];
-    for (let index = 0; index < this.totalPages; index += 1) {
+    // Позиции монотонны: при обычном скролле сканируем от якоря и обрываемся
+    // за нижней кромкой окна (O(окна) на кадр). Полный проход — после
+    // программного прыжка, чтобы снять src в районе старой позиции.
+    const full = this.needsFullWindowPass;
+    this.needsFullWindowPass = false;
+    const rectOf = (index: number): DOMRect | undefined =>
+      this.pageImages.get(index)?.parentElement?.getBoundingClientRect();
+    // Верх окна: от якоря вверх через страницы в пределах preloadBefore —
+    // они должны остаться загруженными (быстрый флинг назад не должен мигать).
+    let upper = full ? 0 : Math.max(0, (this.scrollAnchor?.index ?? this.currentPage) - 1);
+    if (!full) {
+      while (upper > 0) {
+        const rect = rectOf(upper - 1);
+        if (!rect || rect.bottom < viewport.top - preloadBefore) {
+          break;
+        }
+        upper -= 1;
+      }
+    }
+    const limit = viewport.bottom + preloadAfter;
+    for (let index = upper; index < this.totalPages; index += 1) {
       const img = this.pageImages.get(index);
       const wrapper = img?.parentElement;
       if (!img || !wrapper) {
         continue;
       }
       const rect = wrapper.getBoundingClientRect();
-      if (rect.bottom >= viewport.top - preloadBefore && rect.top <= viewport.bottom + preloadAfter) {
+      if (rect.bottom >= viewport.top - preloadBefore && rect.top <= limit) {
         wanted.push(index);
-      } else if (img.src) {
+      } else if (img.src && full) {
         img.removeAttribute('src');
         img.classList.remove('is-loaded');
         wrapper.classList.remove('is-loaded');
       }
+      if (!full && rect.top > limit) {
+        break;
+      }
     }
+    // Разгрузка выше окна — амортизовано (пачка на кадр): иначе глубокий
+    // скролл копит decoded-страницы выше вьюпорта и съедает память.
+    if (!full) {
+      if (this.unloadAboveCursor === null || this.unloadAboveCursor > upper) {
+        this.unloadAboveCursor = upper;
+      }
+      let budget = 12;
+      let cursor = this.unloadAboveCursor;
+      while (cursor > 0 && budget > 0) {
+        cursor -= 1;
+        const img = this.pageImages.get(cursor);
+        if (img?.src) {
+          img.removeAttribute('src');
+          img.classList.remove('is-loaded');
+          img.parentElement?.classList.remove('is-loaded');
+        }
+        budget -= 1;
+      }
+      this.unloadAboveCursor = cursor;
+    } else {
+      this.unloadAboveCursor = null;
+    }
+    // Страницы окна не вытесняются из кэша: их <img> держит object URL,
+    // а отзыв URL у показанной страницы даёт «мёртвую картинку».
+    this.cache.retainOnly(wanted);
     await this.fillImages(wanted, generation);
+    // Возвращаем скролл к якорю после изменения высот (зум/догрузка).
+    this.restoreScrollAnchor();
   }
 
   private scheduleScrolledSync(): void {
@@ -606,10 +710,80 @@ export class ComicViewer implements ReaderViewer {
       const generation = this.generation;
       void this.renderScrolledWindow(generation).then(() => {
         if (generation === this.generation) {
+          // Якорь уже восстановлен внутри renderScrolledWindow — фиксируем
+          // текущую страницу по центру вьюпорта.
           this.syncCurrentFromScroll();
         }
       });
     });
+  }
+
+  /** Страница, с которой начинается вьюпорт, + её смещение от его верха. */
+  private captureScrollAnchor(): void {
+    if (!this.scroller || this.comicPrefs.flow !== 'scrolled' || this.totalPages === 0) {
+      this.scrollAnchor = null;
+      return;
+    }
+    const viewportTop = this.scroller.getBoundingClientRect().top;
+    const rectOf = (index: number): DOMRect | undefined =>
+      this.pageImages.get(index)?.parentElement?.getBoundingClientRect();
+    // Позиции страниц монотонны: идём от якоря прошлого кадра, а не от 0.
+    let index = Math.min(this.lastAnchorIndex, this.totalPages - 1);
+    let rect = rectOf(index);
+    while (index > 0 && rect && rect.top > viewportTop + 1) {
+      index -= 1;
+      rect = rectOf(index);
+    }
+    while (index < this.totalPages - 1 && rect && rect.bottom <= viewportTop + 1) {
+      index += 1;
+      rect = rectOf(index);
+    }
+    if (rect) {
+      this.scrollAnchor = { index, offset: rect.top - viewportTop };
+      this.lastAnchorIndex = index;
+    } else {
+      this.scrollAnchor = null;
+    }
+  }
+
+  /** Возвращаем скролл к якорю после изменения высот страниц выше него. */
+  private restoreScrollAnchor(): void {
+    const anchor = this.scrollAnchor;
+    const scroller = this.scroller;
+    if (!anchor || !scroller || this.comicPrefs.flow !== 'scrolled') {
+      return;
+    }
+    // Во время жеста зума скролл держит setZoom — иначе якорь дерётся с ним.
+    if (Date.now() < this.anchorSuppressedUntil) {
+      return;
+    }
+    const wrapper = this.pageImages.get(anchor.index)?.parentElement;
+    if (!wrapper) {
+      this.scrollAnchor = null;
+      return;
+    }
+    const delta =
+      wrapper.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(delta) > 0.5) {
+      scroller.scrollTop += delta;
+    }
+  }
+
+  /**
+   * Страница дорисовалась: пиним её пропорции (у локального CBZ без манифеста
+   * обёртка до загрузки — 48px заглушка) и возвращаем скролл к якорю —
+   * иначе догрузка взрывает высоты и лента уезжает.
+   */
+  private onPageLayoutSettled(img: HTMLImageElement): void {
+    const wrapper = img.parentElement;
+    if (wrapper && !wrapper.style.aspectRatio && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      wrapper.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+    }
+    // Порядок важен: сначала возвращаем скролл к якорю (восстановление
+    // подавлено самим applyZoom), затем пересчитываем размеры spacer.
+    this.restoreScrollAnchor();
+    this.applyZoom(this.stripZoom);
+    this.gestures?.refresh();
   }
 
   private syncCurrentFromScroll(): void {
@@ -624,6 +798,10 @@ export class ComicViewer implements ReaderViewer {
       const rect = img.parentElement?.getBoundingClientRect();
       if (!rect) {
         continue;
+      }
+      // Позиции монотонны: дальше этого места центр ближе уже не станет.
+      if (rect.top - centerY > bestDistance) {
+        break;
       }
       const distance = Math.abs(rect.top + rect.height / 2 - centerY);
       if (distance < bestDistance) {
@@ -655,9 +833,15 @@ export class ComicViewer implements ReaderViewer {
           wrapper.getBoundingClientRect().top -
           this.scroller.getBoundingClientRect().top +
           this.scroller.scrollTop;
+        // Пиним страницу якорем: пока она догружается и высота ленты
+        // «вспыхивает», скролл останется на ней, а не уедет в начало.
+        this.scrollAnchor = { index: nextPage, offset: 0 };
         this.scroller.scrollTo?.({ top, behavior: userInitiated && changed ? 'smooth' : 'auto' });
       }
       if (changed) {
+        // Прыжок на другую страницу: следующий проход окна — полный,
+        // чтобы разгрузить страницы в районе старой позиции.
+        this.needsFullWindowPass = true;
         this.scheduleScrolledSync();
       }
       return;
@@ -700,6 +884,7 @@ export class ComicViewer implements ReaderViewer {
   }
 
   private onScroll = (): void => {
+    this.captureScrollAnchor();
     this.scheduleScrolledSync();
   };
 }

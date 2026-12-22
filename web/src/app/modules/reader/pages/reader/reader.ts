@@ -24,6 +24,7 @@ import type {
   ReaderTocItem
 } from '../../reader-contract';
 import { ReaderPrefsService } from '../../reader-prefs';
+import { ReaderPreload } from '../../reader-preload';
 import { ReaderProgressService } from '../../reader-progress';
 import { ReaderSearchSession } from '../../reader-search-session';
 import { ReaderSession } from '../../reader-session';
@@ -51,6 +52,7 @@ import { ReaderTocDrawer } from '../../components/reader-toc-drawer/reader-toc-d
     ReaderSourceService,
     ReaderViewerRegistry,
     ReaderProgressService,
+    ReaderPreload,
     ReaderAnnotationSession,
     ReaderSearchSession
   ],
