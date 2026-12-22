@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"os"
+	"reflect"
 	"testing"
 
 	"bookcatalog/internal/archives"
@@ -98,6 +99,47 @@ func TestIndexArchiveZIP(t *testing.T) {
 	}
 	if index.ComicInfo == nil || index.ComicInfo.Series != "Test" {
 		t.Fatalf("ComicInfo = %+v", index.ComicInfo)
+	}
+}
+
+func TestIndexArchiveNoPagesListsNonImageEntries(t *testing.T) {
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	add := func(name string, data []byte) {
+		w, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Архив-документ: вместо сканов внутри лежит PDF, а .txt — известный мусор.
+	add("book.pdf", []byte("%PDF-1.4 fake document"))
+	add("notes.txt", []byte("not an image"))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	archivePath := writeTempFile(t, "test.cbz", buf.Bytes())
+	archive, err := archives.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+
+	index, err := IndexArchive(archive, DefaultLimits())
+	if err != nil {
+		t.Fatalf("IndexArchive() error = %v", err)
+	}
+	if len(index.Pages) != 0 {
+		t.Fatalf("len(Pages) = %d, want 0", len(index.Pages))
+	}
+	// .txt отсекается по расширению без чтения и в диагностику не попадает;
+	// PDF дошёл до проверки сигнатурой — именно он объясняет пустой архив.
+	want := []string{"book.pdf"}
+	if !reflect.DeepEqual(index.NonImageEntries, want) {
+		t.Fatalf("NonImageEntries = %v, want %v", index.NonImageEntries, want)
 	}
 }
 

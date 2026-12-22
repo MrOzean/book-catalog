@@ -27,6 +27,22 @@ const (
 	DefaultMaxScanWorkers = 8
 )
 
+// archiveReadErrorHint подсказывает типовое лечение для повреждённых или
+// экзотических архивов, чтобы сообщение об ошибке импорта сразу объясняло,
+// что делать с файлом, а не только констатировало факт.
+func archiveReadErrorHint(err error) string {
+	switch msg := err.Error(); {
+	case strings.Contains(msg, "not a valid zip file"):
+		return "archive appears corrupted, try repacking the file"
+	case strings.Contains(msg, "unsupported compression method"):
+		return "archive uses an unsupported compression method, try repacking the file"
+	case strings.Contains(msg, "unsupported archive format"):
+		return "file is not a supported archive"
+	default:
+		return ""
+	}
+}
+
 // DefaultScanWorkers подбирает число параллельных читателей архивов по
 // числу ядер CPU (2..8). Сетевые/SMB-библиотеки упираются в latency
 // открытия и чтения заголовков, поэтому параллелизм даже на 2–4 ядрах
@@ -260,15 +276,16 @@ func (s Scanner) Scan(
 // emit* из воркеров не вызываются: сессия импорта и счётчики диагностики
 // живут в координаторе.
 type archiveIndexResult struct {
-	index         int
-	cand          candidateFile
-	comicInfo     *ComicInfo
-	comicInfoJSON string
-	pageCount     int
-	reused        bool
-	readErr       error
-	noPages       bool
-	warnings      []string
+	index           int
+	cand            candidateFile
+	comicInfo       *ComicInfo
+	comicInfoJSON   string
+	pageCount       int
+	reused          bool
+	readErr         error
+	noPages         bool
+	nonImageEntries []string
+	warnings        []string
 }
 
 // indexAndEmit запускает пул воркеров с ограниченным окном незавершённых
@@ -402,6 +419,7 @@ func indexCandidate(
 	res.pageCount = len(pageIndex.Pages)
 	res.comicInfo = pageIndex.ComicInfo
 	res.noPages = len(pageIndex.Pages) == 0
+	res.nonImageEntries = pageIndex.NonImageEntries
 	res.warnings = pageIndex.Warnings
 	if res.comicInfo != nil {
 		data, err := json.Marshal(res.comicInfo)
@@ -428,20 +446,32 @@ func emitIndexedArchive(
 		if errors.Is(res.readErr, context.Canceled) {
 			return 0, res.readErr
 		}
+		message := res.readErr.Error()
+		if hint := archiveReadErrorHint(res.readErr); hint != "" {
+			message += "; " + hint
+		}
 		err := emitIssue(catalog.ScanIssue{
 			Path:    cand.relPath,
 			Code:    string(catalog.ScanIssueCodeArchiveReadError),
-			Message: res.readErr.Error(),
+			Message: message,
 		})
 		return 1, err
 	}
 
 	issues := 0
 	if res.noPages {
+		message := "archive contains no supported page images"
+		if len(res.nonImageEntries) > 0 {
+			names := make([]string, 0, len(res.nonImageEntries))
+			for _, name := range res.nonImageEntries {
+				names = append(names, fmt.Sprintf("%q", name))
+			}
+			message = fmt.Sprintf("%s (found non-image entries: %s)", message, strings.Join(names, ", "))
+		}
 		if err := emitIssue(catalog.ScanIssue{
 			Path:    cand.relPath,
 			Code:    string(catalog.ScanIssueCodeNoPages),
-			Message: "archive contains no supported page images",
+			Message: message,
 		}); err != nil {
 			return issues, err
 		}
@@ -486,12 +516,15 @@ func emitIndexedArchive(
 	// от настоящего дубликата: обе копии импортируются и идут подряд в
 	// порядке чтения, а предупреждение остаётся для одинаковых ревизий.
 	// Подсерии/спин-оффы в одной папке ('68 - Scars #1 vs '68 #1,
-	// American Jesus - Revelation #1 vs Chosen #1) тоже не дублируют друг друга.
+	// American Jesus - Revelation #1 vs Chosen #1) и скобочные варианты
+	// одного номера ("Moon Knight 008 (Devil's Reign)" vs "Moon Knight 008")
+	// тоже не дублируют друг друга.
 	subSeries := ""
 	if match.FileSeries != "" && !strings.EqualFold(match.FileSeries, match.SeriesName) {
 		subSeries = strings.ToLower(match.FileSeries)
 	}
-	issueIdentity := fmt.Sprintf("%s|%s|%s|%s|%d", match.SeriesKey, match.Volume, match.Number, subSeries, match.Version)
+	variant := normalizeVariantQualifier(match.Subtitle)
+	issueIdentity := fmt.Sprintf("%s|%s|%s|%s|%s|%d", match.SeriesKey, match.Volume, match.Number, subSeries, variant, match.Version)
 	if match.Number != "" && !match.IsSpecial {
 		if other, exists := seenIssueNumbers[issueIdentity]; exists {
 			if err := emitIssue(catalog.ScanIssue{

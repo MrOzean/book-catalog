@@ -214,3 +214,56 @@ func TestBuildSortKeyOrdersRevisionsAfterOriginal(t *testing.T) {
 		t.Fatalf("unexpected sort order: %q, %q, %q", BuildSortKey(original), BuildSortKey(v1), BuildSortKey(v2))
 	}
 }
+
+func TestParseFileSubtitleVariants(t *testing.T) {
+	cases := []struct {
+		path     string
+		subtitle string
+		version  int
+	}{
+		// Скобочное уточнение — вариант выпуска (tie-in-арка, ресан, издание).
+		{"Marvel Universe/Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Devil's Reign).cbr", "Devil's Reign", 0},
+		// Год в скобках — не уточнение, а год выпуска.
+		{"Marvel Universe/Punisher/(2009-2010) Punisher v5/Punisher 009a (2009).cbr", "", 0},
+		// Маркер ревизии — версия, а не уточнение.
+		{"Marvel Universe/Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (v2).cbr", "", 2},
+		// Первое негодовое скобочное содержимое — уточнение, второе — ревизия.
+		{"Marvel Universe/Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Devil's Reign) (v2).cbr", "Devil's Reign", 2},
+		// Без скобок уточнения нет.
+		{"Marvel Universe/Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008.cbr", "", 0},
+	}
+	for _, tc := range cases {
+		got := ParseFile(catalog.ParserProfileComic, tc.path, nil)
+		if got.Subtitle != tc.subtitle {
+			t.Errorf("Subtitle for %q = %q, want %q", tc.path, got.Subtitle, tc.subtitle)
+		}
+		if got.Version != tc.version {
+			t.Errorf("Version for %q = %d, want %d", tc.path, got.Version, tc.version)
+		}
+	}
+}
+
+func TestBuildSortKeyOrdersVariantsAfterOriginal(t *testing.T) {
+	original := ParseFile(catalog.ParserProfileComic, "S/S 008.cbz", nil)
+	variant := ParseFile(catalog.ParserProfileComic, "S/S 008 (Devil's Reign).cbz", nil)
+	if variant.Subtitle != "Devil's Reign" {
+		t.Fatalf("Subtitle = %q, want %q", variant.Subtitle, "Devil's Reign")
+	}
+	// Вариант без уточнения читается первым, уточнённые идут следом.
+	if !(BuildSortKey(original) < BuildSortKey(variant)) {
+		t.Fatalf("unexpected sort order: %q, %q", BuildSortKey(original), BuildSortKey(variant))
+	}
+}
+
+func TestNormalizeVariantQualifier(t *testing.T) {
+	cases := map[string]string{
+		"  Devil's   ReIGN ": "devil's reign",
+		" recolor ":          "recolor",
+		"":                   "",
+	}
+	for input, want := range cases {
+		if got := normalizeVariantQualifier(input); got != want {
+			t.Errorf("normalizeVariantQualifier(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

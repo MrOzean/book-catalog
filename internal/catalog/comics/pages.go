@@ -85,7 +85,16 @@ type PageIndex struct {
 	ComicInfoEntry  string
 	TotalImageCount int
 	Warnings        []string
+	// NonImageEntries — имена записей, которые не распознаны как страницы
+	// (PDF, видео, неизвестные форматы изображений). Нужны диагностике
+	// no_pages: без них непонятно, пуст архив или в нём лежит, например,
+	// документ вместо сканов. Ограничен первыми few записями.
+	NonImageEntries []string
 }
+
+// maxNonImageEntries — сколько не-страничных записей запоминаем для
+// диагностики no_pages, чтобы сообщение не разрасталось на архивах-мусорках.
+const maxNonImageEntries = 5
 
 // IndexArchive однопроходно обходит записи архива (через WalkEntries, что
 // важно для потоковых RAR и solid 7z), отбирает изображения по сигнатурам,
@@ -156,7 +165,12 @@ func IndexArchive(archive archives.Archive, limits Limits) (*PageIndex, error) {
 		}
 		if !ok {
 			// Служебные/текстовые файлы (.txt, .nfo, .xml, посторонние
-			// файлы) не считаются страницами.
+			// файлы) не считаются страницами. Запоминаем имя записи,
+			// дошедшей до проверки сигнатурой, — по ним диагностика no_pages
+			// объяснит, что нашлось в архиве вместо сканов (PDF, HEIC и т.п.).
+			if len(result.NonImageEntries) < maxNonImageEntries {
+				result.NonImageEntries = append(result.NonImageEntries, name)
+			}
 			return nil
 		}
 		if limits.MaxImagePixels > 0 && width > 0 && height > 0 && int64(width)*int64(height) > limits.MaxImagePixels {

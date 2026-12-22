@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,6 +177,50 @@ func TestScannerParallelPreservesOrderAndRevisionVersions(t *testing.T) {
 	}
 	if duplicates != 1 {
 		t.Fatalf("duplicate issues = %d, want 1 (true duplicate only): %+v", duplicates, issues)
+	}
+}
+
+func TestScannerDuplicateIssueVariants(t *testing.T) {
+	root := t.TempDir()
+	// Разные скобочные уточнения одного номера — варианты, а не дубликаты.
+	writeComicZIP(t, filepath.Join(root, "Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Devil's Reign).cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Devil's Reign) (v2).cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Shadowland).cbz"), "")
+	// Та же вариация, что и (Devil's Reign), но с лишним блоком — дубликат.
+	writeComicZIP(t, filepath.Join(root, "Moon Knight/(2021-2023) Moon Knight v9/Moon Knight 008 (Devil's Reign) (2).cbz"), "")
+
+	var issues []catalog.ScanIssue
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileComic,
+		Enabled:       true,
+	}
+	opts := catalog.DefaultImportOptions()
+	opts.Formats = []string{"cbz", "zip"}
+
+	err := (Scanner{Workers: 4}).Scan(context.Background(), lib, opts,
+		func(catalog.Publication) error { return nil },
+		func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+	)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+	var duplicates []string
+	for _, issue := range issues {
+		if issue.Code == string(catalog.ScanIssueCodeDuplicateIssueNumber) {
+			duplicates = append(duplicates, issue.Path)
+		}
+	}
+	// Дубликат ровно один: "(Devil's Reign) (2)" против "(Devil's Reign)" той же
+	// ревизии (в естественном порядке "(2)" идёт первым, поэтому диагностика
+	// достаётся файлу без лишнего блока); (v2) и (Shadowland) — самостоятельные
+	// варианты.
+	if len(duplicates) != 1 || !strings.Contains(duplicates[0], "(Devil's Reign)") {
+		t.Fatalf("duplicate issues = %v, want exactly 1 for same-variant copy", duplicates)
 	}
 }
 

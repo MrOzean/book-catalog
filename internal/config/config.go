@@ -29,6 +29,7 @@ const (
 	defaultExtractTimeout          = 60 * time.Second
 	defaultExtractMaxParallel      = 2
 	defaultComicCacheMaxMB         = 2048
+	defaultComicMaxImageMP         = 120
 	defaultEnrichArchiveWorkers    = 4
 	defaultBackgroundMaxCPUPercent = 25
 	defaultImportChunkSize         = 5000
@@ -70,6 +71,12 @@ type Config struct {
 	// комиксов/манги (BOOKCATALOG_COMIC_SCAN_WORKERS). 0 — автоматически
 	// по числу ядер CPU (2..8).
 	ComicScanWorkers int
+
+	// ComicMaxImageMP — потолок площади одной страницы комикса/манги в
+	// мегапикселях (BOOKCATALOG_COMIC_MAX_IMAGE_MP). Страницы крупнее лимита
+	// отклоняются на импорте и при чтении: это защита от гигантских растров
+	// (декодирование 100+ Мп JPEG в браузере читалки — сотни МБ памяти).
+	ComicMaxImageMP int64
 
 	// EnrichArchiveWorkers — сколько архивов фоновая задача library.enrich
 	// (хэши + аннотации) распаковывает одновременно: один воркер = один
@@ -181,6 +188,7 @@ func load(getenv func(string) string) (Config, error) {
 		ExtractTimeout:          defaultExtractTimeout,
 		ExtractMaxParallel:      defaultExtractMaxParallel,
 		ComicCacheMaxMB:         defaultComicCacheMaxMB,
+		ComicMaxImageMP:         defaultComicMaxImageMP,
 		EnrichArchiveWorkers:    defaultEnrichArchiveWorkers,
 		BackgroundMaxCPUPercent: defaultBackgroundMaxCPUPercent,
 		ImportChunkSize:         defaultImportChunkSize,
@@ -258,6 +266,14 @@ func load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("BOOKCATALOG_COMIC_SCAN_WORKERS must be a positive number")
 		}
 		cfg.ComicScanWorkers = workers
+	}
+
+	if value := getenv("BOOKCATALOG_COMIC_MAX_IMAGE_MP"); value != "" {
+		megapixels, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || megapixels < 1 {
+			return Config{}, fmt.Errorf("BOOKCATALOG_COMIC_MAX_IMAGE_MP must be a positive number of megapixels")
+		}
+		cfg.ComicMaxImageMP = megapixels
 	}
 
 	if value := getenv("BOOKCATALOG_ENRICH_ARCHIVE_WORKERS"); value != "" {

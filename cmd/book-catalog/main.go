@@ -335,10 +335,15 @@ func run() error {
 	// медленном диске (или во время импорта) запросы ждали очередь слота,
 	// а не конкурировали за диск.
 	extractLimiter := iolimit.New(cfg.ExtractMaxParallel)
+	// Лимиты комикс-архивов едины для импорта и отдачи: потолок площади
+	// страницы конфигурируется в мегапикселях (BOOKCATALOG_COMIC_MAX_IMAGE_MP).
+	comicLimits := comics.DefaultLimits()
+	comicLimits.MaxImagePixels = cfg.ComicMaxImageMP * 1_000_000
+	contentService.SetComicLimits(comicLimits)
 	contentService.SetComicPreparer(content.NewComicPreparer(
 		filepath.Join(cfg.CacheDir, "comics"),
 		int64(cfg.ComicCacheMaxMB)<<20,
-		comics.DefaultLimits(),
+		comicLimits,
 		extractLimiter,
 	))
 	coverService := covers.NewService(
@@ -361,7 +366,7 @@ func run() error {
 		libraryStore,
 		publicationStore,
 		importing.OSFolderScanner{},
-		comics.Scanner{States: publicationStore, Workers: cfg.ComicScanWorkers},
+		comics.Scanner{States: publicationStore, Workers: cfg.ComicScanWorkers, Limits: comicLimits},
 		importing.OSINPXScanner{},
 		librarySearchSyncer{libraries: libraryStore, publications: searchService, comics: comicSearchService},
 	)

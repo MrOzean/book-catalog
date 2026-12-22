@@ -30,6 +30,12 @@ type FileMatch struct {
 	// привязки к папке. Используется для различения спин-оффов в одной папке
 	// ('68 #1 vs '68 - Scars #1) при детекции дубликатов.
 	FileSeries string
+	// Subtitle — первое скобочное уточнение имени файла ("Moon Knight 008
+	// (Devil's Reign)"), не являющееся годом, ревизией или маркером
+	// спецвыпуска. Различает варианты одного номера (переиздания, альтернативные
+	// сканы, tie-in-арки) при детекции дубликатов и служит tiebreak в
+	// порядке чтения.
+	Subtitle   string
 	IssueKind  catalog.ComicIssueKind
 	IsSpecial  bool
 	Title      string
@@ -161,6 +167,7 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 			subtitle = content
 		}
 	}
+	match.Subtitle = subtitle
 	if y, ok := parseLeadingYear(base); ok && match.Year == 0 {
 		match.Year = y
 	}
@@ -480,6 +487,13 @@ func cleanSeriesName(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
+// normalizeVariantQualifier приводит скобочное уточнение имени файла
+// ("(Devil's Reign)", "(recolor)") к каноническому виду для сравнения
+// вариантов одного выпуска: lowercase, единичные пробелы.
+func normalizeVariantQualifier(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(value)), " "))
+}
+
 // normalizeIssueNumber убирает ведущие нули у числовой части номера
 // ("001" → "1", "011a" → "11a", "01-06" → "1-6"), сохраняя дробную
 // часть и суффиксы.
@@ -609,11 +623,12 @@ func BuildSortKey(match FileMatch) string {
 	} else if match.IsSpecial {
 		num = 0
 	}
-	return fmt.Sprintf("%d:%015d:%015d:%04d:%s:%s",
+	return fmt.Sprintf("%d:%015d:%015d:%04d:%s:%s:%s",
 		kindRank,
 		int64(vol*10000+0.5),
 		int64(num*10000+0.5),
 		match.Version,
+		normalizeVariantQualifier(match.Subtitle),
 		match.Number,
 		match.Title,
 	)
