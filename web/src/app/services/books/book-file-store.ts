@@ -161,6 +161,32 @@ export class BookFileStore {
     }
   }
 
+  /** Перечисляет готовые файлы кэша с размерами (сводка «На устройстве»,
+   * поиск «сирот» — файлов без манифеста). Незавершённые .part не считает. */
+  async list(): Promise<Array<{ fileId: string; format: string; size: number }>> {
+    const dir = await this.directory();
+    if (!dir) {
+      return [];
+    }
+    const result: Array<{ fileId: string; format: string; size: number }> = [];
+    try {
+      for await (const [name, handle] of dir.entries()) {
+        if (handle.kind !== 'file' || name.endsWith('.part')) {
+          continue;
+        }
+        const dot = name.indexOf('.');
+        if (dot <= 0) {
+          continue;
+        }
+        const file = await (handle as FileSystemFileHandle).getFile();
+        result.push({ fileId: name.slice(0, dot), format: name.slice(dot + 1), size: file.size });
+      }
+    } catch {
+      // Перечисление не гарантировано — сводка покажет только манифесты.
+    }
+    return result;
+  }
+
   async delete(fileId: string, format: string): Promise<void> {
     const dir = await this.directory();
     if (!dir) {

@@ -71,6 +71,112 @@
                 </a>
               </div>
             }
+
+            <div class="series__range">
+              <button
+                nz-button
+                type="button"
+                [nzType]="selecting() ? 'primary' : 'default'"
+                (click)="toggleSelecting()"
+              >
+                <span nz-icon [nzType]="selecting() ? 'close' : 'check'"></span>
+                {{ (selecting() ? 'comics.selectExit' : 'comics.select') | transloco }}
+              </button>
+              <bc-select class="series__range-select" [label]="'comics.rangeFrom' | transloco">
+                <nz-select
+                  nzShowSearch
+                  nzAllowClear
+                  nzBlock
+                  [ngModel]="rangeFrom()"
+                  (ngModelChange)="onRangeFromChange($event)"
+                >
+                  @for (option of rangeOptions(); track option.value) {
+                    <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+                  }
+                </nz-select>
+              </bc-select>
+              <span class="series__range-sep">—</span>
+              <bc-select class="series__range-select" [label]="'comics.rangeTo' | transloco">
+                <nz-select
+                  nzShowSearch
+                  nzAllowClear
+                  nzBlock
+                  [ngModel]="rangeTo()"
+                  (ngModelChange)="onRangeToChange($event)"
+                >
+                  @for (option of rangeOptions(); track option.value) {
+                    <nz-option [nzValue]="option.value" [nzLabel]="option.label" />
+                  }
+                </nz-select>
+              </bc-select>
+              @if (rangeTargets(); as targets) {
+                <button
+                  nz-button
+                  nzType="default"
+                  type="button"
+                  [disabled]="targets.pending === 0"
+                  (click)="downloadRange()"
+                >
+                  <span nz-icon nzType="download"></span>
+                  {{ 'comics.rangeButton' | transloco: { count: targets.pending, size: formatBytes(targets.bytes) } }}
+                </button>
+              }
+              @if (missingTargets(); as missing) {
+                @if (missing.bytes > missingConfirmBytes) {
+                  <bc-confirm
+                    buttonType="default"
+                    [title]="'comics.allMissingConfirm' | transloco: { count: missing.count, size: formatBytes(missing.bytes) }"
+                    (confirm)="downloadAllMissing()"
+                  >
+                    <span nz-icon nzType="download"></span>
+                    {{ 'comics.allMissing' | transloco: { count: missing.count } }}
+                  </bc-confirm>
+                } @else {
+                  <button
+                    nz-button
+                    nzType="default"
+                    type="button"
+                    [disabled]="missing.count === 0"
+                    (click)="downloadAllMissing()"
+                  >
+                    <span nz-icon nzType="download"></span>
+                    {{ 'comics.allMissing' | transloco: { count: missing.count } }}
+                  </button>
+                }
+              }
+            </div>
+            @if (selecting()) {
+              <div class="series__selection-bar">
+                @if (selectionSummary(); as summary) {
+                  <span class="series__selection-info">
+                    {{ 'comics.selectedSummary' | transloco: { count: summary.count, size: formatBytes(summary.bytes) } }}
+                  </span>
+                } @else {
+                  <span class="series__selection-info series__selection-info--hint">
+                    {{ 'comics.selectHint' | transloco }}
+                  </span>
+                }
+                <span class="series__selection-actions">
+                  <button nz-button nzSize="small" nzType="default" type="button" (click)="selectAll()">
+                    {{ 'comics.selectAll' | transloco }}
+                  </button>
+                  <button
+                    nz-button
+                    nzSize="small"
+                    nzType="primary"
+                    type="button"
+                    [disabled]="(selectionSummary()?.pending ?? 0) === 0"
+                    (click)="downloadSelected()"
+                  >
+                    <span nz-icon nzType="download"></span>
+                    {{ 'comics.downloadSelected' | transloco: { count: selectionSummary()?.pending ?? 0 } }}
+                  </button>
+                  <button nz-button nzSize="small" nzType="text" type="button" (click)="clearSelection()">
+                    {{ 'comics.clearSelection' | transloco }}
+                  </button>
+                </span>
+              </div>
+            }
           </div>
         </div>
       }
@@ -108,47 +214,13 @@
         <ul class="series__issues">
           @for (issue of issues(); track issue.publication?.id) {
             <li class="series__issue">
-              @if (issueLink(issue); as link) {
-                <a
-                  class="series__issue-link"
-                  [routerLink]="link.commands"
-                  [queryParams]="link.queryParams"
-                >
-                  <div class="series__issue-cover">
-                    <bc-cover [fileId]="issue.publication?.file?.id" [alt]="issueLabel(issue)">
-                      <div class="series__cover-placeholder" aria-hidden="true">?</div>
-                    </bc-cover>
-                  </div>
-                  <div class="series__issue-body">
-                    <span class="series__issue-label">{{ issueLabel(issue) }}</span>
-                    @if (issue.publication?.title && issue.publication.title !== issueLabel(issue)) {
-                      <span class="series__issue-title" [title]="issue.publication.title">
-                        {{ issue.publication.title }}
-                      </span>
-                    }
-                    <span class="series__issue-meta">
-                      @if (issue.publication?.comic?.pageCount) {
-                        <span>{{ 'comics.pagesCount' | transloco: { count: issue.publication.comic.pageCount } }}</span>
-                      }
-                      @if (issue.publication?.file?.size) {
-                        <span>{{ formatBytes(issue.publication.file.size) }}</span>
-                      }
-                    </span>
-                  </div>
-                  <div class="series__issue-status">
-                    @if (issue.progress?.isRead) {
-                      <nz-tag nzColor="green">{{ 'comics.issueRead' | transloco }}</nz-tag>
-                    } @else if ((issue.progress?.fraction ?? 0) > 0) {
-                      <nz-tag nzColor="blue">{{ ((issue.progress?.fraction ?? 0) * 100).toFixed(0) }}%</nz-tag>
-                    }
-                  </div>
-                </a>
-              } @else {
-                <div class="series__issue-link series__issue-link--missing">
-                  <span class="series__issue-label">{{ issueLabel(issue) }}</span>
-                  <nz-tag nzColor="red">{{ 'publication.stateMissing' | transloco }}</nz-tag>
-                </div>
-              }
+              <bc-comic-series-issue-row
+                [issue]="issue"
+                [label]="issueLabel(issue)"
+                [selected]="isSelected(issue.publication?.file?.id)"
+                [selecting]="selecting()"
+                (pick)="toggleIssueSelect(issue)"
+              />
             </li>
           }
         </ul>

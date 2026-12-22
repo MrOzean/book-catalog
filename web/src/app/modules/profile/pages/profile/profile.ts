@@ -35,6 +35,7 @@ import { CustomThemeColors, ThemeName, ThemeService } from '@app/services/theme.
 import { CatalogPrefs } from '@app/modules/catalog/catalog-prefs';
 import { ComicsPrefs, type ComicsCardLayout } from '@app/modules/comics/comics-prefs';
 import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
+import { StoragePolicyService } from '@app/services/books/storage-policy';
 import { ColorInput } from '@app/ui/color-input/color-input';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { Input } from '@app/ui/input/input';
@@ -86,6 +87,8 @@ export class ProfilePage {
   protected readonly catalogPrefs = inject(CatalogPrefs);
   protected readonly comicsPrefs = inject(ComicsPrefs);
   protected readonly readingPrefs = inject(ReadingPrefs);
+  /** Политика хранения файлов на устройстве (per-device). */
+  protected readonly storagePolicy = inject(StoragePolicyService);
   protected readonly language = inject(LanguageService);
   protected readonly theme = inject(ThemeService);
   protected readonly density = inject(DensityService);
@@ -231,6 +234,12 @@ export class ProfilePage {
   /** Вид выдачи умных списков: компактный список/сетка. */
   protected onSmartListsViewChange(value: string): void {
     this.readingPrefs.setSmartListsView(value === 'grid' ? 'grid' : 'list');
+  }
+
+  /** Числовые поля политики: пустое/невалидное значение → 0 (без лимита). */
+  protected onPolicyNumberChange(key: 'autoCacheLimitBooksMb' | 'autoCacheLimitComicsMb' | 'preloadMaxSizeMb' | 'evictionGraceDays', raw: string | number): void {
+    const parsed = typeof raw === 'number' ? raw : Number(raw);
+    this.storagePolicy.update({ [key]: Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0 });
   }
 
   /** Цвет своей темы: применяется сразу, хранится локально. */

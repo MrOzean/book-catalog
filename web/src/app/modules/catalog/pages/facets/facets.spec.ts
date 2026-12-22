@@ -165,6 +165,8 @@ describe('FacetsPage', () => {
       genres: [],
       annotation: '',
       state: 'ready',
+      origin: 'explicit',
+      kind: 'books',
       bytesTotal: 10,
       bytesReceived: 10,
       createdAt: '2026-12-01T10:00:00Z',

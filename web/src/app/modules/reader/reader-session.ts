@@ -1,5 +1,6 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import type { ReaderLocator } from '@app/services/reading/reader-locator';
 import { ReaderStepTimeoutError, withReaderTimeout } from './reader-async';
 import type {
@@ -12,6 +13,7 @@ import type {
   ReaderTextAnnotationEngine
 } from './reader-contract';
 import { ReaderPrefsService, type ReaderPrefs } from './reader-prefs';
+import { ReaderPreload } from './reader-preload';
 import { ReaderProgressService } from './reader-progress';
 import { ReaderSourceError, ReaderSourceService } from './reader-source';
 import { ReaderOpenCancelledError } from './reader-contract';
@@ -44,6 +46,8 @@ export class ReaderSession {
   private readonly registry = inject(ReaderViewerRegistry);
   private readonly progressService = inject(ReaderProgressService);
   private readonly prefs = inject(ReaderPrefsService);
+  private readonly preload = inject(ReaderPreload);
+  private readonly downloads = inject(DownloadManager);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly state = signal<ReaderState>('loading');
@@ -77,6 +81,7 @@ export class ReaderSession {
       this.generation += 1;
       this.viewer?.destroy();
       this.viewer = null;
+      this.downloads.setCurrentFile(null);
     });
   }
 
@@ -113,6 +118,7 @@ export class ReaderSession {
   async open(host: HTMLElement, request: ReaderOpenRequest, callbacks: ReaderOpenCallbacks): Promise<void> {
     this.host = host;
     this.request = request;
+    this.downloads.setCurrentFile(null);
     const generation = ++this.generation;
     this.abort?.abort();
     const abort = new AbortController();
@@ -201,6 +207,14 @@ export class ReaderSession {
       this.ensureCurrent(generation, abort.signal);
       this.state.set('ready');
       this.sources.registerOpened(source, manifest.title);
+      // Открытый файл не вытесняется и обновляет LRU; фоном подтягиваем
+      // следующий том/выпуск по политике хранения.
+      this.downloads.setCurrentFile(source.fileId);
+      if (source.localFormat === 'cbz') {
+        void this.preload.preloadNextComic(source.fileId);
+      } else {
+        void this.preload.preloadNextBook(source.publicationId);
+      }
     } catch (error) {
       if (generation !== this.generation || error instanceof ReaderOpenCancelledError || abort.signal.aborted) {
         return;

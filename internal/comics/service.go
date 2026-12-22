@@ -330,8 +330,8 @@ func (s *Service) GetManifest(ctx context.Context, fileID, userID uuid.UUID) (ca
 		issues, err := s.repo.ListComicSeriesIssues(ctx, *pub.Comic.SeriesID)
 		if err == nil {
 			manifest.PreviousFileID, manifest.PreviousFileFormat,
-				manifest.NextFileID, manifest.NextFileFormat,
-				manifest.NextUnreadFileID = s.neighbours(ctx, issues, pub.ID, userID)
+				manifest.NextFileID, manifest.NextFileFormat, manifest.NextFileSize,
+				manifest.NextUnreadFileID, manifest.NextUnreadFileSize = s.neighbours(ctx, issues, pub.ID, userID)
 		}
 	}
 	return manifest, nil
@@ -342,7 +342,8 @@ func (s *Service) neighbours(
 	issues []catalog.Publication,
 	currentID uuid.UUID,
 	userID uuid.UUID,
-) (prev *uuid.UUID, prevFormat string, next *uuid.UUID, nextFormat string, nextUnread *uuid.UUID) {
+) (prev *uuid.UUID, prevFormat string, next *uuid.UUID, nextFormat string, nextSize *int64,
+	nextUnread *uuid.UUID, nextUnreadSize *int64) {
 	var readSet map[uuid.UUID]struct{}
 	if userID != uuid.Nil && s.progress != nil {
 		if set, err := s.progress.ReadSet(ctx, userID); err == nil {
@@ -357,7 +358,7 @@ func (s *Service) neighbours(
 		}
 	}
 	if idx < 0 {
-		return nil, "", nil, "", nil
+		return nil, "", nil, "", nil, nil, nil
 	}
 	for i := idx - 1; i >= 0; i-- {
 		if issues[i].File != nil {
@@ -372,6 +373,8 @@ func (s *Service) neighbours(
 			id := issues[i].File.ID
 			next = &id
 			nextFormat = issues[i].File.Format
+			size := issues[i].File.Size
+			nextSize = &size
 			break
 		}
 	}
@@ -382,11 +385,13 @@ func (s *Service) neighbours(
 		if _, ok := readSet[issue.ID]; !ok {
 			id := issue.File.ID
 			nextUnread = &id
+			size := issue.File.Size
+			nextUnreadSize = &size
 			break
 		}
 		_ = i
 	}
-	return prev, prevFormat, next, nextFormat, nextUnread
+	return prev, prevFormat, next, nextFormat, nextSize, nextUnread, nextUnreadSize
 }
 
 // findMissingIssues ищет пропуски в нумерации обычных выпусков.

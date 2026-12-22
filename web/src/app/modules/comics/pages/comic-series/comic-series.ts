@@ -17,6 +17,7 @@ import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
+import { NzMessageService } from 'ng-zorro-antd/message';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 import { NzProgressComponent } from 'ng-zorro-antd/progress';
 import { NzResultComponent } from 'ng-zorro-antd/result';
@@ -26,18 +27,24 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 import { ComicsService } from '@app/api/generated/services/ComicsService';
 import type { catalog_ComicSeriesDetail } from '@app/api/generated/models/catalog_ComicSeriesDetail';
 import type { catalog_ComicSeriesIssue } from '@app/api/generated/models/catalog_ComicSeriesIssue';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { formatBytes } from '@app/services/format';
 import { NavigationHistoryService } from '@app/services/navigation/navigation-history.service';
 import { internalReturnTo } from '@app/services/navigation/return-url';
 import { Cover } from '@app/ui/cover/cover';
 import { Select } from '@app/ui/select/select';
+import { Confirm } from '@app/ui/confirm/confirm';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { comicIssueLabel } from '../../comic-issue-label';
+import { ComicSeriesIssueRow } from '../../components/comic-series-issue-row/comic-series-issue-row';
 
 /** Размер порции выпусков при первичном рендере и догрузке при прокрутке. */
 const ISSUES_BATCH_SIZE = 24;
 /** Запас сентинела догрузки от нижнего края вьюпорта. */
 const ISSUES_SENTINEL_MARGIN_PX = 400;
+
+/** Размер серии, после которого «скачать все недостающие» спрашивает подтверждение. */
+const MISSING_CONFIRM_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** Карточка комиксной серии: порядок чтения, прогресс, недостающие выпуски и запуск читалки. */
 @Component({
@@ -57,7 +64,9 @@ const ISSUES_SENTINEL_MARGIN_PX = 400;
     NzResultComponent,
     NzSpinComponent,
     NzTagComponent,
+    Confirm,
     Cover,
+    ComicSeriesIssueRow,
     Select
   ],
   templateUrl: './comic-series.html',
@@ -69,6 +78,8 @@ export class ComicSeriesPage {
   private readonly location = inject(Location);
   private readonly navigationHistory = inject(NavigationHistoryService);
   private readonly comicsService = inject(ComicsService);
+  private readonly downloads = inject(DownloadManager);
+  private readonly messages = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
 
   protected readonly detail = signal<catalog_ComicSeriesDetail | null>(null);
@@ -77,6 +88,14 @@ export class ComicSeriesPage {
   protected readonly selectedVolume = signal<string>('');
   protected readonly visibleIssuesCount = signal(ISSUES_BATCH_SIZE);
   protected readonly returnTo = signal<string | null>(null);
+  /** Диапазон «скачать с … по …»: значения селектов — fileId выпусков,
+   * диапазон позиционный (по порядку чтения), метки — названия глав. */
+  protected readonly rangeFrom = signal<string | null>(null);
+  protected readonly rangeTo = signal<string | null>(null);
+  /** Режим множественного выбора выпусков (тап-тап = диапазон «с/по»). */
+  protected readonly selecting = signal(false);
+  /** Выбранные выпуски (fileId). */
+  protected readonly selected = signal<ReadonlySet<string>>(new Set());
 
   private readonly issuesSentinel = viewChild<ElementRef<HTMLElement>>('issuesSentinel');
 
@@ -176,6 +195,9 @@ export class ComicSeriesPage {
     return total > 0 ? Math.round(((data?.readPages ?? 0) / total) * 100) : 0;
   });
 
+  /** Порог подтверждения для «скачать все недостающие» (доступен шаблону). */
+  protected readonly missingConfirmBytes = MISSING_CONFIRM_BYTES;
+
   constructor() {
     this.route.queryParamMap.subscribe((params) => {
       const value = internalReturnTo(params.get('returnTo'));
@@ -254,14 +276,263 @@ export class ComicSeriesPage {
   protected issueLabel = (issue: catalog_ComicSeriesIssue): string =>
     comicIssueLabel(issue, (key, params) => this.transloco.translate(key, params));
 
-  protected issueLink(issue: catalog_ComicSeriesIssue) {
-    const file = issue.publication?.file;
-    return file?.availability === 'missing'
-      ? null
-      : readerLink(file?.id, file?.format, issue.publication?.id, this.router.url);
+  protected readonly formatBytes = formatBytes;
+
+  /** Доступные для скачивания выпуски в порядке чтения. */
+  private readonly downloadableIssues = computed<catalog_ComicSeriesIssue[]>(() => {
+    const result: catalog_ComicSeriesIssue[] = [];
+    for (const issue of this.detail()?.issues ?? []) {
+      const file = issue.publication?.file;
+      if (!issue.publication?.id || !file?.id || !file.format || file.availability === 'missing') {
+        continue;
+      }
+      result.push(issue);
+    }
+    return result;
+  });
+
+  /** Опции селектов диапазона: значение — fileId, метка — название главы. */
+  protected readonly rangeOptions = computed<Array<{ value: string; label: string }>>(() => {
+    const options: Array<{ value: string; label: string }> = [];
+    for (const issue of this.downloadableIssues()) {
+      const fileId = issue.publication?.file?.id;
+      if (fileId) {
+        options.push({ value: fileId, label: this.issueLabel(issue) });
+      }
+    }
+    return options;
+  });
+
+  private readyFileIds(): Set<string> {
+    return new Set(
+      this.downloads.items().filter((item) => item.state === 'ready').map((item) => item.fileId),
+    );
   }
 
-  protected readonly formatBytes = formatBytes;
+  /** Элементы списка «скачать»: недокачанные выпуски + суммарный размер. */
+  private queueTargets(issues: ReadonlyArray<catalog_ComicSeriesIssue>): {
+    count: number;
+    pending: number;
+    bytes: number;
+    issues: catalog_ComicSeriesIssue[];
+  } {
+    const readyIds = this.readyFileIds();
+    const targets = issues.filter(
+      (issue) =>
+        !!issue.publication?.id &&
+        !!issue.publication.file?.id &&
+        !!issue.publication.file.format &&
+        issue.publication.file.availability !== 'missing' &&
+        !readyIds.has(issue.publication.file.id),
+    );
+    return {
+      count: targets.length,
+      pending: targets.length,
+      bytes: targets.reduce((sum, issue) => sum + (issue.publication?.file?.size ?? 0), 0),
+      issues: targets,
+    };
+  }
+
+  /** Ставит выпуски в explicit-очередь и сообщает итог (в т.ч. пропущенные). */
+  private queueDownload(issues: ReadonlyArray<catalog_ComicSeriesIssue>, total: number): number {
+    let queued = 0;
+    let bytes = 0;
+    for (const issue of issues) {
+      const publication = issue.publication;
+      const file = publication?.file;
+      if (!publication?.id || !file?.id || !file.format) {
+        continue;
+      }
+      void this.downloads.download({
+        publicationId: publication.id,
+        fileId: file.id,
+        format: file.format,
+        title: publication.title,
+        seriesName: publication.seriesName ?? this.detail()?.series?.name,
+        seriesNumber: publication.seriesNumber,
+        size: file.size,
+      });
+      queued += 1;
+      bytes += file.size ?? 0;
+    }
+    const sizeText = bytes > 0 ? formatBytes(bytes) : '';
+    this.transloco
+      .selectTranslate('comics.rangeQueued', { count: queued, size: sizeText, skipped: Math.max(0, total - queued) })
+      .subscribe((text) => this.messages.success(text));
+    return queued;
+  }
+
+  /** Выпуски диапазона: позиционный диапазон в порядке чтения, границы
+   * нормализуются (from позже to → меняются местами). */
+  protected readonly rangeTargets = computed(() => {
+    const from = this.rangeFrom();
+    const to = this.rangeTo();
+    if (!from || !to) {
+      return null;
+    }
+    const order = this.downloadableIssues();
+    const ids = order.map((issue) => issue.publication?.file?.id ?? '');
+    const fromIndex = ids.indexOf(from);
+    const toIndex = ids.indexOf(to);
+    if (fromIndex < 0 || toIndex < 0) {
+      return null;
+    }
+    const [low, high] = fromIndex < toIndex ? [fromIndex, toIndex] : [toIndex, fromIndex];
+    return this.queueTargets(order.slice(low, high + 1));
+  });
+
+  protected onRangeFromChange(value: string | null): void {
+    this.rangeFrom.set(value);
+    this.syncSelectionWithRange();
+  }
+
+  protected onRangeToChange(value: string | null): void {
+    this.rangeTo.set(value);
+    this.syncSelectionWithRange();
+  }
+
+  /** В режиме выбора чекбоксы повторяют диапазон селектов. */
+  private syncSelectionWithRange(): void {
+    if (!this.selecting()) {
+      return;
+    }
+    const targets = this.rangeTargets();
+    if (!targets) {
+      return;
+    }
+    this.selected.set(
+      new Set(
+        targets.issues
+          .map((issue) => issue.publication?.file?.id)
+          .filter((id): id is string => !!id),
+      ),
+    );
+    this.anchorFileId = null;
+  }
+
+  protected downloadRange(): void {
+    const targets = this.rangeTargets();
+    if (targets) {
+      this.queueDownload(targets.issues, targets.count);
+    }
+  }
+
+  /** Все недокачанные выпуски серии (кнопка «скачать все недостающие»). */
+  protected readonly missingTargets = computed(() =>
+    this.queueTargets(this.detail()?.issues ?? []),
+  );
+
+  protected downloadAllMissing(): void {
+    const targets = this.missingTargets();
+    if (targets) {
+      this.queueDownload(targets.issues, targets.count);
+    }
+  }
+
+  // ── Режим множественного выбора ──────────────────────────────────────
+
+  private anchorFileId: string | null = null;
+
+  protected toggleSelecting(): void {
+    this.selecting.update((value) => !value);
+    this.clearSelection();
+    // Включили режим при уже выбранном диапазоне — чекбоксы повторяют его.
+    this.syncSelectionWithRange();
+  }
+
+  protected clearSelection(): void {
+    this.selected.set(new Set());
+    this.anchorFileId = null;
+  }
+
+  protected isSelected(fileId: string | undefined): boolean {
+    return !!fileId && this.selected().has(fileId);
+  }
+
+  /** Выбрать всё в текущем виде (с учётом фильтра по тому). */
+  protected selectAll(): void {
+    const ids = new Set<string>();
+    for (const issue of this.filteredIssues()) {
+      const fileId = issue.publication?.file?.id;
+      if (fileId && issue.publication?.file?.availability !== 'missing') {
+        ids.add(fileId);
+      }
+    }
+    this.selected.set(ids);
+    this.anchorFileId = null;
+  }
+
+  /**
+   * Тап по выпуску в режиме выбора: пусто → одиночный (якорь); выбран один →
+   * диапазон «с/по» от якоря до тапнутого (как в Gmail); иначе → заменить
+   * выбор на одиночный.
+   */
+  protected toggleIssueSelect(issue: catalog_ComicSeriesIssue): void {
+    const fileId = issue.publication?.file?.id;
+    if (!fileId || issue.publication?.file?.availability === 'missing') {
+      return;
+    }
+    const current = new Set(this.selected());
+    if (current.has(fileId)) {
+      current.delete(fileId);
+      this.anchorFileId = current.size === 1 ? [...current][0] : null;
+    } else if (current.size === 1 && this.anchorFileId && this.anchorFileId !== fileId) {
+      const order = this.filteredIssues()
+        .map((item) => item.publication?.file?.id)
+        .filter((id): id is string => !!id);
+      const from = order.indexOf(this.anchorFileId);
+      const to = order.indexOf(fileId);
+      if (from >= 0 && to >= 0) {
+        const [low, high] = from < to ? [from, to] : [to, from];
+        for (let i = low; i <= high; i += 1) {
+          current.add(order[i]);
+        }
+      } else {
+        current.add(fileId);
+      }
+      this.anchorFileId = null;
+    } else {
+      current.clear();
+      current.add(fileId);
+      this.anchorFileId = fileId;
+    }
+    this.selected.set(current);
+  }
+
+  /** Сводка выбора: сколько, какой объём, сколько ещё не на устройстве. */
+  protected readonly selectionSummary = computed(() => {
+    const ids = this.selected();
+    if (ids.size === 0) {
+      return null;
+    }
+    const readyIds = this.readyFileIds();
+    let bytes = 0;
+    let pending = 0;
+    for (const issue of this.detail()?.issues ?? []) {
+      const file = issue.publication?.file;
+      if (!file?.id || !ids.has(file.id)) {
+        continue;
+      }
+      bytes += file.size ?? 0;
+      if (!readyIds.has(file.id)) {
+        pending += 1;
+      }
+    }
+    return { count: ids.size, pending, bytes };
+  });
+
+  protected downloadSelected(): void {
+    const ids = this.selected();
+    if (ids.size === 0) {
+      return;
+    }
+    const chosen = (this.detail()?.issues ?? []).filter((issue) => {
+      const fileId = issue.publication?.file?.id;
+      return !!fileId && ids.has(fileId);
+    });
+    this.queueDownload(chosen, ids.size);
+    this.toggleSelecting();
+  }
 
   private load(seriesId: string): void {
     if (!seriesId) {

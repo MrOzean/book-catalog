@@ -5,9 +5,12 @@ import type { catalog_ComicManifest } from '@app/api/generated/models/catalog_Co
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { resolveBookSource, type BookSourceDescriptor } from '@app/services/books/book-source-resolver';
 import { DownloadManager } from '@app/services/books/download-manager.service';
+import {
+  StoragePolicyService,
+  networkAllowsHeavyTransfer,
+} from '@app/services/books/storage-policy';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
-import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import type { ReaderSource } from './reader-contract';
 import { withReaderTimeout } from './reader-async';
 
@@ -32,7 +35,7 @@ export class ReaderSourceService {
   private readonly bookFiles = inject(BookFileStore);
   private readonly downloads = inject(DownloadManager);
   private readonly network = inject(NetworkStatus);
-  private readonly readingPrefs = inject(ReadingPrefs);
+  private readonly storagePolicy = inject(StoragePolicyService);
   private readonly reading = inject(ReadingStateService);
 
   async load(
@@ -89,10 +92,36 @@ export class ReaderSourceService {
     return this.makeSource(descriptor, publicationId, blob);
   }
 
-  /** Регистрирует уже скачанный blob при включённом autoDownloadOnRead. */
+  /** Регистрирует/ставит в очередь уже скачанное по политике хранения. */
   registerOpened(source: ReaderSource, title: string): void {
-    // Удалённый комикс — это поток отдельных страниц, а не скачанный файл.
-    if (source.remote || !this.readingPrefs.autoDownloadOnRead() || !this.reading.enabled()) {
+    if (!this.reading.enabled()) {
+      return;
+    }
+    const policy = this.storagePolicy.snapshot();
+    if (source.remote) {
+      // Удалённый комикс — поток отдельных страниц; полный архив качаем
+      // фоном только по разрешению политики (отдельный флаг, безлимитная сеть).
+      if (
+        !policy.comicsAutoSave ||
+        (policy.wifiOnlyHeavy && !networkAllowsHeavyTransfer())
+      ) {
+        return;
+      }
+      void this.downloads.queueAuto({
+        publicationId: source.publicationId,
+        fileId: source.fileId,
+        format: source.sourceFormat,
+        title,
+      });
+      return;
+    }
+    if (!policy.booksAutoSave && !policy.comicsAutoSave) {
+      return;
+    }
+    if (source.localFormat === 'cbz' && !policy.comicsAutoSave) {
+      return;
+    }
+    if (source.localFormat !== 'cbz' && !policy.booksAutoSave) {
       return;
     }
     void this.downloads.registerDownloaded(
@@ -100,9 +129,9 @@ export class ReaderSourceService {
         publicationId: source.publicationId,
         fileId: source.fileId,
         format: source.localFormat,
-        title
+        title,
       },
-      source.blob
+      source.blob,
     );
   }
 

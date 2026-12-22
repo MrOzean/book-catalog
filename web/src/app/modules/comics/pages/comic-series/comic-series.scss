@@ -99,6 +99,58 @@
     gap: 12px;
   }
 
+  // «Скачать тома с … по …»: контролы одной высоты (кнопки НЕ small —
+  // рядом селекты обычного размера).
+  &__range {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  &__range-select {
+    width: 110px;
+  }
+
+  &__range-sep {
+    align-self: center;
+    color: var(--color-muted);
+  }
+
+  &__range-empty {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.85rem;
+  }
+
+  // Панель действий режима выбора выпусков.
+  &__selection-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+  }
+
+  &__selection-info {
+    font-weight: 600;
+
+    &--hint {
+      color: var(--color-muted);
+      font-weight: 400;
+    }
+  }
+
+  &__selection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   &__issues-head {
     display: flex;
     flex-wrap: wrap;
@@ -136,64 +188,6 @@
     &:hover {
       border-color: var(--color-accent);
     }
-  }
-
-  &__issue-link {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    height: 100%;
-    padding: 8px;
-    color: inherit;
-    text-decoration: none;
-
-    &--missing {
-      color: var(--color-muted);
-    }
-  }
-
-  &__issue-cover {
-    flex: 0 0 48px;
-    width: 48px;
-    height: 68px;
-    background: var(--color-code);
-    overflow: hidden;
-
-    bc-cover {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-  }
-
-  &__issue-body {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
-    min-width: 0;
-  }
-
-  &__issue-label {
-    font-weight: 600;
-  }
-
-  &__issue-title,
-  &__issue-meta {
-    overflow: hidden;
-    color: var(--color-muted);
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__issue-meta {
-    display: flex;
-    gap: 10px;
-  }
-
-  &__issue-status {
-    flex-shrink: 0;
   }
 
   &__more {

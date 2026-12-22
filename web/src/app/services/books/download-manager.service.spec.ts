@@ -1,10 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
-import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { BookFileStore } from './book-file-store';
-import { DownloadManager, totalBytesFromHeaders } from './download-manager.service';
+import {
+  DownloadManager,
+  totalBytesFromHeaders,
+  type DownloadFileMeta,
+} from './download-manager.service';
 import { Xxh64 } from './xxh64';
 
 const tick = async (): Promise<void> => {
@@ -21,11 +24,13 @@ const USER = {
   updatedAt: '2026-11-01T10:00:00Z',
 };
 
-const PUBLICATION: catalog_Publication = {
-  id: 'pub-1',
+const META: DownloadFileMeta = {
+  publicationId: 'pub-1',
+  fileId: 'file-1',
+  format: 'fb2',
   title: 'Офлайн-книга',
-  authors: [{ name: 'Автор' }],
-  file: { id: 'file-1', format: 'fb2', size: 11, availability: 'available' },
+  authors: ['Автор'],
+  size: 11,
 };
 
 function streamOf(text: string, chunkSize = 4): ReadableStream<Uint8Array> {
@@ -103,6 +108,18 @@ describe('DownloadManager', () => {
     vi.unstubAllGlobals();
   });
 
+  /** Дожидается завершения передачи: download() только ставит в очередь. */
+  const settleTransfer = async (): Promise<void> => {
+    for (let i = 0; i < 100; i += 1) {
+      const doc = manager.items()[0];
+      if (doc && doc.state !== 'downloading') {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error('передача не завершилась за таймаут');
+  };
+
   it('parses total size from Content-Range and Content-Length', () => {
     expect(totalBytesFromHeaders(new Headers({ 'Content-Range': 'bytes 5-9/100' }), 5)).toBe(100);
     expect(totalBytesFromHeaders(new Headers({ 'Content-Length': '95' }), 5)).toBe(100);
@@ -122,8 +139,8 @@ describe('DownloadManager', () => {
       ),
     );
 
-    await manager.download(PUBLICATION);
-    await manager.ready();
+    await manager.download(META);
+    await settleTransfer();
 
     expect(promoted).toBe(true);
     expect(openKeepExisting).toBe(false);
@@ -146,10 +163,10 @@ describe('DownloadManager', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await manager.download({
-      ...PUBLICATION,
-      file: { ...PUBLICATION.file, format: 'TXT' },
+      ...META,
+      format: 'TXT',
     });
-    await manager.ready();
+    await settleTransfer();
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/publications/file?fileId=file-1&format=txt&convert=fb2',
@@ -184,8 +201,8 @@ describe('DownloadManager', () => {
       ),
     );
 
-    await manager.download(PUBLICATION);
-    await manager.ready();
+    await manager.download(META);
+    await settleTransfer();
 
     expect(promoted).toBe(false);
     expect(partDeleted).toBe(true);
@@ -206,8 +223,8 @@ describe('DownloadManager', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    await manager.download(PUBLICATION);
-    await manager.ready();
+    await manager.download(META);
+    await settleTransfer();
 
     expect(openKeepExisting).toBe(true);
     expect(promoted).toBe(true);
@@ -219,13 +236,40 @@ describe('DownloadManager', () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await manager.download(PUBLICATION);
-    await manager.ready();
+    await manager.download(META);
+    await settleTransfer();
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(manager.items()[0]).toMatchObject({
       state: 'failed',
       error: expect.stringContaining('Недостаточно места'),
     });
+  });
+
+  it('dedupes queued downloads and keeps explicit origin by default', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(streamOf('data'), {
+            status: 200,
+            headers: { 'Content-Length': '4' },
+          }),
+      ),
+    );
+
+    await manager.download(META);
+    await manager.download(META); // дубль в очереди/работе — игнорируется
+    await manager.download({ ...META, fileId: 'file-2', publicationId: 'pub-2' });
+    for (let i = 0; i < 100; i += 1) {
+      const docs = manager.items();
+      if (docs.length === 2 && docs.every((doc) => doc.state === 'ready')) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    expect(manager.items()).toHaveLength(2);
+    expect(manager.items().every((doc) => doc.origin === 'explicit' && doc.state === 'ready')).toBe(true);
   });
 });

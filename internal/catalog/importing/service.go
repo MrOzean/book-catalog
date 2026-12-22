@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,9 @@ type PublicationRepository interface {
 	LibraryStats(ctx context.Context, libraryID uuid.UUID) (catalog.LibraryStats, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
+	// ListSeriesPublications — все доступные публикации серии в библиотеке
+	// (выбор «следующего тома» для предзагрузки читалкой).
+	ListSeriesPublications(ctx context.Context, libraryID uuid.UUID, sortSeriesName string) ([]catalog.Publication, error)
 	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, uuid.UUID, error)
 	UpdateAvailabilityByArchives(ctx context.Context, libraryID uuid.UUID, presentArchives []string) (catalog.AvailabilityRefreshResult, error)
 	ListGenerations(ctx context.Context, query catalog.ImportGenerationQuery) (catalog.ImportGenerationPage, error)
@@ -405,6 +409,52 @@ func (service *Service) ListPublicationsByIDs(ctx context.Context, ids []uuid.UU
 		return nil, nil
 	}
 	return service.publications.ListPublicationsByIDs(ctx, ids)
+}
+
+// NextInSeries возвращает следующий том серии после заданной публикации:
+// та же библиотека, тот же sort_series_name, ближайший больший парсибельный
+// series_number с доступным файлом. Серия без номера или непарсибельный
+// номер текущего тома дают ErrNoNextInSeries — дальше серию не пролистать.
+func (service *Service) NextInSeries(ctx context.Context, id uuid.UUID) (catalog.Publication, error) {
+	if id == uuid.Nil {
+		return catalog.Publication{}, catalog.ValidationError("publication id is required")
+	}
+	current, err := service.GetPublication(ctx, id)
+	if err != nil {
+		return catalog.Publication{}, err
+	}
+	if current.SeriesName == "" {
+		return catalog.Publication{}, catalog.ErrNoNextInSeries
+	}
+	currentNumber, ok := catalog.ParseSeriesNumber(current.SeriesNumber)
+	if !ok {
+		return catalog.Publication{}, catalog.ErrNoNextInSeries
+	}
+	candidates, err := service.publications.ListSeriesPublications(
+		ctx, current.LibraryID, strings.ToLower(strings.TrimSpace(current.SeriesName)))
+	if err != nil {
+		return catalog.Publication{}, err
+	}
+	var next *catalog.Publication
+	nextNumber := 0.0
+	for i := range candidates {
+		candidate := &candidates[i]
+		if candidate.ID == current.ID || candidate.File == nil {
+			continue
+		}
+		number, ok := catalog.ParseSeriesNumber(candidate.SeriesNumber)
+		if !ok || number <= currentNumber {
+			continue
+		}
+		if next == nil || number < nextNumber {
+			nextNumber = number
+			next = candidate
+		}
+	}
+	if next == nil {
+		return catalog.Publication{}, catalog.ErrNoNextInSeries
+	}
+	return *next, nil
 }
 
 // GetMediaFile возвращает media-файл по идентификатору (резолв файлового

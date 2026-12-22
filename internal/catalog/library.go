@@ -18,6 +18,11 @@ var ErrMediaFileNotFound = errors.New("media file not found")
 // ErrPublicationNotFound — публикация с указанным UUID не существует.
 var ErrPublicationNotFound = errors.New("publication not found")
 
+// ErrNoNextInSeries — у публикации нет следующего тома в серии (серия не
+// задана, номер непарсибельный или текущий том последний). Ожидаемое
+// состояние для предзагрузки, не ошибка хранилища.
+var ErrNoNextInSeries = errors.New("no next publication in series")
+
 // LibraryKind — тип содержимого библиотеки. Определяет схему данных
 // поколений импорта и неизменяем после создания.
 type LibraryKind string

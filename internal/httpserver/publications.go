@@ -99,6 +99,48 @@ func (s *Server) handleGetPublicationsBatch(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, GetPublicationsBatchResponse{Items: publications})
 }
 
+// handleGetNextInSeries возвращает следующий том серии после заданной
+// публикации (для фоновой предзагрузки читалкой). Следующего тома нет
+// (последний том, серия без номера) — 204 без тела: для предзагрузки это
+// штатное состояние, а не ошибка.
+//
+//	@Summary		Следующий том серии
+//	@Description	Возвращает ближайший следующий том той же серии с доступным файлом. 204 — следующего тома нет.
+//	@Tags			publications
+//	@Produce		json
+//	@Param			id	query		string	true	"UUID текущей публикации"
+//	@Success		200	{object}	catalog.Publication
+//	@Success		204
+//	@Failure		400	{object}	ErrorResponse
+//	@Failure		404	{object}	ErrorResponse
+//	@Router			/api/v1/publications/next-in-series [get]
+func (s *Server) handleGetNextInSeries(w http.ResponseWriter, r *http.Request) {
+	publicationID, err := parseRequiredUUIDQuery(w, r, "id")
+	if err != nil {
+		return
+	}
+	publication, err := s.deps.Importer.NextInSeries(r.Context(), publicationID)
+	if err != nil {
+		if errors.Is(err, catalog.ErrNoNextInSeries) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if errors.Is(err, catalog.ErrPublicationNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "publication not found"})
+			return
+		}
+		var validationErr catalog.ValidationError
+		if errors.As(err, &validationErr) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+			return
+		}
+		s.logger.Error("next in series failed", "publication_id", publicationID, "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to resolve next in series"})
+		return
+	}
+	writeJSON(w, http.StatusOK, publication)
+}
+
 // parseRequiredUUIDQuery читает обязательный UUID из query-параметра.
 func parseRequiredUUIDQuery(w http.ResponseWriter, r *http.Request, name string) (uuid.UUID, error) {
 	raw := r.URL.Query().Get(name)

@@ -608,6 +608,8 @@ type fakeImporter struct {
 	importStatuses           []catalog.ImportStatus
 	libraryStats             catalog.LibraryStats
 	statsErr                 error
+	nextPublication          catalog.Publication
+	nextErr                  error
 	// statsHasDeadline/listHasDeadline фиксируют наличие дедлайна у
 	// контекста запроса: тяжёлые аналитические endpoint'ы освобождены
 	// от API-таймаута.
@@ -647,6 +649,16 @@ func (importer *fakeImporter) GetPublication(_ context.Context, id uuid.UUID) (c
 		}
 	}
 	return catalog.Publication{}, catalog.ErrPublicationNotFound
+}
+
+func (importer *fakeImporter) NextInSeries(_ context.Context, _ uuid.UUID) (catalog.Publication, error) {
+	if importer.nextErr != nil {
+		return catalog.Publication{}, importer.nextErr
+	}
+	if importer.nextPublication.ID != uuid.Nil {
+		return importer.nextPublication, nil
+	}
+	return catalog.Publication{}, catalog.ErrNoNextInSeries
 }
 
 func (importer *fakeImporter) ListPublicationsByIDs(_ context.Context, ids []uuid.UUID) ([]catalog.Publication, error) {

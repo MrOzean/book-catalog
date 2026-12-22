@@ -69,6 +69,8 @@ type HealthChecker interface {
 type Importer interface {
 	ImportLibrary(ctx context.Context, request catalog.ImportLibraryRequest) (catalog.ImportResult, error)
 	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
+	// NextInSeries — следующий том серии для фоновой предзагрузки читалкой.
+	NextInSeries(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
 	GetMediaFile(ctx context.Context, fileID uuid.UUID) (catalog.MediaFile, error)
 	RefreshAvailability(ctx context.Context, libraryID uuid.UUID) (catalog.AvailabilityRefreshResult, error)
@@ -338,6 +340,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
+		s.mux.HandleFunc("GET /api/v1/publications/next-in-series", s.requireAuth(s.handleGetNextInSeries))
 		s.mux.HandleFunc("POST /api/v1/publications/batch", s.requireAuth(s.handleGetPublicationsBatch))
 	}
 	if s.deps.Enricher != nil && s.deps.Jobs != nil {

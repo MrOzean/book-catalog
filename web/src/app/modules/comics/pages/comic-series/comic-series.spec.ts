@@ -7,7 +7,10 @@ import { BehaviorSubject } from 'rxjs';
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
   CaretDownOutline,
+  CheckOutline,
   CloseCircleFill,
+  CloseOutline,
+  DownloadOutline,
   InfoCircleFill,
   LeftOutline,
   LoadingOutline,
@@ -57,7 +60,7 @@ describe('ComicSeriesPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CloseCircleFill, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -137,7 +140,7 @@ describe('ComicSeriesPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CloseCircleFill, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -188,6 +191,149 @@ describe('ComicSeriesPage', () => {
       await tick();
       for (const req of http.match((r) => r.url.startsWith('/api/v1/publications/cover'))) {
         req.flush(new Blob(['img']));
+      }
+    }
+    http.verify();
+  });
+
+  it('offers per-issue save buttons, range selects and tap-tap range selection', async () => {
+    const params$ = new BehaviorSubject(convertToParamMap({ seriesId: 'series-dl' }));
+    await TestBed.configureTestingModule({
+      imports: [
+        ComicSeriesPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzI18n(ru_RU),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: { paramMap: convertToParamMap({ seriesId: 'series-dl' }), queryParamMap: convertToParamMap({}) },
+            paramMap: params$.asObservable(),
+            queryParamMap: new BehaviorSubject(convertToParamMap({})).asObservable()
+          }
+        }
+      ]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ComicSeriesPage);
+    fixture.detectChanges();
+    await tick();
+
+    const http = TestBed.inject(HttpTestingController);
+    const mkIssue = (id: string, number: string | null, size: number, availability = 'available') => ({
+      publication: {
+        id: `pub-${id}`,
+        title: `Chapter ${id}`,
+        seriesNumber: number ?? undefined,
+        comic: { issueKind: 'regular', isSpecial: false, chapter: id, pageCount: 20 },
+        file: { id: `file-${id}`, format: 'cbz', availability, size }
+      },
+      progress: { fraction: 0, isRead: false }
+    });
+    http.expectOne('/api/v1/comics/series/detail?seriesId=series-dl').flush({
+      series: { id: 'series-dl', name: 'Download Series' },
+      issues: [
+        mkIssue('1', '1', 100),
+        mkIssue('2', '2', 100),
+        mkIssue('3', '3', 100),
+        mkIssue('3b', '3', 100),
+        mkIssue('sp', 'SP1', 100),
+        mkIssue('x', '4', 100, 'missing')
+      ],
+      volumes: [],
+      totalPages: 100,
+      readPages: 0
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const page = fixture.componentInstance as unknown as {
+      rangeOptions: () => Array<{ value: string; label: string }>;
+      rangeTargets: () => { count: number; pending: number } | null;
+      onRangeFromChange: (v: string | null) => void;
+      onRangeToChange: (v: string | null) => void;
+      toggleSelecting: () => void;
+      selecting: () => boolean;
+      toggleIssueSelect: (issue: unknown) => void;
+      selected: () => ReadonlySet<string>;
+      clearSelection: () => void;
+      selectAll: () => void;
+      selectionSummary: () => { count: number; pending: number } | null;
+      downloadSelected: () => void;
+      downloadAllMissing: () => void;
+      missingTargets: () => { count: number } | null;
+    };
+
+    // Опции диапазона — все доступные выпуски в порядке чтения, метки —
+    // названия глав (не числа: у манги главы «A0», «B1.1» и т.п.).
+    expect(page.rangeOptions().map((o) => o.value)).toEqual(['file-1', 'file-2', 'file-3', 'file-3b', 'file-sp']);
+    expect(page.rangeOptions().every((o) => o.label)).toBe(true);
+    // Позиционный диапазон: границы нормализуются («с file-3b по file-2»).
+    page.onRangeFromChange('file-3b');
+    page.onRangeToChange('file-2');
+    expect(page.rangeTargets()).toMatchObject({ count: 3, pending: 3 });
+
+    // Кнопка сохранения на каждой доступной строке, у missing-строки нет.
+    expect(fixture.nativeElement.querySelectorAll('bc-save-offline-button').length).toBe(5);
+
+    // Включение режима выбора при заданном диапазоне синхронизирует чекбоксы.
+    page.toggleSelecting();
+    fixture.detectChanges();
+    expect(page.selecting()).toBe(true);
+    expect(page.selected().size).toBe(3);
+    expect([...page.selected()].sort()).toEqual(['file-2', 'file-3', 'file-3b']);
+    expect(fixture.nativeElement.querySelectorAll('.series__issue-row-host--selecting').length).toBe(6);
+    // Оверлей выбора только у доступных строк (missing — без оверлея).
+    expect(fixture.nativeElement.querySelectorAll('.series__issue-pick').length).toBe(5);
+
+    // Ручной выбор: тап-тап выделяет диапазон «с/по» от якоря.
+    page.clearSelection();
+    const issues = (fixture.componentInstance as unknown as { detail: () => { issues: unknown[] } }).detail().issues;
+    page.toggleIssueSelect(issues[0]);
+    expect([...page.selected()]).toEqual(['file-1']);
+    page.toggleIssueSelect(issues[3]);
+    expect(page.selected().size).toBe(4);
+    expect(page.selectionSummary()).toMatchObject({ count: 4, pending: 4 });
+
+    // Смена селектов в режиме выбора снова синхронизирует чекбоксы.
+    page.onRangeFromChange('file-1');
+    page.onRangeToChange('file-3b');
+    expect(page.selected().size).toBe(4);
+    expect(page.selected().has('file-sp')).toBe(false);
+
+    // «Скачать выбранные» ставит файлы в очередь и выходит из режима.
+    const download = vi.spyOn(TestBed.inject((await import('@app/services/books/download-manager.service')).DownloadManager), 'download')
+      .mockResolvedValue(undefined);
+    page.downloadSelected();
+    expect(download).toHaveBeenCalledTimes(4);
+    expect(page.selecting()).toBe(false);
+
+    // «Выбрать все» берёт все доступные выпуски текущего вида, «все
+    // недостающие» — же множество (готовых на устройстве нет).
+    page.toggleSelecting();
+    page.selectAll();
+    expect(page.selected().size).toBe(5);
+    expect(page.missingTargets()).toMatchObject({ count: 5 });
+    download.mockClear();
+    page.downloadAllMissing();
+    expect(download).toHaveBeenCalledTimes(5);
+
+    // CoverLoader пропускает по 4 запроса обложек одновременно — вычитываем все порции.
+    for (let batch = 0; batch < 10; batch++) {
+      await tick();
+      for (const req of http.match((r) => r.url.startsWith('/api/v1/publications/cover'))) {
+        if (!req.cancelled) {
+          req.flush(new Blob(['img']));
+        }
       }
     }
     http.verify();

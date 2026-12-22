@@ -3881,6 +3881,50 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/publications/next-in-series": {
+            "get": {
+                "description": "Возвращает ближайший следующий том той же серии с доступным файлом. 204 — следующего тома нет.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "publications"
+                ],
+                "summary": "Следующий том серии",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID текущей публикации",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/catalog.Publication"
+                        }
+                    },
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/publications/origin": {
             "get": {
                 "description": "Возвращает файловый локатор, контекст библиотеки и публикации media-файла, а также фактическое состояние архива на диске (exists/size/mtime).",
@@ -6204,8 +6248,14 @@ const docTemplate = `{
                 "nextFileId": {
                     "type": "string"
                 },
+                "nextFileSize": {
+                    "type": "integer"
+                },
                 "nextUnreadFileId": {
                     "type": "string"
+                },
+                "nextUnreadFileSize": {
+                    "type": "integer"
                 },
                 "number": {
                     "type": "string"

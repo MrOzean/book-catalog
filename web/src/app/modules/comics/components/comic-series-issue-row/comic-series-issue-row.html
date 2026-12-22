@@ -1,0 +1,61 @@
+<div class="series__issue-row" [class.series__issue-row--on]="selected()">
+  @if (link(); as target) {
+    <a
+      class="series__issue-link"
+      [routerLink]="target.commands"
+      [queryParams]="target.queryParams"
+    >
+      <div class="series__issue-cover">
+        <bc-cover [fileId]="issue().publication?.file?.id" [alt]="label()">
+          <div class="series__issue-cover-placeholder" aria-hidden="true">?</div>
+        </bc-cover>
+      </div>
+      <div class="series__issue-body">
+        <span class="series__issue-label">{{ label() }}</span>
+        @if (issue().publication?.title; as title) {
+          @if (title !== label()) {
+            <span class="series__issue-title" [title]="title">
+              {{ title }}
+            </span>
+          }
+        }
+        <span class="series__issue-meta">
+          @if (issue().publication?.comic?.pageCount; as pageCount) {
+            <span>{{ 'comics.pagesCount' | transloco: { count: pageCount } }}</span>
+          }
+          @if (issue().publication?.file?.size; as size) {
+            <span>{{ formatBytes(size) }}</span>
+          }
+        </span>
+      </div>
+      <div class="series__issue-status">
+        @if (issue().progress?.isRead) {
+          <nz-tag nzColor="green">{{ 'comics.issueRead' | transloco }}</nz-tag>
+        } @else if ((issue().progress?.fraction ?? 0) > 0) {
+          <nz-tag nzColor="blue">{{ ((issue().progress?.fraction ?? 0) * 100).toFixed(0) }}%</nz-tag>
+        }
+      </div>
+    </a>
+
+    <!-- Оверлей выбора: виден только в режиме (CSS по классу хоста), в
+         обычном режиме display:none и строка остаётся обычной ссылкой. -->
+    <button type="button" class="series__issue-pick" (click)="pick.emit()">
+      <span class="series__issue-check" aria-hidden="true">
+        @if (selected()) {
+          <span nz-icon nzType="check"></span>
+        }
+      </span>
+    </button>
+
+    @if (issue().publication; as pub) {
+      <div class="series__issue-actions">
+        <bc-save-offline-button [publication]="pub" [compact]="true" />
+      </div>
+    }
+  } @else {
+    <div class="series__issue-link series__issue-link--missing">
+      <span class="series__issue-label">{{ label() }}</span>
+      <nz-tag nzColor="red">{{ 'publication.stateMissing' | transloco }}</nz-tag>
+    </div>
+  }
+</div>

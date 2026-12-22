@@ -41,6 +41,8 @@ function doc(state: DownloadDoc['state'], bytesReceived = 0): DownloadDoc {
     genres: [],
     annotation: '',
     state,
+    origin: 'explicit',
+    kind: 'books',
     bytesTotal: 200,
     bytesReceived,
     createdAt: '2026-12-01T10:00:00Z',
@@ -87,7 +89,19 @@ describe('SaveOfflineButton', () => {
     expect(button.textContent).toContain('publication.saveOffline');
     button.click();
 
-    expect(download).toHaveBeenCalledWith(PUBLICATION);
+    expect(download).toHaveBeenCalledWith({
+      publicationId: PUBLICATION.id,
+      fileId: PUBLICATION.file?.id,
+      format: PUBLICATION.file?.format,
+      title: PUBLICATION.title,
+      authors: [],
+      language: undefined,
+      genres: [],
+      annotation: undefined,
+      seriesName: undefined,
+      seriesNumber: undefined,
+      size: PUBLICATION.file?.size,
+    });
 
     setDocs(manager, [doc('downloading', 50)]);
     fixture.detectChanges();

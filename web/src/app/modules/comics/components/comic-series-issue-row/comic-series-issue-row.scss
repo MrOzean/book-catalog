@@ -1,0 +1,148 @@
+// Строка выпуска страницы серии. Оверлей выбора и чекбокс скрыты в обычном
+// режиме и показываются только по классу хоста — режим не пересоздаёт DOM
+// строки (перестройка сотни bc-cover давала секундную перерисовку).
+:host {
+  display: block;
+  height: 100%;
+}
+
+.series__issue-row {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 100%;
+
+  &--on {
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  }
+
+  .series__issue-link {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.series__issue-link {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 100%;
+  padding: 8px;
+  color: inherit;
+  text-decoration: none;
+
+  &--missing {
+    color: var(--color-muted);
+  }
+}
+
+// Прозрачный оверлей поверх ссылки: в режиме выбора перехватывает тапы.
+// Чекбокс живёт в зарезервированной слева колонке — контент строки сдвинут
+// (см. правило selecting ниже), налезания на обложку нет.
+.series__issue-pick {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  align-items: center;
+  padding-left: 10px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.series__issue-check {
+  display: none;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-background);
+}
+
+.series__issue-row--on .series__issue-check {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+}
+
+.series__issue-actions {
+  flex-shrink: 0;
+  padding-right: 8px;
+}
+
+// Режим выбора: оверлей и чекбокс видны, кнопка сохранения скрыта,
+// контент строки сдвинут вправо под колонку чекбокса — только смена
+// класса хоста, без пересоздания строки.
+:host(.series__issue-row-host--selecting) {
+  .series__issue-pick {
+    display: flex;
+  }
+
+  .series__issue-check {
+    display: inline-flex;
+  }
+
+  .series__issue-actions {
+    display: none;
+  }
+
+  .series__issue-link {
+    padding-left: 38px;
+  }
+}
+
+.series__issue-cover {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 68px;
+  background: var(--color-code);
+  overflow: hidden;
+
+  bc-cover {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+.series__issue-cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--color-muted);
+}
+
+.series__issue-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.series__issue-label {
+  font-weight: 600;
+}
+
+.series__issue-title,
+.series__issue-meta {
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.series__issue-meta {
+  display: flex;
+  gap: 10px;
+}
+
+.series__issue-status {
+  flex-shrink: 0;
+}

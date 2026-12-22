@@ -23,6 +23,8 @@ function doc(overrides: Partial<DownloadDoc> = {}): DownloadDoc {
     genres: ['fiction'],
     annotation: 'Роман-эпопея',
     state: 'ready',
+    origin: 'explicit',
+    kind: 'books',
     bytesTotal: 1024,
     bytesReceived: 1024,
     createdAt: '2026-12-01T10:00:00Z',

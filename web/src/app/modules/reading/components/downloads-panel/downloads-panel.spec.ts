@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { DeleteOutline, DownloadOutline, ReadOutline, ReloadOutline } from '@ant-design/icons-angular/icons';
+import { DeleteOutline, DownOutline, DownloadOutline, ReadOutline, ReloadOutline, RightOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
@@ -41,6 +41,8 @@ function doc(overrides: Partial<DownloadDoc>): DownloadDoc {
     genres: ['fiction'],
     annotation: 'Роман-эпопея',
     state: 'ready',
+    origin: 'explicit',
+    kind: 'books',
     bytesTotal: 1024,
     bytesReceived: 1024,
     createdAt: '2026-12-12T10:00:00.000Z',
@@ -66,7 +68,7 @@ describe('DownloadsPanel', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([DeleteOutline, DownloadOutline, ReadOutline, ReloadOutline])
+        provideNzIcons([DeleteOutline, DownOutline, DownloadOutline, ReadOutline, ReloadOutline, RightOutline])
       ]
     });
     const auth = TestBed.inject(AuthStore);

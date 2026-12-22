@@ -178,8 +178,12 @@ definitions:
         type: string
       nextFileId:
         type: string
+      nextFileSize:
+        type: integer
       nextUnreadFileId:
         type: string
+      nextUnreadFileSize:
+        type: integer
       number:
         type: string
       pages:
@@ -4558,6 +4562,36 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Скачать файл публикации
+      tags:
+      - publications
+  /api/v1/publications/next-in-series:
+    get:
+      description: Возвращает ближайший следующий том той же серии с доступным файлом.
+        204 — следующего тома нет.
+      parameters:
+      - description: UUID текущей публикации
+        in: query
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/catalog.Publication'
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Следующий том серии
       tags:
       - publications
   /api/v1/publications/origin:

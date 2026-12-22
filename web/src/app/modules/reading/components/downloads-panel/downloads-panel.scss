@@ -15,11 +15,136 @@
 
 .downloads__storage {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+
+.downloads__storage-head {
+  display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+.downloads__storage-bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--color-code);
+}
+
+// Сегменты полосы: книги/комиксы × явные/авто, кэш читалки, прочее.
+.downloads__storage-seg {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+
+  &--booksExplicit {
+    background: var(--color-accent);
+  }
+
+  &--booksAuto {
+    background: color-mix(in srgb, var(--color-accent) 45%, var(--color-background));
+  }
+
+  &--comicsExplicit {
+    background: var(--color-required);
+  }
+
+  &--comicsAuto {
+    background: color-mix(in srgb, var(--color-required) 45%, var(--color-background));
+  }
+
+  &--orphans {
+    background: var(--color-muted);
+  }
+
+  &--other {
+    background: var(--color-border);
+  }
+}
+
+.downloads__storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.downloads__storage-legend-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.downloads__storage-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.downloads__storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.downloads__section-title {
+  margin: 6px 0 0;
   color: var(--color-muted);
-  font-size: 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.downloads__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.downloads__group-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.downloads__group-toggle {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.downloads__group-title {
+  font-weight: 600;
+}
+
+.downloads__list--grouped {
+  padding-left: 22px;
+}
+
+@media (max-width: 768px) {
+  .downloads__list--grouped {
+    padding-left: 8px;
+  }
 }
 
 .downloads__muted {

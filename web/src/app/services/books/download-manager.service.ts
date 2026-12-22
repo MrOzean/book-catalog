@@ -1,6 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
-import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { coverUrl } from '@app/services/format';
 import { createLocalCollection } from '@app/services/local-db';
@@ -11,7 +10,34 @@ import { Xxh64 } from './xxh64';
 
 export type DownloadState = 'downloading' | 'ready' | 'failed';
 
-/** Манифест явно скачанной книги (локальное состояние устройства, ARCHITECTURE §18.4). */
+/** Происхождение загрузки: явный жест пользователя или автоматика (читалка,
+ * предзагрузка). Явные никогда не вытесняются; авто подчиняется лимитам,
+ * grace-периоду и приоритету «прочитанные комиксы первыми». У документов,
+ * записанных до появления поля, origin трактуется как 'explicit'. */
+export type DownloadOrigin = 'explicit' | 'auto';
+
+/** Книги или комиксы: раздельные лимиты авто-кэша и правила вытеснения. */
+export type DownloadKind = 'books' | 'comics';
+
+/** Минимальные метаданные для постановки файла в очередь загрузки. */
+export interface DownloadFileMeta {
+  publicationId: string;
+  fileId: string;
+  /** Исходный формат файла каталога (fb2/epub/txt/cbz/cbr/…). */
+  format: string;
+  title?: string;
+  authors?: string[];
+  language?: string;
+  genres?: string[];
+  annotation?: string;
+  /** Серия и номер — группировка «На устройстве» и диапазоны томов. */
+  seriesName?: string;
+  seriesNumber?: string;
+  /** Размер в байтах (квота перед стартом и потолок предзагрузки). */
+  size?: number;
+}
+
+/** Манифест загруженного на устройство файла (локальное состояние устройства, ARCHITECTURE §18.4). */
 export interface DownloadDoc {
   /** `${userId}:${fileId}` — первичный ключ. */
   id: string;
@@ -28,6 +54,12 @@ export interface DownloadDoc {
   genres: string[];
   annotation: string;
   state: DownloadState;
+  origin: DownloadOrigin;
+  kind: DownloadKind;
+  seriesName?: string;
+  seriesNumber?: string;
+  /** Последнее открытие из кэша — основа LRU и grace-периода вытеснения. */
+  lastAccessedAt?: string;
   bytesTotal: number;
   bytesReceived: number;
   error?: string;
@@ -43,6 +75,12 @@ export interface StorageInfo {
 }
 
 const PROGRESS_FLUSH_MS = 300;
+
+/** Кандидат в очереди загрузки: либо свежий meta, либо док failed на resume. */
+interface QueueEntry {
+  meta: DownloadFileMeta;
+  origin: DownloadOrigin;
+}
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
@@ -60,10 +98,13 @@ export function totalBytesFromHeaders(headers: Headers, receivedBefore: number):
 }
 
 /**
- * DownloadManager (M3): явные загрузки книг в OPFS с resume (.part → ready),
- * проверкой xxh64 (при полной загрузке), контролем квоты и persist().
- * Скачанные книги открываются тем же ReaderPage из BookFileStore без сети,
- * а список манифестов обслуживает страницу «Загрузки» и офлайн-поиск.
+ * DownloadManager: загрузки в OPFS (.part → ready, resume через Range,
+ * xxh64) через две последовательные полосы очереди — explicit (явные
+ * жесты, в т.ч. диапазон томов) и auto (автосохранение читалки и
+ * предзагрузка). Полосы не мешают друг другу: тяжёлый монстр в auto не
+ * блокирует явную очередь и наоборот. Вытеснение авто-кэша живёт в
+ * CacheGc — перед стартом передачи менеджер уведомляет его через
+ * beforeTransfer-хук, чтобы освободить место в рамках политики хранения.
  */
 @Injectable({ providedIn: 'root' })
 export class DownloadManager {
@@ -75,11 +116,30 @@ export class DownloadManager {
 
   private readonly itemsSignal = signal<DownloadDoc[]>([]);
   readonly items = this.itemsSignal.asReadonly();
+  /** Элементы в работе и в очередях — для индикаторов в UI. */
   readonly activeCount = computed(
-    () => this.itemsSignal().filter((item) => item.state === 'downloading').length,
+    () =>
+      this.itemsSignal().filter((item) => item.state === 'downloading').length +
+      this.explicitQueue.length +
+      this.autoQueue.length,
   );
   /** Кэш проверок наличия файла в OPFS (включая книги, открытые онлайн). */
   private readonly localPresence = new Map<string, boolean>();
+
+  /** Очереди полос: внутри каждой — строго последовательно. */
+  private readonly explicitQueue: QueueEntry[] = [];
+  private readonly autoQueue: QueueEntry[] = [];
+  private readonly laneRunning: Record<DownloadOrigin, boolean> = {
+    explicit: false,
+    auto: false,
+  };
+
+  /** Файл, открытый в читалке прямо сейчас: CacheGc его не вытесняет. */
+  private currentFileId: string | null = null;
+
+  private readonly beforeTransferHooks: Array<
+    (neededBytes: number, kind: DownloadKind) => Promise<void>
+  > = [];
 
   private ownerId(): string {
     return this.authStore.state() === 'authenticated' ? (this.authStore.user()?.id ?? '') : '';
@@ -88,6 +148,46 @@ export class DownloadManager {
   async ready(): Promise<void> {
     await this.collection.ready();
     await this.refresh();
+  }
+
+  /** Регистрирует слушателя «перед стартом передачи» (CacheGc). */
+  onBeforeTransfer(
+    hook: (neededBytes: number, kind: DownloadKind) => Promise<void>,
+  ): () => void {
+    this.beforeTransferHooks.push(hook);
+    return () => {
+      const index = this.beforeTransferHooks.indexOf(hook);
+      if (index >= 0) {
+        this.beforeTransferHooks.splice(index, 1);
+      }
+    };
+  }
+
+  /** Файл, открытый в читалке прямо сейчас: CacheGc его не вытесняет. */
+  setCurrentFile(fileId: string | null): void {
+    this.currentFileId = fileId;
+    if (fileId) {
+      void this.touch(fileId);
+    }
+  }
+
+  /** Открыт ли файл в читалке прямо сейчас (защита от вытеснения). */
+  isCurrent(fileId: string): boolean {
+    return this.currentFileId === fileId;
+  }
+
+  /** Обновляет lastAccessedAt документа с этим fileId (открытие из кэша). */
+  async touch(fileId: string): Promise<void> {
+    const userId = this.ownerId();
+    if (!userId) {
+      return;
+    }
+    const id = `${userId}:${fileId}`;
+    const doc = await this.collection.findOne({ id }, { async: true });
+    if (!doc || doc.state !== 'ready') {
+      return;
+    }
+    await this.put({ ...doc, lastAccessedAt: new Date().toISOString() });
   }
 
   /** Загружает манифесты текущего пользователя; прерванные загрузки → failed (с .part для resume). */
@@ -112,80 +212,136 @@ export class DownloadManager {
     await this.reloadSignal(userId);
   }
 
-  /** Запускает (или возобновляет после сбоя) загрузку книги на устройство. */
-  async download(publication: catalog_Publication): Promise<void> {
+  /**
+   * Ставит файл в очередь загрузки (или возобновляет failed). Дедупликация:
+   * готовый, качающийся или уже стоящий в очереди файл не дублируется.
+   */
+  async download(meta: DownloadFileMeta, origin: DownloadOrigin = 'explicit'): Promise<void> {
     const userId = this.ownerId();
-    const file = publication.file;
     if (
       !userId ||
-      !publication.id ||
-      !file?.id ||
-      !file.format ||
-      file.availability === 'missing'
+      !meta.publicationId ||
+      !meta.fileId ||
+      !meta.format ||
+      this.resolveSource(meta.fileId, meta.format) === null
     ) {
       return;
     }
-    const source = resolveBookSource(file.id, file.format);
-    if (!source) {
+    const id = `${userId}:${meta.fileId}`;
+    if (this.abortControllers.has(id) || this.isQueued(id)) {
       return;
     }
-    const format = source.sourceFormat;
-    const convert = source.convert;
-    const localFormat = source.localFormat;
-    const opfsFormat = source.opfsFormat;
-    const id = `${userId}:${file.id}`;
-    if (this.abortControllers.has(id)) {
+    const existing = await this.collection.findOne({ id }, { async: true });
+    if (existing?.state === 'ready') {
       return;
     }
+    const entry: QueueEntry = {
+      meta: { ...meta, authors: meta.authors ?? [] },
+      origin: origin === 'auto' ? 'auto' : (existing?.origin ?? 'explicit'),
+    };
+    this.queueFor(origin).push(entry);
+    // Сразу отражаем failed-документ как ожидающий, чтобы UI показывал
+    // элемент в очереди, а не мёртвую ошибку.
+    if (existing && existing.state === 'failed') {
+      await this.put({ ...existing, state: 'downloading', error: undefined });
+    }
+    this.pump(origin);
+  }
+
+  /** Постановка авто-загрузки (автосохранение читалки, предзагрузка). */
+  async queueAuto(meta: DownloadFileMeta): Promise<void> {
+    await this.download(meta, 'auto');
+  }
+
+  private queueFor(origin: DownloadOrigin): QueueEntry[] {
+    return origin === 'explicit' ? this.explicitQueue : this.autoQueue;
+  }
+
+  private isQueued(id: string): boolean {
+    return [...this.explicitQueue, ...this.autoQueue].some(
+      (entry) => `${this.ownerId()}:${entry.meta.fileId}` === id,
+    );
+  }
+
+  /** Запускает полосу, если она свободна: одна передача за раз. */
+  private pump(origin: DownloadOrigin): void {
+    if (this.laneRunning[origin]) {
+      return;
+    }
+    const entry = this.queueFor(origin).shift();
+    if (!entry) {
+      return;
+    }
+    this.laneRunning[origin] = true;
+    void this.runTransfer(entry.meta, entry.origin).finally(() => {
+      this.laneRunning[origin] = false;
+      this.pump(origin);
+    });
+  }
+
+  private resolveSource(fileId: string, format: string) {
+    return resolveBookSource(fileId, format);
+  }
+
+  /** Тело передачи: resume через Range, xxh64, .part → ready. */
+  private async runTransfer(meta: DownloadFileMeta, origin: DownloadOrigin): Promise<void> {
+    const userId = this.ownerId();
+    const fileId = meta.fileId;
+    const source = this.resolveSource(fileId, meta.format);
+    if (!source || !userId) {
+      return;
+    }
+    const id = `${userId}:${fileId}`;
+    const controller = new AbortController();
+    this.abortControllers.set(id, controller);
 
     const now = new Date().toISOString();
-    const resumeFrom = await this.bookFiles.partSize(file.id, opfsFormat);
+    const resumeFrom = await this.bookFiles.partSize(fileId, source.opfsFormat);
     const existing = await this.collection.findOne({ id }, { async: true });
     let doc: DownloadDoc = {
       id,
       userId,
-      publicationId: publication.id,
-      fileId: file.id,
-      format,
-      localFormat,
-      title: publication.title || file.relativePath || file.innerPath || 'Без названия',
-      authors: (publication.authors ?? []).map((author) => author.name ?? '').filter(Boolean),
-      language: publication.language ?? '',
-      genres: publication.genres ?? [],
-      annotation: publication.annotation ?? '',
+      publicationId: meta.publicationId,
+      fileId,
+      format: source.sourceFormat,
+      localFormat: source.localFormat,
+      title: existing?.title || meta.title || 'Без названия',
+      authors: existing?.authors ?? meta.authors ?? [],
+      language: existing?.language ?? meta.language ?? '',
+      genres: existing?.genres ?? meta.genres ?? [],
+      annotation: existing?.annotation ?? meta.annotation ?? '',
       state: 'downloading',
-      bytesTotal: file.size ?? 0,
+      origin,
+      kind: source.localFormat === 'cbz' ? 'comics' : 'books',
+      seriesName: existing?.seriesName ?? meta.seriesName,
+      seriesNumber: existing?.seriesNumber ?? meta.seriesNumber,
+      lastAccessedAt: existing?.lastAccessedAt ?? now,
+      bytesTotal: meta.size ?? existing?.bytesTotal ?? 0,
       bytesReceived: resumeFrom,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    if (resumeFrom > 0) {
-      const quota = await this.estimateQuota();
-      if (
-        quota.quota > 0 &&
-        quota.quota - quota.usage < Math.max(0, (file.size ?? 0) - resumeFrom)
-      ) {
-        await this.fail(doc, 'Недостаточно места в хранилище браузера');
-        return;
-      }
-    } else {
-      const quota = await this.estimateQuota();
-      if (file.size && quota.quota > 0 && quota.quota - quota.usage < file.size) {
-        await this.fail(doc, 'Недостаточно места в хранилище браузера');
-        return;
-      }
-    }
-    await this.put(doc);
-    // Сохраняем обложку в локальный кэш, чтобы она была доступна офлайн
-    // и на странице «На устройстве», и в карточке публикации.
-    const cover = coverUrl(file.id);
-    if (cover) {
-      void this.coverCache.warm(cover);
-    }
 
-    const controller = new AbortController();
-    this.abortControllers.set(id, controller);
     try {
+      // Политика хранения получает шанс вытеснить авто-кэш до проверки квоты.
+      const needed = Math.max(0, (meta.size ?? doc.bytesTotal) - resumeFrom);
+      for (const hook of this.beforeTransferHooks) {
+        await hook(needed, doc.kind);
+      }
+      const quota = await this.estimateQuota();
+      const missing = meta.size ? Math.max(0, meta.size - resumeFrom) : 0;
+      if (quota.quota > 0 && missing > 0 && quota.quota - quota.usage < missing) {
+        await this.fail(doc, 'Недостаточно места в хранилище браузера');
+        return;
+      }
+      await this.put(doc);
+      // Сохраняем обложку в локальный кэш, чтобы она была доступна офлайн
+      // и на странице «На устройстве», и в карточке публикации.
+      const cover = coverUrl(fileId);
+      if (cover) {
+        void this.coverCache.warm(cover);
+      }
+
       // Закрепляем хранилище по жесту пользователя, чтобы ОС не вытеснила книги.
       if (typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function') {
         void navigator.storage.persist().catch(() => false);
@@ -200,7 +356,7 @@ export class DownloadManager {
       });
       if (response.status === 416 && resumeFrom > 0) {
         // Сервер считает диапазон невалидным — локальный .part уже полный.
-        if (!file.size || resumeFrom === file.size) {
+        if (!meta.size || resumeFrom === meta.size) {
           await this.finish(doc, 0);
           return;
         }
@@ -213,17 +369,18 @@ export class DownloadManager {
       let received = resumed ? resumeFrom : 0;
       doc = {
         ...doc,
-        bytesTotal: totalBytesFromHeaders(response.headers, received),
+        bytesTotal: totalBytesFromHeaders(response.headers, received) || doc.bytesTotal,
         bytesReceived: received,
       };
 
       // Серверный xxh64 сырых байтов файла сверяем только при загрузке с нуля
       // (и не для серверной конвертации, где байты результата другие).
-      const hashHeader = response.headers.get('X-Content-Hash') ?? file.hash ?? '';
-      const hasher = !resumed && !convert && hashHeader.startsWith('xxh64:') ? new Xxh64() : null;
+      const hashHeader = response.headers.get('X-Content-Hash') ?? '';
+      const hasher =
+        !resumed && !source.convert && hashHeader.startsWith('xxh64:') ? new Xxh64() : null;
       const expectedHash = hasher ? hashHeader.slice('xxh64:'.length).toLowerCase() : '';
 
-      const writable = await this.bookFiles.openPart(file.id, opfsFormat, resumed);
+      const writable = await this.bookFiles.openPart(fileId, source.opfsFormat, resumed);
       if (!writable) {
         throw new Error('OPFS недоступен');
       }
@@ -262,7 +419,7 @@ export class DownloadManager {
         throw new Error(`Загружено ${received} из ${doc.bytesTotal} байт`);
       }
       if (hasher && hasher.digestHex() !== expectedHash) {
-        await this.bookFiles.deletePart(file.id, opfsFormat);
+        await this.bookFiles.deletePart(fileId, source.opfsFormat);
         await this.fail(
           { ...doc, bytesReceived: 0 },
           'Контрольная сумма не совпала — файл повреждён',
@@ -279,7 +436,7 @@ export class DownloadManager {
           updatedAt: new Date().toISOString(),
         });
       } else {
-        const partSize = await this.bookFiles.partSize(file.id, opfsFormat);
+        const partSize = await this.bookFiles.partSize(fileId, source.opfsFormat);
         const message = err instanceof Error ? err.message : 'Ошибка загрузки';
         await this.fail({ ...doc, bytesReceived: partSize }, message);
       }
@@ -291,8 +448,8 @@ export class DownloadManager {
 
   /**
    * Регистрирует книгу, которую читалка только что скачала по сети
-   * (настройка «Скачивать при чтении»): без повторного сетевого запроса
-   * переносит blob в постоянный OPFS-файл и создаёт манифест ready.
+   * (автосохранение): без повторного сетевого запроса переносит blob
+   * в постоянный OPFS-файл и создаёт манифест ready.
    */
   async registerDownloaded(
     meta: { publicationId: string; fileId: string; format: string; title?: string },
@@ -304,10 +461,10 @@ export class DownloadManager {
     }
     const id = `${userId}:${meta.fileId}`;
     const existing = await this.collection.findOne({ id }, { async: true });
-    if (existing?.state === 'ready' || this.abortControllers.has(id)) {
+    if (existing?.state === 'ready' || this.abortControllers.has(id) || this.isQueued(id)) {
       return;
     }
-    const source = resolveBookSource(meta.fileId, meta.format);
+    const source = this.resolveSource(meta.fileId, meta.format);
     if (!source) {
       return;
     }
@@ -326,6 +483,11 @@ export class DownloadManager {
       genres: existing?.genres ?? [],
       annotation: existing?.annotation ?? '',
       state: 'ready',
+      origin: 'auto',
+      kind: localFormat === 'cbz' ? 'comics' : 'books',
+      seriesName: existing?.seriesName,
+      seriesNumber: existing?.seriesNumber,
+      lastAccessedAt: now,
       bytesTotal: blob.size,
       bytesReceived: blob.size,
       createdAt: existing?.createdAt ?? now,
@@ -347,7 +509,9 @@ export class DownloadManager {
    * Возвращает множество fileId, доступных локально без сети: явно скачанные
    * (ready) или уже сохранённые в OPFS при предыдущем онлайн-чтении.
    */
-  async checkLocal(files: ReadonlyArray<{ fileId: string; format: string }>): Promise<Set<string>> {
+  async checkLocal(
+    files: ReadonlyArray<{ fileId: string; format: string }>,
+  ): Promise<Set<string>> {
     const readyIds = new Set(
       this.itemsSignal()
         .filter((item) => item.state === 'ready')
@@ -360,7 +524,7 @@ export class DownloadManager {
           result.add(fileId);
           return;
         }
-        const source = resolveBookSource(fileId, format);
+        const source = this.resolveSource(fileId, format);
         if (!source) {
           return;
         }
@@ -378,13 +542,14 @@ export class DownloadManager {
     return result;
   }
 
-  /** Отменяет активную загрузку и удаляет книгу (готовую или .part) с устройства. */
+  /** Отменяет активную загрузку / снимает с очереди и удаляет файл (готовый или .part) с устройства. */
   async remove(id: string): Promise<void> {
     const userId = this.ownerId();
     if (!userId) {
       return;
     }
     this.abortControllers.get(id)?.abort();
+    this.dropFromQueues(id);
     const doc = await this.collection.findOne({ id }, { async: true });
     if (doc) {
       await this.bookFiles.delete(doc.fileId, doc.localFormat);
@@ -393,6 +558,29 @@ export class DownloadManager {
     }
     await this.collection.removeOne({ id });
     await this.reloadSignal(userId);
+  }
+
+  /** Удаляет все готовые авто-документы (кнопка «Очистить авто-кэш»). */
+  async removeAllAuto(): Promise<number> {
+    const autos = this.itemsSignal().filter((item) => item.state === 'ready' && item.origin === 'auto');
+    for (const doc of autos) {
+      await this.remove(doc.id);
+    }
+    return autos.length;
+  }
+
+  private dropFromQueues(id: string): void {
+    const matches = (entry: QueueEntry) => `${this.ownerId()}:${entry.meta.fileId}` === id;
+    for (let i = this.explicitQueue.length - 1; i >= 0; i--) {
+      if (matches(this.explicitQueue[i])) {
+        this.explicitQueue.splice(i, 1);
+      }
+    }
+    for (let i = this.autoQueue.length - 1; i >= 0; i--) {
+      if (matches(this.autoQueue[i])) {
+        this.autoQueue.splice(i, 1);
+      }
+    }
   }
 
   async storageInfo(): Promise<StorageInfo> {
@@ -415,6 +603,31 @@ export class DownloadManager {
       return false;
     }
     return navigator.storage.persist().catch(() => false);
+  }
+
+  /** Файлы OPFS без манифеста (онлайн-кэш читалки) — для сводки и очистки. */
+  async orphanFiles(): Promise<Array<{ fileId: string; format: string; size: number }>> {
+    const [files, docs] = await Promise.all([
+      this.bookFiles.list(),
+      this.collection.find({ userId: this.ownerId() }, { async: true }).fetch(),
+    ]);
+    const covered = new Set(docs.map((doc) => `${doc.fileId}:${doc.localFormat}`));
+    return files.filter((file) => !covered.has(`${file.fileId}:${file.format}`));
+  }
+
+  /** Удаляет «сиротские» файлы OPFS (онлайн-кэш читалки без манифеста). */
+  async removeOrphans(): Promise<number> {
+    const orphans = await this.orphanFiles();
+    for (const orphan of orphans) {
+      await this.bookFiles.delete(orphan.fileId, orphan.format);
+      this.localPresence.delete(`${orphan.fileId}:${orphan.format}`);
+    }
+    return orphans.length;
+  }
+
+  /** Файловый доступ для вытеснения: удаляет документ и его файл OPFS. */
+  async evict(id: string): Promise<void> {
+    await this.remove(id);
   }
 
   private async finish(doc: DownloadDoc, received: number): Promise<void> {

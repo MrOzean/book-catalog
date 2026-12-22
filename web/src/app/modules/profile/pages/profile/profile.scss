@@ -227,6 +227,15 @@
   gap: 12px;
 }
 
+// Числовые лимиты политики хранения — четыре поля сеткой.
+.profile__storage-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  width: 100%;
+  margin-top: 4px;
+}
+
 // Цвета своей темы — bc-color-input (стили свотча — в компоненте).
 .profile__custom-theme {
   display: flex;

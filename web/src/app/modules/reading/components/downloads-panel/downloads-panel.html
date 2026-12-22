@@ -7,88 +7,195 @@
     />
   </div>
 
-  @if (storage(); as info) {
+  @if (breakdown(); as b) {
     <div class="downloads__storage">
-      @if (info.supported) {
-        <span>
-          @if (info.quota > 0) {
-            {{ 'downloads.storageUsage' | transloco: { usage: formatBytes(info.usage), quota: formatBytes(info.quota) } }}
-          }
-        </span>
-        @if (info.persisted) {
-          <nz-tag nzColor="green">{{ 'downloads.persisted' | transloco }}</nz-tag>
+      <div class="downloads__storage-head">
+        @if (b.info.supported && b.info.quota > 0) {
+          <span>
+            {{ 'downloads.storageUsage' | transloco: { usage: formatBytes(b.usage), quota: formatBytes(b.info.quota) } }}
+          </span>
         } @else {
+          <span class="downloads__muted">{{ 'downloads.storageUnknown' | transloco }}</span>
+        }
+        @if (b.info.persisted) {
+          <nz-tag nzColor="green">{{ 'downloads.persisted' | transloco }}</nz-tag>
+        } @else if (b.info.supported) {
           <button nz-button nzType="default" nzSize="small" type="button" (click)="persist()">
             {{ 'downloads.persist' | transloco }}
           </button>
         }
-      } @else {
-        <span class="downloads__muted">{{ 'downloads.storageUnknown' | transloco }}</span>
+      </div>
+      @if (segments().length) {
+        <div class="downloads__storage-bar" role="img" [attr.aria-label]="'downloads.storageUsage' | transloco: { usage: formatBytes(b.usage), quota: formatBytes(b.info.quota) }">
+          @for (segment of segments(); track segment.key) {
+            <span
+              class="downloads__storage-seg downloads__storage-seg--{{ segment.key }}"
+              [style.width.%]="segmentWidth(segment.bytes)"
+            ></span>
+          }
+        </div>
+        <ul class="downloads__storage-legend">
+          @for (segment of segments(); track segment.key) {
+            <li class="downloads__storage-legend-item">
+              <span class="downloads__storage-dot downloads__storage-seg--{{ segment.key }}"></span>
+              <span>{{ 'downloads.segment.' + segment.key | transloco }}</span>
+              <span class="downloads__muted">{{ formatBytes(segment.bytes) }}</span>
+            </li>
+          }
+        </ul>
       }
+      <div class="downloads__storage-actions">
+        @if (hasAuto()) {
+          <bc-confirm
+            buttonType="default"
+            size="small"
+            [title]="'downloads.clearAutoConfirm' | transloco"
+            (confirm)="clearAutoCache()"
+          >
+            {{ 'downloads.clearAuto' | transloco }}
+          </bc-confirm>
+        }
+        @if (b.orphans > 0) {
+          <bc-confirm
+            buttonType="default"
+            size="small"
+            [title]="'downloads.clearOrphansConfirm' | transloco"
+            (confirm)="clearOrphans()"
+          >
+            {{ 'downloads.clearOrphans' | transloco: { size: formatBytes(b.orphans) } }}
+          </bc-confirm>
+        }
+      </div>
     </div>
   }
 
-  @if (filtered().length === 0) {
+  @if (!hasContent()) {
     <nz-empty [nzNotFoundContent]="(query() ? 'downloads.emptySearch' : 'downloads.empty') | transloco" />
   } @else {
-    <ul class="downloads__list">
-      @for (item of filtered(); track item.id) {
-        <li class="downloads__row">
-          <bc-cover class="downloads__cover" [fileId]="item.fileId" [alt]="item.title">
-            <div class="downloads__cover-placeholder" aria-hidden="true">
-              {{ 'publication.noCover' | transloco }}
-            </div>
-          </bc-cover>
-
-          <div class="downloads__info">
-            <span class="downloads__title">{{ item.title }}</span>
-            @if (item.authors.length) {
-              <span class="downloads__authors">{{ item.authors.join(', ') }}</span>
-            }
-            <div class="downloads__meta">
-              <nz-tag>{{ item.localFormat.toUpperCase() }}</nz-tag>
-              @if (item.state === 'ready') {
-                <span>{{ formatBytes(item.bytesReceived) }}</span>
-              } @else if (item.state === 'downloading') {
-                <span>{{ formatBytes(item.bytesReceived) }} / {{ formatBytes(item.bytesTotal) }}</span>
-              } @else if (item.error && item.error !== 'interrupted') {
-                <span class="downloads__error">{{ item.error }}</span>
-              }
-            </div>
-            @if (item.state !== 'ready') {
-              <nz-progress
-                [nzPercent]="percentOf(item)"
-                [nzStatus]="item.state === 'failed' ? 'exception' : 'active'"
-                [nzStrokeWidth]="6"
-              />
-            }
-          </div>
-
-          <div class="downloads__actions">
-            @if (item.state === 'ready') {
-              @if (readLinkOf(item); as link) {
-                <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
-                  <span nz-icon nzType="read"></span>
-                  {{ 'downloads.read' | transloco }}
-                </a>
-              }
-            } @else {
-              <button nz-button nzType="primary" type="button" (click)="resume(item)">
-                <span nz-icon nzType="reload"></span>
-                {{ 'downloads.retry' | transloco }}
-              </button>
-            }
-            <bc-confirm
-              buttonType="text"
-              [title]="'downloads.removeConfirm' | transloco"
-              (confirm)="remove(item)"
-            >
-              <span nz-icon nzType="delete"></span>
-              {{ 'downloads.remove' | transloco }}
-            </bc-confirm>
-          </div>
-        </li>
+    @if (!query().trim()) {
+      @if (active().length) {
+        <h3 class="downloads__section-title">{{ 'downloads.sectionActive' | transloco }}</h3>
+        <ul class="downloads__list">
+          @for (item of active(); track item.id) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: item }" />
+          }
+        </ul>
       }
-    </ul>
+
+      @for (group of comicGroups(); track group.key) {
+        <div class="downloads__group">
+          <div class="downloads__group-head">
+            <button
+              class="downloads__group-toggle"
+              type="button"
+              (click)="toggleGroup(group.key)"
+              [attr.aria-expanded]="!isCollapsed(group.key)"
+            >
+              <span nz-icon [nzType]="isCollapsed(group.key) ? 'right' : 'down'"></span>
+              <span class="downloads__group-title">{{ group.title }}</span>
+              <span class="downloads__muted">
+                {{ 'downloads.groupSummary' | transloco: { count: group.items.length, size: formatBytes(group.bytes) } }}
+              </span>
+              @if (group.autoCount > 0) {
+                <span class="downloads__muted">· {{ 'downloads.groupAutoCount' | transloco: { count: group.autoCount } }}</span>
+              }
+            </button>
+            @if (group.items.length > 1) {
+              <bc-confirm
+                buttonType="text"
+                [title]="'downloads.removeGroupConfirm' | transloco"
+                (confirm)="removeGroup(group)"
+              >
+                <span nz-icon nzType="delete"></span>
+                {{ 'downloads.removeGroup' | transloco }}
+              </bc-confirm>
+            }
+          </div>
+          @if (!isCollapsed(group.key)) {
+            <ul class="downloads__list downloads__list--grouped">
+              @for (item of group.items; track item.id) {
+                <ng-container *ngTemplateOutlet="row; context: { $implicit: item }" />
+              }
+            </ul>
+          }
+        </div>
+      }
+
+      @if (bookItems().length) {
+        <h3 class="downloads__section-title">{{ 'downloads.sectionBooks' | transloco }}</h3>
+        <ul class="downloads__list">
+          @for (item of bookItems(); track item.id) {
+            <ng-container *ngTemplateOutlet="row; context: { $implicit: item }" />
+          }
+        </ul>
+      }
+    } @else {
+      <ul class="downloads__list">
+        @for (item of filtered(); track item.id) {
+          <ng-container *ngTemplateOutlet="row; context: { $implicit: item }" />
+        }
+      </ul>
+    }
   }
 </section>
+
+<ng-template #row let-item>
+  <li class="downloads__row">
+    <bc-cover class="downloads__cover" [fileId]="item.fileId" [alt]="item.title">
+      <div class="downloads__cover-placeholder" aria-hidden="true">
+        {{ 'publication.noCover' | transloco }}
+      </div>
+    </bc-cover>
+
+    <div class="downloads__info">
+      <span class="downloads__title">{{ item.title }}</span>
+      @if (item.authors.length) {
+        <span class="downloads__authors">{{ item.authors.join(', ') }}</span>
+      }
+      <div class="downloads__meta">
+        <nz-tag>{{ item.localFormat.toUpperCase() }}</nz-tag>
+        @if (item.origin === 'auto') {
+          <nz-tag nzColor="default">{{ 'downloads.originAuto' | transloco }}</nz-tag>
+        }
+        @if (item.state === 'ready') {
+          <span>{{ formatBytes(item.bytesReceived) }}</span>
+        } @else if (item.state === 'downloading') {
+          <span>{{ formatBytes(item.bytesReceived) }} / {{ formatBytes(item.bytesTotal) }}</span>
+        } @else if (item.error && item.error !== 'interrupted') {
+          <span class="downloads__error">{{ item.error }}</span>
+        }
+      </div>
+      @if (item.state !== 'ready') {
+        <nz-progress
+          [nzPercent]="percentOf(item)"
+          [nzStatus]="item.state === 'failed' ? 'exception' : 'active'"
+          [nzStrokeWidth]="6"
+        />
+      }
+    </div>
+
+    <div class="downloads__actions">
+      @if (item.state === 'ready') {
+        @if (readLinkOf(item); as link) {
+          <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
+            <span nz-icon nzType="read"></span>
+            {{ 'downloads.read' | transloco }}
+          </a>
+        }
+      } @else {
+        <button nz-button nzType="primary" type="button" (click)="resume(item)">
+          <span nz-icon nzType="reload"></span>
+          {{ 'downloads.retry' | transloco }}
+        </button>
+      }
+      <bc-confirm
+        buttonType="text"
+        [title]="'downloads.removeConfirm' | transloco"
+        (confirm)="remove(item)"
+      >
+        <span nz-icon nzType="delete"></span>
+        {{ 'downloads.remove' | transloco }}
+      </bc-confirm>
+    </div>
+  </li>
+</ng-template>

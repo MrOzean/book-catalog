@@ -335,6 +335,8 @@ describe('CatalogPage cursor pagination', () => {
       genres: ['fiction'],
       annotation: '',
       state: 'ready',
+      origin: 'explicit',
+      kind: 'books',
       bytesTotal: 100,
       bytesReceived: 100,
       createdAt: '2026-12-01T10:00:00Z',

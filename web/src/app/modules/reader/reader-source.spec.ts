@@ -4,9 +4,9 @@ import { TestBed } from '@angular/core/testing';
 
 import { BookFileStore } from '@app/services/books/book-file-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
+import { StoragePolicyService } from '@app/services/books/storage-policy';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
-import { ReadingPrefs } from '@app/modules/reading/reading-prefs';
 import { OpenAPI } from '@app/api/generated';
 import { ReaderSourceService } from './reader-source';
 
@@ -28,9 +28,24 @@ describe('ReaderSourceService', () => {
         provideHttpClientTesting(),
         ReaderSourceService,
         { provide: BookFileStore, useValue: { get: vi.fn(async () => cached), put: vi.fn(async () => undefined) } },
-        { provide: DownloadManager, useValue: { registerDownloaded: vi.fn() } },
+        { provide: DownloadManager, useValue: { registerDownloaded: vi.fn(), queueAuto: vi.fn() } },
         { provide: NetworkStatus, useValue: { online: () => online } },
-        { provide: ReadingPrefs, useValue: { autoDownloadOnRead: () => false } },
+        {
+          provide: StoragePolicyService,
+          useValue: {
+            snapshot: () => ({
+              booksAutoSave: false,
+              booksPreloadNext: false,
+              comicsAutoSave: false,
+              comicsPreloadNext: false,
+              autoCacheLimitBooksMb: 0,
+              autoCacheLimitComicsMb: 2048,
+              preloadMaxSizeMb: 150,
+              evictionGraceDays: 3,
+              wifiOnlyHeavy: true,
+            }),
+          },
+        },
         { provide: ReadingStateService, useValue: { enabled: () => false } }
       ]
     });

@@ -1877,6 +1877,55 @@ func (store *PublicationStore) ListPublications(
 	}, nil
 }
 
+// ListSeriesPublications возвращает все доступные публикации одной серии
+// в библиотеке (по sort_series_name, включая файлы активного поколения).
+// Только для серверного выбора «следующего тома»: авторы/жанры/комиксные
+// метаданные не подгружаются. Порядок серии определяется вызывающим кодом
+// по series_number — строковая сортировка SQLite для номеров «2.5»/«№4»
+// ненадёжна, поэтому здесь сортировка только по id для стабильности.
+func (store *PublicationStore) ListSeriesPublications(
+	ctx context.Context,
+	libraryID uuid.UUID,
+	sortSeriesName string,
+) ([]catalog.Publication, error) {
+	rows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT
+			p.id, p.library_id, p.generation_id,
+			p.source_item_key, p.title, p.sort_title, p.annotation,
+			p.language, p.year, p.rating, p.isbn, p.series_name, p.series_number,
+			p.keywords, p.created_at, p.updated_at,
+			f.id, f.source_item_key, f.relative_path, f.archive_path,
+			f.inner_path, f.insno, f.container_kind, f.format,
+			f.size, f.mtime, f.availability, f.created_at, f.updated_at
+		FROM publications p
+		LEFT JOIN media_files f
+			ON f.publication_id = p.id AND f.generation_id = p.generation_id
+		WHERE p.library_id = ?
+			AND p.sort_series_name = ?
+			AND `+availablePublicationCond+`
+		ORDER BY p.id ASC
+	`, encodeUUID(libraryID), sortSeriesName)
+	if err != nil {
+		logger().Error("list series publications failed", "library_id", libraryID, "error", err)
+		return nil, fmt.Errorf("list series publications: %w", err)
+	}
+	defer rows.Close()
+
+	publications := make([]catalog.Publication, 0, 16)
+	for rows.Next() {
+		publication, err := scanPublication(rows)
+		if err != nil {
+			return nil, err
+		}
+		publications = append(publications, publication)
+	}
+	if err := rows.Err(); err != nil {
+		logger().Error("iterate series publications failed", "library_id", libraryID, "error", err)
+		return nil, fmt.Errorf("iterate series publications: %w", err)
+	}
+	return publications, nil
+}
+
 // ListAvailableBrowseIDs возвращает страницу идентификаторов дефолтного
 // browse-режима (availability=available, опционально format и скоуп одной
 // библиотеки, без других фильтров) по частичным индексам материализованного

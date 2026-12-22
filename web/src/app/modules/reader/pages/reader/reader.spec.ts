@@ -36,6 +36,7 @@ import { bookStyles } from '../../viewers/foliate/book-styles';
 import { ReaderProgressService } from '../../reader-progress';
 import { ReaderSearchSession } from '../../reader-search-session';
 import { ReaderSession } from '../../reader-session';
+import { ReaderPreload } from '../../reader-preload';
 import { ReaderSourceService } from '../../reader-source';
 import { ReaderViewerRegistry } from '../../reader-viewer.registry';
 import { ReaderSettingsDrawer } from '../../components/reader-settings-drawer/reader-settings-drawer';
@@ -192,6 +193,7 @@ describe('ReaderPage', () => {
           providers: [
             ReaderSession,
             ReaderSourceService,
+            { provide: ReaderPreload, useValue: { preloadNextBook: vi.fn(), preloadNextComic: vi.fn() } },
             { provide: ReaderViewerRegistry, useValue: { create: vi.fn(async () => engine) } },
             ReaderProgressService,
             ReaderAnnotationSession,

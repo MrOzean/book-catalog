@@ -500,15 +500,104 @@
           />
         </div>
         <div class="profile__setting">
+          <span class="profile__setting-label">{{ 'profile.storageDevice' | transloco }}</span>
           <label
             nz-checkbox
             class="profile__setting-checkbox"
-            [ngModel]="readingPrefs.autoDownloadOnRead()"
-            (ngModelChange)="readingPrefs.setAutoDownloadOnRead($event)"
+            [ngModel]="storagePolicy.policy().booksAutoSave"
+            (ngModelChange)="storagePolicy.update({ booksAutoSave: $event })"
           >
-            {{ 'profile.autoDownloadOnRead' | transloco }}
+            {{ 'profile.booksAutoSave' | transloco }}
           </label>
-          <p class="profile__setting-hint">{{ 'profile.autoDownloadOnReadHint' | transloco }}</p>
+          <p class="profile__setting-hint">{{ 'profile.booksAutoSaveHint' | transloco }}</p>
+          <label
+            nz-checkbox
+            class="profile__setting-checkbox"
+            [ngModel]="storagePolicy.policy().booksPreloadNext"
+            (ngModelChange)="storagePolicy.update({ booksPreloadNext: $event })"
+          >
+            {{ 'profile.booksPreloadNext' | transloco }}
+          </label>
+          <p class="profile__setting-hint">{{ 'profile.booksPreloadNextHint' | transloco }}</p>
+          <label
+            nz-checkbox
+            class="profile__setting-checkbox"
+            [ngModel]="storagePolicy.policy().comicsAutoSave"
+            (ngModelChange)="storagePolicy.update({ comicsAutoSave: $event })"
+          >
+            {{ 'profile.comicsAutoSave' | transloco }}
+          </label>
+          <p class="profile__setting-hint">{{ 'profile.comicsAutoSaveHint' | transloco }}</p>
+          <label
+            nz-checkbox
+            class="profile__setting-checkbox"
+            [ngModel]="storagePolicy.policy().comicsPreloadNext"
+            (ngModelChange)="storagePolicy.update({ comicsPreloadNext: $event })"
+          >
+            {{ 'profile.comicsPreloadNext' | transloco }}
+          </label>
+          <p class="profile__setting-hint">{{ 'profile.comicsPreloadNextHint' | transloco }}</p>
+          <label
+            nz-checkbox
+            class="profile__setting-checkbox"
+            [ngModel]="storagePolicy.policy().wifiOnlyHeavy"
+            (ngModelChange)="storagePolicy.update({ wifiOnlyHeavy: $event })"
+          >
+            {{ 'profile.unmeteredOnly' | transloco }}
+          </label>
+          <p class="profile__setting-hint">{{ 'profile.unmeteredOnlyHint' | transloco }}</p>
+          <div class="profile__storage-limits">
+            <bc-input [label]="'profile.autoCacheLimitBooks' | transloco">
+              <input
+                nz-input
+                type="number"
+                min="0"
+                step="128"
+                placeholder=" "
+                [ngModel]="storagePolicy.policy().autoCacheLimitBooksMb"
+                (ngModelChange)="onPolicyNumberChange('autoCacheLimitBooksMb', $event)"
+                name="autoCacheLimitBooksMb"
+              />
+            </bc-input>
+            <bc-input [label]="'profile.autoCacheLimitComics' | transloco">
+              <input
+                nz-input
+                type="number"
+                min="0"
+                step="256"
+                placeholder=" "
+                [ngModel]="storagePolicy.policy().autoCacheLimitComicsMb"
+                (ngModelChange)="onPolicyNumberChange('autoCacheLimitComicsMb', $event)"
+                name="autoCacheLimitComicsMb"
+              />
+            </bc-input>
+            <bc-input [label]="'profile.preloadMaxSize' | transloco">
+              <input
+                nz-input
+                type="number"
+                min="0"
+                step="50"
+                placeholder=" "
+                [ngModel]="storagePolicy.policy().preloadMaxSizeMb"
+                (ngModelChange)="onPolicyNumberChange('preloadMaxSizeMb', $event)"
+                name="preloadMaxSizeMb"
+              />
+            </bc-input>
+            <bc-input [label]="'profile.evictionGraceDays' | transloco">
+              <input
+                nz-input
+                type="number"
+                min="0"
+                max="30"
+                step="1"
+                placeholder=" "
+                [ngModel]="storagePolicy.policy().evictionGraceDays"
+                (ngModelChange)="onPolicyNumberChange('evictionGraceDays', $event)"
+                name="evictionGraceDays"
+              />
+            </bc-input>
+          </div>
+          <p class="profile__setting-hint">{{ 'profile.storageDeviceHint' | transloco }}</p>
         </div>
         <div class="profile__setting">
           <span class="profile__setting-label">{{ 'profile.viewStateReading' | transloco }}</span>

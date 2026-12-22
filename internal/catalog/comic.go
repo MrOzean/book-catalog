@@ -264,7 +264,9 @@ type ComicManifest struct {
 	PreviousFileFormat string                `json:"previousFileFormat,omitempty"`
 	NextFileID         *uuid.UUID            `json:"nextFileId,omitempty"`
 	NextFileFormat     string                `json:"nextFileFormat,omitempty"`
+	NextFileSize       *int64                `json:"nextFileSize,omitempty"`
 	NextUnreadFileID   *uuid.UUID            `json:"nextUnreadFileId,omitempty"`
+	NextUnreadFileSize *int64                `json:"nextUnreadFileSize,omitempty"`
 }
 
 // ComicSeriesQuery — параметры списка серий комиксов.

@@ -1,7 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 
 const INFINITE_STORAGE_KEY = 'bookcatalog.reading.infiniteScroll';
-const AUTO_DOWNLOAD_STORAGE_KEY = 'bookcatalog.reading.autoDownloadOnRead';
 const SMART_LISTS_VIEW_STORAGE_KEY = 'bookcatalog.reading.smartListsView';
 
 export type SmartListsView = 'list' | 'grid';
@@ -26,26 +25,19 @@ function loadSmartListsView(): SmartListsView {
 /**
  * Предпочтения «Моего чтения»: режим листания списков (пейджер /
  * бесконечная лента). localStorage, как плотность таблиц и настройки
- * панели каталога; позже переедет в профиль.
+ * панели каталога. Правила сохранения файлов на устройство живут в
+ * StoragePolicyService (services/books) — бывший autoDownloadOnRead
+ * мигрирует туда автоматически.
  */
 @Injectable({ providedIn: 'root' })
 export class ReadingPrefs {
   readonly infiniteScroll = signal<boolean>(loadInfiniteScroll());
-  /** Автоматически сохранять книгу на устройство при открытии в читалке (M3). */
-  readonly autoDownloadOnRead = signal<boolean>(
-    storage()?.getItem(AUTO_DOWNLOAD_STORAGE_KEY) === 'true'
-  );
   /** Вид выдачи умных списков: компактный список (по умолчанию) или сетка. */
   readonly smartListsView = signal<SmartListsView>(loadSmartListsView());
 
   setInfiniteScroll(value: boolean): void {
     storage()?.setItem(INFINITE_STORAGE_KEY, String(value));
     this.infiniteScroll.set(value);
-  }
-
-  setAutoDownloadOnRead(value: boolean): void {
-    storage()?.setItem(AUTO_DOWNLOAD_STORAGE_KEY, String(value));
-    this.autoDownloadOnRead.set(value);
   }
 
   setSmartListsView(value: SmartListsView): void {

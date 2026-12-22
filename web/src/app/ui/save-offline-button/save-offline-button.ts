@@ -55,9 +55,24 @@ export class SaveOfflineButton {
 
   protected save(): void {
     const book = this.publication();
-    if (!book || !this.online()) {
+    const file = book?.file;
+    if (!book?.id || !file?.id || !file.format || !this.online()) {
       return;
     }
-    void this.downloads.download(book).then(() => this.finished.emit());
+    void this.downloads
+      .download({
+        publicationId: book.id,
+        fileId: file.id,
+        format: file.format,
+        title: book.title,
+        authors: (book.authors ?? []).map((author) => author.name ?? '').filter(Boolean),
+        language: book.language,
+        genres: book.genres ?? [],
+        annotation: book.annotation,
+        seriesName: book.seriesName,
+        seriesNumber: book.seriesNumber,
+        size: file.size,
+      })
+      .then(() => this.finished.emit());
   }
 }

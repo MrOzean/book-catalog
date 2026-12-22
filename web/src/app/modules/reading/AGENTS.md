@@ -4,6 +4,9 @@
 
 ```text
   reading/ reading.routes.ts + reading-prefs.ts + reading-query.ts + smart-lists-feed-cache.ts
+           — reading-prefs.ts: infiniteScroll и smartListsView (localStorage,
+           per-device); правила сохранения файлов — StoragePolicyService
+           (services/books), бывший autoDownloadOnRead мигрирует туда.
            — reading-query.ts: ReadingTab/ReadingFeedTab, READING_TABS, isFeedTab,
            ReadingQuery, parseReadingQuery/readingQueryToParams (чистые функции URL).
            smart-lists-feed-cache.ts: in-memory LRU-кеш порций/страниц выдачи
@@ -60,8 +63,15 @@
                             value/valueChange общие.
     reading-split/        — общая двухколоночная раскладка полок/списков (слева
                             выбор, справа содержимое; ≤768 колонки складываются).
-    downloads-panel/      — вкладка «На устройстве»: локальный поиск, StorageInfo,
-                            дозагрузка/удаление (bc-confirm), чтение готовых.
+    downloads-panel/      — вкладка «На устройстве»: сводка-стек «что занято»
+                            (книги/комиксы × явные/авто, кэш читалки — сироты,
+                            прочее = usage − известные сегменты), локальный поиск
+                            (при поиске список плоский, без групп), секция
+                            «Загружается» поверх, комиксы — collapsible-группы
+                            по seriesName (N выпусков · размер · счётчик авто,
+                            удаление группы через bc-confirm), книги — плоский
+                            список, очистка авто-кэша/кэша читалки (bc-confirm),
+                            квота, persisted, дозагрузка/удаление, чтение готовых.
     shelves-panel/        — «Мои полки»: CRUD полок, состав, удаление полки/элемента
                             через bc-confirm, массовое удаление чекбоксами, порядок
                             через CDK drag&drop и кнопки вверх/вниз.

@@ -89,6 +89,7 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 	i1.File.Format = "cbr"
 	i2 := mkIssue("22", 22, false)
 	i4 := mkIssue("24", 24, false)
+	i4.File.Size = 500 * 1024 * 1024
 	i5 := mkIssue("SP1", 0, true)
 
 	progress := fakeProgress{
@@ -132,6 +133,12 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 	}
 	if manifest.PreviousFileFormat != "cbr" || manifest.NextFileFormat != "cbz" {
 		t.Fatalf("neighbour formats = %q/%q, want cbr/cbz", manifest.PreviousFileFormat, manifest.NextFileFormat)
+	}
+	if manifest.NextFileSize == nil || *manifest.NextFileSize != i4.File.Size {
+		t.Fatalf("NextFileSize = %v, want %d", manifest.NextFileSize, i4.File.Size)
+	}
+	if manifest.NextUnreadFileSize == nil || *manifest.NextUnreadFileSize != i4.File.Size {
+		t.Fatalf("NextUnreadFileSize = %v, want %d", manifest.NextUnreadFileSize, i4.File.Size)
 	}
 	if len(manifest.Pages) != 2 {
 		t.Fatalf("pages = %d, want 2", len(manifest.Pages))
