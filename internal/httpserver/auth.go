@@ -558,7 +558,10 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, users.ErrOIDCLoginTaken) {
 			// Логин занят существующей учёткой: пользователю нужно войти
-			// по паролю и привязать OIDC в профиле.
+			// по паролю и привязать OIDC в профиле. Без лога эта ветка
+			// диагностируется вслепую: браузер получает только редирект.
+			s.logger.Warn("OIDC login conflicts with existing local user",
+				"login", identity.Login, "issuer", identity.Issuer, "subject", identity.Subject)
 			s.redirectOIDCError(w, r, "oidc_login_taken")
 			return
 		}
