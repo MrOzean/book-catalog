@@ -358,7 +358,7 @@ export class RawGenres {
     if (!this.online()) {
       return;
     }
-    this.librariesService.getApiV1Libraries().subscribe({
+    this.librariesService.getApiV1Libraries({}).subscribe({
       next: (response) => this.libraries.set(response.items ?? []),
       error: () => this.libraries.set([])
     });

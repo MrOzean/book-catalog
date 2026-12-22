@@ -24,17 +24,30 @@
       </bc-select>
     }
     @case ('medium') {
-      <bc-radio-group
-        size="small"
-        [ariaLabel]="'comics.medium.aria' | transloco"
-        [options]="[
-          { value: '', label: 'comics.medium.all' | transloco },
-          { value: 'comic', label: 'comics.medium.comic' | transloco },
-          { value: 'manga', label: 'comics.medium.manga' | transloco }
-        ]"
-        [ngModel]="query().medium"
-        (ngModelChange)="onMediumChange($event)"
-      />
+      @if (placement() === 'toolbar') {
+        <bc-radio-group
+          [ariaLabel]="'comics.medium.aria' | transloco"
+          [options]="[
+            { value: '', label: 'comics.medium.all' | transloco },
+            { value: 'comic', label: 'comics.medium.comic' | transloco },
+            { value: 'manga', label: 'comics.medium.manga' | transloco }
+          ]"
+          [ngModel]="query().medium"
+          (ngModelChange)="onMediumChange($event)"
+        />
+      } @else {
+        <bc-select class="filter-control__field" [label]="'comics.filter.medium' | transloco">
+          <nz-select
+            nzAllowClear
+            [ngModel]="query().medium || null"
+            [attr.aria-label]="'comics.filter.medium' | transloco"
+            (ngModelChange)="onMediumChange($event)"
+          >
+            <nz-option nzValue="comic" [nzLabel]="'comics.medium.comic' | transloco" />
+            <nz-option nzValue="manga" [nzLabel]="'comics.medium.manga' | transloco" />
+          </nz-select>
+        </bc-select>
+      }
     }
     @case ('readingStatus') {
       <bc-select class="filter-control__field" [label]="'filter.readingStatus' | transloco">

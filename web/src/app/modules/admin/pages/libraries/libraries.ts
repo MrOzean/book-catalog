@@ -19,6 +19,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import { ImportsService } from '@app/api/generated/services/ImportsService';
 import { LibrariesService } from '@app/api/generated/services/LibrariesService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ScrollViewStateLocator } from '@app/services/navigation/view-state-locator';
@@ -109,7 +110,7 @@ export class AdminLibrariesPage {
     }
     this.loading.set(true);
     this.error.set(false);
-    this.librariesService.getApiV1Libraries().subscribe({
+    this.librariesService.getApiV1Libraries({}).subscribe({
       next: (response) => {
         this.libraries.set(response.items ?? []);
         this.loading.set(false);
@@ -151,7 +152,7 @@ export class AdminLibrariesPage {
 
   /** comics-библиотеки всегда folder-источники: подгоняем форму под допустимую комбинацию. */
   protected onKindChange(): void {
-    if (this.form.kind === 'comics') {
+    if (this.form.kind === LIBRARY_KIND_COMICS) {
       this.form.sourceType = 'folder';
     }
   }

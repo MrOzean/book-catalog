@@ -23,6 +23,12 @@
             />
           }
           <bc-comic-filter-control
+            kind="medium"
+            [query]="query()"
+            [view]="view()"
+            (filtersChange)="filtersChange.emit($event)"
+          />
+          <bc-comic-filter-control
             kind="readingStatus"
             [query]="query()"
             [view]="view()"

@@ -27,6 +27,7 @@ import type { catalog_Publication } from '@app/api/generated/models/catalog_Publ
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { httpserver_ComicPublishersResponse } from '@app/api/generated/models/httpserver_ComicPublishersResponse';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
@@ -184,7 +185,7 @@ export class ComicsPage {
   private restoreAnchor: { id: string; offset: number } | null = null;
 
   constructor() {
-    void this.facets.libraries().then((libraries) => this.libraries.set(libraries));
+    void this.facets.libraries(LIBRARY_KIND_COMICS).then((libraries) => this.libraries.set(libraries));
 
     this.locator = new ViewStateLocator<ComicsQuery>(this.viewState, this.route, this.router, {
       key: this.stateKey,

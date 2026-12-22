@@ -465,14 +465,31 @@ func (s *Server) handleAPIHealth(w http.ResponseWriter, r *http.Request) {
 // handleListLibraries возвращает все источники библиотек.
 //
 //	@Summary		Список библиотек
-//	@Description	Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта.
+//	@Description	Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта. Опциональный параметр kind фильтрует выдачу по типу содержимого (books или comics).
 //	@Tags			libraries
 //	@Produce		json
+//	@Param			kind	query		string	false	"Тип содержимого: books или comics"
 //	@Success		200	{object}	LibrariesResponse
+//	@Failure		400	{object}	ErrorResponse
 //	@Failure		500	{object}	ErrorResponse
 //	@Router			/api/v1/libraries [get]
 func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
-	libraries, err := s.deps.Catalog.ListLibraries(r.Context())
+	kindFilter := r.URL.Query().Get("kind")
+	var libraries []catalog.Library
+	var err error
+	switch kindFilter {
+	case "":
+		libraries, err = s.deps.Catalog.ListLibraries(r.Context())
+	case string(catalog.LibraryKindBooks):
+		libraries, err = s.deps.Catalog.ListLibrariesByKind(r.Context(), catalog.LibraryKindBooks)
+	case string(catalog.LibraryKindComics):
+		libraries, err = s.deps.Catalog.ListLibrariesByKind(r.Context(), catalog.LibraryKindComics)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("kind must be %q or %q", catalog.LibraryKindBooks, catalog.LibraryKindComics),
+		})
+		return
+	}
 	if err != nil {
 		s.writeCatalogError(w, err, "list libraries")
 		return

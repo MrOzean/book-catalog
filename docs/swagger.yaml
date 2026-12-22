@@ -3518,7 +3518,13 @@ paths:
   /api/v1/libraries:
     get:
       description: Возвращает источники книг и комиксов, включая тип источника, parser
-        profile и активное поколение импорта.
+        profile и активное поколение импорта. Опциональный параметр kind фильтрует
+        выдачу по типу содержимого (books или comics).
+      parameters:
+      - description: 'Тип содержимого: books или comics'
+        in: query
+        name: kind
+        type: string
       produces:
       - application/json
       responses:
@@ -3526,6 +3532,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/httpserver.LibrariesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:

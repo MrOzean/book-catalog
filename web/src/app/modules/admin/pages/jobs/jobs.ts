@@ -315,7 +315,7 @@ export class AdminJobsPage {
     if (!this.online()) {
       return;
     }
-    this.librariesService.getApiV1Libraries().subscribe({
+    this.librariesService.getApiV1Libraries({}).subscribe({
       next: (response) => {
         const names = new Map<string, string>();
         for (const library of response.items ?? []) {

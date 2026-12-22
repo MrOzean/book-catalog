@@ -27,6 +27,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
+import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
 import { languageName } from '@app/services/publication-filters/language-names';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
 import {
@@ -202,7 +203,7 @@ export class SmartListsPanel {
     }
     void this.reload();
     if (this.enabled()) {
-      void this.facetValues.libraries().then((items) => this.libraries.set(items));
+      void this.facetValues.libraries(LIBRARY_KIND_BOOKS).then((items) => this.libraries.set(items));
     }
     // Фасетка языков для формы: грузим при открытии и при смене одной библиотеки.
     effect(() => {

@@ -151,9 +151,57 @@ func TestListLibraries(t *testing.T) {
 	}
 }
 
-func TestListLibrariesReturnsEmptyArray(t *testing.T) {
+func TestListLibrariesFiltersByKind(t *testing.T) {
 	t.Parallel()
 
+	booksID := uuid.Must(uuid.NewV7())
+	comicsID := uuid.Must(uuid.NewV7())
+	repository := &fakeLibraryRepository{
+		libraries: []catalog.Library{
+			{ID: comicsID, Name: "Comics", Kind: catalog.LibraryKindComics},
+			{ID: booksID, Name: "Flibusta", Kind: catalog.LibraryKindBooks},
+		},
+	}
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(repository),
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries?kind=books", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var body struct {
+		Items []catalog.Library `json:"items"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != booksID {
+		t.Fatalf("items = %+v, want only books library %s", body.Items, booksID)
+	}
+}
+
+func TestListLibrariesRejectsUnknownKind(t *testing.T) {
+	t.Parallel()
+
+	handler := New(testLogger(), Dependencies{
+		Catalog: catalog.NewService(&fakeLibraryRepository{}),
+	}).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/libraries?kind=manga", nil)
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
+	}
+}
+
+func TestListLibrariesReturnsEmptyArray(t *testing.T) {
+	t.Parallel()
 	handler := New(testLogger(), Dependencies{
 		Catalog: catalog.NewService(&fakeLibraryRepository{}),
 	}).Handler()
@@ -413,6 +461,19 @@ type fakeLibraryRepository struct {
 
 func (repository *fakeLibraryRepository) List(context.Context) ([]catalog.Library, error) {
 	return repository.libraries, repository.listErr
+}
+
+func (repository *fakeLibraryRepository) ListByKind(_ context.Context, kind catalog.LibraryKind) ([]catalog.Library, error) {
+	if repository.listErr != nil {
+		return nil, repository.listErr
+	}
+	filtered := make([]catalog.Library, 0)
+	for _, library := range repository.libraries {
+		if library.Kind == kind {
+			filtered = append(filtered, library)
+		}
+	}
+	return filtered, nil
 }
 
 func (repository *fakeLibraryRepository) Get(_ context.Context, id uuid.UUID) (catalog.Library, error) {

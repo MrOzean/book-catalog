@@ -28,6 +28,7 @@ import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/vi
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { languageName } from '@app/services/publication-filters/language-names';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
+import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { CatalogFeedCache } from '../../catalog-feed-cache';
@@ -333,7 +334,7 @@ export class CatalogPage {
     });
 
     // Список библиотек для фильтра — один раз на страницу.
-    void this.facetValues.libraries().then((libraries) => this.libraries.set(libraries));
+    void this.facetValues.libraries(LIBRARY_KIND_BOOKS).then((libraries) => this.libraries.set(libraries));
   }
 
   /** Подпись чипса фильтра: id библиотеки и коды языков/жанров показываем по-человечески. */

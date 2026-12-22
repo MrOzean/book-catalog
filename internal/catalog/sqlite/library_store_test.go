@@ -85,3 +85,47 @@ func TestLibraryStorePersistsAndListsLibraries(t *testing.T) {
 		t.Fatalf("persisted libraries = %+v, want one library %s", persisted, libraryID)
 	}
 }
+
+func TestLibraryStoreListsLibrariesByKind(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	database, err := sqlite.Open(filepath.Join(t.TempDir(), "catalog.sqlite"), 2)
+	if err != nil {
+		t.Fatalf("sqlite.Open() error = %v", err)
+	}
+	defer database.Close()
+	if err := storage.MigrateCatalog(ctx, database); err != nil {
+		t.Fatalf("MigrateCatalog() error = %v", err)
+	}
+
+	store := NewLibraryStore(database)
+	booksID, _ := uuid.NewV7()
+	comicsID, _ := uuid.NewV7()
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	libraries := []catalog.Library{
+		{ID: comicsID, Name: "Comics", Kind: catalog.LibraryKindComics, SourceType: catalog.SourceTypeFolder, RootPath: "library/comics", CreatedAt: now, UpdatedAt: now},
+		{ID: booksID, Name: "Flibusta", Kind: catalog.LibraryKindBooks, SourceType: catalog.SourceTypeFolder, RootPath: "library/books", CreatedAt: now, UpdatedAt: now},
+	}
+	for _, library := range libraries {
+		if err := store.Create(ctx, library); err != nil {
+			t.Fatalf("Create() error = %v", err)
+		}
+	}
+
+	books, err := store.ListByKind(ctx, catalog.LibraryKindBooks)
+	if err != nil {
+		t.Fatalf("ListByKind(books) error = %v", err)
+	}
+	if len(books) != 1 || books[0].ID != booksID {
+		t.Fatalf("ListByKind(books) = %+v, want only books library %s", books, booksID)
+	}
+
+	comics, err := store.ListByKind(ctx, catalog.LibraryKindComics)
+	if err != nil {
+		t.Fatalf("ListByKind(comics) error = %v", err)
+	}
+	if len(comics) != 1 || comics[0].ID != comicsID {
+		t.Fatalf("ListByKind(comics) = %+v, want only comics library %s", comics, comicsID)
+	}
+}

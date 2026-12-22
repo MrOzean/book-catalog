@@ -369,6 +369,7 @@
     },
     "filter": {
       "searchChip": "Search",
+      "medium": "Medium",
       "year": "Year",
       "yearMin": "Year from",
       "yearMax": "Year to",

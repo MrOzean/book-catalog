@@ -9,6 +9,7 @@ import { NzInputNumberComponent } from 'ng-zorro-antd/input-number';
 import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
+import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { NumberInput } from '@app/ui/number-input/number-input';
 import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Select } from '@app/ui/select/select';
@@ -63,7 +64,7 @@ export class ComicFilterControl {
 
   protected readonly issueKinds = ISSUE_KINDS;
   protected readonly comicLibraries = computed(() =>
-    this.libraries().filter((library) => library.kind === 'comics'),
+    this.libraries().filter((library) => library.kind === LIBRARY_KIND_COMICS),
   );
 
   /** Поле автодополнения ComicInfo для текущего фильтра (null — не suggest-контрол). */

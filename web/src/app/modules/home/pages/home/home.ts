@@ -17,6 +17,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
+import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
@@ -179,7 +180,7 @@ export class HomePage {
     }
     this.loading.set(true);
     this.error.set(false);
-    this.librariesService.getApiV1Libraries().subscribe({
+    this.librariesService.getApiV1Libraries({}).subscribe({
       next: (response) => {
         this.libraries.set(response.items ?? []);
         this.loading.set(false);
@@ -218,7 +219,7 @@ export class HomePage {
   }
 
   protected kindKey(library: catalog_Library): string {
-    return library.kind === 'comics' ? 'library.kind.comics' : 'library.kind.books';
+    return library.kind === LIBRARY_KIND_COMICS ? 'library.kind.comics' : 'library.kind.books';
   }
 
   protected sourceKey(library: catalog_Library): string {

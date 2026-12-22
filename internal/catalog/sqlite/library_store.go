@@ -117,16 +117,35 @@ func (store *LibraryStore) Get(ctx context.Context, id uuid.UUID) (catalog.Libra
 // List возвращает все библиотеки, отсортированные по имени без учёта
 // регистра.
 func (store *LibraryStore) List(ctx context.Context) ([]catalog.Library, error) {
-	// Сортировка по имени регистронезависимая: COLLATE NOCASE, далее id
-	// как стабильный тай-брейкер для одинаковых имён.
-	rows, err := store.db.Reader().QueryContext(ctx, `
+	return store.queryLibraries(ctx, "", nil)
+}
+
+// ListByKind возвращает библиотеки одного типа содержимого, отсортированные
+// по имени без учёта регистра.
+func (store *LibraryStore) ListByKind(ctx context.Context, kind catalog.LibraryKind) ([]catalog.Library, error) {
+	return store.queryLibraries(ctx, "WHERE kind = ?", string(kind))
+}
+
+// queryLibraries выполняет выборку библиотек с опциональным WHERE-фильтром.
+// Сортировка по имени регистронезависимая: COLLATE NOCASE, далее id
+// как стабильный тай-брейкер для одинаковых имён.
+func (store *LibraryStore) queryLibraries(ctx context.Context, where string, arg any) ([]catalog.Library, error) {
+	query := `
 		SELECT
 			id, name, kind, source_type, root_path, catalog_path,
 			covers_path, parser_profile, enabled, active_generation_id,
 			created_at, updated_at
 		FROM libraries
+	` + where + `
 		ORDER BY name COLLATE NOCASE, id
-	`)
+	`
+	var rows *sql.Rows
+	var err error
+	if arg == nil {
+		rows, err = store.db.Reader().QueryContext(ctx, query)
+	} else {
+		rows, err = store.db.Reader().QueryContext(ctx, query, arg)
+	}
 	if err != nil {
 		logger().Error("query libraries failed", "error", err)
 		return nil, fmt.Errorf("query libraries: %w", err)

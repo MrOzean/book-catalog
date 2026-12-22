@@ -2377,7 +2377,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries": {
             "get": {
-                "description": "Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта.",
+                "description": "Возвращает источники книг и комиксов, включая тип источника, parser profile и активное поколение импорта. Опциональный параметр kind фильтрует выдачу по типу содержимого (books или comics).",
                 "produces": [
                     "application/json"
                 ],
@@ -2385,11 +2385,25 @@ const docTemplate = `{
                     "libraries"
                 ],
                 "summary": "Список библиотек",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Тип содержимого: books или comics",
+                        "name": "kind",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/httpserver.LibrariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     },
                     "500": {

@@ -14,6 +14,10 @@ import (
 // обновление. Удаление и очистка живут в MaintenanceRepository.
 type LibraryRepository interface {
 	List(ctx context.Context) ([]Library, error)
+	// ListByKind возвращает библиотеки одного типа содержимого
+	// (книги или комиксы) — для фильтров выдачи, где смешивать типы
+	// нельзя.
+	ListByKind(ctx context.Context, kind LibraryKind) ([]Library, error)
 	Get(ctx context.Context, id uuid.UUID) (Library, error)
 	Create(ctx context.Context, library Library) error
 	Update(ctx context.Context, library Library) error
@@ -53,6 +57,18 @@ func (service *Service) ListLibraries(ctx context.Context) ([]Library, error) {
 		return nil, err
 	}
 	logger().Debug("libraries listed", "count", len(libraries))
+	return libraries, nil
+}
+
+// ListLibrariesByKind возвращает библиотеки одного типа содержимого
+// (книги или комиксы).
+func (service *Service) ListLibrariesByKind(ctx context.Context, kind LibraryKind) ([]Library, error) {
+	libraries, err := service.libraries.ListByKind(ctx, kind)
+	if err != nil {
+		logger().Error("list libraries by kind failed", "kind", kind, "error", err)
+		return nil, err
+	}
+	logger().Debug("libraries listed by kind", "kind", kind, "count", len(libraries))
 	return libraries, nil
 }
 

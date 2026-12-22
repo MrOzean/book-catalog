@@ -40,7 +40,8 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          comic-issue-label.ts — подпись выпуска (глава / том+номер / номер)
          components/comic-filter-control/ — единый контрол любого фильтра
          панели и дровера: 15 suggest-полей ComicInfo (COMIC_SUGGEST_FIELD_MAP),
-         enum-мультиселекты readingDirection/issueKind, библиотека, medium,
+         enum-мультиселекты readingDirection/issueKind, библиотека, medium
+         (в тулбаре — радиогруппа, в дровере — селект),
          статус чтения, год (режимы «точный год» yearMin===yearMax / «диапазон»
          со сдвигом второй границы, как PublicationFilterControl), hideRead,
          specialOnly. Дровер фильтров переиспользует его для всех секций.
@@ -56,8 +57,10 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          navigate (Partial<ComicsQuery>), роутинг — на странице.
          components/comic-panel-drawer/ — дровер настроек панели: компактная
          панель, бесконечная лента, вид карточек и быстрые фильтры.
-         components/comic-filters-drawer/ — дровер фильтров (основные,
-         метаданные ComicInfo и всегда раскрытая группа «Создатели и мир»);
+         components/comic-filters-drawer/ — дровер фильтров (основные:
+         библиотека, medium, статус чтения, hideRead, specialOnly (только
+         /comics/issues), год; метаданные ComicInfo и всегда раскрытая
+         группа «Создатели и мир»);
          контент монтируется только при open=true, чтобы закрытый дровер
          не слал 15 запросов фасетов; подсказки — bc-suggest-input
          source="comics" (/api/v1/comics/filters).

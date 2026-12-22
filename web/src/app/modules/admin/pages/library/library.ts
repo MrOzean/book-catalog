@@ -105,7 +105,7 @@ export class AdminLibraryPage {
     this.loading.set(true);
     this.error.set(false);
     this.notFound.set(false);
-    this.librariesService.getApiV1Libraries().subscribe({
+    this.librariesService.getApiV1Libraries({}).subscribe({
       next: (response) => {
         const found = (response.items ?? []).find((item) => item.id === this.libraryId) ?? null;
         this.library.set(found);

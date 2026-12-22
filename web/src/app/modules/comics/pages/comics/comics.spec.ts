@@ -127,7 +127,7 @@ describe('ComicsPage', () => {
   }
 
   function flushLibraries(http: HttpTestingController): void {
-    const req = http.expectOne('/api/v1/libraries');
+    const req = http.expectOne((r) => r.url === '/api/v1/libraries?kind=comics');
     req.flush({ items: [{ id: 'lib-1', name: 'Comics', kind: 'comics' }] });
   }
 

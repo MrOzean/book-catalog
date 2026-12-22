@@ -369,6 +369,7 @@
     },
     "filter": {
       "searchChip": "Поиск",
+      "medium": "Тип издания",
       "year": "Год",
       "yearMin": "Год от",
       "yearMax": "Год до",

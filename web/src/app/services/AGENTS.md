@@ -111,8 +111,10 @@ services/                    — публичные сервисы прилож�
                                (каталог мержит патч в URL, умные списки — в форму);
                                publication-facet-values.ts — кэш библиотек/языков/жанров
                                (/libraries, /search/filters) для контролов каталога и
-                               умных списков; language-names.ts — человеческие названия
-                               языков (Intl.DisplayNames + компактный фолбэк)
+                               умных списков; библиотеки кэшируются отдельно на kind
+                               (каталог/списки — 'books', комиксы — 'comics',
+                               фильтрация серверная через ?kind=); language-names.ts —
+                               человеческие названия языков (Intl.DisplayNames + компактный фолбэк)
   genres/                    — genre-dictionary + genre-tree: справочник жанров с backend
                                (`GET /api/v1/genres`, genres.sqlite поверх канонического JSON,
                                24 группы/275 жанров, названия для всех языков); грузится
@@ -137,6 +139,10 @@ services/                    — публичные сервисы прилож�
                                (VERSION_CHECK_INTERVAL_MS, setTimeout-цепочка) сверяет его
                                со своими script/link-тегами
   format.ts                  — formatBytes, coverUrl, downloadUrl
+  library-kind.ts            — LIBRARY_KIND_BOOKS/LIBRARY_KIND_COMICS и тип LibraryKind:
+                               значения привязаны через satisfies к сгенерированному
+                               catalog_LibraryKind; сравнения kind в UI — только
+                               через эти константы
   timeout.interceptor.ts     — клиентский backstop-таймаут (45 с) для /api/-запросов:
                                сервер отвечает 503 по своему дедлайну (30 с) раньше,
                                интерцептор страхует от полностью зависших ответов —
