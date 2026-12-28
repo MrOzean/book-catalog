@@ -8,7 +8,8 @@
            per-device); правила сохранения файлов — StoragePolicyService
            (services/books), бывший autoDownloadOnRead мигрирует туда.
            — reading-query.ts: ReadingTab/ReadingFeedTab, READING_TABS, isFeedTab,
-           ReadingQuery, parseReadingQuery/readingQueryToParams (чистые функции URL).
+           isStatusShelfTab, ReadingQuery (включая q поиска по статусным полкам),
+           parseReadingQuery/readingQueryToParams (чистые функции URL).
            smart-lists-feed-cache.ts: in-memory LRU-кеш порций/страниц выдачи
            умных списков (TTL, лимит записей/памяти, ключ с userId, clearList
            при правке/удалении списка) — возврат из карточки восстанавливает
@@ -17,7 +18,7 @@
            пока перечитываются списки из IndexedDB.
   reading/pages/reading/reading.*
            — страница-агрегатор (/reading): только nz-tabs, состояние из URL
-           (?tab=&page=&shelf=&list=), ViewStateLocator/прокрутка и @switch по
+           (?tab=&page=&shelf=&list=&q=), ViewStateLocator/прокрутка и @switch по
            вкладкам. Заголовка страницы нет намеренно (вкладки самодостаточны).
            Содержимое отдают самостоятельные панели: bc-reading-feed (статусные
            полки + история), bc-shelves-panel, bc-smart-lists-panel,
@@ -31,7 +32,16 @@
            с откатом к scrollY, сама данные не грузит.
   reading/components/
     reading-feed/         — лента полок «Читаю/Хочу прочитать/Прочитано» и истории:
-                            загрузка, офлайн-кэш ReadingCacheService, пейджер
+                            bc-search-input над лентой только на трёх статусных
+                            полках (поиск q на сервере по всей полке до пагинации,
+                            query/queryChange через URL страницы, сброс на page 1
+                            с replaceUrl; запрос общий при переходе между этими
+                            вкладками; фильтр по названию/авторам/серии — AND по
+                            словам без учёта регистра и ё/е, без Bleve),
+                            офлайн-кэш ReadingCacheService (при непустом q ответ
+                            НЕ перезаписывает кэш, офлайн-поиск фильтрует кэшированный
+                            снимок локально filterReadingRowsByQuery; пустой поиск —
+                            reading.emptySearch), пейджер
                             (nz-pagination по total) или бесконечная лента
                             (keyset-курсоры, сентинел + ручная проверка позиции
                             после догрузки — паттерн каталога; режим из

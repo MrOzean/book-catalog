@@ -210,12 +210,14 @@ export class ReadingStateService {
     page: number,
     pageSize: number,
     cursor?: string,
+    q?: string,
   ): Observable<httpserver_ReadingStatusShelfResponse> {
     return this.api.getApiV1ReadingStatuses({
       status,
       page: cursor ? undefined : page,
       pageSize,
       cursor,
+      q: q || undefined,
     });
   }
 

@@ -700,28 +700,50 @@ func (store *Store) ListStatuses(
 	status reading.Status,
 	page reading.PageRequest,
 ) (reading.StatusPage, error) {
-	where := ""
+	conditions := []string{"user_id = ?", "status = ?"}
 	args := []any{sqlite.EncodeUUID(userID), string(status)}
+	if page.FilterIDs != nil {
+		// Чанки по readSetChunkSize объединяем OR, чтобы не упереться в лимит
+		// переменных SQLite на больших полках.
+		if len(page.FilterIDs) == 0 {
+			conditions = append(conditions, "1 = 0")
+		} else {
+			orParts := make([]string, 0, (len(page.FilterIDs)+readSetChunkSize-1)/readSetChunkSize)
+			for start := 0; start < len(page.FilterIDs); start += readSetChunkSize {
+				chunk := page.FilterIDs[start:min(start+readSetChunkSize, len(page.FilterIDs))]
+				placeholders := strings.Repeat("?,", len(chunk))
+				orParts = append(orParts, "publication_id IN ("+placeholders[:len(placeholders)-1]+")")
+				for _, id := range chunk {
+					args = append(args, sqlite.EncodeUUID(id))
+				}
+			}
+			conditions = append(conditions, "("+strings.Join(orParts, " OR ")+")")
+		}
+	}
 	if page.Cursor != "" {
 		cursorTime, cursorID, err := decodeKeysetCursor(page.Cursor)
 		if err != nil {
 			return reading.StatusPage{}, reading.ValidationError("cursor is not valid")
 		}
-		where = `AND (updated_at < ? OR (updated_at = ? AND publication_id < ?))`
+		conditions = append(conditions, "(updated_at < ? OR (updated_at = ? AND publication_id < ?))")
 		args = append(args, cursorTime.UnixNano(), cursorTime.UnixNano(), sqlite.EncodeUUID(cursorID))
 	}
+	where := "WHERE " + strings.Join(conditions, " AND ")
 
 	offset := 0
 	if page.Cursor == "" {
 		offset = (page.Page - 1) * page.PageSize
 	}
+	queryArgs := make([]any, 0, len(args)+2)
+	queryArgs = append(queryArgs, args...)
+	queryArgs = append(queryArgs, page.PageSize+1, offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT publication_id, status, content_hash, updated_at, device_id, hlc
 		FROM reading_status
-		WHERE user_id = ? AND status = ? `+where+`
+		`+where+`
 		ORDER BY updated_at DESC, publication_id DESC
 		LIMIT ? OFFSET ?
-	`, append(args, page.PageSize+1, offset)...)
+	`, queryArgs...)
 	if err != nil {
 		return reading.StatusPage{}, fmt.Errorf("query reading statuses: %w", err)
 	}
@@ -748,8 +770,8 @@ func (store *Store) ListStatuses(
 	if page.Cursor == "" {
 		result.Page = page.Page
 		if err := store.db.Reader().QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM reading_status WHERE user_id = ? AND status = ?
-		`, sqlite.EncodeUUID(userID), string(status)).Scan(&result.Total); err != nil {
+			SELECT COUNT(*) FROM reading_status `+where,
+			args...).Scan(&result.Total); err != nil {
 			return reading.StatusPage{}, fmt.Errorf("count reading statuses: %w", err)
 		}
 		// LIMIT n+1 нужен только cursor-режиму; в page-режиме лишний элемент

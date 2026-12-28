@@ -13,6 +13,7 @@ import {
   MenuOutline,
   PlusOutline,
   ReadOutline,
+  SearchOutline,
   TableOutline
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
@@ -21,7 +22,11 @@ import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
-import { ReadingFeed } from '../../components/reading-feed/reading-feed';
+import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
+import {
+  ReadingFeed,
+  filterReadingRowsByQuery
+} from '../../components/reading-feed/reading-feed';
 import { ReadingPage, parseReadingQuery, readingQueryToParams } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
 
@@ -33,7 +38,8 @@ describe('parseReadingQuery', () => {
       tab: 'reading',
       page: 1,
       shelf: '',
-      list: ''
+      list: '',
+      q: ''
     });
   });
 
@@ -42,13 +48,15 @@ describe('parseReadingQuery', () => {
       tab: 'done',
       page: 3,
       shelf: '',
-      list: ''
+      list: '',
+      q: ''
     });
     expect(parseReadingQuery(convertToParamMap({ tab: 'history' }))).toEqual({
       tab: 'history',
       page: 1,
       shelf: '',
-      list: ''
+      list: '',
+      q: ''
     });
   });
 
@@ -57,7 +65,8 @@ describe('parseReadingQuery', () => {
       tab: 'shelves',
       page: 1,
       shelf: 'shelf-1',
-      list: ''
+      list: '',
+      q: ''
     });
     expect(
       parseReadingQuery(convertToParamMap({ tab: 'smartLists', list: 'list-1', page: '2' }))
@@ -65,46 +74,93 @@ describe('parseReadingQuery', () => {
       tab: 'smartLists',
       page: 2,
       shelf: '',
-      list: 'list-1'
+      list: 'list-1',
+      q: ''
     });
   });
 
   it('ignores unknown tabs, broken pages and params of other tabs', () => {
-    expect(parseReadingQuery(convertToParamMap({ tab: 'nope', page: '-2' }))).toEqual({
+    expect(parseReadingQuery(convertToParamMap({ tab: 'nope', page: '-2', q: 'x' }))).toEqual({
       tab: 'reading',
       page: 1,
       shelf: '',
-      list: ''
+      list: '',
+      q: 'x'
     });
     expect(parseReadingQuery(convertToParamMap({ page: 'abc' }))).toEqual({
       tab: 'reading',
       page: 1,
       shelf: '',
-      list: ''
+      list: '',
+      q: ''
     });
     expect(
-      parseReadingQuery(convertToParamMap({ tab: 'shelves', list: 'list-1', page: '2' }))
+      parseReadingQuery(convertToParamMap({ tab: 'shelves', list: 'list-1', page: '2', q: 'x' }))
     ).toEqual({
       tab: 'shelves',
       page: 2,
       shelf: '',
-      list: ''
+      list: '',
+      q: ''
     });
+  });
+
+  it('parses and serializes shelf search query q only for status shelves', () => {
+    const readingQuery = parseReadingQuery(convertToParamMap({ q: '  война  ', page: '2' }));
+    expect(readingQuery).toEqual({ tab: 'reading', page: 2, shelf: '', list: '', q: 'война' });
+    expect(readingQueryToParams(readingQuery)).toEqual({ page: '2', q: 'война' });
+
+    const historyQuery = parseReadingQuery(convertToParamMap({ tab: 'history', q: 'война' }));
+    expect(historyQuery.q).toBe('');
+    expect(
+      readingQueryToParams({ tab: 'want', page: 1, shelf: '', list: '', q: 'толстой' })
+    ).toEqual({ tab: 'want', q: 'толстой' });
   });
 
   it('serializes only query params relevant to the active tab', () => {
     expect(
-      readingQueryToParams({ tab: 'shelves', page: 1, shelf: 'shelf-1', list: 'stale' })
+      readingQueryToParams({ tab: 'shelves', page: 1, shelf: 'shelf-1', list: 'stale', q: 'stale' })
     ).toEqual({ tab: 'shelves', shelf: 'shelf-1' });
     expect(
-      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: 'stale', list: 'list-1' })
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: 'stale', list: 'list-1', q: 'stale' })
     ).toEqual({ tab: 'smartLists', list: 'list-1', page: '2' });
     expect(
-      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: '', list: '' })
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: '', list: '', q: 'stale' })
     ).toEqual({ tab: 'smartLists' });
     expect(
-      readingQueryToParams({ tab: 'history', page: 2, shelf: 'stale', list: 'stale' })
+      readingQueryToParams({ tab: 'history', page: 2, shelf: 'stale', list: 'stale', q: 'stale' })
     ).toEqual({ tab: 'history', page: '2' });
+  });
+});
+
+describe('filterReadingRowsByQuery', () => {
+  const rows = [
+    {
+      key: 's:1',
+      status: 'reading' as const,
+      publication: {
+        id: '1',
+        title: 'Война и мир',
+        authors: [{ name: 'Толстой Лев' }]
+      }
+    },
+    {
+      key: 's:2',
+      status: 'reading' as const,
+      publication: {
+        id: '2',
+        title: 'Ёлки',
+        authors: [{ name: 'Сергеев' }],
+        seriesName: 'Зимняя серия'
+      }
+    }
+  ];
+
+  it('filters offline rows by AND of words ignoring case and ё/е', () => {
+    expect(filterReadingRowsByQuery(rows, 'толстой война').map((r) => r.key)).toEqual(['s:1']);
+    expect(filterReadingRowsByQuery(rows, 'ЗИМНЯЯ елки').map((r) => r.key)).toEqual(['s:2']);
+    expect(filterReadingRowsByQuery(rows, 'толстой зимняя')).toEqual([]);
+    expect(filterReadingRowsByQuery(rows, '  ')).toHaveLength(2);
   });
 });
 
@@ -157,6 +213,7 @@ describe('ReadingPage', () => {
           MenuOutline,
           PlusOutline,
           ReadOutline,
+          SearchOutline,
           TableOutline
         ]),
         { provide: ActivatedRoute, useValue: { queryParamMap: params$.asObservable() } }
@@ -172,6 +229,15 @@ describe('ReadingPage', () => {
 
   function feedOf(fixture: ComponentFixture<ReadingPage>): ReadingFeed {
     return fixture.debugElement.query(By.directive(ReadingFeed)).componentInstance as ReadingFeed;
+  }
+
+  /** Сгенерированный клиент собирает query в r.url строкой (r.params пустой). */
+  function isShelfRequest(url: string, params: Record<string, string>): boolean {
+    if (!url.startsWith('/api/v1/reading/statuses?')) {
+      return false;
+    }
+    const search = new URL(url, 'http://localhost').searchParams;
+    return Object.entries(params).every(([key, value]) => search.get(key) === value);
   }
 
   /** Загружает полку «Читаю» по умолчанию. */
@@ -515,7 +581,7 @@ describe('ReadingPage', () => {
     const viewState = TestBed.inject(ViewStateService);
     viewState.save('reading', {
       query: {},
-      queryKey: 'reading:1::',
+      queryKey: 'reading:1:::',
       scrollY: 500,
       anchorId: 'pub-1',
       anchorOffset: -10,
@@ -536,5 +602,166 @@ describe('ReadingPage', () => {
 
     // Строка на абсолютной высоте 80px, сохранённый top = -10px → target = 90px.
     expect(window.scrollTo).toHaveBeenCalledWith(0, 90);
+  });
+
+  it('shows search input on status shelves and sends q from URL to the shelf API', async () => {
+    await setup({ tab: 'want', q: 'толстой' });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => isShelfRequest(r.url, { status: 'want', q: 'толстой' }))
+      .flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
+    await tick();
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('bc-search-input')).not.toBeNull();
+    expect(element.textContent).toContain('reading.emptySearch');
+  });
+
+  it('hides search input on history and non-feed tabs', async () => {
+    await setup({ tab: 'history' });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/reading/history'))
+      .flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
+    await tick();
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('bc-search-input')).toBeNull();
+  });
+
+  it('updates URL query with q (resetting page, replaceUrl) and keeps/clears q across tabs', async () => {
+    await setup({ tab: 'reading', page: '3', q: 'лем' });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => isShelfRequest(r.url, { q: 'лем', page: '3' }))
+      .flush({ items: [], page: 3, pageSize: 20, hasMore: false, total: 0 });
+    await tick();
+
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    const page = fixture.componentInstance as unknown as {
+      onShelfQueryChange: (q: string) => void;
+      selectTab: (index: number) => void;
+    };
+
+    page.onShelfQueryChange('стругацкие');
+    expect(navigate).toHaveBeenCalledWith(
+      ['/reading'],
+      { queryParams: { q: 'стругацкие' }, replaceUrl: true }
+    );
+
+    // Между статусными вкладками запрос сохраняется, на остальных — сбрасывается.
+    page.selectTab(1);
+    expect(navigate).toHaveBeenLastCalledWith(
+      ['/reading'],
+      { queryParams: { tab: 'want', q: 'лем' }, replaceUrl: false }
+    );
+    page.selectTab(5);
+    expect(navigate).toHaveBeenLastCalledWith(
+      ['/reading'],
+      { queryParams: { tab: 'history' }, replaceUrl: false }
+    );
+  });
+
+  it('reloads shelf when q changes in URL', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+
+    params$.next(convertToParamMap({ q: 'булгаков' }));
+    fixture.detectChanges();
+    await tick();
+    const request = http.expectOne((r) =>
+      isShelfRequest(r.url, { q: 'булгаков', page: '1' })
+    );
+    request.flush({
+      items: [
+        {
+          status: { publicationId: 'pub-9', status: 'reading' },
+          publication: { id: 'pub-9', title: 'Мастер и Маргарита', file: { id: 'file-9', format: 'fb2' } }
+        }
+      ],
+      page: 1,
+      pageSize: 20,
+      hasMore: false,
+      total: 1
+    });
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Мастер и Маргарита');
+  });
+
+  it('does not overwrite offline cache with search results and filters cached rows offline', async () => {
+    await setup();
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await flushShelf();
+    await tick();
+
+    const cache = TestBed.inject(ReadingCacheService);
+    const cachedBefore = await cache.get('user-1', 'reading');
+    expect(cachedBefore?.rows).toHaveLength(1);
+
+    params$.next(convertToParamMap({ q: 'булгаков' }));
+    fixture.detectChanges();
+    await tick();
+    http
+      .expectOne((r) => isShelfRequest(r.url, { q: 'булгаков' }))
+      .flush({
+        items: [
+          {
+            status: { publicationId: 'pub-9', status: 'reading' },
+            publication: {
+              id: 'pub-9',
+              title: 'Мастер и Маргарита',
+              file: { id: 'file-9', format: 'fb2' }
+            }
+          }
+        ],
+        page: 1,
+        pageSize: 20,
+        hasMore: false,
+        total: 1
+      });
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/publications/cover')).flush(new Blob([]));
+    await tick();
+    await tick();
+
+    // Снимок первой страницы полки не подменён результатами поиска.
+    const cachedAfter = await cache.get('user-1', 'reading');
+    expect(cachedAfter?.rows).toHaveLength(1);
+    expect(cachedAfter?.rows[0]?.publication.title).toBe('Война и мир');
+
+    // Офлайн при поиске фильтруется локальный снимок, а не сервер.
+    const { NetworkStatus } = await import('@app/services/network-status.service');
+    TestBed.inject(NetworkStatus).online.set(false);
+    params$.next(convertToParamMap({ q: 'толстой' }));
+    fixture.detectChanges();
+    await tick();
+    await tick();
+
+    const feed = feedOf(fixture) as unknown as { rows: () => { key: string }[]; fromCache: () => boolean };
+    expect(feed.fromCache()).toBe(true);
+    expect(feed.rows()).toHaveLength(1);
+
+    params$.next(convertToParamMap({ q: 'маргарита' }));
+    fixture.detectChanges();
+    await tick();
+    await tick();
+    fixture.detectChanges();
+    expect(feed.rows()).toHaveLength(0);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('reading.emptySearch');
   });
 });

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -559,10 +561,11 @@ func (s *Server) handleGetReadingStatus(w http.ResponseWriter, r *http.Request) 
 // («Читаю», «Хочу прочитать», «Прочитано»).
 //
 //	@Summary		Полка по статусу чтения
-//	@Description	Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.
+//	@Description	Возвращает публикации пользователя с заданным статусом, свежие первыми. Необязательный q ищет по названию, авторам и серии внутри полки (AND по словам, без учёта регистра и ё/е) до пагинации. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.
 //	@Tags			reading
 //	@Produce		json
 //	@Param			status		query		string	true	"Статус полки"	Enums(want,reading,done)
+//	@Param			q			query		string	false	"Поиск по названию, авторам и серии внутри полки (до 200 символов)"	maxlength(200)
 //	@Param			page		query		int		false	"Номер страницы; нельзя сочетать с cursor"	minimum(1)
 //	@Param			pageSize	query		int		false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
 //	@Param			cursor		query		string	false	"Cursor из nextCursor; режим бесконечного скролла"
@@ -580,7 +583,21 @@ func (s *Server) handleListReadingStatuses(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	pageResult, err := s.deps.ReadingState.ListStatuses(r.Context(), user.ID, reading.Status(r.URL.Query().Get("status")), page)
+	status := reading.Status(r.URL.Query().Get("status"))
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(query) > maxShelfSearchQueryLen {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "q must be at most 200 characters"})
+		return
+	}
+	if query != "" {
+		var err error
+		page, err = s.filterShelfPageByQuery(r.Context(), user.ID, status, query, page)
+		if err != nil {
+			s.writeReadingError(w, err, "filter reading statuses")
+			return
+		}
+	}
+	pageResult, err := s.deps.ReadingState.ListStatuses(r.Context(), user.ID, status, page)
 	if err != nil {
 		s.writeReadingError(w, err, "list reading statuses")
 		return

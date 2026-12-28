@@ -34,8 +34,10 @@
       <bc-reading-feed
         [tab]="feedTab()"
         [page]="page()"
+        [query]="q()"
         [restorePages]="restorePages()"
         (pageChange)="selectPage($event)"
+        (queryChange)="onShelfQueryChange($event)"
         (firstPageReady)="onFeedFirstPageReady()"
         (loadedPagesChange)="onFeedLoadedPages($event)"
         (contentReady)="onFeedReady()"

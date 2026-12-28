@@ -32,7 +32,8 @@ import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-c
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { SyncClock } from '@app/services/sync/sync-clock.service';
-import type { ReadingFeedTab } from '../../reading-query';
+import { SearchInput } from '@app/ui/search-input/search-input';
+import { isStatusShelfTab, type ReadingFeedTab } from '../../reading-query';
 import { ReadingPrefs } from '../../reading-prefs';
 import { ReadingRowCard } from '../reading-row/reading-row';
 
@@ -68,6 +69,32 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
   };
 }
 
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replaceAll('ё', 'е');
+}
+
+/**
+ * Локальный фильтр офлайн-снимка полки — та же семантика, что у серверного q:
+ * каждое слово запроса входит подстрокой в название, авторов или серию.
+ */
+export function filterReadingRowsByQuery(
+  rows: readonly ReadingRow[],
+  query: string
+): ReadingRow[] {
+  const words = normalizeSearchText(query).split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    return [...rows];
+  }
+  return rows.filter((row) => {
+    const publication = row.publication;
+    const authors = (publication.authors ?? []).map((author) => author.name ?? '').join(' ');
+    const haystack = normalizeSearchText(
+      `${publication.title ?? ''} ${authors} ${publication.seriesName ?? ''}`
+    );
+    return words.every((word) => haystack.includes(word));
+  });
+}
+
 /**
  * Лента «Моего чтения» для полок по статусам и истории: загрузка, офлайн-кэш,
  * пейджер/бесконечная лента и смена статуса. Наружу сообщает только смену
@@ -83,6 +110,7 @@ function historyRow(item: httpserver_ReadingHistoryItem): ReadingRow | null {
     NzEmptyComponent,
     NzPaginationComponent,
     NzSpinComponent,
+    SearchInput,
     ReadingRowCard
   ],
   templateUrl: './reading-feed.html',
@@ -100,10 +128,13 @@ export class ReadingFeed {
 
   readonly tab = input.required<ReadingFeedTab>();
   readonly page = input.required<number>();
+  /** Поисковый запрос по полке из URL (на вкладке истории пусто). */
+  readonly query = input('');
   /** Сколько порций ленты нужно восстановить при возврате на страницу. */
   readonly restorePages = input(1);
 
   readonly pageChange = output<number>();
+  readonly queryChange = output<string>();
   readonly firstPageReady = output<void>();
   readonly loadedPagesChange = output<number>();
   readonly contentReady = output<void>();
@@ -134,12 +165,15 @@ export class ReadingFeed {
   protected readonly readLabelKey = computed(() =>
     this.tab() === 'reading' ? 'reading.continueTitle' : 'publication.read'
   );
+  protected readonly showSearch = computed(() => isStatusShelfTab(this.tab()));
   protected readonly emptyMessageKey = computed(() =>
     this.tab() === 'history'
       ? 'reading.emptyHistory'
-      : this.fromCache()
-        ? 'reading.emptyCache'
-        : 'reading.emptyShelf'
+      : this.query().trim()
+        ? 'reading.emptySearch'
+        : this.fromCache()
+          ? 'reading.emptyCache'
+          : 'reading.emptyShelf'
   );
 
   private activeRequest?: Subscription;
@@ -154,10 +188,11 @@ export class ReadingFeed {
     void this.downloads.ready();
     inject(DestroyRef).onDestroy(() => this.activeRequest?.unsubscribe());
 
-    // Смена вкладки/страницы в URL пересоздаёт порцию ленты.
+    // Смена вкладки/страницы/поискового запроса в URL пересоздаёт порцию ленты.
     effect(() => {
       this.tab();
       this.page();
+      this.query();
       untracked(() => this.load());
     });
 
@@ -258,6 +293,7 @@ export class ReadingFeed {
 
   private request(page: number, cursor: string): void {
     const tab = this.tab();
+    const query = this.query().trim();
     const onError = (err: unknown) => {
       const offlineFailure = !this.online() || (err as { status?: number })?.status === 0;
       if (cursor) {
@@ -293,8 +329,11 @@ export class ReadingFeed {
         this.total.set(response.total ?? 0);
         this.loading.set(false);
         this.loadedPages = 1;
-        // Кэшируем первую страницу полки для живого офлайн-режима.
-        void this.cache.save(this.userId(), tab, rows);
+        // Кэшируем первую страницу полки только без фильтра поиска, чтобы
+        // результаты поиска не подменяли офлайн-снимок полки.
+        if (!query) {
+          void this.cache.save(this.userId(), tab, rows);
+        }
         this.firstPageReady.emit();
       }
       this.nextCursor = response.nextCursor ?? '';
@@ -326,18 +365,21 @@ export class ReadingFeed {
             .history(page || 1, PAGE_SIZE, cursor || undefined)
             .subscribe({ next: onNext, error: onError })
         : this.reading
-            .shelf(tab, page || 1, PAGE_SIZE, cursor || undefined)
+            .shelf(tab, page || 1, PAGE_SIZE, cursor || undefined, query || undefined)
             .subscribe({ next: onNext, error: onError });
   }
 
   private async loadFromCache(): Promise<void> {
     const tab = this.tab();
+    const query = this.query().trim();
     const snapshot = await this.cache.get(this.userId(), tab);
-    // Пока читали IndexedDB, сеть могла вернуться и запустить свежий запрос.
-    if (this.online() || this.tab() !== tab) {
+    // Пока читали IndexedDB, сеть/запрос могли измениться и запустить новую загрузку.
+    if (this.online() || this.tab() !== tab || this.query().trim() !== query) {
       return;
     }
-    const rows = snapshot?.rows ?? [];
+    const cachedRows = snapshot?.rows ?? [];
+    // Офлайн-снимок хранит только первую страницу — поиск ограничен этим снимком.
+    const rows = query ? filterReadingRowsByQuery(cachedRows, query) : cachedRows;
     this.pageRows.set(rows);
     this.accumulated.set(rows);
     this.total.set(rows.length);

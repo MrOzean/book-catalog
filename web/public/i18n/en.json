@@ -23,6 +23,8 @@
     "continueError": "Could not load the continue reading list.",
     "showAll": "Show all →",
     "emptyShelf": "This shelf is empty so far.",
+    "searchLabel": "Search shelf",
+    "emptySearch": "No books on this shelf match your search.",
     "emptyHistory": "No reading history yet.",
     "emptyCache": "The saved list is empty.",
     "offlineCacheBanner": "Offline: showing the saved list. Only books downloaded to this device can be read without a connection.",

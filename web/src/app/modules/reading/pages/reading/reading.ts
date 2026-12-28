@@ -25,6 +25,7 @@ import {
   ReadingQuery,
   ReadingTab,
   isFeedTab,
+  isStatusShelfTab,
   parseReadingQuery,
   readingQueryToParams
 } from '../../reading-query';
@@ -33,6 +34,7 @@ import { ReadingPrefs } from '../../reading-prefs';
 export {
   READING_TABS,
   isFeedTab,
+  isStatusShelfTab,
   parseReadingQuery,
   readingQueryToParams,
   type ReadingFeedTab,
@@ -80,6 +82,8 @@ export class ReadingPage {
   protected readonly shelf = signal('');
   /** Выбранный умный список (вкладка smartLists) — синхронизируется с URL. */
   protected readonly list = signal('');
+  /** Поисковый запрос статусной полки (reading/want/done) — синхронизируется с URL. */
+  protected readonly q = signal('');
   protected readonly feedTab = computed<ReadingFeedTab>(() => {
     const tab = this.tab();
     return isFeedTab(tab) ? tab : 'reading';
@@ -117,6 +121,7 @@ export class ReadingPage {
       this.page.set(restored.page);
       this.shelf.set(restored.shelf);
       this.list.set(restored.list);
+      this.q.set(restored.q);
     }
     if (this.locator.restoreKey) {
       this.restoreQueryKey = this.locator.restoreKey;
@@ -154,7 +159,7 @@ export class ReadingPage {
   }
 
   private viewStateKey(query: ReadingQuery): string {
-    return `${query.tab}:${query.page}:${query.shelf}:${query.list}`;
+    return `${query.tab}:${query.page}:${query.shelf}:${query.list}:${query.q}`;
   }
 
   private currentQuery(): ReadingQuery {
@@ -162,7 +167,8 @@ export class ReadingPage {
       tab: this.tab(),
       page: this.page(),
       shelf: this.shelf(),
-      list: this.list()
+      list: this.list(),
+      q: this.q()
     };
   }
 
@@ -189,6 +195,7 @@ export class ReadingPage {
     this.page.set(query.page);
     this.shelf.set(query.shelf);
     this.list.set(query.list);
+    this.q.set(query.q);
     if (!isFeedTab(query.tab)) {
       // Панели не ходят в сеть лентой: готовность отмечаем сразу, а прокрутку
       // восстановит их contentReady после отрисовки содержимого.
@@ -377,7 +384,13 @@ export class ReadingPage {
   protected selectTab(index: number): void {
     const tab = this.tabs[index] ?? 'reading';
     if (tab !== this.tab()) {
-      this.navigateReading({ tab, page: 1, shelf: '', list: '' });
+      this.navigateReading({
+        tab,
+        page: 1,
+        shelf: '',
+        list: '',
+        q: isStatusShelfTab(tab) ? this.q() : ''
+      });
     }
   }
 
@@ -388,14 +401,26 @@ export class ReadingPage {
     });
   }
 
+  /** Поиск по статусной полке: запрос в URL, страница сбрасывается без записи в историю. */
+  protected onShelfQueryChange(q: string): void {
+    const trimmed = q.trim();
+    if (trimmed === this.q()) {
+      return;
+    }
+    this.navigateReading({ ...this.currentQuery(), q: trimmed, page: 1 }, true);
+  }
+
   /** Выбор полки/списка из панели: состояние храним в URL (назад/ссылки/обновление). */
   protected onShelfChange(event: { id: string; replace: boolean }): void {
-    this.navigateReading({ tab: 'shelves', page: 1, shelf: event.id, list: '' }, event.replace);
+    this.navigateReading(
+      { tab: 'shelves', page: 1, shelf: event.id, list: '', q: '' },
+      event.replace
+    );
   }
 
   protected onSmartListChange(event: { id: string; page: number; replace: boolean }): void {
     this.navigateReading(
-      { tab: 'smartLists', page: event.page > 0 ? event.page : 1, shelf: '', list: event.id },
+      { tab: 'smartLists', page: event.page > 0 ? event.page : 1, shelf: '', list: event.id, q: '' },
       event.replace
     );
   }

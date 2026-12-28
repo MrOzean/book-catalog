@@ -605,6 +605,69 @@ func TestListStatusesShelf(t *testing.T) {
 	}
 }
 
+func TestListStatusesFilterIDs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	userID := uuid.Must(uuid.NewV7())
+	base := time.Now().UTC().Truncate(time.Millisecond)
+	publications := make([]uuid.UUID, 5)
+	for index := range publications {
+		publications[index] = uuid.Must(uuid.NewV7())
+		if _, err := store.SetStatus(ctx, userID, reading.StatusRecord{
+			PublicationID: publications[index],
+			Status:        reading.StatusWant,
+			UpdatedAt:     base.Add(time.Duration(index) * time.Minute),
+		}); err != nil {
+			t.Fatalf("SetStatus() error = %v", err)
+		}
+	}
+
+	// Подмножество ID: свежие первыми, total и hasMore считаются по фильтру.
+	filter := []uuid.UUID{publications[0], publications[2], publications[4]}
+	page, err := store.ListStatuses(ctx, userID, reading.StatusWant, reading.PageRequest{
+		Page: 1, PageSize: 2, FilterIDs: filter,
+	})
+	if err != nil {
+		t.Fatalf("ListStatuses(FilterIDs) error = %v", err)
+	}
+	if len(page.Items) != 2 || page.Total != 3 || !page.HasMore ||
+		page.Items[0].PublicationID != publications[4] || page.Items[1].PublicationID != publications[2] {
+		t.Fatalf("filtered page = %+v, want [pub4, pub2] total 3 hasMore", page)
+	}
+
+	// Продолжение по курсору с тем же FilterIDs не выходит за пределы фильтра.
+	cursorPage, err := store.ListStatuses(ctx, userID, reading.StatusWant, reading.PageRequest{
+		PageSize: 2, Cursor: page.NextCursor, FilterIDs: filter,
+	})
+	if err != nil {
+		t.Fatalf("ListStatuses(FilterIDs, cursor) error = %v", err)
+	}
+	if len(cursorPage.Items) != 1 || cursorPage.Items[0].PublicationID != publications[0] ||
+		cursorPage.HasMore || cursorPage.NextCursor == "" {
+		t.Fatalf("filtered cursor page = %+v, want single oldest item", cursorPage)
+	}
+
+	// Пустой не-nil FilterIDs — пустой результат, а nil — без ограничений.
+	empty, err := store.ListStatuses(ctx, userID, reading.StatusWant, reading.PageRequest{
+		Page: 1, PageSize: 2, FilterIDs: []uuid.UUID{},
+	})
+	if err != nil {
+		t.Fatalf("ListStatuses(empty FilterIDs) error = %v", err)
+	}
+	if len(empty.Items) != 0 || empty.Total != 0 || empty.HasMore {
+		t.Fatalf("empty FilterIDs = %+v, want 0 items total 0", empty)
+	}
+
+	unfiltered, err := store.ListStatuses(ctx, userID, reading.StatusWant, reading.PageRequest{
+		Page: 1, PageSize: 20, FilterIDs: nil,
+	})
+	if err != nil || unfiltered.Total != 5 {
+		t.Fatalf("nil FilterIDs total = %d err = %v, want 5", unfiltered.Total, err)
+	}
+}
+
 func TestReadUsersByPublications(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

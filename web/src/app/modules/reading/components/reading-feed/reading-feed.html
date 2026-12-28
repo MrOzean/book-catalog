@@ -1,3 +1,13 @@
+@if (showSearch()) {
+  <div class="feed__toolbar">
+    <bc-search-input
+      [label]="'reading.searchLabel' | transloco"
+      [value]="query()"
+      (valueChange)="queryChange.emit($event)"
+    />
+  </div>
+}
+
 @if (error()) {
   <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
     <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">

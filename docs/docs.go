@@ -4674,7 +4674,7 @@ const docTemplate = `{
         },
         "/api/v1/reading/statuses": {
             "get": {
-                "description": "Возвращает публикации пользователя с заданным статусом, свежие первыми. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.",
+                "description": "Возвращает публикации пользователя с заданным статусом, свежие первыми. Необязательный q ищет по названию, авторам и серии внутри полки (AND по словам, без учёта регистра и ё/е) до пагинации. Пагинация: page/pageSize (с total) XOR cursor (keyset, без total). Карточки публикаций и последняя позиция чтения прилагаются; publication=null — книга исчезла из каталога, progress=null — книга не читалась.",
                 "produces": [
                     "application/json"
                 ],
@@ -4694,6 +4694,13 @@ const docTemplate = `{
                         "name": "status",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "maxLength": 200,
+                        "type": "string",
+                        "description": "Поиск по названию, авторам и серии внутри полки (до 200 символов)",
+                        "name": "q",
+                        "in": "query"
                     },
                     {
                         "minimum": 1,

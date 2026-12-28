@@ -26,7 +26,7 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
                                серверный LWW. Хелперы локатора: toLocator/cfiFromLocator
                                ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
                                (LWW-выбор по updatedAt, при равенстве — серверная).
-                               Списки (continue/shelf/history) отдают Observable как есть;
+                               Списки (continue/shelf/history) отдают Observable как есть; `shelf` принимает опциональный `q` (поиск внутри полки на сервере);
                                page/pageSize-режим API (с total), cursor-режим — keyset
                                для полок/истории. Локальные позиции, аннотации, полки,
                                элементы полок и умные списки синхронизируются через

@@ -230,6 +230,15 @@ describe('ReadingStateService', () => {
     );
     shelfRequest.flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
 
+    service.shelf('done', 1, 20, undefined, 'война').subscribe();
+    await tick();
+    const searchRequest = http.expectOne(
+      (r) =>
+        r.url.startsWith('/api/v1/reading/statuses?') &&
+        new URL(r.url, 'http://localhost').searchParams.get('q') === 'война',
+    );
+    searchRequest.flush({ items: [], page: 1, pageSize: 20, hasMore: false, total: 0 });
+
     service.history(1, 20).subscribe();
     await tick();
     http

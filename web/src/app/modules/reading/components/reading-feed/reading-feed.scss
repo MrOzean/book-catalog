@@ -9,6 +9,15 @@ nz-spin {
   min-height: 160px;
 }
 
+.feed__toolbar {
+  display: flex;
+
+  bc-search-input {
+    flex: 1 1 260px;
+    max-width: 420px;
+  }
+}
+
 .feed__list {
   display: flex;
   flex-direction: column;

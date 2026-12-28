@@ -22,7 +22,12 @@ export function isFeedTab(tab: ReadingTab): tab is ReadingFeedTab {
   return tab === 'reading' || tab === 'want' || tab === 'done' || tab === 'history';
 }
 
-/** Состояние страницы из query-параметров (?tab=&page=&shelf=&list=) — постоянные ссылки. */
+/** Полки по статусам чтения — единственные вкладки с поисковым запросом q в URL. */
+export function isStatusShelfTab(tab: ReadingTab): boolean {
+  return tab === 'reading' || tab === 'want' || tab === 'done';
+}
+
+/** Состояние страницы из query-параметров (?tab=&page=&shelf=&list=&q=) — постоянные ссылки. */
 export interface ReadingQuery {
   tab: ReadingTab;
   page: number;
@@ -30,6 +35,8 @@ export interface ReadingQuery {
   shelf: string;
   /** Выбранный умный список на вкладке smartLists. */
   list: string;
+  /** Поисковый запрос на статусных полках (reading/want/done); на остальных вкладках пусто. */
+  q: string;
 }
 
 export function parseReadingQuery(params: ParamMap): ReadingQuery {
@@ -40,7 +47,8 @@ export function parseReadingQuery(params: ParamMap): ReadingQuery {
     tab: resolvedTab,
     page: Number.isInteger(page) && page > 0 ? page : 1,
     shelf: resolvedTab === 'shelves' ? (params.get('shelf') ?? '') : '',
-    list: resolvedTab === 'smartLists' ? (params.get('list') ?? '') : ''
+    list: resolvedTab === 'smartLists' ? (params.get('list') ?? '') : '',
+    q: isStatusShelfTab(resolvedTab) ? (params.get('q') ?? '').trim() : ''
   };
 }
 
@@ -61,6 +69,9 @@ export function readingQueryToParams(query: ReadingQuery): Record<string, string
   }
   if (query.tab === 'smartLists' && query.list) {
     params['list'] = query.list;
+  }
+  if (isStatusShelfTab(query.tab) && query.q) {
+    params['q'] = query.q;
   }
   return params;
 }
