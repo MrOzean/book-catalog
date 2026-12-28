@@ -99,6 +99,16 @@ describe('ComicViewer', () => {
     expect(host.childElementCount).toBe(0);
   });
 
+  it('restores a fraction locator when exact page is unknown (KOSync bridge)', async () => {
+    const { viewer } = await openViewer();
+    viewer.goToLocator({ type: 'fraction', fraction: 0.75 });
+    expect(locations.at(-1)!.locator).toEqual({ type: 'page', page: 3, total: 4 });
+
+    await viewer.init({ type: 'fraction', fraction: 0.5, source: 'kosync' });
+    expect(locations.at(-1)!.locator).toEqual({ type: 'page', page: 2, total: 4 });
+    viewer.destroy();
+  });
+
   it('reaches fraction 1.0 on the last page so the server marks the issue done', async () => {
     const { viewer } = await openViewer();
     viewer.next();

@@ -2615,7 +2615,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/enrich": {
             "post": {
-                "description": "Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.",
+                "description": "Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов, дайджесты KOSync (partial_md5/filename_md5) и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3403,6 +3403,143 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/users.User"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profile/kosync-credentials": {
+            "get": {
+                "description": "Возвращает именованные пароли устройств KOSync (KOReader) текущего пользователя: id, имя, createdAt, lastUsedAt. Сам пароль не возвращается.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Пароли устройств KOSync",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/users.KOSyncCredential"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Создаёт именованный отзываемый пароль устройства для KOReader KOSync (в KOReader вводятся логин пользователя и этот пароль; KOReader сам передаёт его MD5 в x-auth-key). Основной пароль аккаунта не используется. Действует политика BOOKCATALOG_KOSYNC_PASSWORD_POLICY.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Создать пароль устройства KOSync",
+                "parameters": [
+                    {
+                        "description": "Имя устройства и пароль",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.CreateKOSyncCredentialRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/users.KOSyncCredential"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/profile/kosync-credentials/delete": {
+            "post": {
+                "description": "Отзывает именованный пароль устройства KOSync. После отзыва x-auth-key, вычисленный от этого пароля, перестаёт приниматься.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Отозвать пароль устройства KOSync",
+                "parameters": [
+                    {
+                        "description": "UUID пароля KOSync",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.DeleteKOSyncCredentialRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "boolean"
+                            }
                         }
                     },
                     "400": {
@@ -7585,6 +7722,12 @@ const docTemplate = `{
         "httpserver.AuthMethodsResponse": {
             "type": "object",
             "properties": {
+                "kosync": {
+                    "type": "boolean"
+                },
+                "kosyncPasswordPolicy": {
+                    "type": "string"
+                },
                 "oidc": {
                     "type": "boolean"
                 },
@@ -7628,6 +7771,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "genreId": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.CreateKOSyncCredentialRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "password": {
                     "type": "string"
                 }
             }
@@ -7715,6 +7869,14 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.DeleteKOSyncCredentialRequest": {
+            "type": "object",
+            "properties": {
+                "credentialId": {
                     "type": "string"
                 }
             }
@@ -8701,6 +8863,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "subject": {
+                    "type": "string"
+                }
+            }
+        },
+        "users.KOSyncCredential": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "lastUsedAt": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }

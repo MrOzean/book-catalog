@@ -1439,11 +1439,13 @@ version
 
 ### 19.7 KOSync
 
-- KOReader → web преимущественно передаёт процент;
-- точный xpointer не становится web locator;
-- web → KOSync не является полным двусторонним sync.
+Реализован встроенный сервер **KOSync v1** по `/kosync` (M5 KOReader, без внешнего koreader-sync-server и Redis; детали протокола и настройки — [docs/agents/kosync.md](docs/agents/kosync.md)):
 
-В системе требуется отдельный mapping между KOReader progress и общим ReaderLocator, либо честное документирование ограничений.
+- позиции KOSync хранятся отдельно от веб-прогресса в `kosync_progress` (users.sqlite) по паре `(user_id, document)` с безусловным LWW по серверному `timestamp` (секунды), как того требует протокол: `progress` (xpointer CRe или номер страницы строкой) round-trip'ится нетронутым для других KOReader-устройств;
+- вход по `x-auth-user`/`x-auth-key` — отдельные отзываемые пароли устройств (`kosync_credentials`), хранится Argon2id-хэш от MD5-ключа клиента;
+- файл каталога сопоставляется с документом KOReader по дайджесту **отдаваемых вариантов** в таблице `media_file_digests` (partialMD5 исходного нормализованного файла и сконвертированного FB2 для txt/md, плюс MD5 имени для режима checksum=filename). Дайджесты наполняются и горячо при скачивании файла (с перехвата байтов полного HTTP-ответа, без повторного чтения диска), и фоновым `library.enrich` для уже имеющихся файлов;
+- **KOReader → web** — передаёт процент (`percentage` → `fraction`): `PutProgress` записывает локатор `{"type":"fraction","fraction":...}` (xpointer лишь служебно), поэтому работают штатные HLC LWW, автостатусы, `sync_journal` и SSE, а веб-читалка восстанавливает позицию через `goToFraction`. Точный xpointer не становится web CFI locator;
+- **web → KOSync** не является полным двусторонним sync: из веб-прогресса в KOSync передаётся только точный номер страницы для постраничных локаторов (`type: "page"`, 1-based строка). Для CFI-книг сохранённый в KOSync xpointer из веба намеренно не перезаписывается — KOReader при pull прыгает по `progress` (xpointer), а не по `percentage`.
 
 ---
 

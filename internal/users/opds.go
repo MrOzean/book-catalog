@@ -70,27 +70,33 @@ var (
 // validateOPDSPassword применяет выбранную политику к паролю OPDS.
 // Пароль сверяется с логином: использование логина как пароля запрещено.
 func validateOPDSPassword(policy OPDSPasswordPolicy, login, password string) error {
+	return validateClientPassword(policy, login, password, "OPDS")
+}
+
+// validateClientPassword — общая проверка политики для отзываемых паролей
+// внешних клиентов (OPDS, KOSync); label используется в тексте ошибок.
+func validateClientPassword(policy OPDSPasswordPolicy, login, password, label string) error {
 	if policy == "" {
 		policy = OPDSPasswordPolicyStandard
 	}
 	length := utf8.RuneCountInString(password)
 	if length == 0 {
-		return ValidationError("OPDS password is required")
+		return ValidationError(label + " password is required")
 	}
 	if length > 128 {
-		return ValidationError("OPDS password must be at most 128 characters")
+		return ValidationError(label + " password must be at most 128 characters")
 	}
 	if policy == OPDSPasswordPolicyOff {
 		return nil
 	}
 	if policy == OPDSPasswordPolicyStrict && length < 12 {
-		return ValidationError("OPDS password must be at least 12 characters")
+		return ValidationError(label + " password must be at least 12 characters")
 	}
 	if length < 8 {
-		return ValidationError("OPDS password must be at least 8 characters")
+		return ValidationError(label + " password must be at least 8 characters")
 	}
 	if strings.EqualFold(strings.TrimSpace(password), strings.TrimSpace(login)) {
-		return ValidationError("OPDS password must not match login")
+		return ValidationError(label + " password must not match login")
 	}
 	if policy == OPDSPasswordPolicyStrict {
 		var upper, lower, digit, symbol bool
@@ -113,7 +119,7 @@ func validateOPDSPassword(policy OPDSPasswordPolicy, login, password string) err
 			}
 		}
 		if classes < 3 {
-			return ValidationError("OPDS password must contain at least three character classes")
+			return ValidationError(label + " password must contain at least three character classes")
 		}
 	}
 	return nil

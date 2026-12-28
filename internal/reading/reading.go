@@ -326,12 +326,14 @@ type StatusUsers struct {
 // Service — доменная логика личных данных чтения: валидация входа,
 // серверное время, нотификация поискового индекса об изменениях read_marks.
 type Service struct {
-	store       Store
-	shelves     shelfStore
-	annotations AnnotationStore
-	notifier    ReadChangeNotifier
-	sessionGap  time.Duration
-	now         func() time.Time
+	store            Store
+	shelves          shelfStore
+	kosync           kosyncProgressStore
+	annotations      AnnotationStore
+	notifier         ReadChangeNotifier
+	progressListener func(ctx context.Context, userID uuid.UUID, progress Progress)
+	sessionGap       time.Duration
+	now              func() time.Time
 }
 
 // NewService создаёт сервис чтения. notifier может быть nil (тесты,
@@ -341,9 +343,11 @@ func NewService(store Store, annotations AnnotationStore, notifier ReadChangeNot
 		sessionGap = DefaultSessionGap
 	}
 	shelves, _ := store.(shelfStore)
+	ks, _ := store.(kosyncProgressStore)
 	return &Service{
 		store:       store,
 		shelves:     shelves,
+		kosync:      ks,
 		annotations: annotations,
 		notifier:    notifier,
 		sessionGap:  sessionGap,
@@ -400,6 +404,9 @@ func (service *Service) PutProgress(ctx context.Context, userID uuid.UUID, input
 	// поэтому поисковый документ обновляется даже без изменения read_marks.
 	if result.Applied {
 		service.notifyReadChange(ctx, input.PublicationID)
+		if service.progressListener != nil {
+			service.progressListener(ctx, userID, result.Progress)
+		}
 	}
 	return result.Progress, result.Applied, nil
 }

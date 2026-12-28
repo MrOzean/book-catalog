@@ -42,12 +42,13 @@ type ExternalIdentity struct {
 
 // Service — сценарии работы с пользователями и сессиями.
 type Service struct {
-	store              Store
-	logger             *slog.Logger
-	now                func() time.Time
-	sessionTTL         time.Duration
-	hasUsers           atomic.Bool
-	opdsPasswordPolicy OPDSPasswordPolicy
+	store                Store
+	logger               *slog.Logger
+	now                  func() time.Time
+	sessionTTL           time.Duration
+	hasUsers             atomic.Bool
+	opdsPasswordPolicy   OPDSPasswordPolicy
+	kosyncPasswordPolicy OPDSPasswordPolicy
 }
 
 // NewService создаёт сервис пользователей. Некорректный (<= 0) sessionTTL

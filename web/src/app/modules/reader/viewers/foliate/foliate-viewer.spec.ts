@@ -30,6 +30,7 @@ describe('FoliateViewer', () => {
       goRight: vi.fn(),
       scrollBy: vi.fn(),
       goTo: vi.fn(),
+      goToTextFraction: vi.fn(async () => undefined),
       historyBack: vi.fn(),
       historyForward: vi.fn(),
       goToFraction: vi.fn(),
@@ -72,6 +73,13 @@ describe('FoliateViewer', () => {
 
     await viewer.init(toLocator('/6/2'));
     expect(engine.init).toHaveBeenCalledWith('/6/2');
+
+    // Мост KOSync: локатор по доле без CFI позиционирует по текстовой доле.
+    await viewer.init({ type: 'fraction', fraction: 0.37, source: 'kosync' });
+    expect(engine.init).toHaveBeenLastCalledWith(null);
+    expect(engine.goToTextFraction).toHaveBeenCalledWith(0.37);
+    viewer.goToLocator({ type: 'fraction', fraction: 0.62 });
+    expect(engine.goToTextFraction).toHaveBeenLastCalledWith(0.62);
 
     const range = {} as Range;
     const doc = document.implementation.createHTMLDocument('section');

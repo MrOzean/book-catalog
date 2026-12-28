@@ -28,6 +28,7 @@ type fakeRepository struct {
 	archiveFiles      map[string][]catalog.EnrichFile
 	plainFiles        []catalog.EnrichFile
 	hashUpdates       []catalog.MediaFileHashUpdate
+	digestUpdates     []catalog.MediaFileDigestBatch
 	annotationUpdates []catalog.PublicationAnnotationUpdate
 	// rejectWrites имитирует гонку с импортом: записи отклоняются гардой.
 	rejectWrites bool
@@ -69,6 +70,16 @@ func (repository *fakeRepository) SetMediaFileHashes(_ context.Context, updates 
 	}
 	repository.hashUpdates = append(repository.hashUpdates, updates...)
 	return len(updates), nil
+}
+
+func (repository *fakeRepository) SetMediaFileDigests(_ context.Context, batches []catalog.MediaFileDigestBatch) (int, error) {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if repository.rejectWrites {
+		return 0, nil
+	}
+	repository.digestUpdates = append(repository.digestUpdates, batches...)
+	return len(batches), nil
 }
 
 func (repository *fakeRepository) SetPublicationAnnotations(_ context.Context, updates []catalog.PublicationAnnotationUpdate) (int, error) {

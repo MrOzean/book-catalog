@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
@@ -118,11 +118,12 @@ export class ShelvesPanel {
         this.selectionChange.emit({ id: canonical, replace: true });
       }
     });
-    this.sync.onDidApply((event) => {
+    const unsubscribeSync = this.sync.onDidApply((event) => {
       if (event.entityType === 'shelf' || event.entityType === 'shelfItem') {
         void this.reload();
       }
     });
+    inject(DestroyRef).onDestroy(unsubscribeSync);
   }
 
   private async reload(): Promise<void> {

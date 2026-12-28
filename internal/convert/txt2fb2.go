@@ -11,6 +11,7 @@ package convert
 
 import (
 	"bytes"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -24,6 +25,20 @@ const maxTitleRunes = 100
 // консервативный: сомнительные строки остаются обычными абзацами, ложное
 // разбиение на главы ломает оглавление и прогресс.
 var chapterPrefixes = []string{"глава", "часть", "пролог", "эпилог", "chapter", "part"}
+
+// BookTitleFromFileName выводит заголовок книги из имени файла: без
+// расширения, подчёркивания заменяются пробелами (как titleFromFileName
+// сканера). Используется и HTTP-выдачей конвертированного FB2, и индексацией
+// дайджестов — иначе заголовок в <book-title> разошёлся бы и дайджесты не
+// совпали бы.
+func BookTitleFromFileName(name string) string {
+	title := strings.TrimSpace(strings.TrimSuffix(name, path.Ext(name)))
+	title = strings.ReplaceAll(title, "_", " ")
+	if title == "" {
+		return name
+	}
+	return title
+}
 
 // TXTToFB2 конвертирует TXT-книгу в FB2. title — заголовок книги (обычно
 // из имени файла). У TXT нет разметки, поэтому главы выделяются

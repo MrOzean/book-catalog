@@ -17,6 +17,7 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ApiError } from '@app/api/generated/core/ApiError';
 import type { users_Identity } from '@app/api/generated/models/users_Identity';
+import type { users_KOSyncCredential } from '@app/api/generated/models/users_KOSyncCredential';
 import type { users_OPDSCredential } from '@app/api/generated/models/users_OPDSCredential';
 import type { users_User } from '@app/api/generated/models/users_User';
 import { AuthService } from '@app/api/generated/services/AuthService';
@@ -132,6 +133,16 @@ export class ProfilePage {
   protected readonly opdsQrVersion = signal<'v1' | 'v2' | null>(null);
   private readonly opdsPasswordInput = viewChild<PasswordInput>('opdsPasswordInput');
 
+  /** KOSync (KOReader) включён на сервере и пароли устройств. */
+  protected readonly kosyncEnabled = signal(false);
+  protected readonly kosyncPolicy = signal('standard');
+  protected readonly kosyncCredentials = signal<users_KOSyncCredential[]>([]);
+  protected kosyncName = '';
+  protected kosyncPassword = '';
+  protected readonly kosyncSaving = signal(false);
+  protected readonly kosyncError = signal('');
+  private readonly kosyncPasswordInput = viewChild<PasswordInput>('kosyncPasswordInput');
+
   constructor() {
     this.displayName = this.user()?.displayName ?? '';
     this.authService.getApiV1AuthMethods().subscribe({
@@ -139,8 +150,15 @@ export class ProfilePage {
         this.oidcEnabled.set(methods.oidc === true);
         this.opdsEnabled.set(methods.opds === true);
         this.opdsPolicy.set(methods.opdsPasswordPolicy || 'standard');
-        if (methods.opds === true && this.user() && this.user()!.id !== '00000000-0000-0000-0000-000000000000') {
-          this.loadOPDSCredentials();
+        this.kosyncEnabled.set(methods.kosync === true);
+        this.kosyncPolicy.set(methods.kosyncPasswordPolicy || 'standard');
+        if (this.user() && this.user()!.id !== '00000000-0000-0000-0000-000000000000') {
+          if (methods.opds === true) {
+            this.loadOPDSCredentials();
+          }
+          if (methods.kosync === true) {
+            this.loadKOSyncCredentials();
+          }
         }
       },
       error: () => {
@@ -441,6 +459,112 @@ export class ProfilePage {
       }
     }
     return this.transloco.translate('profile.opdsCreateFailed');
+  }
+
+  /** Адрес сервера KOSync без завершающего слэша (KOReader сам допишет пути). */
+  protected kosyncAddress(): string {
+    const url = new URL('/kosync', window.location.origin);
+    if (url.hostname === 'localhost') {
+      url.hostname = '127.0.0.1';
+    }
+    return url.toString().replace(/\/$/, '');
+  }
+
+  protected async copyKOSyncAddress(): Promise<void> {
+    const copied = await copyToClipboard(this.kosyncAddress());
+    if (copied) {
+      this.message.success(this.transloco.translate('common.copied'));
+    } else {
+      this.message.error(this.transloco.translate('common.copyFailed'));
+    }
+  }
+
+  protected generateKOSyncPassword(): void {
+    this.kosyncPassword = generateOPDSPassword(this.kosyncPolicy());
+    this.kosyncError.set('');
+    this.kosyncPasswordInput()?.show();
+  }
+
+  protected generateKOSyncPassphrase(): void {
+    this.kosyncPassword = generateOPDSPassphrase(this.kosyncPolicy());
+    this.kosyncError.set('');
+    this.kosyncPasswordInput()?.show();
+  }
+
+  protected kosyncPolicyHintKey(): string {
+    switch (this.kosyncPolicy()) {
+      case 'strict':
+        return 'profile.opdsPolicyStrictHint';
+      case 'off':
+        return 'profile.kosyncPolicyOffHint';
+      default:
+        return 'profile.opdsPolicyHint';
+    }
+  }
+
+  private loadKOSyncCredentials(): void {
+    this.authService.getApiV1ProfileKosyncCredentials().subscribe({
+      next: (response) => {
+        this.kosyncCredentials.set(response['items'] ?? []);
+      },
+      error: () => {
+        this.kosyncCredentials.set([]);
+      }
+    });
+  }
+
+  protected createKOSyncCredential(): void {
+    const name = this.kosyncName.trim();
+    if (!name || !this.kosyncPassword || this.kosyncSaving()) {
+      return;
+    }
+    this.kosyncSaving.set(true);
+    this.kosyncError.set('');
+    this.authService
+      .postApiV1ProfileKosyncCredentials({ request: { name, password: this.kosyncPassword } })
+      .subscribe({
+        next: (credential) => {
+          this.kosyncSaving.set(false);
+          this.kosyncName = '';
+          this.kosyncPassword = '';
+          this.kosyncCredentials.update((items) => [...items, credential]);
+          this.message.success(this.transloco.translate('profile.kosyncCreated'));
+        },
+        error: (err: unknown) => {
+          this.kosyncSaving.set(false);
+          this.kosyncError.set(this.describeKOSyncError(err));
+        }
+      });
+  }
+
+  protected revokeKOSyncCredential(credential: users_KOSyncCredential): void {
+    if (!credential.id) {
+      return;
+    }
+    this.authService
+      .postApiV1ProfileKosyncCredentialsDelete({ request: { credentialId: credential.id } })
+      .subscribe({
+        next: () => {
+          this.kosyncCredentials.update((items) => items.filter((item) => item.id !== credential.id));
+          this.message.success(this.transloco.translate('profile.kosyncRevoked'));
+        },
+        error: () => {
+          this.message.error(this.transloco.translate('profile.kosyncRevokeFailed'));
+        }
+      });
+  }
+
+  private describeKOSyncError(err: unknown): string {
+    if (err instanceof ApiError) {
+      const message = (err.body as { error?: string } | undefined)?.error ?? '';
+      if (message.includes('already taken') || message.includes('too many')) {
+        return message;
+      }
+      if (message.includes('KOSync password') || message.includes('credential name')) {
+        return message;
+      }
+    }
+    return this.transloco.translate('profile.kosyncCreateFailed');
   }
 
   /** Серверные 400 различаем по тексту ошибки и переводим на язык UI. */

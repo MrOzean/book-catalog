@@ -40,6 +40,38 @@ import { ReadingRowCard } from '../reading-row/reading-row';
 const PAGE_SIZE = 20;
 /** Запас сентинела ленты до нижней кромки: догрузка начинается заранее. */
 const SENTINEL_ROOT_MARGIN_PX = 400;
+/** Дебаунс живого обновления по входящему sync (прогресс KOReader/других вкладок). */
+export const LIVE_REFRESH_DEBOUNCE_MS = 2500;
+/** Порог скролла, ниже которого новые строки не подсовываем сверху (не сдвигаем чтение). */
+const NEAR_TOP_SCROLL_PX = 300;
+
+/**
+ * Слияние свежей первой порции сервера с уже показанной бесконечной лентой:
+ * известные строки заменяются по key на своём месте (порядок и прокрутка не
+ * прыгают); новые строки добавляются сверху только у верха страницы.
+ */
+export function mergeLiveReadingRows(
+  current: readonly ReadingRow[],
+  incoming: readonly ReadingRow[],
+  allowPrepend: boolean
+): ReadingRow[] {
+  const incomingByKey = new Map(incoming.map((row) => [row.key, row]));
+  const currentKeys = new Set(current.map((row) => row.key));
+  let updated = false;
+  const merged = current.map((row) => {
+    const fresh = incomingByKey.get(row.key);
+    if (!fresh) {
+      return row;
+    }
+    updated = true;
+    return fresh;
+  });
+  const freshRows = allowPrepend ? incoming.filter((row) => !currentKeys.has(row.key)) : [];
+  if (!freshRows.length) {
+    return updated ? merged : [...current];
+  }
+  return [...freshRows, ...merged];
+}
 
 function shelfRow(item: httpserver_ReadingStatusShelfItem): ReadingRow | null {
   if (!item.publication) {
@@ -177,6 +209,8 @@ export class ReadingFeed {
   );
 
   private activeRequest?: Subscription;
+  private liveRequest?: Subscription;
+  private liveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private availabilitySeq = 0;
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
@@ -186,7 +220,23 @@ export class ReadingFeed {
 
   constructor() {
     void this.downloads.ready();
-    inject(DestroyRef).onDestroy(() => this.activeRequest?.unsubscribe());
+    inject(DestroyRef).onDestroy(() => {
+      this.activeRequest?.unsubscribe();
+      this.liveRequest?.unsubscribe();
+    });
+
+    // Живое обновление открытой ленты: KOSync/другое устройство пишет прогресс
+    // и статус → сервер шлёт SSE → SyncGateway делает pull → onDidApply.
+    const unsubscribeSync = this.sync.onDidApply((event) => {
+      if (event.entityType !== 'progress' && event.entityType !== 'status') {
+        return;
+      }
+      this.scheduleLiveRefresh();
+    });
+    inject(DestroyRef).onDestroy(() => {
+      unsubscribeSync();
+      this.clearLiveTimer();
+    });
 
     // Смена вкладки/страницы/поискового запроса в URL пересоздаёт порцию ленты.
     effect(() => {
@@ -264,6 +314,10 @@ export class ReadingFeed {
   }
 
   protected load(): void {
+    // Штатная загрузка сама тянет свежие данные с сервера — отложенный живой
+    // запрос уже не нужен.
+    this.clearLiveTimer();
+    this.liveRequest?.unsubscribe();
     this.activeRequest?.unsubscribe();
     this.loadingMore.set(false);
     this.moreError.set(false);
@@ -452,6 +506,67 @@ export class ReadingFeed {
         format: row.progressFormat ?? row.publication.file?.format ?? 'fb2'
       }))
       .filter((file) => !!file.fileId);
+  }
+
+  private clearLiveTimer(): void {
+    if (this.liveRefreshTimer !== null) {
+      clearTimeout(this.liveRefreshTimer);
+      this.liveRefreshTimer = null;
+    }
+  }
+
+  private scheduleLiveRefresh(): void {
+    if (!this.online()) {
+      return;
+    }
+    this.clearLiveTimer();
+    this.liveRefreshTimer = setTimeout(() => {
+      this.liveRefreshTimer = null;
+      this.quietRefresh();
+    }, LIVE_REFRESH_DEBOUNCE_MS);
+  }
+
+  /**
+   * Тихое обновление от сервера без включения скелетона loading, сброса
+   * курсоров/страниц бесконечной ленты и вмешательства в restore прокрутки.
+   * Параллельно сохраняет свежую первую страницу в офлайн-кэш (без поиска q).
+   */
+  private quietRefresh(): void {
+    if (!this.online() || this.loading() || this.loadingMore() || this.restoring) {
+      return;
+    }
+    this.liveRequest?.unsubscribe();
+    const tab = this.tab();
+    const query = this.query().trim();
+    const targetPage = this.infinite() ? 1 : this.page();
+    const onNext = (response: {
+      items?: (httpserver_ReadingStatusShelfItem | httpserver_ReadingHistoryItem)[];
+      total?: number;
+    }): void => {
+      const rows = (response.items ?? [])
+        .map((item) => ('event' in item ? historyRow(item) : shelfRow(item)))
+        .filter((row): row is ReadingRow => row !== null);
+      this.fromCache.set(false);
+      this.error.set(false);
+      this.total.set(response.total ?? this.total());
+      if (!this.infinite()) {
+        this.pageRows.set(rows);
+        this.accumulated.set(rows);
+      } else {
+        const nearTop =
+          typeof window === 'undefined' || window.scrollY < NEAR_TOP_SCROLL_PX;
+        this.accumulated.update((current) => mergeLiveReadingRows(current, rows, nearTop));
+      }
+      if (!query && targetPage === 1) {
+        void this.cache.save(this.userId(), tab, rows);
+      }
+    };
+    // Фоновый запрос: ошибка сети не должна стирать текущую ленту или включать error.
+    const onError = (): void => undefined;
+    this.liveRequest =
+      tab === 'history'
+        ? this.reading.history(targetPage, PAGE_SIZE, undefined).subscribe({ next: onNext, error: onError })
+        : this.reading.shelf(tab, targetPage, PAGE_SIZE, undefined, query || undefined).subscribe({ next: onNext, error: onError });
   }
 
   private fileIdOf(row: ReadingRow): string {

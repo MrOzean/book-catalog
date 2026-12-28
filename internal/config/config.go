@@ -140,6 +140,12 @@ type Config struct {
 	// OPDSPasswordPolicy — политика паролей именованных OPDS-паролей
 	// (BOOKCATALOG_OPDS_PASSWORD_POLICY: standard|strict|off).
 	OPDSPasswordPolicy users.OPDSPasswordPolicy
+	// KOSyncEnabled включает протокол KOSync v1 по /kosync* (BOOKCATALOG_KOSYNC_ENABLED,
+	// по умолчанию true); выключенный KOSync отвечает 404.
+	KOSyncEnabled bool
+	// KOSyncPasswordPolicy — политика паролей устройств KOSync
+	// (BOOKCATALOG_KOSYNC_PASSWORD_POLICY: standard|strict|off).
+	KOSyncPasswordPolicy users.OPDSPasswordPolicy
 	// PublicURL — внешний base URL сервера (BOOKCATALOG_PUBLIC_URL) для
 	// абсолютных ссылок в OPDS-лентах за reverse proxy; пустой — из запроса.
 	PublicURL string
@@ -196,6 +202,8 @@ func load(getenv func(string) string) (Config, error) {
 		ReadingSessionGap:       reading.DefaultSessionGap,
 		OPDSEnabled:             true,
 		OPDSPasswordPolicy:      users.OPDSPasswordPolicyStandard,
+		KOSyncEnabled:           true,
+		KOSyncPasswordPolicy:    users.OPDSPasswordPolicyStandard,
 	}
 
 	if value := getenv("BOOKCATALOG_HTTP_PORT"); value != "" {
@@ -330,6 +338,20 @@ func load(getenv func(string) string) (Config, error) {
 		}
 		cfg.OPDSPasswordPolicy = policy
 	}
+	if value := getenv("BOOKCATALOG_KOSYNC_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("BOOKCATALOG_KOSYNC_ENABLED must be a boolean")
+		}
+		cfg.KOSyncEnabled = enabled
+	}
+	if value := getenv("BOOKCATALOG_KOSYNC_PASSWORD_POLICY"); value != "" {
+		policy, err := users.ParseOPDSPasswordPolicy(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("BOOKCATALOG_KOSYNC_PASSWORD_POLICY must be \"standard\", \"strict\" or \"off\"")
+		}
+		cfg.KOSyncPasswordPolicy = policy
+	}
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(getenv("BOOKCATALOG_PUBLIC_URL")), "/")
 
 	if value := getenv("BOOKCATALOG_MAINTENANCE_ENABLED"); value != "" {
@@ -411,6 +433,8 @@ func load(getenv func(string) string) (Config, error) {
 		"auth_mode", cfg.AuthMode,
 		"opds_enabled", cfg.OPDSEnabled,
 		"opds_password_policy", string(cfg.OPDSPasswordPolicy),
+		"kosync_enabled", cfg.KOSyncEnabled,
+		"kosync_password_policy", string(cfg.KOSyncPasswordPolicy),
 		"public_url_set", cfg.PublicURL != "",
 		"session_ttl", cfg.SessionTTL,
 		"oidc_enabled", cfg.OIDC.Issuer != "",

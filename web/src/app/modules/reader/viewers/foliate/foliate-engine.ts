@@ -12,7 +12,7 @@ import type {
   ReaderSectionInfo
 } from '../../reader-contract';
 import { DEFAULT_HIGHLIGHT_COLOR } from '../../annotation-types';
-import { cfiSectionFraction } from './cfi-progress';
+import { cfiSectionFraction, rangeAtCharFraction } from './cfi-progress';
 import { createDocumentMatcher } from './foliate-search';
 import { Overlayer } from '../../vendor/foliate-js/overlayer.js';
 import type {
@@ -31,6 +31,15 @@ import type {
  * show-annotation и клик не открывает попап пользовательской аннотации.
  */
 const SEARCH_OVERLAY_PREFIX = 'foliate-search:';
+
+function lastPositiveIndex(sizes: number[]): number {
+  for (let i = sizes.length - 1; i >= 0; i--) {
+    if (sizes[i] > 0) {
+      return i;
+    }
+  }
+  return 0;
+}
 
 interface SearchOverlayerApi {
   add(
@@ -292,6 +301,46 @@ export class FoliateEngine {
 
   goToFraction(fraction: number): void {
     void this.view?.goToFraction(fraction);
+  }
+
+  /**
+   * Переход по доле текста книги (шкала fractionOfCFI: вес раздела + доля
+   * символов текста раздела). Используется для восстановления позиции из
+   * моста KOSync: в отличие от goToFraction пагинатора (доля скроллируемых
+   * пикселей) находит точный текстовый символ через Range-якорь и ставит его
+   * к началу экрана. Историю переходов не трогает.
+   */
+  async goToTextFraction(fraction: number): Promise<void> {
+    const view = this.view;
+    if (!view || !Number.isFinite(fraction)) {
+      return;
+    }
+    const clamped = Math.min(1, Math.max(0, fraction));
+    const { sizes, totalSize } = this.sectionWeights();
+    let index = -1;
+    let within = 0;
+    let remaining = clamped * totalSize;
+    for (let i = 0; i < sizes.length; i++) {
+      const size = sizes[i];
+      if (size <= 0) {
+        continue;
+      }
+      index = i;
+      if (remaining <= size || i === lastPositiveIndex(sizes)) {
+        within = Math.min(1, Math.max(0, remaining / size));
+        break;
+      }
+      remaining -= size;
+    }
+    if (index < 0) {
+      await view.goToFraction(clamped);
+      return;
+    }
+
+    const renderer = view.renderer as unknown as {
+      goTo(target: { index: number; anchor: (doc: Document) => Range }): Promise<unknown>;
+    };
+    await renderer.goTo({ index, anchor: (doc: Document) => rangeAtCharFraction(doc, within) });
   }
 
   /** CFI текущей позиции чтения (null — книга ещё не открыта). */

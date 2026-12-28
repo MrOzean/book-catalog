@@ -94,6 +94,49 @@ async function collect(iterable: AsyncIterable<ReaderSearchEvent>): Promise<Read
   return events;
 }
 
+describe('FoliateEngine.goToTextFraction', () => {
+  it('jumps to a character range by text weight, not scrollable pixels', async () => {
+    const doc = makeDoc('<p>' + 'а'.repeat(300) + '</p>');
+    const totalChars = doc.documentElement.textContent!.length;
+    const charOffsetOf = (range: Range): number => {
+      const before = doc.createRange();
+      before.selectNodeContents(doc.documentElement);
+      before.setEnd(range.startContainer, range.startOffset);
+      return before.toString().length;
+    };
+    const goTo = vi.fn();
+    const view = {
+      book: {
+        sections: [{ size: 100 }, { size: 300 }, { size: 500, linear: 'no' }]
+      },
+      goToFraction: vi.fn(async () => undefined),
+      renderer: { goTo }
+    };
+    const engine = new FoliateEngine();
+    (engine as unknown as { view: unknown }).view = view;
+
+    // fraction=0.5 от веса 400 = 200: раздел 0 (вес 100) пройден целиком,
+    // в разделе 1 остаёмся на доле 100/300 от текста (100-й символ из 300).
+    await engine.goToTextFraction(0.5);
+    expect(goTo).toHaveBeenCalledTimes(1);
+    const call0 = goTo.mock.calls[0]![0] as { index: number; anchor: (d: Document) => Range };
+    expect(call0.index).toBe(1);
+    const expectedOffset = Math.floor((100 / 300) * totalChars);
+    expect(charOffsetOf(call0.anchor(doc))).toBe(expectedOffset);
+
+    // Границы 0 и 1 не падают и ведут на границы разделов с весом (без linear=no).
+    await engine.goToTextFraction(0);
+    const callStart = goTo.mock.calls[1]![0] as { index: number; anchor: (d: Document) => Range };
+    expect(callStart.index).toBe(0);
+    expect(charOffsetOf(callStart.anchor(doc))).toBe(0);
+
+    await engine.goToTextFraction(1);
+    const callEnd = goTo.mock.calls[2]![0] as { index: number; anchor: (d: Document) => Range };
+    expect(callEnd.index).toBe(1);
+    expect(charOffsetOf(callEnd.anchor(doc))).toBe(totalChars);
+  });
+});
+
 describe('FoliateEngine search', () => {
   it('searches all sections progressively and yields locators with snippets', async () => {
     const engine = new FoliateEngine();

@@ -24,9 +24,14 @@ import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { ViewStateService } from '@app/services/navigation/view-state.service';
 import { ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import {
+  LIVE_REFRESH_DEBOUNCE_MS,
   ReadingFeed,
-  filterReadingRowsByQuery
+  filterReadingRowsByQuery,
+  mergeLiveReadingRows
 } from '../../components/reading-feed/reading-feed';
+import type { ReadingRow } from '@app/services/reading/reading-cache.service';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import type { SyncApplyEvent } from '@app/services/sync/sync-types';
 import { ReadingPage, parseReadingQuery, readingQueryToParams } from './reading';
 import { ReadingPrefs } from '../../reading-prefs';
 
@@ -763,5 +768,105 @@ describe('ReadingPage', () => {
     fixture.detectChanges();
     expect(feed.rows()).toHaveLength(0);
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('reading.emptySearch');
+  });
+
+  it('refreshes history quietly and debounces incoming progress sync events', async () => {
+    await setup({ tab: 'history' });
+    const listeners = new Set<(event: SyncApplyEvent) => void>();
+    const syncGateway = TestBed.inject(SyncGateway);
+    vi.spyOn(syncGateway, 'onDidApply').mockImplementation((fn: (event: SyncApplyEvent) => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    });
+    const fixture = TestBed.createComponent(ReadingPage);
+    fixture.detectChanges();
+    await tick();
+
+    const initialItem = {
+      event: { id: 'e1', fileId: 'file-1', endFraction: 0.4, updatedAt: '2026-12-03T20:00:00Z' },
+      publication: { id: 'pub-1', title: 'Первая', file: { id: 'file-1', format: 'fb2' } }
+    };
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/history')).flush({
+      items: [initialItem],
+      total: 1
+    });
+    await tick();
+    fixture.detectChanges();
+    http.match((r) => r.url.startsWith('/api/v1/publications/cover')).forEach((r) => r.flush(new Blob([])));
+
+    const feed = feedOf(fixture) as unknown as {
+      loading: () => boolean;
+      rows: () => ReadingRow[];
+    };
+    expect(feed.rows()[0]?.sessionFraction).toBe(0.4);
+
+    const emit = (entityType: string): void => {
+      const event = { userId: 'user-1', entityType, entityId: 'file-1', operation: 'upsert' } as SyncApplyEvent;
+      for (const fn of listeners) {
+        fn(event);
+      }
+    };
+
+    vi.useFakeTimers();
+    emit('progress');
+    emit('status');
+    emit('progress');
+    await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEBOUNCE_MS - 50);
+    http.expectNone((r) => r.url.startsWith('/api/v1/reading/history'));
+    await vi.advanceTimersByTimeAsync(100);
+    vi.useRealTimers();
+    await tick();
+
+    const quietReq = http.expectOne((r) => r.url.startsWith('/api/v1/reading/history'));
+    // Во время тихого обновления скелетон loading не включается.
+    expect(feed.loading()).toBe(false);
+    quietReq.flush({
+      items: [
+        {
+          event: { id: 'e2', fileId: 'file-2', endFraction: 0.1, updatedAt: '2026-12-04T09:00:00Z' },
+          publication: { id: 'pub-2', title: 'Новая сессия', file: { id: 'file-2', format: 'fb2' } }
+        },
+        { ...initialItem, event: { ...initialItem.event, endFraction: 0.62 } }
+      ],
+      total: 2
+    });
+    await tick();
+    fixture.detectChanges();
+    http.match((r) => r.url.startsWith('/api/v1/publications/cover')).forEach((r) => r.flush(new Blob([])));
+
+    expect(feed.rows().map((row) => row.key)).toEqual(['h:e2', 'h:e1']);
+    expect(feed.rows()[1]?.sessionFraction).toBe(0.62);
+    expect(feed.loading()).toBe(false);
+
+    // Чужие сущности (например, аннотация) историю не перезапрашивают.
+    vi.useFakeTimers();
+    emit('annotation');
+    await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEBOUNCE_MS + 100);
+    vi.useRealTimers();
+    await tick();
+    http.expectNone((r) => r.url.startsWith('/api/v1/reading/history'));
+
+    // Отписка при разрушении страницы.
+    expect(listeners.size).toBe(1);
+    fixture.destroy();
+    expect(listeners.size).toBe(0);
+  });
+});
+
+describe('mergeLiveReadingRows', () => {
+  const row = (key: string, fraction?: number): ReadingRow =>
+    ({ key, fraction, status: 'reading', publication: { id: key, title: key } }) as ReadingRow;
+
+  it('updates existing rows in place and prepends new ones only when allowed', () => {
+    const current = [row('a', 0.1), row('b', 0.2)];
+    const incoming = [row('c', 0.3), row('b', 0.9)];
+
+    const top = mergeLiveReadingRows(current, incoming, true);
+    expect(top.map((r) => r.key)).toEqual(['c', 'a', 'b']);
+    expect(top[2]?.fraction).toBe(0.9);
+
+    const deep = mergeLiveReadingRows(current, incoming, false);
+    expect(deep.map((r) => r.key)).toEqual(['a', 'b']);
+    expect(deep[1]?.fraction).toBe(0.9);
   });
 });

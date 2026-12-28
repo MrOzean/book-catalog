@@ -1124,6 +1124,22 @@
     "opdsPolicyHint": "Password requirements: at least 8 characters and not equal to the login.",
     "opdsPolicyStrictHint": "Password requirements: at least 12 characters and three character classes (lowercase, uppercase, digits, symbols).",
     "opdsPolicyOffHint": "OPDS password policy is disabled: any non-empty password is allowed.",
+    "kosyncTitle": "Sync with KOReader",
+    "kosyncHint": "Reading positions from KOReader will appear here. To download books to your device, connect the OPDS catalog in the card above as well.",
+    "kosyncOpenModeHint": "Enter the address below as a custom server in KOReader's reading progress sync settings. At sign-in use any username and password — for example, open and open (empty fields are rejected by the app).",
+    "kosyncAddressLabel": "Server address",
+    "kosyncFieldsHint": "In KOReader's reading progress sync settings choose Custom server and paste this address. When signing in, enter your username and one of the passwords below.",
+    "kosyncCredentials": "Device passwords",
+    "kosyncNone": "No KOSync device passwords yet.",
+    "kosyncNameLabel": "Device name",
+    "kosyncPasswordLabel": "Device password",
+    "kosyncCreate": "Create device password",
+    "kosyncCreated": "KOSync device password created.",
+    "kosyncCreateFailed": "Failed to create KOSync device password.",
+    "kosyncRevokeConfirm": "Revoke this device password?",
+    "kosyncRevoked": "KOSync device password revoked.",
+    "kosyncRevokeFailed": "Failed to revoke KOSync device password.",
+    "kosyncPolicyOffHint": "KOSync password policy is disabled: any non-empty password is allowed.",
     "openModeHint": "Sign-in is disabled (open mode), so the profile is unavailable. Create users to enable profiles."
   }
 }

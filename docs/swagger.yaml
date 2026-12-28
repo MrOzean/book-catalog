@@ -1068,6 +1068,10 @@ definitions:
     type: object
   httpserver.AuthMethodsResponse:
     properties:
+      kosync:
+        type: boolean
+      kosyncPasswordPolicy:
+        type: string
       oidc:
         type: boolean
       opds:
@@ -1096,6 +1100,13 @@ definitions:
       alias:
         type: string
       genreId:
+        type: string
+    type: object
+  httpserver.CreateKOSyncCredentialRequest:
+    properties:
+      name:
+        type: string
+      password:
         type: string
     type: object
   httpserver.CreateOPDSCredentialRequest:
@@ -1153,6 +1164,11 @@ definitions:
   httpserver.DeleteGenreRequest:
     properties:
       id:
+        type: string
+    type: object
+  httpserver.DeleteKOSyncCredentialRequest:
+    properties:
+      credentialId:
         type: string
     type: object
   httpserver.DeleteOPDSCredentialRequest:
@@ -1837,6 +1853,17 @@ definitions:
       issuer:
         type: string
       subject:
+        type: string
+    type: object
+  users.KOSyncCredential:
+    properties:
+      createdAt:
+        type: string
+      id:
+        type: string
+      lastUsedAt:
+        type: string
+      name:
         type: string
     type: object
   users.OPDSCredential:
@@ -3689,8 +3716,9 @@ paths:
       consumes:
       - application/json
       description: 'Ставит фоновую задачу library.enrich: досчитывает контентные хэши
-        файлов и аннотации публикаций одним проходом. Автоматически запускается после
-        каждого импорта. Прогресс и результат — через /api/v1/jobs.'
+        файлов, дайджесты KOSync (partial_md5/filename_md5) и аннотации публикаций
+        одним проходом. Автоматически запускается после каждого импорта. Прогресс
+        и результат — через /api/v1/jobs.'
       parameters:
       - description: UUID библиотеки
         in: body
@@ -4248,6 +4276,101 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Обновить профиль
+      tags:
+      - auth
+  /api/v1/profile/kosync-credentials:
+    get:
+      description: 'Возвращает именованные пароли устройств KOSync (KOReader) текущего
+        пользователя: id, имя, createdAt, lastUsedAt. Сам пароль не возвращается.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/users.KOSyncCredential'
+              type: array
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Пароли устройств KOSync
+      tags:
+      - auth
+    post:
+      consumes:
+      - application/json
+      description: Создаёт именованный отзываемый пароль устройства для KOReader KOSync
+        (в KOReader вводятся логин пользователя и этот пароль; KOReader сам передаёт
+        его MD5 в x-auth-key). Основной пароль аккаунта не используется. Действует
+        политика BOOKCATALOG_KOSYNC_PASSWORD_POLICY.
+      parameters:
+      - description: Имя устройства и пароль
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.CreateKOSyncCredentialRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/users.KOSyncCredential'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Создать пароль устройства KOSync
+      tags:
+      - auth
+  /api/v1/profile/kosync-credentials/delete:
+    post:
+      consumes:
+      - application/json
+      description: Отзывает именованный пароль устройства KOSync. После отзыва x-auth-key,
+        вычисленный от этого пароля, перестаёт приниматься.
+      parameters:
+      - description: UUID пароля KOSync
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.DeleteKOSyncCredentialRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Отозвать пароль устройства KOSync
       tags:
       - auth
   /api/v1/profile/oidc/unlink:

@@ -48,11 +48,19 @@ const OIDC_USER: users_User = {
 describe('ProfilePage', () => {
   async function setup(
     user: users_User | null = USER,
-    methods: { password?: boolean; oidc?: boolean; opds?: boolean; opdsPasswordPolicy?: string } = {
+    methods: {
+      password?: boolean;
+      oidc?: boolean;
+      opds?: boolean;
+      opdsPasswordPolicy?: string;
+      kosync?: boolean;
+      kosyncPasswordPolicy?: string;
+    } = {
       password: true,
       oidc: true
     },
-    credentials: Array<{ id: string; name: string; createdAt: string }> = []
+    credentials: Array<{ id: string; name: string; createdAt: string }> = [],
+    kosyncCredentials: Array<{ id: string; name: string; createdAt: string }> = []
   ) {
     OpenAPI.BASE = '';
 
@@ -94,6 +102,9 @@ describe('ProfilePage', () => {
     await tick();
     if (methods.opds && user && user.id !== '00000000-0000-0000-0000-000000000000') {
       http.expectOne('/api/v1/profile/opds-credentials').flush({ items: credentials });
+    }
+    if (methods.kosync && user && user.id !== '00000000-0000-0000-0000-000000000000') {
+      http.expectOne('/api/v1/profile/kosync-credentials').flush({ items: kosyncCredentials });
     }
     await fixture.whenStable();
     fixture.detectChanges();
@@ -315,6 +326,62 @@ describe('ProfilePage', () => {
     await tick();
     expect(page['opdsCredentials']().map((c) => c.name)).toEqual(['KOReader']);
     http.verify();
+  });
+
+  it('creates and revokes named KOSync device passwords', async () => {
+    const fixture = await setup(
+      USER,
+      { password: true, oidc: false, kosync: true, kosyncPasswordPolicy: 'standard' },
+      [],
+      [{ id: '22222222-2222-2222-2222-222222222222', name: 'Kindle Oasis', createdAt: '2026-11-01T10:00:00Z' }]
+    );
+    const http = TestBed.inject(HttpTestingController);
+    const page = fixture.componentInstance;
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(element.textContent).toContain('/kosync');
+    expect(element.textContent).toContain('Kindle Oasis');
+    expect(page['kosyncAddress']().endsWith('/')).toBe(false);
+
+    page['kosyncName'] = 'Kobo Clara';
+    page['kosyncPassword'] = 'kosync secret pass';
+    page['createKOSyncCredential']();
+    await tick();
+    const create = http.expectOne((r) => r.url === '/api/v1/profile/kosync-credentials' && r.method === 'POST');
+    expect(JSON.parse(create.request.body as string)).toEqual({ name: 'Kobo Clara', password: 'kosync secret pass' });
+    create.flush({ id: '33333333-3333-3333-3333-333333333333', name: 'Kobo Clara', createdAt: '2026-12-01T10:00:00Z' });
+    await tick();
+    expect(page['kosyncCredentials']().map((c) => c.name)).toEqual(['Kindle Oasis', 'Kobo Clara']);
+    expect(page['kosyncPassword']).toBe('');
+
+    page['revokeKOSyncCredential']({ id: '22222222-2222-2222-2222-222222222222', name: 'Kindle Oasis' });
+    await tick();
+    const revoke = http.expectOne((r) => r.url === '/api/v1/profile/kosync-credentials/delete' && r.method === 'POST');
+    expect(JSON.parse(revoke.request.body as string)).toEqual({ credentialId: '22222222-2222-2222-2222-222222222222' });
+    revoke.flush({ ok: true });
+    await tick();
+    expect(page['kosyncCredentials']().map((c) => c.name)).toEqual(['Kobo Clara']);
+    http.verify();
+  });
+
+  it('shows KOSync server address in open mode without password forms', async () => {
+    const fixture = await setup(
+      {
+        id: '00000000-0000-0000-0000-000000000000',
+        login: 'open-mode',
+        role: 'admin',
+        createdAt: '2026-11-01T10:00:00Z',
+        updatedAt: '2026-11-01T10:00:00Z'
+      },
+      { password: false, oidc: false, kosync: true }
+    );
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('profile.kosyncOpenModeHint');
+    expect(element.textContent).toContain('/kosync');
+    expect(element.textContent).not.toContain('profile.kosyncCredentials');
+    expect(element.querySelector('input[name="kosyncName"]')).toBeNull();
+    expect(element.querySelector('input[name="kosyncPassword"]')).toBeNull();
+    TestBed.inject(HttpTestingController).verify();
   });
 
   it('shows OPDS links and QR codes in open mode while hiding the password block', async () => {

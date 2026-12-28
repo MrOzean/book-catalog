@@ -1,6 +1,6 @@
 import type { catalog_ComicManifest } from '@app/api/generated/models/catalog_ComicManifest';
 import type { catalog_ComicPage } from '@app/api/generated/models/catalog_ComicPage';
-import type { ReaderLocator } from '@app/services/reading/reader-locator';
+import { fractionFromLocator, type ReaderLocator } from '@app/services/reading/reader-locator';
 
 import { DEFAULT_READER_COMIC, type ReaderComicPrefs, type ReaderPrefs } from '../../reader-prefs';
 import type {
@@ -200,7 +200,16 @@ export class ComicViewer implements ReaderViewer {
 
   async init(initial: ReaderLocator | null): Promise<void> {
     const saved = this.pageOfLocator(initial);
-    this.goToPage(saved ?? 0, false);
+    if (saved !== null) {
+      this.goToPage(saved, false);
+      return;
+    }
+    const fraction = fractionFromLocator(initial);
+    if (fraction !== null && this.totalPages > 0) {
+      this.goToPage(Math.min(this.totalPages - 1, Math.floor(fraction * this.totalPages)), false);
+      return;
+    }
+    this.goToPage(0, false);
   }
 
   setPreferences(prefs: ReaderPrefs): void {
@@ -282,6 +291,11 @@ export class ComicViewer implements ReaderViewer {
     const page = this.pageOfLocator(locator);
     if (page !== null) {
       this.goToPage(page);
+      return;
+    }
+    const fraction = fractionFromLocator(locator);
+    if (fraction !== null) {
+      this.goToFraction(fraction);
     }
   }
 

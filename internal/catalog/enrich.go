@@ -17,6 +17,9 @@ type EnrichFile struct {
 	MediaFile
 	// NeedHash — у файла пустой media_files.hash.
 	NeedHash bool
+	// NeedDigests — у файла ещё нет свежих дайджестов отдаваемых вариантов в
+	// media_file_digests (для сопоставления документа KOSync с каталогом).
+	NeedDigests bool
 	// NeedAnnotation — публикация ещё не проверена на аннотацию
 	// (annotation_checked = 0) и формат разбираемый (fb2/epub).
 	NeedAnnotation bool

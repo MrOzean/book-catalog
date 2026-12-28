@@ -123,6 +123,8 @@ curl http://127.0.0.1:8080/api/v1/health
 | `BOOKCATALOG_AUTH_MODE` | `auto` | `auto` — открыто, пока нет пользователей; `open` — всегда открыто; `required` — всегда требовать вход |
 | `BOOKCATALOG_OPDS_ENABLED` | `true` | Включает OPDS 1.2 (`/opds`); `false` отдаёт 404 на всё `/opds*` |
 | `BOOKCATALOG_OPDS_PASSWORD_POLICY` | `standard` | Политика именованных OPDS-паролей: `standard` (8–128 символов, не равен логину), `strict` (≥12 и ≥3 класса символов), `off` (любой непустой ≤128) |
+| `BOOKCATALOG_KOSYNC_ENABLED` | `true` | Включает сервер KOSync v1 для KOReader (`/kosync`); `false` отдаёт 404 на всё `/kosync*` |
+| `BOOKCATALOG_KOSYNC_PASSWORD_POLICY` | `standard` | Политика паролей устройств KOSync: `standard`, `strict`, `off` (те же уровни, что у OPDS) |
 | `BOOKCATALOG_PUBLIC_URL` | — | Внешний URL сервера для абсолютных ссылок OPDS за reverse proxy, например `https://books.example.com` |
 | `BOOKCATALOG_DEFAULT_LANGUAGE` | `ru` | Язык сервера и OPDS-навигации по умолчанию (`ru`/`en`), если клиент не передал поддерживаемый `Accept-Language`; неподдерживаемое значение — ошибка старта |
 | `BOOKCATALOG_ADMIN_USERNAME` / `BOOKCATALOG_ADMIN_PASSWORD` | — | Bootstrap admin: создаётся при первом старте, если пользователей ещё нет |

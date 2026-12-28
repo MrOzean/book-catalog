@@ -24,10 +24,19 @@ import (
 // незачем, а так условие видно целиком).
 const annotationExtractableFormats = "('fb2', 'epub')"
 
-// enrichNeededCondition — условие «файлу нужно обогащение»: нет хэша
-// или публикация не проверена на аннотацию (для разбираемых форматов).
+// servedDigestsMissingCondition — для файла ещё нет свежего дайджеста
+// отдаваемого файла ('partial') с текущими size/mtime в media_file_digests.
+const servedDigestsMissingCondition = `
+	NOT EXISTS (
+		SELECT 1 FROM media_file_digests d
+		WHERE d.file_id = f.id AND d.kind = 'partial' AND d.size = f.size AND d.mtime = f.mtime
+	)`
+
+// enrichNeededCondition — условие «файлу нужно обогащение»: нет хэша,
+// нет свежего дайджеста KOSync или публикация не проверена на аннотацию
+// (для разбираемых форматов).
 const enrichNeededCondition = `
-	(f.hash = '' OR (p.annotation_checked = 0 AND f.format IN ` + annotationExtractableFormats + `))`
+	(f.hash = '' OR ` + servedDigestsMissingCondition + ` OR (p.annotation_checked = 0 AND f.format IN ` + annotationExtractableFormats + `))`
 
 // ListArchivesMissingEnrich возвращает архивы библиотеки, в которых
 // остались доступные файлы, требующие обогащения (порядок — по пути
@@ -75,6 +84,7 @@ func (store *PublicationStore) ListEnrichFilesInArchive(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT f.id, f.publication_id, f.inner_path, f.format, f.size, f.mtime, f.hash,
 			(f.hash = '') AS need_hash,
+			(`+servedDigestsMissingCondition+`) AS need_digests,
 			(p.annotation_checked = 0 AND f.format IN `+annotationExtractableFormats+`) AS need_annotation
 		FROM media_files f
 		JOIN publications p ON p.id = f.publication_id
@@ -104,6 +114,7 @@ func (store *PublicationStore) ListPlainEnrichFiles(
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT f.id, f.publication_id, f.relative_path, f.format, f.size, f.mtime, f.hash,
 			(f.hash = '') AS need_hash,
+			(`+servedDigestsMissingCondition+`) AS need_digests,
 			(p.annotation_checked = 0 AND f.format IN `+annotationExtractableFormats+`) AS need_annotation
 		FROM media_files f
 		JOIN publications p ON p.id = f.publication_id
@@ -270,11 +281,12 @@ func scanEnrichFiles(
 			entryPath      string
 			mtime          int64
 			needHash       int
+			needDigests    int
 			needAnnotation int
 		)
 		if err := rows.Scan(
 			&idRaw, &pubIDRaw, &entryPath, &file.Format, &file.Size, &mtime,
-			&file.Hash, &needHash, &needAnnotation,
+			&file.Hash, &needHash, &needDigests, &needAnnotation,
 		); err != nil {
 			return nil, fmt.Errorf("scan media file missing enrich: %w", err)
 		}
@@ -288,6 +300,7 @@ func scanEnrichFiles(
 		assignPath(&file, entryPath)
 		file.Mtime = time.Unix(mtime, 0).UTC()
 		file.NeedHash = needHash != 0
+		file.NeedDigests = needDigests != 0
 		file.NeedAnnotation = needAnnotation != 0
 		files = append(files, file)
 	}

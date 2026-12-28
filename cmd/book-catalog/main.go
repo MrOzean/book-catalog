@@ -34,6 +34,7 @@ import (
 	"bookcatalog/internal/httpserver"
 	"bookcatalog/internal/iolimit"
 	"bookcatalog/internal/jobs"
+	"bookcatalog/internal/kosync"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/opds"
@@ -382,6 +383,7 @@ func run() error {
 	userStore := userssqlite.NewStore(databases.Users)
 	userService := users.NewService(userStore, logger, cfg.SessionTTL)
 	userService.SetOPDSPasswordPolicy(cfg.OPDSPasswordPolicy)
+	userService.SetKOSyncPasswordPolicy(cfg.KOSyncPasswordPolicy)
 	if err := userService.LoadHasUsers(context.Background()); err != nil {
 		return fmt.Errorf("check users: %w", err)
 	}
@@ -422,6 +424,13 @@ func run() error {
 	readingStore.SetChangeNotifier(syncService.Notify)
 	userStore.SetChangeNotifier(syncService.Notify)
 
+	// KOSync (M5 KOReader): сервер KOSync v1 внутри основного процесса без
+	// внешнего koreader-sync-server и Redis. Нативные позиции KOSync хранятся
+	// в users.sqlite; мост с веб-прогрессом — по partialMD5 (дайджесты
+	// досчитывает library.enrich в общем потоке чтения).
+	kosyncBridge := kosync.NewBridge(publicationStore, readingStateService, logger)
+	readingStateService.SetProgressListener(kosyncBridge.HandleWebProgress)
+
 	// Фоновое обогащение файлов библиотеки одним проходом: контентные хэши
 	// (второй слой идентичности личных данных: перепривязка после
 	// переименования файла) + аннотации из метаданных книг (записи INPX
@@ -435,6 +444,7 @@ func run() error {
 		cfg.EnrichArchiveWorkers,
 		cpulimit.New(cfg.BackgroundMaxCPUPercent),
 	)
+	enrichService.SetContentOpener(contentService)
 
 	var oidcClient *oidc.Client
 	if cfg.OIDC.Issuer != "" {
@@ -509,6 +519,9 @@ func run() error {
 			OPDS:                 opdsService,
 			OPDSEnabled:          cfg.OPDSEnabled,
 			OPDSPasswordPolicy:   cfg.OPDSPasswordPolicy,
+			KOSync:               kosyncBridge,
+			KOSyncEnabled:        cfg.KOSyncEnabled,
+			KOSyncPasswordPolicy: cfg.KOSyncPasswordPolicy,
 			PublicURL:            cfg.PublicURL,
 			Jobs:                 jobsManager,
 			Readiness:            readersReadiness{databases: databases},

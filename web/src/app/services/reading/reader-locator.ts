@@ -40,3 +40,28 @@ export function cfiFromLocator(locator: unknown): string | null {
   const cfi = locator['cfi'];
   return typeof cfi === 'string' && cfi.length > 0 ? cfi : null;
 }
+
+/**
+ * Локатор позиции по доле книги (0..1). Используется мостом KOSync
+ * (KOReader → web): xpointer CRe не переводится в CFI, а процент известен
+ * точно. Viewers восстанавливают его через goToFraction.
+ */
+export function fractionLocator(fraction: number): ReaderLocator {
+  const clamped = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+  return { type: 'fraction', fraction: clamped };
+}
+
+/**
+ * Достаёт клампнутую долю [0, 1] из локатора типа 'fraction'. Для остальных
+ * типов (cfi, page и т.п.) возвращает null — их обрабатывают свои viewers.
+ */
+export function fractionFromLocator(locator: unknown): number | null {
+  if (!isReaderLocator(locator) || locator.type !== 'fraction') {
+    return null;
+  }
+  const fraction = locator['fraction'];
+  if (typeof fraction !== 'number' || !Number.isFinite(fraction)) {
+    return null;
+  }
+  return Math.min(1, Math.max(0, fraction));
+}

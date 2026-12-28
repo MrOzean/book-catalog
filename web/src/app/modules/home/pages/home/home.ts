@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -21,12 +21,15 @@ import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { readerLink } from '@app/modules/reader/readable-formats';
 import { Cover } from '@app/ui/cover/cover';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 
 const RECENT_PAGE_SIZE = 12;
 const CONTINUE_PAGE_SIZE = 12;
+/** Дебаунс живого обновления «Продолжить чтение» при входящем sync прогресса. */
+export const CONTINUE_LIVE_DEBOUNCE_MS = 2500;
 
 /**
  * Главная — дашборд: свежие поступления каталога и компактный список
@@ -62,6 +65,8 @@ export class HomePage {
   private readonly cache = inject(ReadingCacheService);
   private readonly downloads = inject(DownloadManager);
   private readonly authStore = inject(AuthStore);
+  private readonly sync = inject(SyncGateway);
+  private continueRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly online = this.network.online;
 
@@ -83,6 +88,27 @@ export class HomePage {
 
   constructor() {
     void this.downloads.ready();
+
+    const unsubscribeSync = this.sync.onDidApply((event) => {
+      if ((event.entityType !== 'progress' && event.entityType !== 'status') || !this.reading.enabled()) {
+        return;
+      }
+      if (this.continueRefreshTimer !== null) {
+        clearTimeout(this.continueRefreshTimer);
+      }
+      this.continueRefreshTimer = setTimeout(() => {
+        this.continueRefreshTimer = null;
+        if (this.online()) {
+          this.loadContinue(true);
+        }
+      }, CONTINUE_LIVE_DEBOUNCE_MS);
+    });
+    inject(DestroyRef).onDestroy(() => {
+      unsubscribeSync();
+      if (this.continueRefreshTimer !== null) {
+        clearTimeout(this.continueRefreshTimer);
+      }
+    });
 
     effect(() => {
       const online = this.online();
@@ -117,12 +143,16 @@ export class HomePage {
     });
   }
 
-  protected loadContinue(): void {
+  protected loadContinue(quiet = false): void {
     if (!this.online()) {
-      void this.loadContinueFromCache();
+      if (!quiet) {
+        void this.loadContinueFromCache();
+      }
       return;
     }
-    this.continueLoading.set(true);
+    if (!quiet) {
+      this.continueLoading.set(true);
+    }
     this.continueError.set(false);
     this.reading.continueReading(1, CONTINUE_PAGE_SIZE).subscribe({
       next: (response) => {
@@ -142,7 +172,9 @@ export class HomePage {
         void this.cache.save(this.authStore.user()?.id ?? '', 'continue', rows);
       },
       error: () => {
-        void this.loadContinueFromCache();
+        if (!quiet) {
+          void this.loadContinueFromCache();
+        }
       }
     });
   }

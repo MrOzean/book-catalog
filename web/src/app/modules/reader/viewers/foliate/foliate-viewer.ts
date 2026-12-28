@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 
-import { cfiFromLocator, toLocator } from '@app/services/reading/reader-locator';
+import { cfiFromLocator, fractionFromLocator, toLocator } from '@app/services/reading/reader-locator';
 import { throwReaderIfAborted } from '../../reader-contract';
 import type { ReaderLocator } from '@app/services/reading/reader-locator';
 import { metadataText } from './book-metadata';
@@ -132,7 +132,16 @@ export class FoliateViewer implements ReaderViewer {
   }
 
   async init(initial: ReaderLocator | null): Promise<void> {
-    await this.engine.init(cfiFromLocator(initial));
+    const cfi = cfiFromLocator(initial);
+    const fraction = fractionFromLocator(initial);
+    if (!cfi && fraction !== null) {
+      // Локатор по доле текста (мост KOSync): открываем движок и переходим
+      // на точный текстовый символ с этой долей, а не на пиксель скролла.
+      await this.engine.init(null);
+      await this.engine.goToTextFraction(fraction);
+      return;
+    }
+    await this.engine.init(cfi);
   }
 
   setPreferences(prefs: ReaderPrefs): void {
@@ -171,6 +180,11 @@ export class FoliateViewer implements ReaderViewer {
     const cfi = cfiFromLocator(locator);
     if (cfi) {
       this.engine.goTo(cfi);
+      return;
+    }
+    const fraction = fractionFromLocator(locator);
+    if (fraction !== null) {
+      void this.engine.goToTextFraction(fraction);
     }
   }
 

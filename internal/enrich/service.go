@@ -48,7 +48,10 @@ import (
 	"bookcatalog/internal/archives"
 	"bookcatalog/internal/catalog"
 	"bookcatalog/internal/catalog/metadata"
+	"bookcatalog/internal/content"
+	"bookcatalog/internal/convert"
 	"bookcatalog/internal/cpulimit"
+	"bookcatalog/internal/kosync"
 )
 
 // HashPrefix — префикс алгоритма в сохранённом хэше: смена алгоритма в
@@ -86,6 +89,7 @@ type Repository interface {
 	ListPlainEnrichFiles(ctx context.Context, libraryID uuid.UUID, afterID uuid.UUID, limit int) ([]catalog.EnrichFile, error)
 	CountEnrichFiles(ctx context.Context, libraryID uuid.UUID) (int64, error)
 	SetMediaFileHashes(ctx context.Context, updates []catalog.MediaFileHashUpdate) (int, error)
+	SetMediaFileDigests(ctx context.Context, batches []catalog.MediaFileDigestBatch) (int, error)
 	SetPublicationAnnotations(ctx context.Context, updates []catalog.PublicationAnnotationUpdate) (int, error)
 }
 
@@ -98,6 +102,8 @@ type LibraryRepository interface {
 type Result struct {
 	// Hashed — файлов, для которых хэш вычислен и записан.
 	Hashed int `json:"hashed"`
+	// Digested — файлов, для которых вычислен и записан partialMD5 для KOSync.
+	Digested int `json:"digested"`
 	// Annotated — публикаций, для которых аннотация извлечена (включая
 	// «аннотации в файле нет» — запись помечается проверенной).
 	Annotated int `json:"annotated"`
@@ -127,6 +133,22 @@ type Service struct {
 	// воркеры притормаживают, когда процесс выбирает бюджет процессора.
 	// nil — без ограничения.
 	throttle *cpulimit.Monitor
+	// opener открывает файл тем же путём, что и HTTP-выдача (content.Service):
+	// нужен только для редких nested-обёрток, где байты в архиве отличаются от
+	// отдаваемых. nil в тестах — nested-файлы остаются для следующего прогона.
+	opener BookFileOpener
+}
+
+// BookFileOpener открывает нормализованный отдаваемый файл (реализация —
+// content.Service.OpenFile).
+type BookFileOpener interface {
+	OpenFile(ctx context.Context, fileID uuid.UUID, format string) (content.File, error)
+}
+
+// SetContentOpener подключает открыватель отдаваемых файлов для расчёта
+// дайджестов nested-файлов по реальным отдаваемым байтам.
+func (service *Service) SetContentOpener(opener BookFileOpener) {
+	service.opener = opener
 }
 
 // NewService создаёт сервис обогащения; workers < 1 приводится к 1,
@@ -142,6 +164,7 @@ func NewService(files Repository, libraries LibraryRepository, workers int, thro
 type runState struct {
 	processed atomic.Int64
 	hashed    atomic.Int64
+	digested  atomic.Int64
 	annotated atomic.Int64
 	failed    atomic.Int64
 	bytes     atomic.Int64
@@ -182,6 +205,7 @@ func (service *Service) EnrichLibrary(ctx context.Context, libraryID uuid.UUID, 
 
 	result := Result{
 		Hashed:    int(state.hashed.Load()),
+		Digested:  int(state.digested.Load()),
 		Annotated: int(state.annotated.Load()),
 		Failed:    int(state.failed.Load()),
 		Bytes:     state.bytes.Load(),
@@ -193,6 +217,7 @@ func (service *Service) EnrichLibrary(ctx context.Context, libraryID uuid.UUID, 
 	logger().InfoContext(ctx, "library enriched",
 		"library_id", libraryID,
 		"hashed", result.Hashed,
+		"digested", result.Digested,
 		"annotated", result.Annotated,
 		"failed", result.Failed,
 		"bytes", result.Bytes,
@@ -490,9 +515,33 @@ func (service *Service) enrichOne(
 	}
 
 	hasher := xxhash.New()
+	writers := []io.Writer{hasher}
+	var partialSampler *kosync.PartialMD5Sampler
+	var txtBuf *cappedBuffer
+	// «Двойная упаковка» (fb2/epub внутри zip/gzip/7z/rar-обёртки) — единственный
+	// случай, когда OpenFile отдаёт не те байты, что лежат в записи архива.
+	var isNestedWrapper bool
+	input := reader
+	if file.NeedDigests {
+		// partialMD5 дайджеста для KOSync собирается в том же проходе потока.
+		partialSampler = kosync.NewPartialMD5Sampler()
+		writers = append(writers, partialSampler)
+		if file.Format == "txt" || file.Format == "md" {
+			// Для txt/md сервер дополнительно отдаёт сконвертированный FB2
+			// (?convert=fb2) — буферизуем вход до лимита конвертера, чтобы
+			// посчитать дайджест и этого варианта без повторного чтения.
+			txtBuf = &cappedBuffer{limit: convert.MaxInputBytes}
+			writers = append(writers, txtBuf)
+		}
+		buffered := bufio.NewReaderSize(reader, 4096)
+		head, _ := buffered.Peek(sniffLen)
+		isNestedWrapper = isNestedContainer(archives.DetectFormatHeader(head), file.Format)
+		input = buffered
+	}
+	hashSink := io.MultiWriter(writers...)
 	wantAnnotation := file.NeedAnnotation && isAnnotationExtractable(file.Format)
 
-	readBytes, annotation, err := readAndExtract(reader, hasher, file.Format, wantAnnotation)
+	readBytes, annotation, err := readAndExtract(input, hashSink, file.Format, wantAnnotation)
 	state.bytes.Add(readBytes)
 	if err != nil {
 		logger().WarnContext(ctx, "enrich file failed",
@@ -517,6 +566,39 @@ func (service *Service) enrichOne(
 			ExpectedMtime: file.Mtime,
 		})
 	}
+	if file.NeedDigests {
+		if isNestedWrapper {
+			// Отдача распакует обёртку в OpenFile — partialMD5 должен считаться
+			// уже от распакованных байтов, а не от zip/gzip-обёртки. Файлов таких
+			// немного, читаем через штатный OpenFile (один на файл, без цикла по
+			// всему архиву).
+			service.appendOpenedFileDigests(ctx, file, collector)
+		} else {
+			items := []catalog.MediaFileDigestItem{
+				{Kind: catalog.DigestKindPartial, Digest: partialSampler.Hex()},
+				{Kind: catalog.DigestKindFilename, Digest: kosync.FilenameMD5(location)},
+			}
+			if txtBuf != nil && !txtBuf.exceeded {
+				baseName := path.Base(strings.ReplaceAll(location, "\\", "/"))
+				converted, convErr := convertServedFB2(file.Format, txtBuf.buf.Bytes(), baseName)
+				if convErr != nil {
+					logger().DebugContext(ctx, "enrich converted FB2 digest skipped", "file", location, "error", convErr)
+				} else {
+					if fb2Partial, perr := kosync.PartialMD5(bytes.NewReader(converted)); perr == nil {
+						items = append(items, catalog.MediaFileDigestItem{Kind: catalog.DigestKindPartialFB2, Digest: fb2Partial})
+					}
+					fb2Name := strings.TrimSuffix(baseName, path.Ext(baseName)) + ".fb2"
+					items = append(items, catalog.MediaFileDigestItem{Kind: catalog.DigestKindFilenameFB2, Digest: kosync.FilenameMD5(fb2Name)})
+				}
+			}
+			collector.digestUpdates = append(collector.digestUpdates, catalog.MediaFileDigestBatch{
+				FileID:        file.ID,
+				ExpectedSize:  file.Size,
+				ExpectedMtime: file.Mtime,
+				Items:         items,
+			})
+		}
+	}
 	if wantAnnotation && annotation.err == nil {
 		collector.annotationUpdates = append(collector.annotationUpdates, catalog.PublicationAnnotationUpdate{
 			PublicationID: file.PublicationID,
@@ -527,6 +609,80 @@ func (service *Service) enrichOne(
 		})
 	}
 	state.processed.Add(1)
+}
+
+// convertServedFB2 повторяет точную конвертацию HTTP-слоя (?convert=fb2):
+// тот же детерминированный конвертер и тот же заголовок из имени файла.
+func convertServedFB2(format string, data []byte, baseName string) ([]byte, error) {
+	title := convert.BookTitleFromFileName(baseName)
+	switch format {
+	case "txt":
+		return convert.TXTToFB2(data, title)
+	case "md":
+		return convert.MDToFB2(data, title)
+	default:
+		return nil, fmt.Errorf("unsupported conversion format %q", format)
+	}
+}
+
+// appendOpenedFileDigests считает дайджесты файла через content.OpenFile
+// (ровно те байты, которые клиент скачивает) для nested-обёрток. При ReaderAt
+// partialMD5 читает максимум 12 КиБ точечными чтениями. При ошибке батч не
+// пишется — следующий прогон повторит файл.
+func (service *Service) appendOpenedFileDigests(ctx context.Context, file catalog.EnrichFile, collector *updateCollector) {
+	if service.opener == nil {
+		return
+	}
+	opened, err := service.opener.OpenFile(ctx, file.ID, "")
+	if err != nil {
+		logger().WarnContext(ctx, "enrich open served file for digest failed", "file_id", file.ID, "error", err)
+		return
+	}
+	defer opened.Reader.Close()
+
+	var partial string
+	if opened.ReaderAt != nil {
+		partial, err = kosync.PartialMD5ReaderAt(opened.ReaderAt, opened.Size)
+	} else {
+		partial, err = kosync.PartialMD5(opened.Reader)
+	}
+	if err != nil {
+		logger().WarnContext(ctx, "enrich served partialMD5 failed", "file_id", file.ID, "error", err)
+		return
+	}
+	collector.digestUpdates = append(collector.digestUpdates, catalog.MediaFileDigestBatch{
+		FileID:        file.ID,
+		ExpectedSize:  file.Size,
+		ExpectedMtime: file.Mtime,
+		Items: []catalog.MediaFileDigestItem{
+			{Kind: catalog.DigestKindPartial, Digest: partial},
+			{Kind: catalog.DigestKindFilename, Digest: kosync.FilenameMD5(opened.Name)},
+		},
+	})
+}
+
+// cappedBuffer копит до limit+1 байт потока (для определения превышения
+// лимита конвертера), не нарушая общий счётчик прочитанных байтов.
+type cappedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	exceeded bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := b.limit + 1 - b.buf.Len()
+	if remaining <= 0 {
+		b.exceeded = true
+		return n, nil
+	}
+	if len(p) > remaining {
+		_, _ = b.buf.Write(p[:remaining])
+		b.exceeded = true
+	} else {
+		_, _ = b.buf.Write(p)
+	}
+	return n, nil
 }
 
 // extractedAnnotation — итог разбора аннотации одного файла.
@@ -836,11 +992,12 @@ func isAnnotationExtractable(format string) bool {
 // updateCollector копит батч обновлений одной порции (архив/пачка файлов).
 type updateCollector struct {
 	hashUpdates       []catalog.MediaFileHashUpdate
+	digestUpdates     []catalog.MediaFileDigestBatch
 	annotationUpdates []catalog.PublicationAnnotationUpdate
 }
 
-// flush пишет накопленное двумя транзакциями (хэши, аннотации) и
-// наращивает счётчики применённых записей.
+// flush пишет накопленное тремя транзакциями (хэши, дайджесты KOSync,
+// аннотации) и наращивает счётчики применённых записей.
 func (collector *updateCollector) flush(ctx context.Context, repository Repository, state *runState) error {
 	if len(collector.hashUpdates) > 0 {
 		applied, err := repository.SetMediaFileHashes(ctx, collector.hashUpdates)
@@ -849,6 +1006,14 @@ func (collector *updateCollector) flush(ctx context.Context, repository Reposito
 		}
 		state.hashed.Add(int64(applied))
 		collector.hashUpdates = nil
+	}
+	if len(collector.digestUpdates) > 0 {
+		applied, err := repository.SetMediaFileDigests(ctx, collector.digestUpdates)
+		if err != nil {
+			return err
+		}
+		state.digested.Add(int64(applied))
+		collector.digestUpdates = nil
 	}
 	if len(collector.annotationUpdates) > 0 {
 		applied, err := repository.SetPublicationAnnotations(ctx, collector.annotationUpdates)

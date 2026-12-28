@@ -71,6 +71,46 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.OPDSPasswordPolicy != "standard" {
 		t.Errorf("OPDSPasswordPolicy = %q, want standard", cfg.OPDSPasswordPolicy)
 	}
+	if !cfg.KOSyncEnabled {
+		t.Error("KOSyncEnabled = false, want true by default")
+	}
+	if cfg.KOSyncPasswordPolicy != "standard" {
+		t.Errorf("KOSyncPasswordPolicy = %q, want standard", cfg.KOSyncPasswordPolicy)
+	}
+}
+
+func TestLoadKOSyncConfig(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := load(func(name string) string {
+		switch name {
+		case "BOOKCATALOG_KOSYNC_ENABLED":
+			return "false"
+		case "BOOKCATALOG_KOSYNC_PASSWORD_POLICY":
+			return "off"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("load() error = %v", err)
+	}
+	if cfg.KOSyncEnabled || cfg.KOSyncPasswordPolicy != "off" {
+		t.Errorf("KOSync config = enabled %v policy %q, want false/off", cfg.KOSyncEnabled, cfg.KOSyncPasswordPolicy)
+	}
+	for _, env := range [2][2]string{
+		{"BOOKCATALOG_KOSYNC_ENABLED", "maybe"},
+		{"BOOKCATALOG_KOSYNC_PASSWORD_POLICY", "invalid"},
+	} {
+		if _, err := load(func(name string) string {
+			if name == env[0] {
+				return env[1]
+			}
+			return ""
+		}); err == nil {
+			t.Errorf("load() with invalid %s error = nil, want error", env[0])
+		}
+	}
 }
 
 func TestLoadOPDSConfig(t *testing.T) {

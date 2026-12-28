@@ -24,7 +24,9 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
                                работает (backend пишет под Nil UUID); сбои сети/404 не
                                пробрасываются (null/пусто), конфликты позиций решает
                                серверный LWW. Хелперы локатора: toLocator/cfiFromLocator
-                               ({type:'cfi',cfi}; неизвестный type → null) и pickFresher
+                               ({type:'cfi',cfi}; неизвестный type → null),
+                               fractionLocator/fractionFromLocator ({type:'fraction',fraction}
+                               для моста KOSync с KOReader, кламп [0,1]) и pickFresher
                                (LWW-выбор по updatedAt, при равенстве — серверная).
                                Списки (continue/shelf/history) отдают Observable как есть; `shelf` принимает опциональный `q` (поиск внутри полки на сервере);
                                page/pageSize-режим API (с total), cursor-режим — keyset

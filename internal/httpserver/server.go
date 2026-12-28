@@ -28,6 +28,7 @@ import (
 	"bookcatalog/internal/enrich"
 	"bookcatalog/internal/genres"
 	"bookcatalog/internal/jobs"
+	"bookcatalog/internal/kosync"
 	"bookcatalog/internal/maintenance"
 	"bookcatalog/internal/oidc"
 	"bookcatalog/internal/opds"
@@ -158,6 +159,11 @@ type Dependencies struct {
 	OPDS               *opds.Service
 	OPDSEnabled        bool
 	OPDSPasswordPolicy users.OPDSPasswordPolicy
+	// KOSync — мост протокола KOSync v1 (KOReader) с общим прогрессом чтения.
+	// nil или KOSyncEnabled=false отдаёт 404 на всё поддерево /kosync*.
+	KOSync               *kosync.Bridge
+	KOSyncEnabled        bool
+	KOSyncPasswordPolicy users.OPDSPasswordPolicy
 	// PublicURL — внешний базовый URL для абсолютных ссылок OPDS.
 	PublicURL       string
 	Jobs            *jobs.Manager
@@ -209,7 +215,7 @@ func New(logger *slog.Logger, deps Dependencies) *Server {
 // Handler возвращает корневой http.Handler со всеми middleware
 // (recoverPanics → logRequests → apiTimeout → mux).
 func (s *Server) Handler() http.Handler {
-	return s.recoverPanics(s.logRequests(s.apiTimeout(s.mux)))
+	return s.recoverPanics(s.logRequests(s.apiTimeout(normalizeKOSyncPath(s.mux))))
 }
 
 // streamingPaths — endpoint'ы с длительной потоковой отдачей или тяжёлым
@@ -295,6 +301,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/profile/opds-credentials", s.requireAuth(s.handleListOPDSCredentials))
 		s.mux.HandleFunc("POST /api/v1/profile/opds-credentials", s.requireAuth(s.handleCreateOPDSCredential))
 		s.mux.HandleFunc("POST /api/v1/profile/opds-credentials/delete", s.requireAuth(s.handleDeleteOPDSCredential))
+		s.mux.HandleFunc("GET /api/v1/profile/kosync-credentials", s.requireAuth(s.handleListKOSyncCredentials))
+		s.mux.HandleFunc("POST /api/v1/profile/kosync-credentials", s.requireAuth(s.handleCreateKOSyncCredential))
+		s.mux.HandleFunc("POST /api/v1/profile/kosync-credentials/delete", s.requireAuth(s.handleDeleteKOSyncCredential))
 		s.mux.HandleFunc("GET /api/v1/users", s.requireAdmin(s.handleListUsers))
 		s.mux.HandleFunc("POST /api/v1/users", s.requireAdmin(s.handleCreateUser))
 		s.mux.HandleFunc("POST /api/v1/users/password", s.requireAdmin(s.handleSetUserPassword))
@@ -409,6 +418,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/jobs/cancel", s.requireAdmin(s.handleCancelJob))
 	}
 	s.registerOPDSRoutes()
+	s.registerKOSyncRoutes()
 	if s.deps.UI != nil {
 		// Корневой маршрут обслуживает статические ресурсы и SPA fallback.
 		// Более специфичные API, healthcheck и Swagger маршруты имеют приоритет.
@@ -712,7 +722,7 @@ type EnrichLibraryRequest struct {
 // обработанные файлы выпадают из выборок.
 //
 //	@Summary		Обогатить файлы библиотеки (хэши + аннотации)
-//	@Description	Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.
+//	@Description	Ставит фоновую задачу library.enrich: досчитывает контентные хэши файлов, дайджесты KOSync (partial_md5/filename_md5) и аннотации публикаций одним проходом. Автоматически запускается после каждого импорта. Прогресс и результат — через /api/v1/jobs.
 //	@Tags			libraries
 //	@Accept			json
 //	@Produce		json
@@ -1010,6 +1020,10 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "convert supports only \"fb2\" and \"cbz\""})
 		return
 	}
+	capture := wrapFileDigestCapture(w, r)
+	w = capture
+	defer s.recordCapturedFileDigest(capture, fileID, convertTo)
+
 	if convertTo == "cbz" {
 		s.serveConvertedCBZ(w, r, fileID)
 		return
@@ -1159,15 +1173,10 @@ func (s *Server) serveConvertedFB2(w http.ResponseWriter, fileID uuid.UUID, file
 	}
 }
 
-// convertedBookTitle выводит заголовок книги из имени файла: без расширения,
-// подчёркивания заменяются пробелами (как titleFromFileName сканера).
+// convertedBookTitle — общий с индексацией дайджестов KOSync вывод заголовка
+// из имени файла (делегирует в convert, чтобы заголовок FB2 не разошёлся).
 func convertedBookTitle(name string) string {
-	title := strings.TrimSpace(strings.TrimSuffix(name, path.Ext(name)))
-	title = strings.ReplaceAll(title, "_", " ")
-	if title == "" {
-		return name
-	}
-	return title
+	return convert.BookTitleFromFileName(name)
 }
 
 // handleDownloadCover отдаёт обложку публикации: встроенную в FB2/EPUB или

@@ -307,6 +307,116 @@
     </ng-container>
   </nz-modal>
 
+  <!-- Карточка KOSync (KOReader): адрес встроенного сервера синхронизации
+       прогресса и отзываемые пароли устройств. В open mode без паролей. -->
+  @if (kosyncEnabled()) {
+    <nz-card class="profile__card" [nzTitle]="'profile.kosyncTitle' | transloco">
+      <div class="profile__methods-body">
+        <p class="profile__interface-hint">
+          {{ (isOpenMode() ? 'profile.kosyncOpenModeHint' : 'profile.kosyncHint') | transloco }}
+        </p>
+        <div class="profile__opds-address">
+          <div class="profile__opds-address-row">
+            <span class="profile__setting-label">{{ 'profile.kosyncAddressLabel' | transloco }}</span>
+            <div class="profile__opds-address-value">
+              <code>{{ kosyncAddress() }}</code>
+              <button
+                nz-button
+                nzType="text"
+                nzSize="small"
+                type="button"
+                [attr.aria-label]="'common.copy' | transloco"
+                [title]="'common.copy' | transloco"
+                (click)="copyKOSyncAddress()"
+              >
+                <span nz-icon nzType="copy"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        @if (!isOpenMode()) {
+          <p class="profile__interface-hint">{{ 'profile.kosyncFieldsHint' | transloco }}</p>
+        }
+
+        @if (!isOpenMode()) {
+          <section class="profile__method-group">
+            <h3>{{ 'profile.kosyncCredentials' | transloco }}</h3>
+            @if (kosyncCredentials().length) {
+              <ul class="profile__methods">
+                @for (credential of kosyncCredentials(); track credential.id) {
+                  <li class="profile__method">
+                    <span nz-icon nzType="key" class="profile__method-icon"></span>
+                    <span class="profile__method-name">
+                      <span>{{ credential.name }}</span>
+                      <span class="profile__subject">
+                        @if (credential.lastUsedAt) {
+                          {{ credential.lastUsedAt | bcDate: 'short' }}
+                        } @else {
+                          {{ 'profile.opdsNeverUsed' | transloco }}
+                        }
+                      </span>
+                    </span>
+                    <bc-confirm
+                      buttonType="text"
+                      size="small"
+                      [title]="'profile.kosyncRevokeConfirm' | transloco"
+                      (confirm)="revokeKOSyncCredential(credential)"
+                    >
+                      {{ 'profile.opdsRevoke' | transloco }}
+                    </bc-confirm>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="profile__method-empty">{{ 'profile.kosyncNone' | transloco }}</p>
+            }
+          </section>
+
+          <form class="profile__form" (ngSubmit)="createKOSyncCredential()">
+            @if (kosyncError()) {
+              <nz-alert nzType="error" nzShowIcon [nzMessage]="kosyncError()" />
+            }
+            <bc-input [label]="'profile.kosyncNameLabel' | transloco" [required]="true">
+              <input nz-input [(ngModel)]="kosyncName" name="kosyncName" maxlength="64" required placeholder=" " />
+            </bc-input>
+            <div class="profile__opds-password-row">
+              <bc-password-input
+                #kosyncPasswordInput
+                [label]="'profile.kosyncPasswordLabel' | transloco"
+                [required]="true"
+                name="kosyncPassword"
+                autocomplete="new-password"
+                [(ngModel)]="kosyncPassword"
+              />
+              <div class="profile__opds-generators">
+                <button nz-button nzType="default" type="button" (click)="generateKOSyncPassword()">
+                  <span nz-icon nzType="reload"></span>
+                  {{ 'profile.opdsGenerate' | transloco }}
+                </button>
+                <button nz-button nzType="default" type="button" (click)="generateKOSyncPassphrase()">
+                  <span nz-icon nzType="key"></span>
+                  {{ 'profile.opdsGeneratePhrase' | transloco }}
+                </button>
+              </div>
+            </div>
+            <p class="profile__interface-hint">{{ kosyncPolicyHintKey() | transloco }}</p>
+            <div class="profile__actions">
+              <button
+                nz-button
+                nzType="primary"
+                type="submit"
+                [nzLoading]="kosyncSaving()"
+                [disabled]="!kosyncName.trim() || !kosyncPassword"
+              >
+                {{ 'profile.kosyncCreate' | transloco }}
+              </button>
+            </div>
+          </form>
+        }
+      </div>
+    </nz-card>
+  }
+
   <!-- Настройки вида — per-device (localStorage), поэтому видны и в open mode.
        Исключение — язык: у авторизованного дополнительно сохраняется в профиль. -->
   <nz-card class="profile__card" [nzTitle]="'profile.interfaceTitle' | transloco">

@@ -8,15 +8,25 @@ import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { OpenAPI } from '@app/api/generated';
 import { AuthStore } from '@app/services/auth/auth-store';
-import { HomePage } from './home';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
+import type { SyncApplyEvent } from '@app/services/sync/sync-types';
+import { CONTINUE_LIVE_DEBOUNCE_MS, HomePage } from './home';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
 describe('HomePage', () => {
   let http: HttpTestingController;
+  let applyListeners: Set<(event: SyncApplyEvent) => void>;
 
   async function setup() {
     OpenAPI.BASE = '';
+    applyListeners = new Set();
+    const fakeSync = {
+      onDidApply: (listener: (event: SyncApplyEvent) => void) => {
+        applyListeners.add(listener);
+        return () => applyListeners.delete(listener);
+      }
+    };
     await TestBed.configureTestingModule({
       imports: [
         HomePage,
@@ -26,9 +36,22 @@ describe('HomePage', () => {
           translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
         })
       ],
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), provideNzIcons([])]
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzIcons([]),
+        { provide: SyncGateway, useValue: fakeSync }
+      ]
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
+  }
+
+  function emitApply(entityType: string): void {
+    const event = { userId: 'user-1', entityType, entityId: 'file-1', operation: 'upsert' } as SyncApplyEvent;
+    for (const listener of applyListeners) {
+      listener(event);
+    }
   }
 
   function authenticate(): void {
@@ -45,7 +68,70 @@ describe('HomePage', () => {
     await tick();
   }
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    vi.useRealTimers();
+    http.verify();
+  });
+
+  it('refreshes continue reading quietly after incoming progress sync', async () => {
+    await setup();
+    authenticate();
+    const fixture = TestBed.createComponent(HomePage);
+    fixture.detectChanges();
+    await flushBase();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/continue')).flush({
+      items: [
+        {
+          progress: { fileId: 'file-1', format: 'fb2', fraction: 0.42 },
+          publication: { id: 'pub-1', title: 'Война и мир', file: { id: 'file-1' } }
+        }
+      ],
+      total: 1
+    });
+    await tick();
+    fixture.detectChanges();
+    http.match((r) => r.url.startsWith('/api/v1/publications/cover')).forEach((r) => r.flush(new Blob([])));
+
+    const page = fixture.componentInstance as unknown as {
+      continueItems: () => Array<{ fraction?: number }>;
+      continueLoading: () => boolean;
+    };
+    expect(page.continueItems()[0]?.fraction).toBe(0.42);
+
+    // Три события подряд — один отложенный запрос, без скелетона загрузки.
+    vi.useFakeTimers();
+    emitApply('progress');
+    emitApply('status');
+    emitApply('progress');
+    await vi.advanceTimersByTimeAsync(CONTINUE_LIVE_DEBOUNCE_MS - 50);
+    http.expectNone((r) => r.url.startsWith('/api/v1/reading/continue'));
+    // Доводим таймер дебаунса до срабатывания.
+    await vi.advanceTimersByTimeAsync(100);
+    vi.useRealTimers();
+    await tick();
+
+    const quiet = http.expectOne((r) => r.url.startsWith('/api/v1/reading/continue'));
+    expect(page.continueLoading()).toBe(false);
+    quiet.flush({
+      items: [
+        {
+          progress: { fileId: 'file-1', format: 'fb2', fraction: 0.73 },
+          publication: { id: 'pub-1', title: 'Война и мир', file: { id: 'file-1' } }
+        }
+      ],
+      total: 1
+    });
+    await tick();
+    expect(page.continueItems()[0]?.fraction).toBe(0.73);
+
+    // Событие не про чтение — новых запросов не порождает.
+    vi.useFakeTimers();
+    emitApply('annotation');
+    await vi.advanceTimersByTimeAsync(CONTINUE_LIVE_DEBOUNCE_MS + 100);
+    vi.useRealTimers();
+    await tick();
+    http.expectNone((r) => r.url.startsWith('/api/v1/reading/continue'));
+  });
 
   it('hides the continue section for guests', async () => {
     await setup();

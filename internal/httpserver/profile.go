@@ -14,10 +14,12 @@ import (
 // показа формы входа, чтобы не рисовать кнопку OIDC и настройки OPDS  при выключенном
 // провайдере.
 type AuthMethodsResponse struct {
-	Password           bool   `json:"password"`
-	OIDC               bool   `json:"oidc"`
-	OPDS               bool   `json:"opds"`
-	OPDSPasswordPolicy string `json:"opdsPasswordPolicy,omitempty"`
+	Password             bool   `json:"password"`
+	OIDC                 bool   `json:"oidc"`
+	OPDS                 bool   `json:"opds"`
+	OPDSPasswordPolicy   string `json:"opdsPasswordPolicy,omitempty"`
+	KOSync               bool   `json:"kosync"`
+	KOSyncPasswordPolicy string `json:"kosyncPasswordPolicy,omitempty"`
 }
 
 // handleAuthMethods возвращает доступные способы аутентификации.
@@ -30,10 +32,12 @@ type AuthMethodsResponse struct {
 //	@Router			/api/v1/auth/methods [get]
 func (s *Server) handleAuthMethods(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, AuthMethodsResponse{
-		Password:           s.deps.Users != nil,
-		OIDC:               s.deps.OIDC != nil && s.deps.OIDC.Enabled(),
-		OPDS:               s.deps.OPDSEnabled,
-		OPDSPasswordPolicy: string(s.deps.OPDSPasswordPolicy),
+		Password:             s.deps.Users != nil,
+		OIDC:                 s.deps.OIDC != nil && s.deps.OIDC.Enabled(),
+		OPDS:                 s.deps.OPDSEnabled,
+		OPDSPasswordPolicy:   string(s.deps.OPDSPasswordPolicy),
+		KOSync:               s.deps.KOSyncEnabled && s.deps.KOSync != nil,
+		KOSyncPasswordPolicy: string(s.deps.KOSyncPasswordPolicy),
 	})
 }
 

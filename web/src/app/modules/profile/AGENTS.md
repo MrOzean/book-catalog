@@ -43,6 +43,22 @@
            63 бита энтропии; в strict фраза Capitalized + цифра для 3 классов)
            и отзыв через bc-confirm (POST …/delete); обычный пароль аккаунта
            для OPDS не используется;
+           карточка «Синхронизация с KOReader» (ключи kosync*, видна при
+           `methods.kosync=true`, включая open mode): встроенный сервер
+           синхронизации прогресса `/kosync` (URL без завершающего слэша, с
+           копированием через copyToClipboard; localhost подменяется на
+           127.0.0.1) и короткие бытовые подсказки без протокольного жаргона:
+           куда вставить адрес в KOReader и какой логин/пароль ввести
+           (в open mode — пример open/open, потому что форма KOReader не
+           принимает пустые поля; ограничения моста, дайджесты и «Обогатить
+           файлы» описаны только в docs/agents/kosync.md и README, в карточке
+           не выводятся). В open mode — только адрес и подсказка, блок
+           паролей скрыт и список не запрашивается. В закрытом режиме — отзываемые пароли устройств
+           (GET/POST /api/v1/profile/kosync-credentials, отзыв POST …/delete),
+           генераторы переиспользуют `generateOPDSPassword`/`generateOPDSPassphrase`
+           из modules/profile/opds.ts под политику `methods.kosyncPasswordPolicy`
+           (подсказки standard/strict общие с OPDS, для off — свой ключ
+           `profile.kosyncPolicyOffHint`), стили общие с OPDS-карточкой;
            смена пароля (POST /api/v1/profile/password, текущая сессия сохраняется,
            остальные завершаются); у OIDC-only (hasPassword=false) поле текущего
            пароля скрыто — первый пароль задаётся без него; серверные 400 мапятся

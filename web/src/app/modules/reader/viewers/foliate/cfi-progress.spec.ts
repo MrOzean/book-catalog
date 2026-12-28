@@ -1,4 +1,4 @@
-import { cfiSectionFraction } from './cfi-progress';
+import { cfiSectionFraction, rangeAtCharFraction } from './cfi-progress';
 import { fromRange } from '../../vendor/foliate-js/epubcfi.js';
 
 function docWithParagraphs(): Document {
@@ -38,5 +38,32 @@ describe('cfiSectionFraction', () => {
     const doc = docWithParagraphs();
     // Несуществующий индекс ребёнка — не должен выдавать 100%.
     expect(cfiSectionFraction(doc, 'epubcfi(/6/4!/99/99)')).toBeNull();
+  });
+});
+
+describe('rangeAtCharFraction', () => {
+  it('places the collapsed range at the exact character offset matching the fraction', () => {
+    const doc = docWithParagraphs();
+    const total = doc.documentElement.textContent!.length;
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const range = rangeAtCharFraction(doc, fraction);
+      const before = doc.createRange();
+      before.selectNodeContents(doc.documentElement);
+      before.setEnd(range.startContainer, range.startOffset);
+      const offset = before.toString().length;
+      expect(offset).toBe(Math.min(total, Math.floor(fraction * total)));
+      // Совместимость с прямой долей текста: вернули в ту же точку (±1 символ от floor).
+      const back = doc.createRange();
+      back.selectNodeContents(doc.documentElement);
+      back.setEnd(range.startContainer, range.startOffset);
+      expect(back.toString().length / total).toBeCloseTo(fraction, 1);
+    }
+  });
+
+  it('handles empty text documents and out-of-range fractions', () => {
+    const doc = new DOMParser().parseFromString('<html><body><img src="a.png"/></body></html>', 'text/html');
+    expect(() => rangeAtCharFraction(doc, 0.5).toString()).not.toThrow();
+    const pDoc = docWithParagraphs();
+    expect(rangeAtCharFraction(pDoc, -1).startOffset).toBe(0);
   });
 });

@@ -175,4 +175,12 @@ type Store interface {
 	CreateOPDSCredential(ctx context.Context, userID uuid.UUID, credential OPDSCredential, passwordHash string) error
 	DeleteOPDSCredential(ctx context.Context, userID, credentialID uuid.UUID) error
 	TouchOPDSCredential(ctx context.Context, userID, credentialID uuid.UUID, now time.Time) error
+
+	// Пароли устройств KOSync: хранят Argon2id-хэш от клиентского MD5-ключа.
+	ListKOSyncCredentials(ctx context.Context, userID uuid.UUID) ([]KOSyncCredential, error)
+	ListKOSyncCredentialSecrets(ctx context.Context, userID uuid.UUID) ([]KOSyncCredentialSecret, error)
+	CountKOSyncCredentials(ctx context.Context, userID uuid.UUID) (int64, error)
+	CreateKOSyncCredential(ctx context.Context, userID uuid.UUID, credential KOSyncCredential, keyHash string) error
+	DeleteKOSyncCredential(ctx context.Context, userID, credentialID uuid.UUID) error
+	TouchKOSyncCredential(ctx context.Context, userID, credentialID uuid.UUID, now time.Time) error
 }

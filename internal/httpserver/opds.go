@@ -561,6 +561,10 @@ func (s *Server) handleOPDSFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "convert currently supports only \"fb2\"", http.StatusBadRequest)
 		return
 	}
+	capture := wrapFileDigestCapture(w, r)
+	w = capture
+	defer s.recordCapturedFileDigest(capture, fileID, convertTo)
+
 	file, err := s.deps.Content.OpenFile(r.Context(), fileID, "")
 	if err != nil {
 		switch {
