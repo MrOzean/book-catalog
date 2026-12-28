@@ -1056,9 +1056,9 @@ Prepare(locator, targetCache)
 
 ### 16.1 Движки
 
-- **foliate-js — выбран и реализован** как общий engine для EPUB/FB2 (CBZ — с комиксами M5). Вендорится в `web/src/app/modules/reader/vendor/foliate-js` (npm-пакет публикует третья сторона — не использовать) с локальными патчами режима прокрутки (см. VENDORED.md): честный fraction/seek от прокручиваемого диапазона, `atStart`/`atEnd` в relocate, scrollBy без клампа. Проверен на реальных FB2/EPUB-коллекциях.
+- **foliate-js — выбран и реализован** как общий engine для EPUB/FB2 (CBZ — отдельным комикс-ридером, см. M6). Вендорится в `web/src/app/modules/reader/vendor/foliate-js` (npm-пакет публикует третья сторона — не использовать) с локальными патчами режима прокрутки (см. VENDORED.md): честный fraction/seek от прокручиваемого диапазона, `atStart`/`atEnd` в relocate, scrollBy без клампа. Проверен на реальных FB2/EPUB-коллекциях.
 - PDF.js для PDF — планируется (M2).
-- Специализированный ComicReader добавляется, если foliate-js не закроет требования комиксов (M5).
+- Специализированный ComicReader добавляется, если foliate-js не закроет требования комиксов (M6; сейчас комиксы читает отдельный ComicViewer).
 - Безопасный FB2-to-HTML fallback не понадобился: FB2 парсится foliate-js напрямую (включая CP1251 по XML-декларации).
 
 Реализация web-читалки (M2): файл открывается из OPFS-кэша либо скачивается потоково; позиции читалки (CFI + fraction) и настройки хранятся per-user/per-device в SignalDB/IndexedDB; сноски — попапом через foliate-js FootnoteHandler либо переходом (настройка); история переходов — `view.history` движка. Серверная сторона "личных данных чтения" реализована (M2): локальные позиции клиента ложатся на серверный прогресс без смены модели — семантика конфликтов в §19.6, идентичность в §9.5; интеграция клиента с серверным прогрессом и offline-sync — следующие шаги (M2/M3).
@@ -1067,7 +1067,7 @@ Prepare(locator, targetCache)
 
 ### 16.2 Что проверить в reader prototype
 
-Проверено на реальных файлах (M2): EPUB CSS и layout, CFI и восстановление позиции, FB2 footnotes/images, открытие из local Blob (OPFS-кэш). Остаётся: CBZ large pages (M5), Android memory и одинаковое поведение online/offline в PWA (M3).
+Проверено на реальных файлах (M2): EPUB CSS и layout, CFI и восстановление позиции, FB2 footnotes/images, открытие из local Blob (OPFS-кэш). Остаётся: CBZ large pages (M6 — реализовано отдельной комиксной читалкой), Android memory и одинаковое поведение online/offline в PWA (M3).
 
 ### 16.3 Общий Reader API
 

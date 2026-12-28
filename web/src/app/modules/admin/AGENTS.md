@@ -20,9 +20,20 @@
            аннотаций/вычисление хешей/очистка), удаление
            с подтверждением точным именем; components/generations/ и components/issues/ — секции на bc-data-table
            с серверной пагинацией (backend отдаёт total); эффект читает фильтры через
-           untracked, чтобы page() не сбрасывал сам себя; очистка через nz-popconfirm;
+           untracked, чтобы page() не сбрасывал сам себя; очистка через bc-confirm;
            issues фильтруется по поколению (кнопка «Ошибки» в строке поколения →
-           input generationId, чип в слоте [dataTableFilters]);
+           input generationId, чип в слоте [dataTableFilters]), по коду проблемы
+           (сводные кликабельные чипы codeCounts из byCode ответа — бэкенд считает
+           byCode без учёта фильтра code, поэтому чипы не пропадают при фильтрации;
+           повторный клик снимает фильтр) и по активному поколению (activeOnly
+           default true → active=true; при выбранном generationId отключается).
+           GET /api/v1/libraries/issues — только для админа; коды показываются
+           локализованными метками admin.issues.codeLabels.* с цветом тега по
+           серьёзности (issueCodeColor: red — ошибки чтения/архива/парсинга,
+           orange — дубли и конфликты, gold — пропущенный номер/неразобранное имя)
+           и подсказкой admin.issues.codeHints.*; очистка передаёт выбранный codes
+           и заблокирована при activeOnly без конкретного generationId (чтобы не
+           снести ошибки всех поколений, видя только активное);
            /admin/jobs — список задач с polling (setTimeout-цепочка только пока есть
            активные задачи, JOBS_POLL_INTERVAL_MS) и живыми счётчиками импорта
            (/libraries/import/status). Realtime в backend нет — только polling.

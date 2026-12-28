@@ -4,8 +4,10 @@ import {
   DestroyRef,
   ElementRef,
   computed,
+  effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -13,6 +15,7 @@ import { map, type Observable, Subscription } from 'rxjs';
 
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
+import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzMessageService } from 'ng-zorro-antd/message';
 
 import { ComicsService } from '@app/api/generated/services/ComicsService';
@@ -26,12 +29,16 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import type { catalog_PublicationPage } from '@app/api/generated/models/catalog_PublicationPage';
 import type { httpserver_ComicPublishersResponse } from '@app/api/generated/models/httpserver_ComicPublishersResponse';
+import { COMIC_SOURCE_FORMATS } from '@app/services/books/book-source-resolver';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { downloadToPublication } from '@app/services/books/download-publication';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
+import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { FilterChips, type FilterChipItem } from '@app/ui/filter-chips/filter-chips';
 import { backendErrorMessage } from '@app/modules/catalog/pages/catalog/catalog-search';
 import { ComicFeedCache } from '../../comic-feed-cache';
@@ -68,6 +75,25 @@ interface ComicsSavedState extends ViewStateSnapshot {
 /** Сколько кадров ждём появления карточки-якоря после обновления сигналов списка. */
 const ANCHOR_WAIT_MAX_FRAMES = 15;
 
+/**
+ * На SQLite-browse публикаций (выпуски комиксов) backend не присылает total
+ * (без тяжёлого COUNT(*)) — подставляем оценку по странице, чтобы пейджер знал
+ * о следующей странице и список не выглядел пустым при непустых items.
+ */
+export function pageTotalOrEstimate(
+  total: number | undefined,
+  page: number,
+  pageSize: number,
+  itemCount: number,
+  hasMore: boolean
+): number {
+  if (total !== undefined && total !== null) {
+    return total;
+  }
+  const startOfPage = (Math.max(1, page) - 1) * pageSize;
+  return hasMore ? startOfPage + pageSize + 1 : startOfPage + itemCount;
+}
+
 interface FeedChunkOptions {
   pageNumber: number;
   cursor: string;
@@ -95,6 +121,8 @@ interface NormalizedChunk {
   imports: [
     TranslocoPipe,
     NzAlertComponent,
+    NzEmptyComponent,
+    PublicationCard,
     ComicFiltersDrawer,
     ComicHierarchyNav,
     ComicPanelDrawer,
@@ -112,6 +140,7 @@ export class ComicsPage {
   private readonly comicsService = inject(ComicsService);
   private readonly facets = inject(PublicationFacetValues);
   private readonly network = inject(NetworkStatus);
+  private readonly downloads = inject(DownloadManager);
   private readonly viewState = inject(ViewStateService);
   private readonly messages = inject(NzMessageService);
   private readonly coverLoader = inject(CoverLoader);
@@ -174,7 +203,28 @@ export class ComicsPage {
     );
   });
 
+  /** Офлайн-витрина выпусков из готовых манифестов загрузок (локальный поиск по тексту). */
+  protected readonly offlineIssues = computed<catalog_Publication[]>(() => {
+    if (this.online()) {
+      return [];
+    }
+    const needle = this.query().search.trim().toLowerCase();
+    return this.downloads
+      .items()
+      .filter((doc) => doc.state === 'ready')
+      .filter((doc) => doc.kind === 'comics' || COMIC_SOURCE_FORMATS.includes(doc.format.toLowerCase()))
+      .filter((doc) => {
+        if (!needle) {
+          return true;
+        }
+        const haystack = [doc.title, ...(doc.authors ?? []), doc.seriesName ?? ''].join(' ').toLowerCase();
+        return haystack.includes(needle);
+      })
+      .map(downloadToPublication);
+  });
+
   private requestSub?: Subscription;
+  private wasOnline = this.online();
   private readonly locator: ViewStateLocator<ComicsQuery>;
   private activeQueryKey = '';
   private loadedQueryKey = '';
@@ -186,6 +236,15 @@ export class ComicsPage {
 
   constructor() {
     void this.facets.libraries(LIBRARY_KIND_COMICS).then((libraries) => this.libraries.set(libraries));
+    void this.downloads.ready();
+    // При смене сети (офлайн ↔ онлайн) переключаем витрину без лишних запросов в офлайне.
+    effect(() => {
+      const online = this.online();
+      if (online !== this.wasOnline) {
+        this.wasOnline = online;
+        untracked(() => this.load(this.query()));
+      }
+    });
 
     this.locator = new ViewStateLocator<ComicsQuery>(this.viewState, this.route, this.router, {
       key: this.stateKey,
@@ -581,15 +640,19 @@ export class ComicsPage {
           pageSize: options.pageSize
         })
         .pipe(
-          map((page) => ({
-            chunk: {
-              items: page.items ?? [],
-              total: page.total ?? 0,
-              hasMore: page.hasMore ?? false,
-              nextCursor: page.nextCursor ?? ''
-            },
-            raw: page
-          }))
+          map((page) => {
+            const items = page.items ?? [];
+            const hasMore = page.hasMore ?? false;
+            return {
+              chunk: {
+                items,
+                total: pageTotalOrEstimate(page.total, options.pageNumber, options.pageSize, items.length, hasMore),
+                hasMore,
+                nextCursor: page.nextCursor ?? ''
+              },
+              raw: page
+            };
+          })
         );
     }
     if (query.group === 'folder') {
@@ -622,15 +685,19 @@ export class ComicsPage {
         pageSize: options.pageSize
       })
       .pipe(
-        map((page) => ({
-          chunk: {
-            items: page.items ?? [],
-            total: page.total ?? 0,
-            hasMore: page.hasMore ?? false,
-            nextCursor: ''
-          },
-          raw: page
-        }))
+        map((page) => {
+          const items = page.items ?? [];
+          const hasMore = page.hasMore ?? false;
+          return {
+            chunk: {
+              items,
+              total: pageTotalOrEstimate(page.total, options.pageNumber, options.pageSize, items.length, hasMore),
+              hasMore,
+              nextCursor: ''
+            },
+            raw: page
+          };
+        })
       );
   }
 
@@ -650,10 +717,13 @@ export class ComicsPage {
   private normalizeCachedPage(query: ComicsQuery, raw: unknown): NormalizedChunk {
     if (query.view === 'issues') {
       const page = raw as catalog_PublicationPage;
+      const items = page.items ?? [];
+      const hasMore = page.hasMore ?? false;
+      const pageSize = page.pageSize || COMICS_PAGE_SIZE;
       return {
-        items: page.items ?? [],
-        total: page.total ?? 0,
-        hasMore: page.hasMore ?? false,
+        items,
+        total: pageTotalOrEstimate(page.total, query.page, pageSize, items.length, hasMore),
+        hasMore,
         nextCursor: page.nextCursor ?? ''
       };
     }
@@ -667,7 +737,7 @@ export class ComicsPage {
     const page = raw as catalog_ComicSeriesPage;
     return {
       items: page.items ?? [],
-      total: page.total ?? 0,
+      total: pageTotalOrEstimate(page.total, query.page, page.pageSize || COMICS_PAGE_SIZE, page.items?.length ?? 0, page.hasMore ?? false),
       hasMore: page.hasMore ?? false,
       nextCursor: ''
     };

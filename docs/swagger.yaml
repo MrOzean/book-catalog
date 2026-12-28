@@ -735,6 +735,10 @@ definitions:
     type: object
   catalog.ScanIssueCleanupRequest:
     properties:
+      codes:
+        items:
+          type: string
+        type: array
       generationId:
         type: string
       libraryId:
@@ -742,6 +746,13 @@ definitions:
     type: object
   catalog.ScanIssuePage:
     properties:
+      byCode:
+        additionalProperties:
+          type: integer
+        description: |-
+          ByCode — сводка количества записей по кодам в рамках фильтров
+          библиотеки/поколения/active, без учёта фильтра Codes.
+        type: object
       hasMore:
         type: boolean
       items:
@@ -3886,8 +3897,10 @@ paths:
       - imports
   /api/v1/libraries/issues:
     get:
-      description: Возвращает scan issues для одной библиотеки, import generation
-        или всего каталога.
+      description: Возвращает scan issues (только для администратора) для одной библиотеки,
+        import generation или всего каталога. Поле byCode содержит сводку количества
+        по кодам без учёта фильтра code; active=true ограничивает активным поколением
+        библиотеки.
       parameters:
       - description: UUID библиотеки
         in: query
@@ -3897,6 +3910,18 @@ paths:
         in: query
         name: generationId
         type: string
+      - collectionFormat: multi
+        description: Фильтр по коду проблемы; параметр повторяется (OR)
+        in: query
+        items:
+          type: string
+        name: code
+        type: array
+      - default: false
+        description: Только активное поколение библиотеки (требует libraryId)
+        in: query
+        name: active
+        type: boolean
       - description: Номер страницы
         in: query
         minimum: 1
@@ -3919,6 +3944,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -3930,8 +3959,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Удаляет scan issues по libraryId или generationId. Хотя бы один
-        фильтр обязателен.
+      description: Удаляет scan issues по libraryId, generationId и необязательному
+        списку кодов codes. Хотя бы один из фильтров libraryId или generationId обязателен.
       parameters:
       - description: Фильтр ошибок импорта
         in: body

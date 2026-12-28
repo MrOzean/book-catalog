@@ -70,7 +70,10 @@
 }
 
 .series__issue-actions {
+  display: flex;
   flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
   padding-right: 8px;
 }
 
@@ -86,7 +89,8 @@
     display: inline-flex;
   }
 
-  .series__issue-actions {
+  .series__issue-actions,
+  bc-add-to-shelf {
     display: none;
   }
 

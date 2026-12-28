@@ -1,3 +1,32 @@
+<div class="issues__summary">
+  <label
+    nz-checkbox
+    [ngModel]="activeOnly()"
+    (ngModelChange)="toggleActiveOnly($event)"
+    [disabled]="!online() || !!generationId()"
+  >
+    {{ 'admin.issues.activeOnly' | transloco }}
+  </label>
+
+  @if (codeCounts().length > 0) {
+    <div class="issues__chips" role="group" [attr.aria-label]="'admin.issues.filterByCode' | transloco">
+      @for (entry of codeCounts(); track entry.code) {
+        <button
+          type="button"
+          class="issues__code-chip"
+          [class.issues__code-chip--active]="entry.code === selectedCode()"
+          [attr.aria-pressed]="entry.code === selectedCode()"
+          [disabled]="!online()"
+          (click)="toggleCodeFilter(entry.code)"
+        >
+          <span>{{ codeLabelKey(entry.code) ? (codeLabelKey(entry.code) | transloco) : entry.code }}</span>
+          <span class="issues__code-count">{{ entry.count }}</span>
+        </button>
+      }
+    </div>
+  }
+</div>
+
 <bc-data-table
   titleKey="admin.issues.title"
   emptyKey="admin.issues.empty"
@@ -26,9 +55,13 @@
     </button>
     <bc-confirm
       size="small"
-      [disabled]="!online()"
+      [disabled]="!online() || cleanupBlockedByActiveOnly()"
       [loading]="cleaning()"
-      [nzTooltipTitle]="online() ? '' : ('common.offlineActionDisabled' | transloco)"
+      [nzTooltipTitle]="
+        online()
+          ? (cleanupBlockedByActiveOnly() ? ('admin.issues.cleanupActiveOnlyHint' | transloco) : '')
+          : ('common.offlineActionDisabled' | transloco)
+      "
       nz-tooltip
       [title]="'admin.issues.cleanupConfirm' | transloco"
       [okText]="'admin.issues.cleanupOk' | transloco"
@@ -40,13 +73,18 @@
     </bc-confirm>
   </div>
 
-  @if (generationId()) {
-    <div dataTableFilters>
+  <div dataTableFilters>
+    @if (generationId()) {
       <nz-tag nzMode="closeable" nzColor="blue" (nzOnClose)="clearFilter.emit()">
         {{ 'admin.issues.filteredByGeneration' | transloco }}
       </nz-tag>
-    </div>
-  }
+    }
+    @if (selectedCode()) {
+      <nz-tag nzMode="closeable" nzColor="orange" (nzOnClose)="clearCodeFilter()">
+        {{ codeLabelKey(selectedCode()) ? (codeLabelKey(selectedCode()) | transloco) : selectedCode() }}
+      </nz-tag>
+    }
+  </div>
 
   <ng-template #head>
     <tr>
@@ -58,7 +96,13 @@
   </ng-template>
 
   <ng-template #row let-issue>
-    <td><nz-tag nzColor="red">{{ issue.code }}</nz-tag></td>
+    <td>
+      <span [attr.title]="codeHintKey(issue.code) ? (codeHintKey(issue.code) | transloco) : ''">
+        <nz-tag [nzColor]="codeColor(issue.code)">
+          {{ codeLabelKey(issue.code) ? (codeLabelKey(issue.code) | transloco) : issue.code }}
+        </nz-tag>
+      </span>
+    </td>
     <td class="issues__path">{{ issue.path }}</td>
     <td class="issues__message">{{ issue.message || '—' }}</td>
     <td>{{ issue.createdAt | bcDate: 'dd.MM.yyyy HH:mm:ss' }}</td>

@@ -6,8 +6,39 @@
   position: relative;
 }
 
+.comics__offline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comics__offline-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.comics__offline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 20px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 @media (max-width: 768px) {
   .comics {
     gap: 8px;
+  }
+
+  .comics__offline-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 12px;
+  }
+}
+
+@media (max-width: 576px) {
+  .comics__offline-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

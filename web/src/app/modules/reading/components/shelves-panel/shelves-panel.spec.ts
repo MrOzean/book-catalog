@@ -4,17 +4,22 @@ import { provideRouter } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import {
+  CheckOutline,
   CloseOutline,
   DeleteOutline,
+  DownloadOutline,
   DownOutline,
   PlusOutline,
   QuestionCircleOutline,
+  ReadOutline,
   UpOutline,
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
 import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import {
   ShelfDoc,
@@ -58,7 +63,7 @@ function itemDoc(id: string, publicationId: string, position: string): ShelfItem
 }
 
 describe('ShelvesPanel', () => {
-  async function setup() {
+  async function setup(options: { withPublications?: boolean } = {}) {
     TestBed.resetTestingModule();
     document.querySelectorAll('.cdk-overlay-container').forEach((el) => {
       el.innerHTML = '';
@@ -72,10 +77,29 @@ describe('ShelvesPanel', () => {
     const removeFromShelf = vi.fn(async (id: string) => {
       items = items.filter((item) => item.id !== id);
     });
+    const online = signal(true);
+    const localFiles = new Set<string>();
     const store = {
       listShelves: vi.fn(async () => shelves),
       listItems: vi.fn(async () => items),
-      hydratePublications: vi.fn(async () => new Map()),
+      hydratePublications: vi.fn(async (ids: string[]) =>
+        options.withPublications
+          ? new Map(
+              ids.map((id) => [
+                id,
+                {
+                  id,
+                  title: id === 'pub-1' ? 'Batman #12' : `Book ${id}`,
+                  seriesName: id === 'pub-1' ? 'Batman' : undefined,
+                  seriesNumber: id === 'pub-1' ? '12' : undefined,
+                  comic: id === 'pub-1' ? { number: '12' } : undefined,
+                  authors: [],
+                  file: { id: `file-${id}`, format: id === 'pub-1' ? 'cbz' : 'fb2', availability: 'available' },
+                },
+              ]),
+            )
+          : new Map(),
+      ),
       deleteShelf,
       removeFromShelf,
       createShelf: vi.fn(),
@@ -96,20 +120,32 @@ describe('ShelvesPanel', () => {
         provideRouter([]),
         provideNzI18n(ru_RU),
         provideNzIcons([
+          CheckOutline,
           CloseOutline,
           DeleteOutline,
+          DownloadOutline,
           DownOutline,
           PlusOutline,
           QuestionCircleOutline,
+          ReadOutline,
           UpOutline,
         ]),
         { provide: ShelvesStore, useValue: store },
         { provide: ReadingStateService, useValue: { enabled: signal(true) } },
         { provide: AuthStore, useValue: { user: signal(null) } },
+        {
+          provide: DownloadManager,
+          useValue: {
+            items: signal([]),
+            ready: vi.fn(async () => undefined),
+            checkLocal: vi.fn(async () => new Set(localFiles)),
+          },
+        },
+        { provide: NetworkStatus, useValue: { online } },
         { provide: SyncGateway, useValue: { onDidApply: () => () => undefined } },
       ],
     });
-    return { store };
+    return { store, online, localFiles };
   }
 
 
@@ -211,5 +247,33 @@ describe('ShelvesPanel', () => {
     fixture.detectChanges();
 
     expect(store.deleteShelf).toHaveBeenCalledWith(SHELF.id);
+  });
+
+  it('renders comic meta line and read availability offline', async () => {
+    const { online, localFiles } = await setup({ withPublications: true });
+    const fixture = TestBed.createComponent(ShelvesPanel);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const firstRow = fixture.nativeElement.querySelector('.shelves-panel__row') as HTMLElement;
+    expect(firstRow.querySelector('.shelves-panel__meta')?.textContent).toContain('Batman · #12');
+    const readAnchor = firstRow.querySelector('.shelves-panel__actions a[nztype="primary"]') as HTMLAnchorElement;
+    expect(readAnchor?.getAttribute('href')).toContain('/read/');
+
+    // Офлайн без локального файла — заблокированная кнопка с подсказкой.
+    online.set(false);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+    const disabled = firstRow.querySelector('.shelves-panel__actions button[nztype="primary"][disabled]') as HTMLButtonElement;
+    expect(disabled).not.toBeNull();
+
+    // Файл на устройстве — кнопка чтения активна и офлайн.
+    localFiles.add('file-pub-1');
+    fixture.componentInstance['refreshLocalAvailability']();
+    await tick();
+    fixture.detectChanges();
+    expect(firstRow.querySelector('.shelves-panel__actions button[nztype="primary"][disabled]')).toBeNull();
   });
 });

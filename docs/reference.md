@@ -506,6 +506,8 @@ Content-Type: application/json
 }
 ```
 
+Дополнительно можно передать `"codes": ["no_pages", "archive_read_error"]` — удаляются только записи указанных кодов (до 100 значений, дубликаты и пустые строки отбрасываются).
+
 Полностью удалить библиотеку и её catalog-данные можно только при явном совпадении `confirm` с текущим именем этой библиотеки:
 
 ```http
@@ -562,11 +564,12 @@ Content-Type: application/json
 
 ```http
 GET /api/v1/libraries/issues
-GET /api/v1/libraries/issues?libraryId=...
+GET /api/v1/libraries/issues?libraryId=...&active=true
 GET /api/v1/libraries/issues?generationId=...
+GET /api/v1/libraries/issues?libraryId=...&code=no_pages&code=archive_read_error
 ```
 
-Параметры `libraryId` и `generationId` опциональны. Поддерживаются `page` и `pageSize`.
+Доступен только администратору (пути файлов раскрывают структуру сервера). Параметры `libraryId` и `generationId` опциональны. Повторяемый `code` (до 100 уникальных значений) фильтрует записи по кодам; `active=true` ограничивает выборку активным поколением и требует `libraryId` (`400` без него). Поддерживаются `page` и `pageSize`. Ответ `ScanIssuePage` дополнительно содержит `byCode` — количество записей по каждому коду в рамках фильтров `libraryId`/`generationId`/`active`, но без учёта фильтра `code`.
 
 Сейчас фиксируются коды:
 

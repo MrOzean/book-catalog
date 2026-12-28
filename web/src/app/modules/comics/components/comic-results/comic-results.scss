@@ -32,6 +32,17 @@ nz-empty {
   gap: 8px;
 }
 
+.results__item {
+  position: relative;
+}
+
+.results__shelf {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
 .series-card {
   display: flex;
   flex-direction: column;

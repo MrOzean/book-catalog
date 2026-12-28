@@ -172,21 +172,61 @@
                     >
                       {{ publication.title || ('publication.noTitle' | transloco) }}
                     </a>
-                    <span class="shelves-panel__authors">{{ authorsLine(publication) }}</span>
+                    @if (authorsLine(publication)) {
+                      <span class="shelves-panel__authors">{{ authorsLine(publication) }}</span>
+                    }
+                    @if (metaLine(publication)) {
+                      <span class="shelves-panel__meta">{{ metaLine(publication) }}</span>
+                    }
                   </div>
                 } @else {
                   <div class="shelves-panel__info shelves-panel__info--missing">
                     {{ 'reading.personalShelves.missing' | transloco }}
                   </div>
                 }
-                <bc-confirm
-                  buttonType="text"
-                  [ariaLabel]="'reading.personalShelves.remove' | transloco"
-                  [title]="'reading.personalShelves.removeConfirm' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
-                  (confirm)="removeItem(row)"
-                >
-                  <span nz-icon nzType="delete"></span>
-                </bc-confirm>
+                <div class="shelves-panel__actions">
+                  @if (row.publication; as publication) {
+                    @if (readLink(publication); as link) {
+                      @if (!online() && !localFileIds().has(publication.file?.id ?? '')) {
+                        <button
+                          nz-button
+                          nzType="primary"
+                          type="button"
+                          disabled
+                          nz-tooltip
+                          [nzTooltipTitle]="'reading.notOnDeviceHint' | transloco"
+                        >
+                          <span nz-icon nzType="read"></span>
+                          {{ 'publication.read' | transloco }}
+                        </button>
+                      } @else {
+                        <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">
+                          <span nz-icon nzType="read"></span>
+                          {{ 'publication.read' | transloco }}
+                        </a>
+                      }
+                    }
+                    <bc-save-offline-button
+                      class="shelves-panel__offline shelves-panel__offline--desktop"
+                      [publication]="publication"
+                      (finished)="refreshLocalAvailability()"
+                    />
+                    <bc-save-offline-button
+                      class="shelves-panel__offline shelves-panel__offline--mobile"
+                      [compact]="true"
+                      [publication]="publication"
+                      (finished)="refreshLocalAvailability()"
+                    />
+                  }
+                  <bc-confirm
+                    buttonType="text"
+                    [ariaLabel]="'reading.personalShelves.remove' | transloco"
+                    [title]="'reading.personalShelves.removeConfirm' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
+                    (confirm)="removeItem(row)"
+                  >
+                    <span nz-icon nzType="delete"></span>
+                  </bc-confirm>
+                </div>
               </li>
             }
           </ul>

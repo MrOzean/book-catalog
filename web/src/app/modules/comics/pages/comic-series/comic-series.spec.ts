@@ -14,13 +14,19 @@ import {
   InfoCircleFill,
   LeftOutline,
   LoadingOutline,
+  PlusOutline,
   ReadOutline
 } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
+import { signal } from '@angular/core';
+
 import { OpenAPI } from '@app/api/generated';
+import type { DownloadDoc } from '@app/services/books/download-manager.service';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { ComicSeriesPage } from './comic-series';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -60,7 +66,7 @@ describe('ComicSeriesPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, PlusOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -140,7 +146,7 @@ describe('ComicSeriesPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, PlusOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -212,7 +218,7 @@ describe('ComicSeriesPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzI18n(ru_RU),
-        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, ReadOutline]),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, PlusOutline, ReadOutline]),
         {
           provide: ActivatedRoute,
           useValue: {
@@ -336,6 +342,104 @@ describe('ComicSeriesPage', () => {
         }
       }
     }
+    http.verify();
+  });
+
+  it('renders offline downloaded issues of cached series instead of false 404 and retries online', async () => {
+    sessionStorage.clear();
+    sessionStorage.setItem('bc:comic-series-name:series-offline', 'Batman');
+    const params$ = new BehaviorSubject(convertToParamMap({ seriesId: 'series-offline' }));
+    const online = signal(false);
+    const doc: DownloadDoc = {
+      id: 'user:file-12',
+      userId: 'user',
+      publicationId: 'pub-12',
+      fileId: 'file-12',
+      format: 'cbz',
+      localFormat: 'cbz',
+      title: 'Batman #12',
+      authors: [],
+      language: 'en',
+      genres: [],
+      annotation: '',
+      state: 'ready',
+      origin: 'explicit',
+      kind: 'comics',
+      seriesName: 'Batman',
+      seriesNumber: '12',
+      bytesTotal: 1024,
+      bytesReceived: 1024,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z'
+    };
+    await TestBed.configureTestingModule({
+      imports: [
+        ComicSeriesPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzI18n(ru_RU),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, PlusOutline, ReadOutline]),
+        { provide: NetworkStatus, useValue: { online } },
+        {
+          provide: DownloadManager,
+          useValue: {
+            items: signal<DownloadDoc[]>([
+              doc,
+              { ...doc, id: 'other-doc', publicationId: 'pub-other', fileId: 'file-other', seriesName: 'Superman', title: 'Superman #1' }
+            ]),
+            ready: vi.fn(async () => undefined),
+            download: vi.fn(async () => undefined)
+          }
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: { paramMap: convertToParamMap({ seriesId: 'series-offline' }), queryParamMap: convertToParamMap({}) },
+            paramMap: params$.asObservable(),
+            queryParamMap: new BehaviorSubject(convertToParamMap({})).asObservable()
+          }
+        }
+      ]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(ComicSeriesPage);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    http.expectNone((r) => r.url.startsWith('/api/v1/comics/series/detail'));
+    expect(fixture.nativeElement.querySelector('nz-result')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('comics.offlineSeriesUnavailable');
+    expect(fixture.nativeElement.textContent).toContain('Batman');
+    const cards = fixture.nativeElement.querySelectorAll('bc-publication-card');
+    expect(cards.length).toBe(1);
+    expect(cards[0].textContent).toContain('Batman #12');
+
+    // Когда сеть появилась — автоповтор загружает серию и кэширует её имя.
+    online.set(true);
+    fixture.detectChanges();
+    await tick();
+    const req = http.expectOne('/api/v1/comics/series/detail?seriesId=series-offline');
+    req.flush({
+      series: { id: 'series-offline', name: 'Batman' },
+      issues: [],
+      volumes: [],
+      totalPages: 0,
+      readPages: 0
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(sessionStorage.getItem('bc:comic-series-name:series-offline')).toBe('Batman');
+    expect(fixture.nativeElement.querySelector('nz-result')).toBeNull();
     http.verify();
   });
 });

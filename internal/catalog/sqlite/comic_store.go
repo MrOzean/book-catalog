@@ -238,6 +238,48 @@ func (store *PublicationStore) PreviousComicStates(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate previous comic states: %w", err)
 	}
+	// Закрываем курсор до второго запроса на том же Reader-пуле.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close previous comic states: %w", err)
+	}
+
+	// Диагностики no_pages/comicinfo_parse_error активного поколения: неизменённые
+	// архивы не открываются повторно, поэтому переносим их проблемы в новое поколение.
+	issueRows, err := store.db.Reader().QueryContext(ctx, `
+		SELECT path, code, message
+		FROM scan_issues
+		WHERE library_id = ?
+		  AND generation_id = (SELECT active_generation_id FROM libraries WHERE id = ?)
+		  AND code IN ('no_pages', 'comicinfo_parse_error')
+	`, encodeUUID(libraryID), encodeUUID(libraryID))
+	if err != nil {
+		return nil, fmt.Errorf("query previous comic scan issues: %w", err)
+	}
+	issuesByPath := make(map[string][]comics.PreviousScanIssue)
+	for issueRows.Next() {
+		var filePath, code, message string
+		if err := issueRows.Scan(&filePath, &code, &message); err != nil {
+			_ = issueRows.Close()
+			return nil, fmt.Errorf("scan previous comic scan issue: %w", err)
+		}
+		issuesByPath[filePath] = append(issuesByPath[filePath], comics.PreviousScanIssue{
+			Code:    code,
+			Message: message,
+		})
+	}
+	if err := issueRows.Err(); err != nil {
+		_ = issueRows.Close()
+		return nil, fmt.Errorf("iterate previous comic scan issues: %w", err)
+	}
+	if err := issueRows.Close(); err != nil {
+		return nil, fmt.Errorf("close previous comic scan issues: %w", err)
+	}
+	for relPath, state := range states {
+		if stored := issuesByPath[relPath]; len(stored) > 0 {
+			state.ScanIssues = stored
+			states[relPath] = state
+		}
+	}
 	return states, nil
 }
 

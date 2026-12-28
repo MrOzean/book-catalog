@@ -33,9 +33,14 @@ import {
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 import { provideNzI18n, ru_RU } from 'ng-zorro-antd/i18n';
 
+import { signal, type Provider } from '@angular/core';
+
 import { OpenAPI } from '@app/api/generated';
+import type { DownloadDoc } from '@app/services/books/download-manager.service';
+import { DownloadManager } from '@app/services/books/download-manager.service';
 import { DeviceService } from '@app/services/device/device.service';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { ComicFeedCache } from '../../comic-feed-cache';
 import { ComicsPrefs } from '../../comics-prefs';
 import { ComicToolbar } from '../../components/comic-toolbar/comic-toolbar';
@@ -67,7 +72,8 @@ describe('ComicsPage', () => {
   async function setup(
     initialParams: Record<string, string> = {},
     beforeCreate?: () => void,
-    view: 'series' | 'issues' = 'series'
+    view: 'series' | 'issues' = 'series',
+    extraProviders: Provider[] = []
   ): Promise<ComponentFixture<ComicsPage>> {
     params$ = new BehaviorSubject(convertToParamMap(initialParams));
     await TestBed.configureTestingModule({
@@ -115,7 +121,8 @@ describe('ComicsPage', () => {
             snapshot: { data: { view }, queryParamMap: convertToParamMap(initialParams) },
             queryParamMap: params$.asObservable()
           }
-        }
+        },
+        ...extraProviders
       ]
     }).compileComponents();
 
@@ -155,6 +162,33 @@ describe('ComicsPage', () => {
     expect(links[0].textContent).toContain('Punisher');
     expect(links[0].getAttribute('href')).toContain('/comics/series/series-1');
     http.expectOne('/api/v1/publications/cover?fileId=file-1').flush(new Blob(['img']));
+    http.verify();
+  });
+
+  it('renders issue cards instead of empty state when browse response omits total', async () => {
+    const fixture = await setup({}, undefined, 'issues');
+    const http = TestBed.inject(HttpTestingController);
+
+    flushLibraries(http);
+    const list = http.expectOne((req) => req.url.startsWith('/api/v1/comics/issues'));
+    list.flush({
+      items: [
+        { id: 'pub-1', title: 'Batman #1', file: { id: 'file-1', format: 'cbr', availability: 'available' } },
+        { id: 'pub-2', title: 'Batman #2', file: { id: 'file-2', format: 'cbr', availability: 'available' } }
+      ],
+      page: 1,
+      pageSize: 36,
+      hasMore: true
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('nz-empty')).toBeNull();
+    expect(host.querySelectorAll('bc-publication-card').length).toBe(2);
+    expect(fixture.componentInstance['total']()).toBe(37);
+    http.match((r) => r.url.startsWith('/api/v1/publications/cover')).forEach((req) => req.flush(new Blob(['img'])));
+    http.match('/api/v1/genres').forEach((req) => req.flush({ languages: ['ru'], groups: [] }));
     http.verify();
   });
 
@@ -563,6 +597,64 @@ describe('ComicsPage', () => {
 
     expect(fixture.nativeElement.querySelector('.hierarchy__current')?.textContent).toContain('Marvel');
     expect(fixture.nativeElement.querySelector('.series-card')?.textContent).toContain('Punisher');
+    http.verify();
+  });
+
+  it('shows downloaded comic issues offline filtered by search and makes no list requests', async () => {
+    const readyComic: DownloadDoc = {
+      id: 'user:file-cb1',
+      userId: 'user',
+      publicationId: 'pub-cb1',
+      fileId: 'file-cb1',
+      format: 'cbz',
+      localFormat: 'cbz',
+      title: 'Batman #12',
+      authors: [],
+      language: 'en',
+      genres: [],
+      annotation: '',
+      state: 'ready',
+      origin: 'explicit',
+      kind: 'comics',
+      seriesName: 'Batman',
+      seriesNumber: '12',
+      bytesTotal: 1024,
+      bytesReceived: 1024,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z'
+    };
+    const online = signal(false);
+    const fixture = await setup({ search: 'batman' }, undefined, 'series', [
+      { provide: NetworkStatus, useValue: { online } },
+      {
+        provide: DownloadManager,
+        useValue: {
+          items: signal<DownloadDoc[]>([
+            readyComic,
+            { ...readyComic, id: 'other', publicationId: 'pub-other', fileId: 'file-other', title: 'Superman #1', seriesName: 'Superman' },
+            { ...readyComic, id: 'pending', publicationId: 'pub-pending', fileId: 'file-pending', state: 'downloading' }
+          ]),
+          ready: vi.fn(async () => undefined)
+        }
+      }
+    ]);
+    const http = TestBed.inject(HttpTestingController);
+    // Офлайн фасетка библиотек и списки комиксов не шлют HTTP-запросов.
+    http.expectNone((r) => r.url.startsWith('/api/v1/libraries'));
+    http.expectNone((r) => r.url.startsWith('/api/v1/comics/series'));
+    http.expectNone((r) => r.url.startsWith('/api/v1/comics/issues'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const cards = fixture.nativeElement.querySelectorAll('bc-publication-card');
+    expect(cards.length).toBe(1);
+    expect(cards[0].textContent).toContain('Batman #12');
+    expect(cards[0].textContent).toContain('Batman');
+
+    online.set(true);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/comics/series')).flush({ items: [], total: 0, page: 1, pageSize: 36, hasMore: false });
     http.verify();
   });
 });

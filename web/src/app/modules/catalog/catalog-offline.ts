@@ -1,6 +1,9 @@
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { downloadToPublication } from '@app/services/books/download-publication';
 import type { DownloadDoc } from '@app/services/books/download-manager.service';
 import type { CatalogQuery } from './catalog-query';
+
+export { downloadToPublication };
 
 /**
  * Фильтры каталога, которые невозможно корректно применить к локальным
@@ -71,25 +74,6 @@ export function offlineFilterResetPatch(query: CatalogQuery): Record<string, nul
 /** Нормализация текста для локального поиска (как в панели «На устройстве»). */
 export function normalizeOfflineText(value: string): string {
   return value.toLowerCase().replaceAll('ё', 'е');
-}
-
-/** Маппинг готового манифеста загрузки в модель карточки каталога. */
-export function downloadToPublication(doc: DownloadDoc): catalog_Publication {
-  return {
-    id: doc.publicationId,
-    title: doc.title,
-    authors: doc.authors.map((name) => ({ name })),
-    language: doc.language,
-    genres: doc.genres,
-    annotation: doc.annotation,
-    createdAt: doc.createdAt,
-    file: {
-      id: doc.fileId,
-      format: doc.format,
-      size: doc.bytesTotal,
-      availability: 'available'
-    }
-  };
 }
 
 export interface OfflineSearchResult {

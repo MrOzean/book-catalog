@@ -63,6 +63,15 @@ book-source-resolver, OPFS/BookFileStore, DownloadManager, StoragePolicyService,
                                /reading остаются живыми, а нескачанные книги
                                (нет в OPFS — проверка DownloadManager.checkLocal,
                                включая онлайн-кэш читалки) блокируются для чтения.
+                               download-publication.ts — общий чистый маппер
+                               downloadToPublication(DownloadDoc) → карточка
+                               catalog_Publication (манифест → карточка с file
+                               availability='available', авторы/жанры/язык/
+                               аннотация, включая seriesName/seriesNumber из
+                               манифеста — карточка показывает серию и номер
+                               выпуска); переиспользуется catalog-offline.ts
+                               (реэкспорт оттуда сохранён), гидратацией полок
+                               ShelvesStore и офлайн-страницами комиксов.
                                NetworkStatus (services/network-status.service) —
                                единый сигнал online: при офлайне Cover, каталог,
                                фасетки, полки, VersionCheck и SyncGateway не шлют

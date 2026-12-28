@@ -4,6 +4,8 @@ import { firstValueFrom } from 'rxjs';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { PublicationsService } from '@app/api/generated/services/PublicationsService';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { downloadToPublication } from '@app/services/books/download-publication';
 import { DeviceService } from '@app/services/device/device.service';
 import { createLocalCollection } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
@@ -97,6 +99,7 @@ export class ShelvesStore {
   private readonly clock = inject(SyncClock);
   private readonly publicationsApi = inject(PublicationsService);
   private readonly readingCache = inject(ReadingCacheService);
+  private readonly downloads = inject(DownloadManager);
   private readonly shelves = createLocalCollection<ShelfDoc>('shelves');
   private readonly items = createLocalCollection<ShelfItemDoc>('shelfItems');
 
@@ -323,11 +326,25 @@ export class ShelvesStore {
         }
       }
     }
+    if (result.size < ids.length) {
+      try {
+        await this.downloads.ready();
+      } catch {
+        // Даже если манифесты не прочитались, пробуем текущий снимок сигнала.
+      }
+    }
+    const readyDownloads = this.downloads.items().filter((doc) => doc.state === 'ready');
     const userId = this.userId();
     for (const id of ids) {
       if (result.has(id)) continue;
       const cached = await this.readingCache.findPublication(userId, id);
-      if (cached) result.set(id, cached);
+      if (cached) {
+        result.set(id, cached);
+        continue;
+      }
+      // Последний резерв — готовые манифесты загрузок (особенно важно для комиксов).
+      const manifest = readyDownloads.find((doc) => doc.publicationId === id);
+      if (manifest) result.set(id, downloadToPublication(manifest));
     }
     return result;
   }

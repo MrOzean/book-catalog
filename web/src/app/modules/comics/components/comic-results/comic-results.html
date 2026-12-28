@@ -12,7 +12,7 @@
   </ng-template>
 } @else {
   <nz-spin [nzSpinning]="loading()" [nzTip]="'comics.loading' | transloco">
-    @if (!loading() && total() === 0 && !hasHierarchyCards()) {
+    @if (!loading() && !hasItems() && !hasHierarchyCards()) {
       <nz-empty [nzNotFoundContent]="'comics.empty' | transloco" />
     } @else if (!hierarchyOnly()) {
       @if (view() === 'issues') {
@@ -24,6 +24,9 @@
           @for (publication of issueItems(); track publication.id) {
             <li class="results__item" [attr.data-publication-id]="publication.id">
               <bc-publication-card [publication]="publication" [layout]="cardLayout()" />
+              @if (publication.id) {
+                <bc-add-to-shelf class="results__shelf" [publicationId]="publication.id" />
+              }
             </li>
           }
         </ul>
@@ -105,7 +108,7 @@
         }
         <!-- Сентинел ленты: при приближении к нижней кромке подгружаем порцию. -->
         <div #sentinel class="results__sentinel" aria-hidden="true"></div>
-      } @else if (total() > pageSize()) {
+      } @else if (total() > pageSize() || hasMore()) {
         <div class="results__pagination">
           <nz-pagination
             [nzPageIndex]="page()"

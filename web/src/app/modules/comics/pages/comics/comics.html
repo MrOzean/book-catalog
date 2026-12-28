@@ -20,6 +20,20 @@
 
   @if (!online()) {
     <nz-alert nzType="info" nzShowIcon [nzMessage]="'comics.offline' | transloco" />
+    <section class="comics__offline">
+      <h2 class="comics__offline-title">{{ 'comics.offlineDownloaded' | transloco }}</h2>
+      @if (offlineIssues().length === 0) {
+        <nz-empty [nzNotFoundContent]="'comics.offlineEmptyDownloaded' | transloco" />
+      } @else {
+        <ul class="comics__offline-grid">
+          @for (issue of offlineIssues(); track issue.id) {
+            <li class="comics__offline-item" [attr.data-publication-id]="issue.id">
+              <bc-publication-card [publication]="issue" [layout]="'grid'" />
+            </li>
+          }
+        </ul>
+      }
+    </section>
   } @else {
     @if (view === 'series' && query().group !== 'none') {
       <bc-comic-hierarchy-nav

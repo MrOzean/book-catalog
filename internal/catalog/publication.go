@@ -822,17 +822,18 @@ const (
 	ScanIssueCodeArchiveMissing ScanIssueCode = "archive_missing"
 	ScanIssueCodeDuplicate      ScanIssueCode = "duplicate_record"
 
-	// Коды комиксного сканера (M5).
-	ScanIssueCodeRootLevelFile        ScanIssueCode = "root_level_file"
-	ScanIssueCodeParallelSeriesDir    ScanIssueCode = "parallel_series_directory"
-	ScanIssueCodeMultipleSeriesInDir  ScanIssueCode = "multiple_series_in_directory"
-	ScanIssueCodeMetadataDirConflict  ScanIssueCode = "metadata_directory_conflict"
-	ScanIssueCodeUnparsedFilename     ScanIssueCode = "unparsed_filename"
-	ScanIssueCodeDuplicateIssueNumber ScanIssueCode = "duplicate_issue_number"
-	ScanIssueCodeMissingIssueNumber   ScanIssueCode = "missing_issue_number"
-	ScanIssueCodeArchiveReadError     ScanIssueCode = "archive_read_error"
-	ScanIssueCodeComicInfoParseError  ScanIssueCode = "comicinfo_parse_error"
-	ScanIssueCodeNoPages              ScanIssueCode = "no_pages"
+	// Коды комиксного сканера (M6).
+	ScanIssueCodeRootLevelFile         ScanIssueCode = "root_level_file"
+	ScanIssueCodeParallelSeriesDir     ScanIssueCode = "parallel_series_directory"
+	ScanIssueCodeMultipleSeriesInDir   ScanIssueCode = "multiple_series_in_directory"
+	ScanIssueCodeMetadataDirConflict   ScanIssueCode = "metadata_directory_conflict"
+	ScanIssueCodeMetadataValueConflict ScanIssueCode = "metadata_value_conflict"
+	ScanIssueCodeUnparsedFilename      ScanIssueCode = "unparsed_filename"
+	ScanIssueCodeDuplicateIssueNumber  ScanIssueCode = "duplicate_issue_number"
+	ScanIssueCodeMissingIssueNumber    ScanIssueCode = "missing_issue_number"
+	ScanIssueCodeArchiveReadError      ScanIssueCode = "archive_read_error"
+	ScanIssueCodeComicInfoParseError   ScanIssueCode = "comicinfo_parse_error"
+	ScanIssueCodeNoPages               ScanIssueCode = "no_pages"
 )
 
 // ScanIssue — запись о проблеме сканирования/импорта источника: файл или
@@ -888,14 +889,26 @@ type ImportGenerationPage struct {
 type ScanIssueQuery struct {
 	LibraryID    uuid.UUID
 	GenerationID uuid.UUID
-	Page         int
-	PageSize     int
-	Offset       int
+	Codes        []string
+	// ActiveOnly ограничивает выборку активным поколением библиотеки
+	// (требует заданный LibraryID).
+	ActiveOnly bool
+	Page       int
+	PageSize   int
+	Offset     int
 }
 
 // NormalizeScanIssueQuery нормализует и валидирует параметры списка проблем
 // сканирования: заполняет значения по умолчанию и рассчитывает Offset.
 func NormalizeScanIssueQuery(query *ScanIssueQuery) error {
+	if query.ActiveOnly && query.LibraryID == uuid.Nil {
+		return ValidationError("libraryId is required with active=true")
+	}
+	codes, err := NormalizeScanIssueCodes(query.Codes)
+	if err != nil {
+		return err
+	}
+	query.Codes = codes
 	if query.Page == 0 {
 		query.Page = 1
 	}
@@ -920,6 +933,9 @@ type ScanIssuePage struct {
 	HasMore  bool        `json:"hasMore"`
 	// Total — общее число записей, подходящих под фильтр запроса.
 	Total int `json:"total"`
+	// ByCode — сводка количества записей по кодам в рамках фильтров
+	// библиотеки/поколения/active, без учёта фильтра Codes.
+	ByCode map[string]int `json:"byCode,omitempty"`
 }
 
 // ImportResult — итог одного импорта библиотеки: созданное поколение и

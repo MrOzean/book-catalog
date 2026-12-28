@@ -22,12 +22,13 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputModule } from 'ng-zorro-antd/input';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
+import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import type { catalog_Library } from '@app/api/generated/models/catalog_Library';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { GenreDictionary } from '@app/services/genres/genre-dictionary';
 import { LanguageService } from '@app/services/i18n/language.service';
-import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
+import { LIBRARY_KIND_BOOKS, LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { languageName } from '@app/services/publication-filters/language-names';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
 import {
@@ -41,10 +42,12 @@ import { ReadingStateService } from '@app/services/reading/reading.service';
 import { SmartListDoc, SmartListsStore } from '@app/services/reading/shelves.service';
 import {
   SmartListRule,
+  isComicSmartListRule,
   publicationFiltersFromRule,
   ruleFromPublicationFilters,
   ruleSummaryParts,
   ruleToCatalogParams,
+  ruleToComicsParams,
 } from '@app/services/reading/smart-list-rule';
 import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Confirm } from '@app/ui/confirm/confirm';
@@ -99,6 +102,7 @@ function emptyFilters(): PublicationFilters {
     NzIconDirective,
     NzInputModule,
     NzSpinComponent,
+    NzTagComponent,
     AddToShelf,
     Confirm,
     Input,
@@ -122,6 +126,10 @@ export class SmartListsPanel {
   protected readonly genreNodes = this.genres.nodes;
   protected readonly filterKinds = PUBLICATION_FILTER_KEYS;
   protected readonly libraries = signal<catalog_Library[]>([]);
+  /** Библиотеки для селекта в форме: книжные или комиксные по типу правила. */
+  protected readonly formLibraries = signal<catalog_Library[]>([]);
+  protected readonly formRuleKind = signal<'books' | 'comics'>('books');
+  protected readonly isComicRule = isComicSmartListRule;
   private readonly languageCodes = signal<string[]>([]);
   private languageRequest = 0;
   /** Вид выдачи переключается только в профиле, здесь — чтение настройки. */
@@ -205,6 +213,20 @@ export class SmartListsPanel {
     if (this.enabled()) {
       void this.facetValues.libraries(LIBRARY_KIND_BOOKS).then((items) => this.libraries.set(items));
     }
+    // Библиотеки формы зависят от вида редактируемого правила (книги/комиксы).
+    effect(() => {
+      if (!this.formOpen() || !this.enabled()) {
+        return;
+      }
+      const kind = this.formRuleKind();
+      void this.facetValues
+        .libraries(kind === 'comics' ? LIBRARY_KIND_COMICS : LIBRARY_KIND_BOOKS)
+        .then((items) => {
+          if (this.formOpen() && this.formRuleKind() === kind) {
+            this.formLibraries.set(items);
+          }
+        });
+    });
     // Фасетка языков для формы: грузим при открытии и при смене одной библиотеки.
     effect(() => {
       if (!this.formOpen()) {
@@ -571,6 +593,7 @@ export class SmartListsPanel {
 
   protected startCreate(): void {
     this.editingId.set('');
+    this.formRuleKind.set('books');
     this.formName = '';
     this.formFilters.set(emptyFilters());
     this.formYearRangeMode.set(false);
@@ -579,6 +602,7 @@ export class SmartListsPanel {
 
   protected startEdit(list: SmartListDoc): void {
     this.editingId.set(list.id);
+    this.formRuleKind.set(isComicSmartListRule(list.rule) ? 'comics' : 'books');
     const filters = publicationFiltersFromRule(list.rule);
     this.formName = list.name;
     this.formFilters.set(filters);
@@ -599,6 +623,7 @@ export class SmartListsPanel {
 
   protected cancelForm(): void {
     this.formOpen.set(false);
+    this.formRuleKind.set('books');
   }
 
   protected submitForm(event: Event): void {
@@ -703,11 +728,22 @@ export class SmartListsPanel {
             ),
           )
           .join(', ');
+      case 'medium':
+        return values
+          .map((medium) =>
+            medium === 'comic' || medium === 'manga'
+              ? this.transloco.translate(`comics.medium.${medium}`)
+              : medium,
+          )
+          .join(', ');
       case 'availability':
         return this.transloco.translate(`catalog.availability.${part.value}`);
       case 'library':
         return values
-          .map((id) => this.libraries().find((library) => library.id === id)?.name ?? id)
+          .map(
+            (id) =>
+              [...this.libraries(), ...this.formLibraries()].find((library) => library.id === id)?.name ?? id,
+          )
           .join(', ');
       case 'genre':
         return values.map((code) => this.genres.name(code)).join(', ');
@@ -722,5 +758,13 @@ export class SmartListsPanel {
 
   protected catalogParams(rule: SmartListRule): Record<string, string | string[]> {
     return ruleToCatalogParams(rule);
+  }
+
+  protected resultLinkCommands(rule: SmartListRule): string[] {
+    return isComicSmartListRule(rule) ? ['/comics/issues'] : ['/catalog'];
+  }
+
+  protected resultLinkParams(rule: SmartListRule): Record<string, string | string[]> {
+    return isComicSmartListRule(rule) ? ruleToComicsParams(rule) : ruleToCatalogParams(rule);
   }
 }

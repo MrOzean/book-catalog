@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -11,30 +12,60 @@ import (
 // параметры, что у /search/publications, без пагинации. Хранится в
 // smart_lists.rule и синхронизируется как JSON-документ.
 type SmartListRule struct {
-	Query            string   `json:"query,omitempty"`
-	LibraryIDs       []string `json:"libraryId,omitempty"`
-	Formats          []string `json:"format,omitempty"`
-	Languages        []string `json:"language,omitempty"`
-	Authors          []string `json:"author,omitempty"`
-	Series           []string `json:"series,omitempty"`
-	Genres           []string `json:"genre,omitempty"`
-	Keywords         []string `json:"keyword,omitempty"`
-	ISBNs            []string `json:"isbn,omitempty"`
-	AuthorOperation  string   `json:"authorOperation,omitempty"`
-	SeriesOperation  string   `json:"seriesOperation,omitempty"`
-	GenreOperation   string   `json:"genreOperation,omitempty"`
-	KeywordOperation string   `json:"keywordOperation,omitempty"`
-	Availability     string   `json:"availability,omitempty"`
-	Year             int      `json:"year,omitempty"`
-	YearMin          int      `json:"yearMin,omitempty"`
-	YearMax          int      `json:"yearMax,omitempty"`
-	Rating           int      `json:"rating,omitempty"`
-	RatingMin        int      `json:"ratingMin,omitempty"`
-	HideDuplicates   bool     `json:"hideDuplicates,omitempty"`
-	HideRead         bool     `json:"hideRead,omitempty"`
-	ReadingStatus    []string `json:"readingStatus,omitempty"`
-	Sort             string   `json:"sort,omitempty"`
-	Order            string   `json:"order,omitempty"`
+	Query            string            `json:"query,omitempty"`
+	LibraryIDs       []string          `json:"libraryId,omitempty"`
+	Formats          []string          `json:"format,omitempty"`
+	Languages        []string          `json:"language,omitempty"`
+	Authors          []string          `json:"author,omitempty"`
+	Series           []string          `json:"series,omitempty"`
+	Genres           []string          `json:"genre,omitempty"`
+	Keywords         []string          `json:"keyword,omitempty"`
+	ISBNs            []string          `json:"isbn,omitempty"`
+	AuthorOperation  string            `json:"authorOperation,omitempty"`
+	SeriesOperation  string            `json:"seriesOperation,omitempty"`
+	GenreOperation   string            `json:"genreOperation,omitempty"`
+	KeywordOperation string            `json:"keywordOperation,omitempty"`
+	Availability     string            `json:"availability,omitempty"`
+	Year             int               `json:"year,omitempty"`
+	YearMin          int               `json:"yearMin,omitempty"`
+	YearMax          int               `json:"yearMax,omitempty"`
+	Rating           int               `json:"rating,omitempty"`
+	RatingMin        int               `json:"ratingMin,omitempty"`
+	HideDuplicates   bool              `json:"hideDuplicates,omitempty"`
+	HideRead         bool              `json:"hideRead,omitempty"`
+	ReadingStatus    []string          `json:"readingStatus,omitempty"`
+	Kind             LibraryKind       `json:"kind,omitempty"`
+	Comic            *ComicIssueFilter `json:"comic,omitempty"`
+	Sort             string            `json:"sort,omitempty"`
+	Order            string            `json:"order,omitempty"`
+}
+
+// cloneComicIssueFilter делает глубокую копию фильтра ComicInfo: нормализация
+// запроса переписывает срезы на месте (`[:0]`), и без копии испортила бы правило.
+func cloneComicIssueFilter(filter *ComicIssueFilter) *ComicIssueFilter {
+	if filter == nil {
+		return nil
+	}
+	copied := *filter
+	copied.Mediums = slices.Clone(filter.Mediums)
+	copied.Publishers = slices.Clone(filter.Publishers)
+	copied.Imprints = slices.Clone(filter.Imprints)
+	copied.AgeRatings = slices.Clone(filter.AgeRatings)
+	copied.Formats = slices.Clone(filter.Formats)
+	copied.StoryArcs = slices.Clone(filter.StoryArcs)
+	copied.Characters = slices.Clone(filter.Characters)
+	copied.Teams = slices.Clone(filter.Teams)
+	copied.Locations = slices.Clone(filter.Locations)
+	copied.Writers = slices.Clone(filter.Writers)
+	copied.Artists = slices.Clone(filter.Artists)
+	copied.Inkers = slices.Clone(filter.Inkers)
+	copied.Colorists = slices.Clone(filter.Colorists)
+	copied.Letterers = slices.Clone(filter.Letterers)
+	copied.Editors = slices.Clone(filter.Editors)
+	copied.Translators = slices.Clone(filter.Translators)
+	copied.IssueKinds = slices.Clone(filter.IssueKinds)
+	copied.ReadingDirections = slices.Clone(filter.ReadingDirections)
+	return &copied
 }
 
 // ParseSmartListRule декодирует и валидирует правило (нормализация идёт
@@ -85,8 +116,17 @@ func (rule SmartListRule) ToPublicationQuery() (PublicationQuery, error) {
 		YearMax:          rule.YearMax,
 		Rating:           rule.Rating,
 		RatingMin:        rule.RatingMin,
+		Kind:             rule.Kind,
 		Sort:             PublicationSort(rule.Sort),
 		Order:            SortOrder(rule.Order),
+	}
+	if rule.Comic != nil && !rule.Comic.Empty() {
+		query.Comic = *cloneComicIssueFilter(rule.Comic)
+		// Правило с фильтрами ComicInfo по умолчанию смотрит только в комиксные
+		// библиотеки, чтобы не смешивать с книжными выпусками.
+		if query.Kind == "" {
+			query.Kind = LibraryKindComics
+		}
 	}
 	if err := NormalizePublicationQuery(&query); err != nil {
 		return PublicationQuery{}, err
@@ -108,7 +148,7 @@ func SmartListRuleFromQuery(query PublicationQuery) SmartListRule {
 	for _, id := range query.LibraryIDs {
 		libraryIDs = append(libraryIDs, id.String())
 	}
-	return SmartListRule{
+	rule := SmartListRule{
 		Query:            query.Search,
 		LibraryIDs:       libraryIDs,
 		Formats:          query.Formats,
@@ -131,7 +171,15 @@ func SmartListRuleFromQuery(query PublicationQuery) SmartListRule {
 		HideDuplicates:   query.HideDuplicates,
 		HideRead:         query.HideRead,
 		ReadingStatus:    query.ReadingStatuses,
+		Kind:             query.Kind,
 		Sort:             string(query.Sort),
 		Order:            string(query.Order),
 	}
+	if !query.Comic.Empty() {
+		rule.Comic = cloneComicIssueFilter(&query.Comic)
+		if rule.Kind == "" {
+			rule.Kind = LibraryKindComics
+		}
+	}
+	return rule
 }

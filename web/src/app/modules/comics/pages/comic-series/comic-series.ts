@@ -7,6 +7,7 @@ import {
   ElementRef,
   inject,
   signal,
+  untracked,
   viewChild
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -27,11 +28,17 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 import { ComicsService } from '@app/api/generated/services/ComicsService';
 import type { catalog_ComicSeriesDetail } from '@app/api/generated/models/catalog_ComicSeriesDetail';
 import type { catalog_ComicSeriesIssue } from '@app/api/generated/models/catalog_ComicSeriesIssue';
+import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { COMIC_SOURCE_FORMATS } from '@app/services/books/book-source-resolver';
 import { DownloadManager } from '@app/services/books/download-manager.service';
+import { downloadToPublication } from '@app/services/books/download-publication';
 import { formatBytes } from '@app/services/format';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { NavigationHistoryService } from '@app/services/navigation/navigation-history.service';
 import { internalReturnTo } from '@app/services/navigation/return-url';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Cover } from '@app/ui/cover/cover';
+import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { Select } from '@app/ui/select/select';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { readerLink } from '@app/modules/reader/readable-formats';
@@ -64,8 +71,10 @@ const MISSING_CONFIRM_BYTES = 2 * 1024 * 1024 * 1024;
     NzResultComponent,
     NzSpinComponent,
     NzTagComponent,
+    AddToShelf,
     Confirm,
     Cover,
+    PublicationCard,
     ComicSeriesIssueRow,
     Select
   ],
@@ -79,12 +88,17 @@ export class ComicSeriesPage {
   private readonly navigationHistory = inject(NavigationHistoryService);
   private readonly comicsService = inject(ComicsService);
   private readonly downloads = inject(DownloadManager);
+  private readonly network = inject(NetworkStatus);
   private readonly messages = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
+  protected readonly online = this.network.online;
 
   protected readonly detail = signal<catalog_ComicSeriesDetail | null>(null);
   protected readonly loading = signal(true);
   protected readonly notFound = signal(false);
+  /** Офлайн и страница серии не загружена: вместо ложного 404 показываем офлайн-экран. */
+  protected readonly offlineUnavailable = signal(false);
+  protected readonly offlineSeriesName = signal('');
   protected readonly selectedVolume = signal<string>('');
   protected readonly visibleIssuesCount = signal(ISSUES_BATCH_SIZE);
   protected readonly returnTo = signal<string | null>(null);
@@ -164,6 +178,23 @@ export class ComicSeriesPage {
     return target ? readerLink(target.fileId, target.format, target.publicationId, this.router.url) : null;
   });
 
+  /** Скачанные на устройство выпуски той же серии (по закэшированному имени серии). */
+  protected readonly offlineIssues = computed<catalog_Publication[]>(() => {
+    if (!this.offlineUnavailable()) {
+      return [];
+    }
+    const seriesName = this.offlineSeriesName().trim().toLowerCase();
+    if (!seriesName) {
+      return [];
+    }
+    return this.downloads
+      .items()
+      .filter((doc) => doc.state === 'ready')
+      .filter((doc) => doc.kind === 'comics' || COMIC_SOURCE_FORMATS.includes(doc.format.toLowerCase()))
+      .filter((doc) => (doc.seriesName ?? '').trim().toLowerCase() === seriesName)
+      .map(downloadToPublication);
+  });
+
   protected readonly hasUnread = computed(() => {
     const next = this.detail()?.nextUnreadFileId;
     return !!next && this.continueTarget()?.fileId === next;
@@ -198,7 +229,21 @@ export class ComicSeriesPage {
   /** Порог подтверждения для «скачать все недостающие» (доступен шаблону). */
   protected readonly missingConfirmBytes = MISSING_CONFIRM_BYTES;
 
+  private currentSeriesId = '';
+  private wasOnline = this.online();
+
   constructor() {
+    void this.downloads.ready();
+    effect(() => {
+      const online = this.online();
+      if (online && !this.wasOnline && this.offlineUnavailable()) {
+        this.wasOnline = online;
+        untracked(() => this.retry());
+      } else {
+        this.wasOnline = online;
+      }
+    });
+
     this.route.queryParamMap.subscribe((params) => {
       const value = internalReturnTo(params.get('returnTo'));
       this.returnTo.set(value && !value.startsWith('/comics/series/') ? value : null);
@@ -534,9 +579,47 @@ export class ComicSeriesPage {
     this.toggleSelecting();
   }
 
+  protected retry(): void {
+    this.load(this.currentSeriesId);
+  }
+
+  private seriesNameCacheKey(seriesId: string): string {
+    return `bc:comic-series-name:${seriesId}`;
+  }
+
+  private cacheSeriesName(seriesId: string, name: string): void {
+    try {
+      if (typeof sessionStorage !== 'undefined' && name) {
+        sessionStorage.setItem(this.seriesNameCacheKey(seriesId), name);
+      }
+    } catch {
+      // sessionStorage недоступен (приватный режим) — работаем без кэша имени.
+    }
+  }
+
+  private cachedSeriesName(seriesId: string): string {
+    try {
+      return typeof sessionStorage !== 'undefined'
+        ? (sessionStorage.getItem(this.seriesNameCacheKey(seriesId)) ?? '')
+        : '';
+    } catch {
+      return '';
+    }
+  }
+
   private load(seriesId: string): void {
+    this.currentSeriesId = seriesId;
+    this.offlineUnavailable.set(false);
     if (!seriesId) {
       this.notFound.set(true);
+      this.loading.set(false);
+      return;
+    }
+    if (!this.online()) {
+      this.notFound.set(false);
+      this.detail.set(null);
+      this.offlineSeriesName.set(this.cachedSeriesName(seriesId));
+      this.offlineUnavailable.set(true);
       this.loading.set(false);
       return;
     }
@@ -545,11 +628,20 @@ export class ComicSeriesPage {
     this.detail.set(null);
     this.comicsService.getApiV1ComicsSeriesDetail({ seriesId }).subscribe({
       next: (detail) => {
+        const name = detail.series?.name ?? '';
+        this.cacheSeriesName(seriesId, name);
+        this.offlineSeriesName.set(name);
         this.detail.set(detail);
         this.loading.set(false);
       },
       error: (err: { status?: number }) => {
-        this.notFound.set(err?.status === 404);
+        if (!this.online() || (err?.status === 0 && !this.online())) {
+          this.notFound.set(false);
+          this.offlineSeriesName.set(this.cachedSeriesName(seriesId));
+          this.offlineUnavailable.set(true);
+        } else {
+          this.notFound.set(err?.status === 404);
+        }
         this.loading.set(false);
       }
     });

@@ -114,9 +114,26 @@
   justify-content: space-between;
 }
 
+.smart-lists__results-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .smart-lists__results-title {
   margin: 0;
   font-size: 1.05rem;
+}
+
+.smart-lists__kind-tag {
+  margin-inline-end: 0;
+}
+
+.smart-lists__comic-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.85rem;
 }
 
 .smart-lists__cache-note {

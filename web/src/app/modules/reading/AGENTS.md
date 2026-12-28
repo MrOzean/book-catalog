@@ -94,9 +94,19 @@
                             удаление группы через bc-confirm), книги — плоский
                             список, очистка авто-кэша/кэша читалки (bc-confirm),
                             квота, persisted, дозагрузка/удаление, чтение готовых.
-    shelves-panel/        — «Мои полки»: CRUD полок, состав, удаление полки/элемента
-                            через bc-confirm, массовое удаление чекбоксами, порядок
-                            через CDK drag&drop и кнопки вверх/вниз.
+    shelves-panel/        — «Мои полки»: CRUD полок, состав (книги и комиксы;
+                            подпись metaLine — серия/номер выпуска, издатель,
+                            когда нет авторов; карточки офлайн гидратируются
+                            также из манифестов скачанного в ShelvesStore),
+                            удаление полки/элемента через bc-confirm, массовое
+                            удаление чекбоксами, порядок через CDK drag&drop
+                            и кнопки вверх/вниз. В строке — «Читать» через
+                            readerLink (офлайн без локального файла — disabled
+                            с tooltip reading.notOnDeviceHint; наличие в OPFS
+                            отслеживается по rows/downloads.items()/online
+                            через DownloadManager.checkLocal), кнопка
+                            bc-save-offline-button (на ≤576px компактная) и
+                            возврат сети перезагружает состав с сервера.
     smart-lists-panel/    — «Мои списки»: CRUD умных списков и формы правила
                             (название/запрос — bc-input с плавающими лейблами,
                             фильтры — общий bc-publication-filter-fields по
@@ -112,7 +122,17 @@
                             возврата из карточки и крупные порции до 100 при
                             восстановлении (restoreItems), элементы с
                             data-publication-id для якоря прокрутки, офлайн-
-                            баннер кэша, ссылка в каталог, bc-add-to-shelf.
+                            баннер кэша, bc-add-to-shelf. Списки выпусков
+                            комиксов (`kind: 'comics'`, см. isComicSmartListRule)
+                            помечены nz-tag «Комиксы» в списке и шапке выдачи,
+                            ссылка в шапке ведёт на /comics/issues
+                            (ruleToComicsParams, ключ openInComics) вместо
+                            /catalog, в чипсах сводки — medium/publisher/writer/
+                            specialOnly. В форме редактирования такого списка
+                            показывается подсказка comicRuleHint, список
+                            библиотек грузится с LIBRARY_KIND_COMICS (для
+                            книжных — LIBRARY_KIND_BOOKS), а kind/comic
+                            сохраняются через base в ruleFromPublicationFilters.
 
   Пункт топбара виден всем аутентифицированным (включая open mode).
   В строке чтения и карточке каталога — bc-add-to-shelf (дровер полок и создания);

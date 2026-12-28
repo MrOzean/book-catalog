@@ -8,6 +8,39 @@
     <div class="series__loading">
       <nz-spin nzSimple [nzTip]="'comics.loading' | transloco" />
     </div>
+  } @else if (offlineUnavailable()) {
+    <div class="series__body">
+      <nz-alert nzType="info" nzShowIcon [nzMessage]="'comics.offlineSeriesUnavailable' | transloco">
+        <button nz-alert-action nz-button nzSize="small" type="button" (click)="retry()">
+          {{ 'common.retry' | transloco }}
+        </button>
+      </nz-alert>
+      @if (offlineSeriesName(); as cachedName) {
+        <h1>{{ cachedName }}</h1>
+      }
+      @if (offlineIssues().length === 0) {
+        <div class="series__offline-empty">
+          <p class="series__offline-empty-text">{{ 'comics.offlineSeriesEmpty' | transloco }}</p>
+          <div class="series__offline-links">
+            <a nz-button nzType="primary" routerLink="/comics">{{ 'nav.comics' | transloco }}</a>
+            <a nz-button routerLink="/reading" [queryParams]="{ tab: 'downloads' }">
+              {{ 'reader.offlineAction' | transloco }}
+            </a>
+          </div>
+        </div>
+      } @else {
+        <ul class="series__offline-grid">
+          @for (pub of offlineIssues(); track pub.id) {
+            <li class="series__offline-item" [attr.data-publication-id]="pub.id">
+              <bc-publication-card [publication]="pub" [layout]="'grid'" />
+              @if (pub.id) {
+                <bc-add-to-shelf class="series__offline-shelf" [publicationId]="pub.id" />
+              }
+            </li>
+          }
+        </ul>
+      }
+    </div>
   } @else if (notFound() || !detail()) {
     <nz-result nzStatus="404" [nzTitle]="'comics.notFound' | transloco" />
   } @else if (detail(); as data) {

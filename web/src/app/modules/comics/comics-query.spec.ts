@@ -123,7 +123,7 @@ describe('comics-query', () => {
     });
   });
 
-  it('keeps search and sort on filter reset and maps only supported fields into smart list rule', () => {
+  it('keeps search and sort on filter reset and maps issue filters into comic smart list rule', () => {
     const query = parseComicsQuery(
       convertToParamMap({
         search: 'batman',
@@ -133,6 +133,9 @@ describe('comics-query', () => {
         hideRead: 'true',
         readingStatus: 'reading',
         yearMin: '2010',
+        specialOnly: 'true',
+        comicFormat: 'tbp',
+        writer: 'Alan Moore',
         page: '3'
       }),
       'issues'
@@ -141,6 +144,14 @@ describe('comics-query', () => {
     expect(resetComicsFiltersPatch()).toMatchObject({ libraryId: '', hideRead: false, page: 1 });
     expect(resetComicsFiltersPatch()).not.toHaveProperty('search');
     expect(ruleFromComicsQuery(query)).toEqual({
+      kind: 'comics',
+      comic: {
+        mediums: ['manga'],
+        publishers: ['DC'],
+        writers: ['Alan Moore'],
+        formats: ['tbp'],
+        specialOnly: true
+      },
       query: 'batman',
       libraryId: ['lib-1'],
       yearMin: 2010,
@@ -149,6 +160,46 @@ describe('comics-query', () => {
       sort: 'relevance',
       order: 'desc'
     });
+  });
+
+  it('builds issue-level smart list rules from series view sort and filters', () => {
+    const baseParams = {
+      medium: 'comic',
+      publisher: 'Marvel',
+      writer: 'Stan Lee',
+      comicFormat: 'single-issue',
+      character: 'Spider-Man'
+    };
+    const byName = ruleFromComicsQuery(parseComicsQuery(convertToParamMap({ ...baseParams, sort: 'name', order: 'desc' })));
+    expect(byName).toMatchObject({
+      kind: 'comics',
+      sort: 'title',
+      order: 'desc',
+      comic: {
+        mediums: ['comic'],
+        publishers: ['Marvel'],
+        writers: ['Stan Lee'],
+        formats: ['single-issue'],
+        characters: ['Spider-Man']
+      }
+    });
+
+    const byRelevance = ruleFromComicsQuery(
+      parseComicsQuery(convertToParamMap({ ...baseParams, sort: 'relevance', order: 'asc' }))
+    );
+    expect(byRelevance.sort).toBe('relevance');
+    expect(byRelevance.order).toBe('desc');
+
+    expect(ruleFromComicsQuery(parseComicsQuery(convertToParamMap({ ...baseParams, sort: 'startingYear' }))).sort).toBe(
+      'createdAt'
+    );
+    expect(ruleFromComicsQuery(parseComicsQuery(convertToParamMap({ ...baseParams, sort: 'updatedAt' }))).sort).toBe(
+      'createdAt'
+    );
+    const emptySort = ruleFromComicsQuery(parseComicsQuery(convertToParamMap(baseParams)));
+    expect(emptySort.sort).toBe('title');
+    expect(emptySort.order).toBe('asc');
+    expect(emptySort.comic?.specialOnly).toBeUndefined();
   });
 
   it('parses and serializes folder grouping with sanitized path and subfolders flag', () => {

@@ -1,3 +1,49 @@
+.issues__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.issues__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.issues__code-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.issues__code-chip:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+.issues__code-chip--active {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface));
+  color: var(--color-accent);
+}
+
+.issues__code-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.issues__code-count {
+  font-weight: 600;
+}
+
 .issues__path,
 .issues__message {
   word-break: break-all;

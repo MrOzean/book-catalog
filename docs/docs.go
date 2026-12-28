@@ -2864,7 +2864,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/issues": {
             "get": {
-                "description": "Возвращает scan issues для одной библиотеки, import generation или всего каталога.",
+                "description": "Возвращает scan issues (только для администратора) для одной библиотеки, import generation или всего каталога. Поле byCode содержит сводку количества по кодам без учёта фильтра code; active=true ограничивает активным поколением библиотеки.",
                 "produces": [
                     "application/json"
                 ],
@@ -2883,6 +2883,23 @@ const docTemplate = `{
                         "type": "string",
                         "description": "UUID import generation",
                         "name": "generationId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр по коду проблемы; параметр повторяется (OR)",
+                        "name": "code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Только активное поколение библиотеки (требует libraryId)",
+                        "name": "active",
                         "in": "query"
                     },
                     {
@@ -2914,6 +2931,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -2925,7 +2948,7 @@ const docTemplate = `{
         },
         "/api/v1/libraries/issues/cleanup": {
             "post": {
-                "description": "Удаляет scan issues по libraryId или generationId. Хотя бы один фильтр обязателен.",
+                "description": "Удаляет scan issues по libraryId, generationId и необязательному списку кодов codes. Хотя бы один из фильтров libraryId или generationId обязателен.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7211,6 +7234,12 @@ const docTemplate = `{
         "catalog.ScanIssueCleanupRequest": {
             "type": "object",
             "properties": {
+                "codes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "generationId": {
                     "type": "string"
                 },
@@ -7222,6 +7251,13 @@ const docTemplate = `{
         "catalog.ScanIssuePage": {
             "type": "object",
             "properties": {
+                "byCode": {
+                    "description": "ByCode — сводка количества записей по кодам в рамках фильтров\nбиблиотеки/поколения/active, без учёта фильтра Codes.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
                 "hasMore": {
                     "type": "boolean"
                 },

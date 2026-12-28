@@ -50,12 +50,12 @@ function listDoc(id: string, name: string): SmartListDoc {
 }
 
 describe('SmartListsPanel', () => {
-  async function setup() {
+  async function setup(initialDocs?: SmartListDoc[]) {
     TestBed.resetTestingModule();
     document.querySelectorAll('.cdk-overlay-container').forEach((el) => {
       el.innerHTML = '';
     });
-    let docs = [listDoc('list-1', 'Фантастика'), listDoc('list-2', 'История')];
+    let docs = initialDocs ?? [listDoc('list-1', 'Фантастика'), listDoc('list-2', 'История')];
     const remove = vi.fn(async (id: string) => {
       docs = docs.filter((doc) => doc.id !== id);
     });
@@ -63,6 +63,11 @@ describe('SmartListsPanel', () => {
       list: vi.fn(async () => docs),
       cachedLists: vi.fn((): SmartListDoc[] | null => null),
       remove,
+      update: vi.fn(async () => undefined),
+      create: vi.fn(async (name: string, rule: SmartListDoc['rule']) => ({
+        ...listDoc('created', name),
+        rule,
+      })),
       loadResults: vi.fn<
         (
           id: string,
@@ -114,7 +119,9 @@ describe('SmartListsPanel', () => {
         {
           provide: PublicationFacetValues,
           useValue: {
-            libraries: vi.fn(async () => []),
+            libraries: vi.fn(async (kind: string) =>
+              kind === 'comics' ? [{ id: 'lib-comics', name: 'Комиксная библиотека', kind: 'comics' }] : [],
+            ),
             languages: vi.fn(async () => []),
           },
         },
@@ -474,5 +481,64 @@ describe('SmartListsPanel', () => {
     expect(store.loadResults).not.toHaveBeenCalled();
     expect(fixture.componentInstance['items']()).toHaveLength(2);
     expect(ready).toBe(1);
+  });
+
+  it('shows comic tag, links to /comics/issues and preserves kind/comic on edit', async () => {
+    const comicList: SmartListDoc = {
+      ...listDoc('list-comics', 'Манга от Kodansha'),
+      rule: {
+        kind: 'comics',
+        comic: { mediums: ['manga'], publishers: ['Kodansha'] },
+        libraryId: ['lib-comics'],
+        sort: 'title',
+        order: 'asc',
+      },
+    };
+    const { store } = await setup([comicList]);
+    const facetValues = TestBed.inject(PublicationFacetValues);
+    const fixture = TestBed.createComponent(SmartListsPanel);
+    fixture.componentRef.setInput('listId', 'list-comics');
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    const card = fixture.nativeElement.querySelector('.smart-lists__card') as HTMLElement;
+    expect(card.querySelector('nz-tag')?.textContent).toContain('reading.smartLists.kindComics');
+    const headerLink = fixture.nativeElement.querySelector('.smart-lists__results-head a') as HTMLAnchorElement;
+    expect(headerLink.textContent).toContain('reading.smartLists.openInComics');
+    expect(headerLink.getAttribute('href')).toContain('/comics/issues');
+    expect(headerLink.getAttribute('href')).toContain('medium=manga');
+
+    fixture.componentInstance['startEdit'](comicList);
+    fixture.detectChanges();
+    await tick();
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance['formRuleKind']()).toBe('comics');
+    expect(facetValues.libraries).toHaveBeenCalledWith('comics');
+    expect(fixture.componentInstance['formLibraries']()).toEqual([
+      { id: 'lib-comics', name: 'Комиксная библиотека', kind: 'comics' },
+    ]);
+    expect(fixture.nativeElement.textContent).toContain('reading.smartLists.comicRuleHint');
+
+    fixture.componentInstance['onQueryChange']('Атака');
+    await fixture.componentInstance['saveForm']();
+    expect(store.update).toHaveBeenCalledWith(
+      'list-comics',
+      expect.objectContaining({
+        rule: expect.objectContaining({
+          kind: 'comics',
+          query: 'Атака',
+          comic: { mediums: ['manga'], publishers: ['Kodansha'] },
+          libraryId: ['lib-comics'],
+          sort: 'title',
+          order: 'asc',
+        }),
+      }),
+    );
+
+    // Закрытая форма книжного списка сбрасывает вид формы обратно на книги.
+    fixture.componentInstance['startCreate']();
+    expect(fixture.componentInstance['formRuleKind']()).toBe('books');
   });
 });

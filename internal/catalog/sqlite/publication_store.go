@@ -2246,9 +2246,13 @@ func (store *PublicationStore) CleanupScanIssues(
 	ctx context.Context,
 	request catalog.ScanIssueCleanupRequest,
 ) (int64, error) {
+	codes, err := catalog.NormalizeScanIssueCodes(request.Codes)
+	if err != nil {
+		return 0, err
+	}
 	where := strings.Builder{}
 	where.WriteString("WHERE 1 = 1")
-	args := make([]any, 0, 2)
+	args := make([]any, 0, 4)
 	if request.LibraryID != uuid.Nil {
 		where.WriteString(" AND library_id = ?")
 		args = append(args, encodeUUID(request.LibraryID))
@@ -2256,6 +2260,12 @@ func (store *PublicationStore) CleanupScanIssues(
 	if request.GenerationID != uuid.Nil {
 		where.WriteString(" AND generation_id = ?")
 		args = append(args, encodeUUID(request.GenerationID))
+	}
+	if len(codes) > 0 {
+		where.WriteString(" AND code IN (" + sqlPlaceholders(len(codes)) + ")")
+		for _, code := range codes {
+			args = append(args, code)
+		}
 	}
 
 	removed, err := deleteRows(ctx, store.db.Writer(), `
@@ -2551,40 +2561,88 @@ func (store *PublicationStore) UpdateAvailabilityByArchives(
 }
 
 // ListScanIssues возвращает страницу записей о проблемах сканирования
-// по фильтрам libraryId и/или generationId, от новых к старым.
+// по фильтрам libraryId, generationId, active и кодам, от новых к старым.
+// ByCode содержит сводку по кодам без учёта фильтра Codes.
 func (store *PublicationStore) ListScanIssues(
 	ctx context.Context,
 	query catalog.ScanIssueQuery,
 ) (catalog.ScanIssuePage, error) {
-	where := strings.Builder{}
-	where.WriteString("WHERE 1 = 1")
-	args := make([]any, 0, 4)
+	if err := catalog.NormalizeScanIssueQuery(&query); err != nil {
+		return catalog.ScanIssuePage{}, err
+	}
+	baseWhere := strings.Builder{}
+	baseWhere.WriteString("WHERE 1 = 1")
+	baseArgs := make([]any, 0, 4)
 	if query.LibraryID != uuid.Nil {
-		where.WriteString(" AND library_id = ?")
-		args = append(args, encodeUUID(query.LibraryID))
+		baseWhere.WriteString(" AND library_id = ?")
+		baseArgs = append(baseArgs, encodeUUID(query.LibraryID))
 	}
 	if query.GenerationID != uuid.Nil {
-		where.WriteString(" AND generation_id = ?")
-		args = append(args, encodeUUID(query.GenerationID))
+		baseWhere.WriteString(" AND generation_id = ?")
+		baseArgs = append(baseArgs, encodeUUID(query.GenerationID))
+	}
+	if query.ActiveOnly {
+		baseWhere.WriteString(" AND generation_id = (SELECT active_generation_id FROM libraries WHERE id = ?)")
+		baseArgs = append(baseArgs, encodeUUID(query.LibraryID))
+	}
+
+	var byCode map[string]int
+	codeRows, err := store.db.Reader().QueryContext(ctx,
+		`SELECT code, COUNT(*) FROM scan_issues `+baseWhere.String()+` GROUP BY code`, baseArgs...,
+	)
+	if err != nil {
+		logger().Error("group scan issues by code failed", "library_id", query.LibraryID, "generation_id", query.GenerationID, "error", err)
+		return catalog.ScanIssuePage{}, fmt.Errorf("group scan issues by code: %w", err)
+	}
+	byCode = make(map[string]int)
+	for codeRows.Next() {
+		var code string
+		var count int
+		if err := codeRows.Scan(&code, &count); err != nil {
+			_ = codeRows.Close()
+			return catalog.ScanIssuePage{}, fmt.Errorf("scan issue code count: %w", err)
+		}
+		byCode[code] = count
+	}
+	if err := codeRows.Err(); err != nil {
+		_ = codeRows.Close()
+		return catalog.ScanIssuePage{}, fmt.Errorf("iterate scan issue codes: %w", err)
+	}
+	if err := codeRows.Close(); err != nil {
+		return catalog.ScanIssuePage{}, fmt.Errorf("close scan issue codes: %w", err)
+	}
+	if len(byCode) == 0 {
+		byCode = nil
+	}
+
+	itemsWhere := baseWhere.String()
+	itemsArgs := append([]any(nil), baseArgs...)
+	if len(query.Codes) > 0 {
+		itemsWhere += " AND code IN (" + sqlPlaceholders(len(query.Codes)) + ")"
+		for _, code := range query.Codes {
+			itemsArgs = append(itemsArgs, code)
+		}
 	}
 
 	// считаем total, для этих запросов  бесплатен в отличии от COUNT(*) по каталогу
 	var total int
 	if err := store.db.Reader().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM scan_issues `+where.String(), args...,
+		`SELECT COUNT(*) FROM scan_issues `+itemsWhere, itemsArgs...,
 	).Scan(&total); err != nil {
 		logger().Error("count scan issues failed", "library_id", query.LibraryID, "generation_id", query.GenerationID, "error", err)
 		return catalog.ScanIssuePage{}, fmt.Errorf("count scan issues: %w", err)
 	}
 
-	args = append(args, query.PageSize+1, query.Offset)
+	limitArgs := make([]any, 0, len(itemsArgs)+2)
+	limitArgs = append(limitArgs, itemsArgs...)
+	limitArgs = append(limitArgs, query.PageSize+1, query.Offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
 		SELECT id, library_id, generation_id, path, code, message, created_at
 		FROM scan_issues
-		`+where.String()+`
+		`+itemsWhere+`
 		ORDER BY created_at DESC, id DESC
 		LIMIT ? OFFSET ?
-	`, args...)
+	`, limitArgs...)
 	if err != nil {
 		logger().Error("query scan issues failed",
 			"library_id", query.LibraryID, "generation_id", query.GenerationID, "error", err)
@@ -2614,6 +2672,7 @@ func (store *PublicationStore) ListScanIssues(
 		PageSize: query.PageSize,
 		HasMore:  hasMore,
 		Total:    total,
+		ByCode:   byCode,
 	}, nil
 }
 

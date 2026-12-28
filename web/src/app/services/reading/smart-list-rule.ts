@@ -3,6 +3,29 @@ import {
   PublicationFilters,
 } from '@app/services/publication-filters/publication-filters';
 
+/** Фильтр выпусков комиксов внутри правила умного списка (зеркало catalog.ComicIssueFilter). */
+export interface SmartListComicFilter {
+  mediums?: string[];
+  publishers?: string[];
+  imprints?: string[];
+  ageRatings?: string[];
+  formats?: string[];
+  storyArcs?: string[];
+  characters?: string[];
+  teams?: string[];
+  locations?: string[];
+  writers?: string[];
+  artists?: string[];
+  inkers?: string[];
+  colorists?: string[];
+  letterers?: string[];
+  editors?: string[];
+  translators?: string[];
+  issueKinds?: string[];
+  readingDirections?: string[];
+  specialOnly?: boolean;
+}
+
 /** Динамическое правило умного списка: те же параметры, что у поиска каталога. */
 export interface SmartListRule {
   query?: string;
@@ -29,6 +52,10 @@ export interface SmartListRule {
   readingStatus?: string[];
   sort?: string;
   order?: string;
+  /** Вид выборки: книги (по умолчанию) или выпуски комиксов. */
+  kind?: 'books' | 'comics';
+  /** Фильтры выпусков комиксов (ComicInfo). */
+  comic?: SmartListComicFilter;
 }
 
 /** Значения эффективного статуса чтения в фильтре каталога и умных списков. */
@@ -69,6 +96,48 @@ export function normalizeSmartListRule(rule: SmartListRule): SmartListRule {
   if (rule.hideRead) result.hideRead = true;
   if (rule.sort) result.sort = rule.sort;
   if (rule.order) result.order = rule.order;
+  if (rule.kind === 'books' || rule.kind === 'comics') {
+    result.kind = rule.kind;
+  }
+  if (rule.comic) {
+    const comic: SmartListComicFilter = {};
+    const cleanList = (values?: string[]): string[] | undefined => {
+      const items = (values ?? []).map((value) => value.trim()).filter(Boolean);
+      const unique = [...new Set(items)];
+      return unique.length > 0 ? unique : undefined;
+    };
+    const comicLists: Array<[keyof SmartListComicFilter, string[] | undefined]> = [
+      ['mediums', cleanList(rule.comic.mediums)],
+      ['publishers', cleanList(rule.comic.publishers)],
+      ['imprints', cleanList(rule.comic.imprints)],
+      ['ageRatings', cleanList(rule.comic.ageRatings)],
+      ['formats', cleanList(rule.comic.formats)],
+      ['storyArcs', cleanList(rule.comic.storyArcs)],
+      ['characters', cleanList(rule.comic.characters)],
+      ['teams', cleanList(rule.comic.teams)],
+      ['locations', cleanList(rule.comic.locations)],
+      ['writers', cleanList(rule.comic.writers)],
+      ['artists', cleanList(rule.comic.artists)],
+      ['inkers', cleanList(rule.comic.inkers)],
+      ['colorists', cleanList(rule.comic.colorists)],
+      ['letterers', cleanList(rule.comic.letterers)],
+      ['editors', cleanList(rule.comic.editors)],
+      ['translators', cleanList(rule.comic.translators)],
+      ['issueKinds', cleanList(rule.comic.issueKinds)],
+      ['readingDirections', cleanList(rule.comic.readingDirections)],
+    ];
+    for (const [key, values] of comicLists) {
+      if (values) {
+        (comic as Record<string, string[]>)[key] = values;
+      }
+    }
+    if (rule.comic.specialOnly) {
+      comic.specialOnly = true;
+    }
+    if (Object.keys(comic).length > 0) {
+      result.comic = comic;
+    }
+  }
   return result;
 }
 
@@ -92,6 +161,8 @@ export function ruleFromPublicationFilters(
         ...(base.keywordOperation ? { keywordOperation: base.keywordOperation } : {}),
         ...(base.sort ? { sort: base.sort } : {}),
         ...(base.order ? { order: base.order } : {}),
+        ...(base.kind === 'books' || base.kind === 'comics' ? { kind: base.kind } : {}),
+        ...(base.comic ? { comic: base.comic } : {}),
       }
     : {};
   return normalizeSmartListRule({
@@ -200,6 +271,79 @@ export function ruleToCatalogParams(rule: SmartListRule): Record<string, string 
   return params;
 }
 
+/** Это правило выбирает выпуски комиксов, а не книги. */
+export function isComicSmartListRule(rule: SmartListRule | null | undefined): boolean {
+  return rule?.kind === 'comics';
+}
+
+// Локальный маппинг comic-фильтра ↔ query-параметры /comics/issues
+// (без импорта comics-query.ts, чтобы не создавать цикл зависимостей).
+const COMIC_RULE_TO_URL_PARAM: ReadonlyArray<readonly [keyof SmartListComicFilter, string]> = [
+  ['publishers', 'publisher'],
+  ['imprints', 'imprint'],
+  ['ageRatings', 'ageRating'],
+  ['formats', 'comicFormat'],
+  ['storyArcs', 'storyArc'],
+  ['characters', 'character'],
+  ['teams', 'team'],
+  ['locations', 'location'],
+  ['writers', 'writer'],
+  ['artists', 'artist'],
+  ['inkers', 'inker'],
+  ['colorists', 'colorist'],
+  ['letterers', 'letterer'],
+  ['editors', 'editor'],
+  ['translators', 'translator'],
+  ['issueKinds', 'issueKind'],
+  ['readingDirections', 'readingDirection'],
+];
+
+const COMICS_ISSUE_SORTS: readonly string[] = ['id', 'title', 'createdAt', 'relevance'];
+
+/** Query-параметры маршрута /comics/issues для правила умного списка комиксов. */
+export function ruleToComicsParams(rule: SmartListRule): Record<string, string | string[]> {
+  const normalized = normalizeSmartListRule(rule);
+  const params: Record<string, string | string[]> = {};
+  if (normalized.query) {
+    params['search'] = normalized.query;
+  }
+  if (normalized.libraryId?.length) {
+    params['libraryId'] = normalized.libraryId[0];
+  }
+  const medium = normalized.comic?.mediums?.[0];
+  if (medium === 'comic' || medium === 'manga') {
+    params['medium'] = medium;
+  }
+  if (normalized.comic) {
+    for (const [key, param] of COMIC_RULE_TO_URL_PARAM) {
+      const values = normalized.comic[key];
+      if (Array.isArray(values) && values.length > 0) {
+        params[param] = values;
+      }
+    }
+    if (normalized.comic.specialOnly) {
+      params['specialOnly'] = 'true';
+    }
+  }
+  if (normalized.yearMin) {
+    params['yearMin'] = String(normalized.yearMin);
+  }
+  if (normalized.yearMax) {
+    params['yearMax'] = String(normalized.yearMax);
+  }
+  if (normalized.hideRead) {
+    params['hideRead'] = 'true';
+  }
+  if (normalized.readingStatus?.length) {
+    params['readingStatus'] = normalized.readingStatus;
+  }
+  const sort =
+    normalized.sort && COMICS_ISSUE_SORTS.includes(normalized.sort) ? normalized.sort : 'title';
+  params['sort'] = sort;
+  params['order'] = sort === 'relevance' ? 'desc' : (normalized.order ?? 'asc');
+  return params;
+}
+
 /** Краткая человекочитаемая сводка условий списка (значения — через перевод). */
 export function ruleSummaryParts(rule: SmartListRule): Array<{ key: string; value: string }> {
   const normalized = normalizeSmartListRule(rule);
@@ -235,5 +379,17 @@ export function ruleSummaryParts(rule: SmartListRule): Array<{ key: string; valu
   }
   if (normalized.hideDuplicates) parts.push({ key: 'hideDuplicates', value: '' });
   if (normalized.hideRead) parts.push({ key: 'hideRead', value: '' });
+  if (normalized.comic?.mediums?.length) {
+    parts.push({ key: 'medium', value: normalized.comic.mediums.join(', ') });
+  }
+  if (normalized.comic?.publishers?.length) {
+    parts.push({ key: 'publisher', value: normalized.comic.publishers.join(', ') });
+  }
+  if (normalized.comic?.writers?.length) {
+    parts.push({ key: 'writer', value: normalized.comic.writers.join(', ') });
+  }
+  if (normalized.comic?.specialOnly) {
+    parts.push({ key: 'specialOnly', value: '' });
+  }
   return parts;
 }

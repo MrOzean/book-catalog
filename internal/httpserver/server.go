@@ -346,7 +346,7 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("GET /api/v1/libraries/publications", s.requireAuth(s.handleListPublications))
 		s.mux.HandleFunc("GET /api/v1/libraries/generations", s.requireAuth(s.handleListGenerations))
 		s.mux.HandleFunc("POST /api/v1/libraries/generations/cleanup", s.requireAdmin(s.handleCleanupImportGenerations))
-		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAuth(s.handleListScanIssues))
+		s.mux.HandleFunc("GET /api/v1/libraries/issues", s.requireAdmin(s.handleListScanIssues))
 		s.mux.HandleFunc("POST /api/v1/libraries/issues/cleanup", s.requireAdmin(s.handleCleanupScanIssues))
 		s.mux.HandleFunc("GET /api/v1/publications", s.requireAuth(s.handleGetPublication))
 		s.mux.HandleFunc("GET /api/v1/publications/next-in-series", s.requireAuth(s.handleGetNextInSeries))
@@ -1620,7 +1620,7 @@ func (s *Server) handleCleanupImportGenerations(w http.ResponseWriter, r *http.R
 // handleCleanupScanIssues удаляет scan issues по выбранному фильтру.
 //
 //	@Summary		Очистить ошибки импорта
-//	@Description	Удаляет scan issues по libraryId или generationId. Хотя бы один фильтр обязателен.
+//	@Description	Удаляет scan issues по libraryId, generationId и необязательному списку кодов codes. Хотя бы один из фильтров libraryId или generationId обязателен.
 //	@Tags			imports
 //	@Accept			json
 //	@Produce		json
@@ -1656,15 +1656,18 @@ func (s *Server) handleCleanupScanIssues(w http.ResponseWriter, r *http.Request)
 // handleListScanIssues возвращает ошибки сканирования и разбора метаданных.
 //
 //	@Summary		Ошибки импорта
-//	@Description	Возвращает scan issues для одной библиотеки, import generation или всего каталога.
+//	@Description	Возвращает scan issues (только для администратора) для одной библиотеки, import generation или всего каталога. Поле byCode содержит сводку количества по кодам без учёта фильтра code; active=true ограничивает активным поколением библиотеки.
 //	@Tags			imports
 //	@Produce		json
-//	@Param			libraryId		query	string	false	"UUID библиотеки"
-//	@Param			generationId	query	string	false	"UUID import generation"
-//	@Param			page			query	int		false	"Номер страницы"	minimum(1)
-//	@Param			pageSize		query	int		false	"Размер страницы"	minimum(1)	maximum(200)
+//	@Param			libraryId		query		string		false	"UUID библиотеки"
+//	@Param			generationId	query		string		false	"UUID import generation"
+//	@Param			code			query		[]string	false	"Фильтр по коду проблемы; параметр повторяется (OR)"	collectionFormat(multi)
+//	@Param			active			query		bool	false	"Только активное поколение библиотеки (требует libraryId)"	default(false)
+//	@Param			page			query		int		false	"Номер страницы"	minimum(1)
+//	@Param			pageSize		query		int		false	"Размер страницы"	minimum(1)	maximum(200)
 //	@Success		200				{object}	catalog.ScanIssuePage
 //	@Failure		400				{object}	ErrorResponse
+//	@Failure		403				{object}	ErrorResponse
 //	@Failure		500				{object}	ErrorResponse
 //	@Router			/api/v1/libraries/issues [get]
 func (s *Server) handleListScanIssues(w http.ResponseWriter, r *http.Request) {
@@ -1687,6 +1690,8 @@ func (s *Server) handleListScanIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		query.GenerationID = generationID
 	}
+	query.Codes = queryValues["code"]
+	query.ActiveOnly = queryValues.Get("active") == "true"
 
 	page, err := parsePositiveQueryInt(queryValues.Get("page"), 0)
 	if err != nil {

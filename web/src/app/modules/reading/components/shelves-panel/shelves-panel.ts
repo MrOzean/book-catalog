@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
@@ -10,9 +21,12 @@ import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputModule } from 'ng-zorro-antd/input';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
+import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
+import { DownloadManager } from '@app/services/books/download-manager.service';
+import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
 import {
   ShelfDoc,
@@ -23,6 +37,8 @@ import { internalReturnTo } from '@app/services/navigation/return-url';
 import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { Cover } from '@app/ui/cover/cover';
+import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
+import { readerLink } from '@app/modules/reader/readable-formats';
 import { ReadingSplit } from '../reading-split/reading-split';
 
 interface ShelfRow {
@@ -45,8 +61,10 @@ interface ShelfRow {
     NzIconDirective,
     NzInputModule,
     NzSpinComponent,
+    NzTooltipDirective,
     Confirm,
     Cover,
+    SaveOfflineButton,
     ReadingSplit,
   ],
   templateUrl: './shelves-panel.html',
@@ -58,6 +76,10 @@ export class ShelvesPanel {
   private readonly auth = inject(AuthStore);
   private readonly sync = inject(SyncGateway);
   private readonly router = inject(Router);
+  private readonly downloads = inject(DownloadManager);
+  private readonly network = inject(NetworkStatus);
+  protected readonly online = this.network.online;
+  protected readonly localFileIds = signal<Set<string>>(new Set());
 
   /** Выбранная полка из URL; пустое/несуществующее значение заменяется первой полкой. */
   readonly shelfId = input<string>('');
@@ -91,9 +113,29 @@ export class ShelvesPanel {
   );
 
   private appliedSelection: string | null = null;
+  private availabilitySeq = 0;
+  private wasOnline = this.online();
 
   constructor() {
+    void this.downloads.ready();
     void this.reload();
+    // Локальное наличие файлов строк пересчитывается при смене состава/манифестов/сети.
+    effect(() => {
+      const list = this.rows();
+      this.downloads.items();
+      this.online();
+      untracked(() => this.refreshLocalAvailability(list));
+    });
+    // Возврат сети перечитывает полки и карточки с сервера (один раз на переход).
+    effect(() => {
+      const online = this.online();
+      if (online && !this.wasOnline) {
+        this.wasOnline = online;
+        untracked(() => void this.reload());
+      } else {
+        this.wasOnline = online;
+      }
+    });
     // Внешняя смена URL (назад/вперёд, ссылка): подгружаем состав выбранной полки.
     effect(() => {
       if (!this.ready()) {
@@ -277,6 +319,49 @@ export class ShelvesPanel {
 
   protected authorsLine(publication: catalog_Publication): string {
     return (publication.authors ?? []).map((author) => author.name).filter(Boolean).join(', ');
+  }
+
+  /** Серия и номер/глава выпуска (для комиксов — основная подпись вместо авторов). */
+  protected metaLine(publication: catalog_Publication): string {
+    const number = publication.comic?.number || publication.seriesNumber || '';
+    const issueLabel = number
+      ? `#${number}`
+      : publication.comic?.chapter
+        ? `Гл. ${publication.comic.chapter}`
+        : '';
+    if (publication.seriesName && issueLabel) {
+      return `${publication.seriesName} · ${issueLabel}`;
+    }
+    if (publication.seriesName) {
+      return publication.seriesName;
+    }
+    if (issueLabel) {
+      return issueLabel;
+    }
+    return publication.comic?.publisher ?? '';
+  }
+
+  protected readLink(publication: catalog_Publication): { commands: string[]; queryParams: Record<string, string> } | null {
+    return readerLink(publication.file?.id, publication.file?.format, publication.id, this.router.url);
+  }
+
+  protected refreshLocalAvailability(list: ShelfRow[] = this.rows()): void {
+    const files = list
+      .map((row) => row.publication?.file)
+      .filter((file): file is NonNullable<typeof file> & { id: string; format: string } => !!file?.id && !!file.format)
+      .map((file) => ({ fileId: file.id, format: file.format }));
+    const seq = ++this.availabilitySeq;
+    void this.downloads.checkLocal(files).then((available) => {
+      if (seq !== this.availabilitySeq) {
+        return;
+      }
+      this.localFileIds.update((prev) => {
+        if (prev.size === available.size && [...available].every((id) => prev.has(id))) {
+          return prev;
+        }
+        return available;
+      });
+    });
   }
 
   protected userId(): string {

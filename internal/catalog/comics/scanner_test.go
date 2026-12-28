@@ -224,6 +224,234 @@ func TestScannerDuplicateIssueVariants(t *testing.T) {
 	}
 }
 
+func TestScannerMultipleSeriesAndParallelPathDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	// Смешанная папка: две разные серии с номерами → одна запись на папку.
+	writeComicZIP(t, filepath.Join(root, "Mixed/Red Sonja 001.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Mixed/Red Sonja 002.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Mixed/Conan 001.cbz"), "")
+	// Обычная папка: варианты, уточнения в скобках и спешлы не считаются смесью серий.
+	writeComicZIP(t, filepath.Join(root, "Normal/Series 001.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Normal/Series 001 (Variant B).cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Normal/Series 002 (Story Arc).cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Normal/Series Annual 1.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Normal/Series Special.cbz"), "")
+	// Параллельные одноимённые серии в разных папках.
+	writeComicZIP(t, filepath.Join(root, "DC/Punisher/Punisher 001.cbz"), "")
+	writeComicZIP(t, filepath.Join(root, "Marvel/Punisher/Punisher 001.cbz"), "")
+
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileComic,
+		Enabled:       true,
+	}
+	opts := catalog.DefaultImportOptions()
+	opts.Formats = []string{"cbz"}
+
+	var issues []catalog.ScanIssue
+	err := (Scanner{Workers: 2}).Scan(context.Background(), lib, opts,
+		func(catalog.Publication) error { return nil },
+		func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+	)
+	if err != nil {
+		t.Fatalf("Scan() error = %v", err)
+	}
+
+	multiCount := 0
+	parallelCount := 0
+	for _, issue := range issues {
+		switch issue.Code {
+		case string(catalog.ScanIssueCodeMultipleSeriesInDir):
+			multiCount++
+			if issue.Path != "Mixed" {
+				t.Errorf("multiple_series Path = %q, want Mixed", issue.Path)
+			}
+			if !strings.Contains(issue.Message, "Conan") || !strings.Contains(issue.Message, "Red Sonja") ||
+				!strings.Contains(issue.Message, `"Mixed"`) {
+				t.Errorf("multiple_series message = %q", issue.Message)
+			}
+		case string(catalog.ScanIssueCodeParallelSeriesDir):
+			parallelCount++
+			if issue.Path != "DC/Punisher" {
+				t.Errorf("parallel_series Path = %q, want folder path DC/Punisher", issue.Path)
+			}
+			if !strings.Contains(issue.Message, "DC/Punisher") || !strings.Contains(issue.Message, "Marvel/Punisher") {
+				t.Errorf("parallel_series message = %q", issue.Message)
+			}
+		}
+	}
+	if multiCount != 1 {
+		t.Errorf("multiple_series count = %d, want 1: %+v", multiCount, issues)
+	}
+	if parallelCount != 1 {
+		t.Errorf("parallel_series count = %d, want 1", parallelCount)
+	}
+}
+
+func TestScannerMissingIssueNumberAndMetadataValueConflict(t *testing.T) {
+	t.Run("manga missing vs unparsed", func(t *testing.T) {
+		root := t.TempDir()
+		writeComicZIP(t, filepath.Join(root, "MangaSeries/OtherSeries.cbz"), "")
+		writeComicZIP(t, filepath.Join(root, "MangaSeries/OtherSeries Ch5.cbz"), "")
+
+		lib := catalog.Library{
+			ID:            uuid.Must(uuid.NewV7()),
+			Kind:          catalog.LibraryKindComics,
+			SourceType:    catalog.SourceTypeFolder,
+			RootPath:      root,
+			ParserProfile: catalog.ParserProfileManga,
+			Enabled:       true,
+		}
+		opts := catalog.DefaultImportOptions()
+		opts.Formats = []string{"cbz"}
+		var issues []catalog.ScanIssue
+		err := (Scanner{}).Scan(context.Background(), lib, opts,
+			func(catalog.Publication) error { return nil },
+			func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+		)
+		if err != nil {
+			t.Fatalf("Scan() error = %v", err)
+		}
+		byPath := make(map[string][]catalog.ScanIssue)
+		for _, issue := range issues {
+			byPath[issue.Path] = append(byPath[issue.Path], issue)
+		}
+		noNum := byPath["MangaSeries/OtherSeries.cbz"]
+		if len(noNum) != 1 || noNum[0].Code != string(catalog.ScanIssueCodeMissingIssueNumber) ||
+			!strings.Contains(noNum[0].Message, "MangaSeries") {
+			t.Errorf("numberless mismatch issues = %+v, want single missing_issue_number", noNum)
+		}
+		withNum := byPath["MangaSeries/OtherSeries Ch5.cbz"]
+		if len(withNum) != 1 || withNum[0].Code != string(catalog.ScanIssueCodeUnparsedFilename) ||
+			!strings.Contains(withNum[0].Message, `"OtherSeries"`) || !strings.Contains(withNum[0].Message, `"MangaSeries"`) {
+			t.Errorf("numbered mismatch issues = %+v, want single unparsed_filename", withNum)
+		}
+	})
+
+	t.Run("metadata value conflicts", func(t *testing.T) {
+		root := t.TempDir()
+		writeComicZIP(t, filepath.Join(root, "ValA/ValA 005.cbz"), `<ComicInfo><Series>ValA</Series><Number>6</Number></ComicInfo>`)
+		writeComicZIP(t, filepath.Join(root, "ValB/ValB 005.cbz"), `<ComicInfo><Series>ValB</Series><Number>5</Number></ComicInfo>`)
+		writeComicZIP(t, filepath.Join(root, "ValC/ValC v1 003.cbz"), `<ComicInfo><Number>3</Number><Volume>2</Volume></ComicInfo>`)
+
+		lib := catalog.Library{
+			ID:            uuid.Must(uuid.NewV7()),
+			Kind:          catalog.LibraryKindComics,
+			SourceType:    catalog.SourceTypeFolder,
+			RootPath:      root,
+			ParserProfile: catalog.ParserProfileComicVine,
+			Enabled:       true,
+		}
+		opts := catalog.DefaultImportOptions()
+		opts.Formats = []string{"cbz"}
+		var issues []catalog.ScanIssue
+		var pubs []catalog.Publication
+		err := (Scanner{}).Scan(context.Background(), lib, opts,
+			func(p catalog.Publication) error { pubs = append(pubs, p); return nil },
+			func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+		)
+		if err != nil {
+			t.Fatalf("Scan() error = %v", err)
+		}
+		byPath := make(map[string][]catalog.ScanIssue)
+		for _, issue := range issues {
+			if issue.Code == string(catalog.ScanIssueCodeMetadataValueConflict) {
+				byPath[issue.Path] = append(byPath[issue.Path], issue)
+			}
+		}
+		if got := byPath["ValA/ValA 005.cbz"]; len(got) != 1 || !strings.Contains(got[0].Message, `"6"`) || !strings.Contains(got[0].Message, `"005"`) {
+			t.Errorf("ValA conflicts = %+v, want 1 number conflict", got)
+		}
+		// 005 и 5 равны как числа — конфликта быть не должно.
+		if got := byPath["ValB/ValB 005.cbz"]; len(got) != 0 {
+			t.Errorf("ValB conflicts = %+v, want none for 005 vs 5", got)
+		}
+		// comic_vine тоже сообщает о конфликте тома (ComicInfo приоритетнее файла).
+		if got := byPath["ValC/ValC v1 003.cbz"]; len(got) != 1 || !strings.Contains(got[0].Message, "volume") {
+			t.Errorf("ValC conflicts = %+v, want 1 volume conflict", got)
+		}
+		for _, p := range pubs {
+			if p.SourceItemKey == "ValA/ValA 005.cbz" && p.Comic.Number != "6" {
+				t.Errorf("ValA publication Number = %q, want ComicInfo value 6", p.Comic.Number)
+			}
+		}
+	})
+}
+
+func TestScannerReuseReemitsStoredIssues(t *testing.T) {
+	root := t.TempDir()
+	filePath := filepath.Join(root, "Series/Series 001.cbz")
+	writeComicZIP(t, filePath, "")
+
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileComic,
+		Enabled:       true,
+	}
+	opts := catalog.DefaultImportOptions()
+	opts.Formats = []string{"cbz"}
+
+	info, err := os.Stat(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := PreviousComicState{
+		Size:          info.Size(),
+		Mtime:         info.ModTime().UTC(),
+		PageCount:     5,
+		ComicInfoJSON: "{}",
+		ParserVersion: catalog.ComicParserVersion,
+	}
+	rel := "Series/Series 001.cbz"
+
+	runScan := func(state PreviousComicState) ([]catalog.ScanIssue, int) {
+		t.Helper()
+		var issues []catalog.ScanIssue
+		pageCount := -1
+		err := (Scanner{States: fakeStateProvider{states: map[string]PreviousComicState{rel: state}}}).Scan(
+			context.Background(), lib, opts,
+			func(p catalog.Publication) error { pageCount = p.Comic.PageCount; return nil },
+			func(i catalog.ScanIssue) error { issues = append(issues, i); return nil },
+		)
+		if err != nil {
+			t.Fatalf("Scan() error = %v", err)
+		}
+		return issues, pageCount
+	}
+
+	// Хранимые no_pages и comicinfo_parse_error эмитятся повторно, no_pages не дублируется.
+	stored := base
+	stored.ScanIssues = []PreviousScanIssue{
+		{Code: string(catalog.ScanIssueCodeNoPages), Message: "stored empty archive"},
+		{Code: string(catalog.ScanIssueCodeComicInfoParseError), Message: "stored bad ComicInfo"},
+	}
+	issues, pageCount := runScan(stored)
+	if pageCount != 5 {
+		t.Errorf("reused PageCount = %d, want 5", pageCount)
+	}
+	if len(issues) != 2 {
+		t.Fatalf("reused issues = %+v, want exactly 2 (no duplicate no_pages)", issues)
+	}
+	if issues[0].Code != string(catalog.ScanIssueCodeNoPages) || issues[0].Message != "stored empty archive" ||
+		issues[1].Code != string(catalog.ScanIssueCodeComicInfoParseError) || issues[1].Message != "stored bad ComicInfo" {
+		t.Fatalf("reused issue contents = %+v", issues)
+	}
+
+	// Fallback: PageCount == 0 без сохранённой записи no_pages → свежая диагностика no_pages.
+	fallback := base
+	fallback.PageCount = 0
+	issues, _ = runScan(fallback)
+	if len(issues) != 1 || issues[0].Code != string(catalog.ScanIssueCodeNoPages) {
+		t.Fatalf("fallback issues = %+v, want single fresh no_pages", issues)
+	}
+}
+
 func BenchmarkScannerArchiveIndexing(b *testing.B) {
 	root := b.TempDir()
 	for i := 0; i < 40; i++ {

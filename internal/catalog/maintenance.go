@@ -2,10 +2,39 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 )
+
+// MaxScanIssueCodes — верхний предел числа значений фильтра по коду проблемы.
+const MaxScanIssueCodes = 100
+
+// NormalizeScanIssueCodes чистит список кодов проблем сканирования: трим,
+// удаление пустых значений и дубликатов, проверка предела MaxScanIssueCodes.
+func NormalizeScanIssueCodes(codes []string) ([]string, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(codes))
+	normalized := make([]string, 0, len(codes))
+	for _, raw := range codes {
+		code := strings.TrimSpace(raw)
+		if code == "" {
+			continue
+		}
+		if _, exists := seen[code]; exists {
+			continue
+		}
+		seen[code] = struct{}{}
+		normalized = append(normalized, code)
+	}
+	if len(normalized) > MaxScanIssueCodes {
+		return nil, ValidationError(fmt.Sprintf("code accepts at most %d values", MaxScanIssueCodes))
+	}
+	return normalized, nil
+}
 
 // LibraryCleanupRequest — запрос на очистку устаревших данных библиотеки.
 type LibraryCleanupRequest struct {
@@ -30,6 +59,7 @@ type ImportGenerationCleanupRequest struct {
 type ScanIssueCleanupRequest struct {
 	LibraryID    uuid.UUID `json:"libraryId,omitempty"`
 	GenerationID uuid.UUID `json:"generationId,omitempty"`
+	Codes        []string  `json:"codes,omitempty"`
 }
 
 // CleanupResult — итог очистки библиотеки: число удалённых строк по
@@ -69,6 +99,9 @@ func (request DeleteLibraryRequest) Validate(libraryName string) error {
 func (request ScanIssueCleanupRequest) Validate() error {
 	if request.LibraryID == uuid.Nil && request.GenerationID == uuid.Nil {
 		return ValidationError("libraryId or generationId is required")
+	}
+	if _, err := NormalizeScanIssueCodes(request.Codes); err != nil {
+		return err
 	}
 	return nil
 }

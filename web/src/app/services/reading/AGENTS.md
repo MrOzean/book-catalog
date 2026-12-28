@@ -9,12 +9,27 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
                                (коллекции shelves/shelfItems/smartLists/smartListCache,
                                LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
                                в SignalDB + outbox (shelf/shelfItem/smartList),
-                               гидратация карточек полок батчем, выдача умного списка
-                               с сервера (page/pageSize или cursor) + кэш последней
+                               гидратация карточек полок батчем (онлайн), а офлайн/
+                               при сбое — из ReadingCacheService с финальным
+                               фолбэком на готовые манифесты DownloadManager
+                               (через общий downloadToPublication — так на полках
+                               офлайн видны скачанные комиксы и книги вне снимков
+                               статусов), выдача умного списка с сервера
+                               (page/pageSize или cursor) + кэш последней
                                выдачи для офлайна (догрузка курсором кэш первой
                                порции не затирает);
-                               smart-list-rule.ts — SmartListRule и маппинг фильтров
-                               каталога ↔ правило ↔ query-параметры ссылки.
+                               smart-list-rule.ts — SmartListRule (поля книжного
+                               фильтра + `kind?: 'books' | 'comics'` и `comic?:
+                               SmartListComicFilter` с ключами ComicIssueFilter),
+                               normalizeSmartListRule (трим/дедуп/удаление пустых
+                               comic-списков, omit пустого `comic`), хелперы
+                               isComicSmartListRule, маппинг фильтров каталога ↔
+                               правило (ruleFromPublicationFilters сохраняет
+                               `kind`/`comic`/`sort`/`order` из `base` при правке
+                               формы), ruleToCatalogParams и ruleToComicsParams
+                               (query-параметры /comics/issues для правила), сводка
+                               ruleSummaryParts (включая medium/publisher/writer/
+                               specialOnly из `comic`).
                                reading.service (ReadingStateService): фасад личных данных
                                чтения (M2) поверх сгенерированного ReadingService — серверный
                                прогресс, статусы, «Продолжить чтение», полки, история,

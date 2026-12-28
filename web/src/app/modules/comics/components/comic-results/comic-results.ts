@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  computed,
   effect,
   input,
   output,
@@ -19,6 +20,7 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import type { catalog_ComicSeries } from '@app/api/generated/models/catalog_ComicSeries';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Cover } from '@app/ui/cover/cover';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import type { ComicsCardLayout } from '../../comics-prefs';
@@ -40,6 +42,7 @@ const SENTINEL_ROOT_MARGIN_PX = 600;
     NzPaginationComponent,
     NzSpinComponent,
     NzTagComponent,
+    AddToShelf,
     Cover,
     PublicationCard,
   ],
@@ -65,6 +68,11 @@ export class ComicResults {
   readonly hierarchyOnly = input(false);
   /** Над списком есть карточки папок — пустой список серий не рисует nz-empty. */
   readonly hasHierarchyCards = input(false);
+
+  /** Пустое состояние — по фактическому числу карточек: на SQLite-browse API не возвращает total. */
+  protected readonly hasItems = computed(() =>
+    this.view() === 'issues' ? this.issueItems().length > 0 : this.seriesItems().length > 0
+  );
 
   readonly pageChange = output<number>();
   readonly loadMore = output<void>();

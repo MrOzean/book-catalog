@@ -198,6 +198,47 @@
   &__sentinel {
     height: 1px;
   }
+
+  &__offline-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 24px 12px;
+    color: var(--color-muted);
+    text-align: center;
+  }
+
+  &__offline-empty-text {
+    margin: 0;
+  }
+
+  &__offline-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  &__offline-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 20px 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  &__offline-item {
+    position: relative;
+  }
+
+  &__offline-shelf {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 1;
+  }
 }
 
 @media (max-width: 768px) {
@@ -209,6 +250,11 @@
   .series__issues {
     grid-template-columns: 1fr;
   }
+
+  .series__offline-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 12px;
+  }
 }
 
 @media (max-width: 576px) {
@@ -218,5 +264,9 @@
 
   .series__cover {
     width: 160px;
+  }
+
+  .series__offline-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

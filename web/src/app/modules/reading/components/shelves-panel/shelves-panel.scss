@@ -60,7 +60,7 @@
 
 .shelves-panel__row {
   display: grid;
-  grid-template-columns: auto auto 56px 1fr auto;
+  grid-template-columns: auto auto 56px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 8px 10px;
@@ -167,8 +167,40 @@
   }
 }
 
-.shelves-panel__authors {
+.shelves-panel__authors,
+.shelves-panel__meta {
   color: var(--color-muted);
   font-size: 0.85rem;
+}
+
+.shelves-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+
+  .shelves-panel__offline--mobile {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .shelves-panel__row {
+    grid-template-columns: auto auto 40px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 576px) {
+  .shelves-panel__actions {
+    .shelves-panel__offline--desktop {
+      display: none;
+    }
+
+    .shelves-panel__offline--mobile {
+      display: block;
+    }
+  }
 }
 

@@ -49,6 +49,9 @@
 
     @if (issue().publication; as pub) {
       <div class="series__issue-actions">
+        @if (pub.id) {
+          <bc-add-to-shelf [publicationId]="pub.id" />
+        }
         <bc-save-offline-button [publication]="pub" [compact]="true" />
       </div>
     }

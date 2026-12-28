@@ -212,6 +212,94 @@ func TestShelvesAndSmartListsSync(t *testing.T) {
 	}
 }
 
+func TestSmartListComicRuleSync(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := newTestEnv(t)
+
+	listID := uuid.Must(uuid.NewV7())
+	at := env.baseTime.Add(time.Second)
+	result := pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntitySmartList,
+		EntityID:    listID,
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &at,
+		Data:        json.RawMessage(`{"name":"Манга особые","rule":{"kind":"comics","comic":{"mediums":["manga"],"writers":["Eiichiro Oda"],"specialOnly":true},"sort":"title"}}`),
+	})
+	if result.Status != syncer.StatusApplied {
+		t.Fatalf("comic smart list status = %q, want applied; err=%s", result.Status, result.Error)
+	}
+
+	saved, err := env.reading.GetSmartList(ctx, env.userID, listID)
+	if err != nil {
+		t.Fatalf("GetSmartList() error = %v", err)
+	}
+	var storedRule struct {
+		Kind  string `json:"kind"`
+		Comic *struct {
+			Mediums     []string `json:"mediums"`
+			Writers     []string `json:"writers"`
+			SpecialOnly bool     `json:"specialOnly"`
+		} `json:"comic"`
+		Sort string `json:"sort"`
+	}
+	if err := json.Unmarshal(saved.Rule, &storedRule); err != nil {
+		t.Fatalf("unmarshal stored rule: %v", err)
+	}
+	if storedRule.Kind != "comics" || storedRule.Sort != "title" || storedRule.Comic == nil ||
+		!storedRule.Comic.SpecialOnly || len(storedRule.Comic.Mediums) != 1 ||
+		storedRule.Comic.Mediums[0] != "manga" || len(storedRule.Comic.Writers) != 1 ||
+		storedRule.Comic.Writers[0] != "eiichiro oda" {
+		t.Fatalf("stored canonical rule lost comic fields: %s", saved.Rule)
+	}
+
+	pulled, err := env.service.Pull(ctx, env.userID, 0, 100)
+	if err != nil {
+		t.Fatalf("Pull() error = %v", err)
+	}
+	foundJournal := false
+	for _, entry := range pulled.Changes {
+		if entry.EntityType != syncer.EntitySmartList || entry.EntityID != listID {
+			continue
+		}
+		foundJournal = true
+		var payload struct {
+			Rule json.RawMessage `json:"rule"`
+		}
+		if err := json.Unmarshal(entry.Payload, &payload); err != nil {
+			t.Fatalf("unmarshal journal payload: %v", err)
+		}
+		var journalRule map[string]json.RawMessage
+		if err := json.Unmarshal(payload.Rule, &journalRule); err != nil {
+			t.Fatalf("unmarshal journal rule: %v", err)
+		}
+		if _, ok := journalRule["kind"]; !ok {
+			t.Errorf("journal rule missing kind: %s", payload.Rule)
+		}
+		if _, ok := journalRule["comic"]; !ok {
+			t.Errorf("journal rule missing comic: %s", payload.Rule)
+		}
+	}
+	if !foundJournal {
+		t.Fatal("smart list missing in pull journal")
+	}
+
+	// Сортировка серий "name" по-прежнему не подходит для правил выдачи выпусков/книг.
+	badAt := at.Add(time.Second)
+	bad := pushOne(t, env, syncer.PushOperation{
+		OperationID: uuid.Must(uuid.NewV7()).String(),
+		EntityType:  syncer.EntitySmartList,
+		EntityID:    uuid.Must(uuid.NewV7()),
+		Operation:   syncer.OpUpsert,
+		UpdatedAt:   &badAt,
+		Data:        json.RawMessage(`{"name":"Плохой sort","rule":{"kind":"comics","comic":{"mediums":["manga"]},"sort":"name"}}`),
+	})
+	if bad.Status != syncer.StatusRejected {
+		t.Fatalf("sort=name status = %q, want rejected", bad.Status)
+	}
+}
+
 func TestSmartListRuleNormalization(t *testing.T) {
 	t.Parallel()
 	query, err := catalog.ParseSmartListRule(json.RawMessage(`{"genre":["SF"],"readingStatus":["notStarted","DONE"],"hideRead":true,"sort":"title"}`))

@@ -30,11 +30,14 @@
             [attr.aria-label]="'reading.smartLists.queryPlaceholder' | transloco"
           />
         </bc-input>
+        @if (formRuleKind() === 'comics') {
+          <p class="smart-lists__comic-hint">{{ 'reading.smartLists.comicRuleHint' | transloco }}</p>
+        }
         <bc-publication-filter-fields
           [kinds]="filterKinds"
           [filters]="formFilters()"
           placement="form"
-          [libraries]="libraries()"
+          [libraries]="formLibraries()"
           [languageOptions]="languageOptions()"
           [genreNodes]="genreNodes()"
           [facetLibraryId]="facetLibraryId()"
@@ -98,6 +101,9 @@
                   >
                     {{ list.name }}
                   </button>
+                  @if (isComicRule(list.rule)) {
+                    <nz-tag class="smart-lists__kind-tag">{{ 'reading.smartLists.kindComics' | transloco }}</nz-tag>
+                  }
                   <button
                     nz-button
                     nzType="text"
@@ -140,9 +146,14 @@
         @if (selectedList(); as list) {
           <section class="smart-lists__results">
             <header class="smart-lists__results-head">
-              <h3 class="smart-lists__results-title">{{ list.name }}</h3>
-              <a nz-button nzType="text" nzSize="small" [routerLink]="['/catalog']" [queryParams]="catalogParams(list.rule)">
-                {{ 'reading.smartLists.openInCatalog' | transloco }}
+              <div class="smart-lists__results-heading">
+                <h3 class="smart-lists__results-title">{{ list.name }}</h3>
+                @if (isComicRule(list.rule)) {
+                  <nz-tag class="smart-lists__kind-tag">{{ 'reading.smartLists.kindComics' | transloco }}</nz-tag>
+                }
+              </div>
+              <a nz-button nzType="text" nzSize="small" [routerLink]="resultLinkCommands(list.rule)" [queryParams]="resultLinkParams(list.rule)">
+                {{ (isComicRule(list.rule) ? 'reading.smartLists.openInComics' : 'reading.smartLists.openInCatalog') | transloco }}
               </a>
             </header>
             @if (fromCache()) {

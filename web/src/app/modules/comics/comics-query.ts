@@ -1,6 +1,10 @@
 import type { ParamMap } from '@angular/router';
 
-import { normalizeSmartListRule, type SmartListRule } from '@app/services/reading/smart-list-rule';
+import {
+  normalizeSmartListRule,
+  type SmartListComicFilter,
+  type SmartListRule,
+} from '@app/services/reading/smart-list-rule';
 import type { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
 import type { ComicSuggestField } from '@app/ui/suggest-input/suggest-input';
 
@@ -504,19 +508,65 @@ export function issuesRequestParams(query: ComicsQuery) {
   };
 }
 
+const COMIC_ISSUE_FILTER_KEYS: Record<ComicListParamKey, keyof SmartListComicFilter> = {
+  publisher: 'publishers',
+  imprint: 'imprints',
+  ageRating: 'ageRatings',
+  comicFormat: 'formats',
+  storyArc: 'storyArcs',
+  character: 'characters',
+  team: 'teams',
+  location: 'locations',
+  writer: 'writers',
+  artist: 'artists',
+  inker: 'inkers',
+  colorist: 'colorists',
+  letterer: 'letterers',
+  editor: 'editors',
+  translator: 'translators',
+  issueKind: 'issueKinds',
+  readingDirection: 'readingDirections'
+};
+
+const ISSUE_SMART_SORTS: readonly string[] = ['id', 'title', 'createdAt', 'relevance'];
+
 /**
- * Задел на умные списки комиксов: собирает правило из состояния фильтров URL.
+ * Собирает правило умного списка комиксов из состояния фильтров URL.
  *
- * ВНИМАНИЕ: полноценные умные списки комиксов пока НЕ работают.
- * 1. При синхронизации бэкенд (internal/syncer/shelves.go → SmartListRuleFromQuery)
- *    отбрасывает неизвестные поля (`medium`, фильтры ComicInfo и режим серий).
- * 2. В «Моём чтении» выдача умного списка вычисляется через общий поиск
- *    публикаций (книги/выпуски), без режима серий.
- * Поэтому в правило попадают только поля общего SmartListRule.
+ * Умный список матчит ВЫПУСКИ (релизы — выдача PublicationPage бэкенда), а не
+ * сущности серий: поэтому правило всегда имеет kind='comics' и объект `comic`
+ * с фильтрами ComicIssueFilter. Контекст только режима серий
+ * (`group`/`folder`/`includeSubfolders`/`emptyPublisher`) в правило не входит,
+ * а серийные сортировки переводятся в допустимые для выпусков (`name` → `title`,
+ * `startingYear`/`updatedAt` → `createdAt`).
  */
 export function ruleFromComicsQuery(query: ComicsQuery): SmartListRule {
-  const sort = query.sort || defaultComicsSort(query.view, query.search);
+  let sort = query.sort;
+  if (!ISSUE_SMART_SORTS.includes(sort)) {
+    if (sort === 'name') {
+      sort = 'title';
+    } else if (sort === 'startingYear' || sort === 'updatedAt') {
+      sort = 'createdAt';
+    } else {
+      sort = defaultComicsSort('issues', query.search);
+    }
+  }
+  const comic: SmartListComicFilter = {};
+  if (query.medium) {
+    comic.mediums = [query.medium];
+  }
+  for (const paramKey of COMIC_LIST_PARAM_KEYS) {
+    const values = query[COMIC_LIST_FILTER_MAP[paramKey]];
+    if (values.length > 0) {
+      (comic as Record<string, string[]>)[COMIC_ISSUE_FILTER_KEYS[paramKey]] = [...values];
+    }
+  }
+  if (query.specialOnly) {
+    comic.specialOnly = true;
+  }
   return normalizeSmartListRule({
+    kind: 'comics',
+    comic,
     ...(query.search.trim() ? { query: query.search.trim() } : {}),
     ...(query.libraryId ? { libraryId: [query.libraryId] } : {}),
     ...(query.yearMin > 0 ? { yearMin: query.yearMin } : {}),

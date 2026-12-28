@@ -23,9 +23,14 @@ type FileMatch struct {
 	VolumeSort    *float64
 	Number        string
 	NumberSort    *float64
-	Chapter       string
-	ChapterSort   *float64
-	Version       int
+	// FileVolume и FileNumber — сырые значения тома и номера из имени файла
+	// (до подстановки ComicInfo и нормализации ведущих нулей). Нужны сканеру
+	// для сравнения имени файла с метаданными ComicInfo.
+	FileVolume  string
+	FileNumber  string
+	Chapter     string
+	ChapterSort *float64
+	Version     int
 	// FileSeries — название серии/арки, извлечённое из имени файла до
 	// привязки к папке. Используется для различения спин-оффов в одной папке
 	// ('68 #1 vs '68 - Scars #1) при детекции дубликатов.
@@ -142,6 +147,7 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 	// буквенная глава манги может быть записана как "Chapter (O0)".
 	fileChapter, fileChapterSort, stem := extractChapter(stem)
 	fileVolume, fileVolumeSort, stem := extractVolume(stem)
+	match.FileVolume = fileVolume
 	stem = reYearPrefix.ReplaceAllString(stem, " ")
 	stem = reYearSuffix.ReplaceAllString(stem, " ")
 
@@ -182,6 +188,7 @@ func ParseFile(profile catalog.ParserProfile, relativePath string, info *ComicIn
 	}
 
 	issueNumber, stem := extractIssueNumber(stem)
+	match.FileNumber = issueNumber.raw
 
 	if spNum, ok := extractSpecialNumber(stem); ok {
 		match.IsSpecial = true

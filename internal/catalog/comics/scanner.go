@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"os"
 	"path"
 	"runtime"
@@ -67,6 +68,16 @@ type PreviousComicState struct {
 	ComicInfo     *ComicInfo
 	ComicInfoJSON string
 	ParserVersion int
+	// ScanIssues — сохранённые диагностики проблем архива (no_pages,
+	// comicinfo_parse_error) из активного поколения. Повторно эмитируются при
+	// переиспользовании неизменённого архива без повторного открытия файла.
+	ScanIssues []PreviousScanIssue
+}
+
+// PreviousScanIssue — сохранённая запись о проблеме сканирования архива.
+type PreviousScanIssue struct {
+	Code    string
+	Message string
 }
 
 // StateProvider возвращает состояния архивов предыдущего поколения.
@@ -181,6 +192,7 @@ func (s Scanner) Scan(
 	seenIssueNumbers := make(map[string]string, len(candidates))
 	seriesNamesByKey := make(map[string]string, len(candidates))
 	keysBySeriesName := make(map[string]map[string]struct{}, len(candidates))
+	foldersBySeriesKey := make(map[string]map[string]struct{}, len(candidates))
 	parsed := make([]candidateFile, 0, len(candidates))
 	var issues int
 
@@ -206,6 +218,16 @@ func (s Scanner) Scan(
 			keysBySeriesName[strings.ToLower(match.SeriesName)] = byKey
 		}
 		byKey[match.SeriesKey] = struct{}{}
+		folderPath := match.FolderPath
+		if folderPath == "" {
+			folderPath = path.Dir(cand.relPath)
+		}
+		folderSet := foldersBySeriesKey[match.SeriesKey]
+		if folderSet == nil {
+			folderSet = make(map[string]struct{}, 1)
+			foldersBySeriesKey[match.SeriesKey] = folderSet
+		}
+		folderSet[folderPath] = struct{}{}
 		parsed = append(parsed, cand)
 	}
 
@@ -221,20 +243,91 @@ func (s Scanner) Scan(
 	sort.Strings(collidingNames)
 	for _, seriesName := range collidingNames {
 		keys := keysBySeriesName[seriesName]
-		keyList := make([]string, 0, len(keys))
+		folderSet := make(map[string]struct{})
 		for k := range keys {
-			keyList = append(keyList, k)
+			for folder := range foldersBySeriesKey[k] {
+				folderSet[folder] = struct{}{}
+			}
 		}
-		sort.Strings(keyList)
+		folders := make([]string, 0, len(folderSet))
+		for folder := range folderSet {
+			folders = append(folders, folder)
+		}
+		sort.Strings(folders)
+		pathValue := ""
+		if len(folders) > 0 {
+			pathValue = folders[0]
+		}
 		if err := emitIssue(catalog.ScanIssue{
-			Path: keyList[0],
+			Path: pathValue,
 			Code: string(catalog.ScanIssueCodeParallelSeriesDir),
 			Message: fmt.Sprintf("series %q appears in parallel directories %v; kept separate",
-				seriesName, keyList),
+				seriesName, folders),
 		}); err != nil {
 			return err
 		}
 		issues++
+	}
+
+	// Смешанная папка (несколько разных серий в одном каталоге при профиле
+	// comic): одна диагностика на каталог, а не на каждый архив.
+	if library.ParserProfile == catalog.ParserProfileComic {
+		dirSeriesNames := make(map[string]map[string]string)
+		dirFolderSeries := make(map[string]string)
+		for _, cand := range parsed {
+			dir := path.Dir(cand.relPath)
+			if dir == "." {
+				continue
+			}
+			match := cand.match
+			if match.Unparsed || match.IsSpecial || match.Number == "" || match.FileSeries == "" {
+				continue
+			}
+			names := dirSeriesNames[dir]
+			if names == nil {
+				names = make(map[string]string)
+				dirSeriesNames[dir] = names
+				dirFolderSeries[dir] = match.SeriesName
+			}
+			lower := strings.ToLower(match.FileSeries)
+			if _, exists := names[lower]; !exists {
+				names[lower] = match.FileSeries
+			}
+		}
+		mixedDirs := make([]string, 0)
+		for dir, names := range dirSeriesNames {
+			if len(names) >= 2 {
+				mixedDirs = append(mixedDirs, dir)
+			}
+		}
+		sort.Strings(mixedDirs)
+		for _, dir := range mixedDirs {
+			names := dirSeriesNames[dir]
+			lowerNames := make([]string, 0, len(names))
+			for lower := range names {
+				lowerNames = append(lowerNames, lower)
+			}
+			sort.Strings(lowerNames)
+			displayNames := make([]string, 0, len(lowerNames))
+			for _, lower := range lowerNames {
+				displayNames = append(displayNames, names[lower])
+			}
+			shown := displayNames
+			extra := ""
+			if len(shown) > 8 {
+				extra = fmt.Sprintf(" (+%d more)", len(shown)-8)
+				shown = shown[:8]
+			}
+			if err := emitIssue(catalog.ScanIssue{
+				Path: dir,
+				Code: string(catalog.ScanIssueCodeMultipleSeriesInDir),
+				Message: fmt.Sprintf("directory contains multiple series (%d): %s%s; imported under folder series %q",
+					len(displayNames), strings.Join(shown, ", "), extra, dirFolderSeries[dir]),
+			}); err != nil {
+				return err
+			}
+			issues++
+		}
 	}
 
 	// Фаза 3: параллельная индексация новых/изменённых архивов пулом воркеров.
@@ -286,6 +379,7 @@ type archiveIndexResult struct {
 	noPages         bool
 	nonImageEntries []string
 	warnings        []string
+	storedIssues    []PreviousScanIssue
 }
 
 // indexAndEmit запускает пул воркеров с ограниченным окном незавершённых
@@ -401,6 +495,16 @@ func indexCandidate(
 		res.comicInfo = prev.ComicInfo
 		res.comicInfoJSON = prev.ComicInfoJSON
 		res.pageCount = prev.PageCount
+		res.storedIssues = prev.ScanIssues
+		hasNoPagesIssue := false
+		for _, si := range prev.ScanIssues {
+			if si.Code == string(catalog.ScanIssueCodeNoPages) {
+				hasNoPagesIssue = true
+				break
+			}
+		}
+		// Если no_pages уже есть в сохранённых диагностиках, повторно не эмитим.
+		res.noPages = prev.PageCount == 0 && !hasNoPagesIssue
 		return res
 	}
 
@@ -459,6 +563,18 @@ func emitIndexedArchive(
 	}
 
 	issues := 0
+	if res.reused {
+		for _, si := range res.storedIssues {
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    si.Code,
+				Message: si.Message,
+			}); err != nil {
+				return issues, err
+			}
+			issues++
+		}
+	}
 	if res.noPages {
 		message := "archive contains no supported page images"
 		if len(res.nonImageEntries) > 0 {
@@ -490,12 +606,26 @@ func emitIndexedArchive(
 
 	match := ParseFile(profile, cand.relPath, res.comicInfo)
 	if match.Unparsed {
-		if err := emitIssue(catalog.ScanIssue{
-			Path:    cand.relPath,
-			Code:    string(catalog.ScanIssueCodeUnparsedFilename),
-			Message: "could not determine issue/chapter number or series mismatch",
-		}); err != nil {
-			return issues, err
+		if match.Number == "" {
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    string(catalog.ScanIssueCodeMissingIssueNumber),
+				Message: fmt.Sprintf("missing issue/chapter number in filename (series %q)", match.SeriesName),
+			}); err != nil {
+				return issues, err
+			}
+		} else {
+			message := "could not determine series match for filename"
+			if match.FileSeries != "" {
+				message = fmt.Sprintf("filename series %q differs from folder series %q", match.FileSeries, match.SeriesName)
+			}
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    string(catalog.ScanIssueCodeUnparsedFilename),
+				Message: message,
+			}); err != nil {
+				return issues, err
+			}
 		}
 		issues++
 	}
@@ -510,6 +640,30 @@ func emitIndexedArchive(
 			return issues, err
 		}
 		issues++
+	}
+	if info := res.comicInfo; info != nil {
+		// Приоритет ComicInfo над именем файла общий для всех профилей, поэтому
+		// расхождение значений фиксируем независимо от профиля.
+		if info.Number != "" && match.FileNumber != "" && !comicMetadataValuesEqual(info.Number, match.FileNumber) {
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    string(catalog.ScanIssueCodeMetadataValueConflict),
+				Message: fmt.Sprintf("ComicInfo number %q differs from filename number %q (ComicInfo value used)", info.Number, match.FileNumber),
+			}); err != nil {
+				return issues, err
+			}
+			issues++
+		}
+		if info.Volume != "" && match.FileVolume != "" && !comicMetadataValuesEqual(info.Volume, match.FileVolume) {
+			if err := emitIssue(catalog.ScanIssue{
+				Path:    cand.relPath,
+				Code:    string(catalog.ScanIssueCodeMetadataValueConflict),
+				Message: fmt.Sprintf("ComicInfo volume %q differs from filename volume %q (ComicInfo value used)", info.Volume, match.FileVolume),
+			}); err != nil {
+				return issues, err
+			}
+			issues++
+		}
 	}
 
 	// Маркер ревизии ((v1), "001 v2") отличает обновлённую версию выпуска
@@ -712,6 +866,20 @@ func gtinOf(info *ComicInfo) string {
 		return ""
 	}
 	return info.GTIN
+}
+
+// comicMetadataValuesEqual сравнивает значения тома/номера из ComicInfo и
+// имени файла: числовые ("005" и "5") равны по значению, остальные — без учёта
+// регистра после тримма.
+func comicMetadataValuesEqual(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	ra, okA := new(big.Rat).SetString(a)
+	rb, okB := new(big.Rat).SetString(b)
+	if okA && okB {
+		return ra.Cmp(rb) == 0
+	}
+	return strings.EqualFold(a, b)
 }
 
 func containsFold(values []string, target string) bool {

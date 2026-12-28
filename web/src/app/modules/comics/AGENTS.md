@@ -67,12 +67,18 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          components/comic-results/ — сетка/список/компактные строки серий
          (series.coverFileId, бейдж «Манга», ссылка на
          /comics/series/:seriesId?returnTo=…) и bc-publication-card для
-         выпусков; пейджер nz-pagination по total или сентинел бесконечной
-         ленты (rootMargin 600px + ручная проверка позиции кадром).
+         выпусков с bc-add-to-shelf поверх карточки; пустое состояние — по
+         hasItems (длина текущего массива), НЕ по total: на SQLite-browse
+         /comics/issues backend не отдаёт total, ComicsPage подставляет оценку
+         pageTotalOrEstimate для nz-pagination; пейджер nz-pagination по total
+         или сентинел бесконечной ленты (rootMargin 600px + ручная проверка
+         позиции кадром). bc-add-to-shelf стоит только у выпусков (shelf_items
+         хранит publication_id выпуска), на карточках серий его нет.
          pages/comics/ — координатор: URL, бесконечная лента (серии —
          догрузка по page+1, выпуски — по cursor), кэш ComicFeedCache,
          восстановление фильтров и позиции прокрутки (порциями до 100).
-         400/409 показываются тостом backendErrorMessage.
+         400/409 показываются тостом backendErrorMessage. Офлайн — список
+         скачанных выпусков из манифестов загрузок без API-запросов списков.
          pages/comic-series/ — карточка серии: обложка, метаданные, бейдж
          «Манга», прогресс-бар по страницам readPages/totalPages (бэкенд
          учитывает и частичный fraction выпуска) с подписью «Прочитано X из Y
@@ -95,11 +101,12 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          (components/comic-series-issue-row): стабильный DOM в обоих
          режимах — переключение «выбор» меняет только класс хоста (CSS
          показывает прозрачный оверлей поверх ссылки и чекбокс, прячет
-         кнопку сохранения), а не пересоздаёт карточку с bc-cover —
+         кнопку сохранения и bc-add-to-shelf), а не пересоздаёт карточку с bc-cover —
          иначе сотня строк давала секундную перерисовку; «выбран» —
          примитивный input, при тапе перерисовываются только затронутые
          строки. В строке — компактная bc-save-offline-button
-         (прогресс/«Сохранено» из DownloadManager). «Все недостающие» —
+         (прогресс/«Сохранено» из DownloadManager) и bc-add-to-shelf.
+         «Все недостающие» —
          вся серия минус готовые, при > 2 ГБ подтверждение через
          bc-confirm. Режим «Выбрать»: тап-тап выделяет диапазон «с/по»
          (как в Gmail: первый тап — якорь, второй — всё между), панель
@@ -113,15 +120,36 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          чтобы серия на 100+ выпусков не блокировала main thread на секунды.
 ```
 
-**Умные списки комиксов (задел, полноценно НЕ работают):** кнопка «Сохранить
-как список» в тулбаре вызывает `SmartListsStore.create()` с правилом из
-`ruleFromComicsQuery()` (`comics-query.ts`), куда попадают только поля общего
-`SmartListRule` (поиск, библиотека, год, `hideRead`, статусы чтения, сортировка).
-Полноценная поддержка требует доработки бэкенда:
-1. `internal/syncer/shelves.go` при синхронизации прогоняет правило через
-   `catalog.SmartListRuleFromQuery()` и **отбрасывает** `medium`, фильтры ComicInfo
-   и режим серий.
-2. В «Моём чтении» выдача умного списка вычисляется через общий поиск публикаций
-   (книги/выпуски), без режима серий.
+**Умные списки комиксов:** кнопка «Сохранить как список» в тулбаре вызывает
+`SmartListsStore.create()` с правилом из `ruleFromComicsQuery()`
+(`comics-query.ts`). Правило выбирает ВЫПУСКИ (релизы, выдача `PublicationPage`
+бэкенда), а не сущности серий: ставит `kind: 'comics'` и заполняет объект
+`comic` (`SmartListComicFilter`, ключи зеркалят `catalog.ComicIssueFilter` —
+`mediums` из `medium`, все 17 списков `COMIC_LIST_FILTER_MAP` в их ключи
+`ComicIssueFilter` вроде `formats`/`comicFormat`, `specialOnly`), а также
+`query` (`search`), `libraryId`, `yearMin`/`yearMax`, `hideRead` и
+`readingStatus`. Серийный контекст (`group`/`folder`/`includeSubfolders`/
+`emptyPublisher`) в правило не входит; серийные сортировки приводятся к
+допустимым для выпусков: `name` → `title`, `startingYear`/`updatedAt` →
+`createdAt`, иначе `defaultComicsSort('issues', search)` (`id`/`title`/
+`createdAt`/`relevance`); `relevance` всегда идёт с `order: 'desc'`.
+Вкладка «Мои списки» исполняет список через `/api/v1/reading/smart-lists/publications`
+(сервер отдаёт выпуски для `kind === 'comics'`), показывает тег «Комиксы»,
+сохраняет `kind`/`comic` при редактировании базовых полей в форме и открывает
+результат ссылкой на `/comics/issues` (`ruleToComicsParams`).
+
+**Полки и офлайн:** карточки выпусков в `bc-comic-results` и строки выпусков
+в `bc-comic-series-issue-row` содержат `bc-add-to-shelf` (добавление на
+пользовательскую полку; в режиме выбора на строках скрыто вместе с кнопкой
+сохранения). Офлайн `/comics` и `/comics/issues` показывают помимо инфо-алерта
+сетку скачанных выпусков из готовых манифестов `DownloadManager`
+(`state === 'ready'`, `kind === 'comics'` или комиксный формат) через общий
+`downloadToPublication`, с локальным фильтром по `search` (по названию,
+авторам и серии; `medium` в манифесте не хранится и не фильтруется). На
+`/comics/series/:seriesId` офлайн/сбой сети отображается экран
+`offlineUnavailable` (не ложный 404) со скачанными выпусками по имени серии из
+`sessionStorage` (`bc:comic-series-name:<seriesId>`), кнопкой повтора и
+ссылками в `/comics` и `/reading?tab=downloads`; при возврате сети серия
+перезагружается автоматически.
 
 Все API-запросы — только через сгенерированный `ComicsService`. Ссылки на читалку строятся через `readerLink` из `modules/reader/readable-formats`. На странице книжной публикации `/catalog/:id` при наличии `publication.comic.seriesId` серия ссылается на `/comics/series/:seriesId`.

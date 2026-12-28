@@ -7,6 +7,7 @@ import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import type { catalog_ComicSeriesIssue } from '@app/api/generated/models/catalog_ComicSeriesIssue';
 import { formatBytes } from '@app/services/format';
+import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Cover } from '@app/ui/cover/cover';
 import { SaveOfflineButton } from '@app/ui/save-offline-button/save-offline-button';
 import { readerLink } from '@app/modules/reader/readable-formats';
@@ -22,7 +23,15 @@ import { readerLink } from '@app/modules/reader/readable-formats';
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-comic-series-issue-row',
-  imports: [RouterLink, TranslocoPipe, NzIconDirective, NzTagComponent, Cover, SaveOfflineButton],
+  imports: [
+    RouterLink,
+    TranslocoPipe,
+    NzIconDirective,
+    NzTagComponent,
+    AddToShelf,
+    Cover,
+    SaveOfflineButton,
+  ],
   templateUrl: './comic-series-issue-row.html',
   styleUrl: './comic-series-issue-row.scss',
   host: {
