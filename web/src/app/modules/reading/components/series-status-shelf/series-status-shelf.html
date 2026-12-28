@@ -1,0 +1,65 @@
+@if (visible()) {
+  <section class="series-shelf" [attr.aria-label]="'reading.seriesStatusShelf.title' | transloco">
+    <header class="series-shelf__head">
+      <h3 class="series-shelf__title">
+        {{ 'reading.seriesStatusShelf.title' | transloco }}
+        <span class="series-shelf__count">{{ rows().length }}</span>
+      </h3>
+      <a
+        nz-button
+        nzType="link"
+        class="series-shelf__all"
+        [routerLink]="['/comics']"
+        [queryParams]="{ seriesStatus: status() }"
+      >
+        {{ 'reading.seriesStatusShelf.openInComics' | transloco }}
+      </a>
+    </header>
+    <ul class="series-shelf__list">
+      @for (row of rows(); track row.doc.seriesId) {
+        <li class="series-shelf__row" [attr.data-series-id]="row.doc.seriesId">
+          <bc-cover
+            class="series-shelf__cover"
+            [fileId]="row.series.coverFileId"
+            [alt]="row.series.name || row.doc.seriesName || ''"
+          >
+            <div class="series-shelf__cover-placeholder" aria-hidden="true">
+              {{ 'publication.noCover' | transloco }}
+            </div>
+          </bc-cover>
+          <div class="series-shelf__info">
+            <a
+              class="series-shelf__name"
+              [routerLink]="['/comics', 'series', row.doc.seriesId]"
+              [queryParams]="returnQueryParams()"
+            >
+              {{ row.series.name || row.doc.seriesName || ('publication.noTitle' | transloco) }}
+            </a>
+            <div class="series-shelf__meta">
+              <nz-tag>{{ 'filter.series' | transloco }}</nz-tag>
+              @if (row.series.medium === 'manga') {
+                <nz-tag nzColor="purple">{{ 'comics.medium.manga' | transloco }}</nz-tag>
+              }
+              @if (row.series.publisher; as publisher) {
+                <span class="series-shelf__publisher">{{ publisher }}</span>
+              }
+            </div>
+          </div>
+          <div class="series-shelf__actions">
+            <nz-select
+              class="series-shelf__status"
+              [ngModel]="row.doc.status"
+              (ngModelChange)="onStatusSelect(row.doc, $event)"
+              nzAllowClear
+              [attr.aria-label]="'reading.status.select' | transloco"
+            >
+              <nz-option nzValue="want" [nzLabel]="'reading.status.want' | transloco" />
+              <nz-option nzValue="reading" [nzLabel]="'reading.status.reading' | transloco" />
+              <nz-option nzValue="done" [nzLabel]="'reading.status.done' | transloco" />
+            </nz-select>
+          </div>
+        </li>
+      }
+    </ul>
+  </section>
+}

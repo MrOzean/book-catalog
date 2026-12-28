@@ -31,6 +31,9 @@
       />
     }
     @default {
+      @if (tab() !== 'history') {
+        <bc-series-status-shelf [status]="tab()" [query]="q()" />
+      }
       <bc-reading-feed
         [tab]="feedTab()"
         [page]="page()"

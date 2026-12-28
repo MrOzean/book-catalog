@@ -35,6 +35,10 @@
     "filterStatus": {
       "notstarted": "Not started"
     },
+    "seriesStatusShelf": {
+      "title": "Series",
+      "openInComics": "All series in comics →"
+    },
     "personalShelves": {
       "title": "My shelves",
       "addToShelf": "Add to shelf",

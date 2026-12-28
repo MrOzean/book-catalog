@@ -35,6 +35,10 @@
     "filterStatus": {
       "notstarted": "Не начато"
     },
+    "seriesStatusShelf": {
+      "title": "Серии",
+      "openInComics": "Все серии в комиксах →"
+    },
     "personalShelves": {
       "title": "Мои полки",
       "addToShelf": "Добавить на полку",

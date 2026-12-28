@@ -17,6 +17,7 @@ import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/vi
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DownloadsPanel } from '../../components/downloads-panel/downloads-panel';
 import { ReadingFeed } from '../../components/reading-feed/reading-feed';
+import { SeriesStatusShelf } from '../../components/series-status-shelf/series-status-shelf';
 import { ShelvesPanel } from '../../components/shelves-panel/shelves-panel';
 import { SmartListsPanel } from '../../components/smart-lists-panel/smart-lists-panel';
 import {
@@ -60,6 +61,7 @@ const ANCHOR_WAIT_MAX_FRAMES = 15;
     NzTabsComponent,
     DownloadsPanel,
     ReadingFeed,
+    SeriesStatusShelf,
     ShelvesPanel,
     SmartListsPanel
   ],

@@ -94,6 +94,19 @@
                             удаление группы через bc-confirm), книги — плоский
                             список, очистка авто-кэша/кэша читалки (bc-confirm),
                             квота, persisted, дозагрузка/удаление, чтение готовых.
+    series-status-shelf/  — блок «Серии» на статусных вкладках (`reading`/`want`/`done`,
+                            рендерится над bc-reading-feed в reading.html @default под
+                            `@if (tab() !== 'history')` — на истории не монтируется):
+                            фильтрует `SeriesStatusStore.bySeriesId` по input `status`
+                            и поисковой строке `query` (`q` из URL), local-first
+                            (работает офлайн и сразу обновляется от sync, гидратация
+                            обложек/издателей батчем через ShelvesStore.hydrateSeries).
+                            Строка серии: обложка, тег «Серия», ссылка на серию
+                            (returnTo), nz-select смены статуса с nzAllowClear (меняет
+                            статус серии через setStatus — серия переезжает на другую
+                            вкладку и исчезает с текущей), ссылка «Все серии в комиксах →»
+                            на `/comics?seriesStatus=<status>`. Скрывается при пустом
+                            списке серий или на вкладке истории/гостем.
     shelves-panel/        — «Мои полки»: CRUD полок, смешанный состав: строки
                             выпусков (publicationId) И строки серий комиксов
                             (seriesId). ShelfRow { item, publication, series };
