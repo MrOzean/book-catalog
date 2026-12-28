@@ -8,6 +8,7 @@ import {
   signal
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
 
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -15,15 +16,17 @@ import { NzTabComponent, NzTabsComponent } from 'ng-zorro-antd/tabs';
 
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { DownloadsPanel } from '../../components/downloads-panel/downloads-panel';
 import { ReadingFeed } from '../../components/reading-feed/reading-feed';
-import { SeriesStatusShelf } from '../../components/series-status-shelf/series-status-shelf';
+import { SeriesReadingList } from '../../components/series-reading-list/series-reading-list';
 import { ShelvesPanel } from '../../components/shelves-panel/shelves-panel';
 import { SmartListsPanel } from '../../components/smart-lists-panel/smart-lists-panel';
 import {
   READING_TABS,
   ReadingFeedTab,
   ReadingQuery,
+  ReadingScope,
   ReadingTab,
   isFeedTab,
   isStatusShelfTab,
@@ -40,6 +43,7 @@ export {
   readingQueryToParams,
   type ReadingFeedTab,
   type ReadingQuery,
+  type ReadingScope,
   type ReadingTab
 };
 
@@ -56,12 +60,14 @@ const ANCHOR_WAIT_MAX_FRAMES = 15;
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'bc-reading',
   imports: [
+    FormsModule,
     TranslocoPipe,
     NzTabComponent,
     NzTabsComponent,
+    RadioGroup,
     DownloadsPanel,
     ReadingFeed,
-    SeriesStatusShelf,
+    SeriesReadingList,
     ShelvesPanel,
     SmartListsPanel
   ],
@@ -86,6 +92,9 @@ export class ReadingPage {
   protected readonly list = signal('');
   /** Поисковый запрос статусной полки (reading/want/done) — синхронизируется с URL. */
   protected readonly q = signal('');
+  /** Режим статусной полки: публикации или серии комиксов (`scope` в URL). */
+  protected readonly scope = signal<ReadingScope>('books');
+  protected readonly isStatusTab = computed(() => isStatusShelfTab(this.tab()));
   protected readonly feedTab = computed<ReadingFeedTab>(() => {
     const tab = this.tab();
     return isFeedTab(tab) ? tab : 'reading';
@@ -124,6 +133,7 @@ export class ReadingPage {
       this.shelf.set(restored.shelf);
       this.list.set(restored.list);
       this.q.set(restored.q);
+      this.scope.set(restored.scope ?? 'books');
     }
     if (this.locator.restoreKey) {
       this.restoreQueryKey = this.locator.restoreKey;
@@ -161,7 +171,7 @@ export class ReadingPage {
   }
 
   private viewStateKey(query: ReadingQuery): string {
-    return `${query.tab}:${query.page}:${query.shelf}:${query.list}:${query.q}`;
+    return `${query.tab}:${query.page}:${query.shelf}:${query.list}:${query.q}:${query.scope ?? 'books'}`;
   }
 
   private currentQuery(): ReadingQuery {
@@ -170,7 +180,8 @@ export class ReadingPage {
       page: this.page(),
       shelf: this.shelf(),
       list: this.list(),
-      q: this.q()
+      q: this.q(),
+      scope: this.scope()
     };
   }
 
@@ -198,6 +209,7 @@ export class ReadingPage {
     this.shelf.set(query.shelf);
     this.list.set(query.list);
     this.q.set(query.q);
+    this.scope.set(query.scope ?? 'books');
     if (!isFeedTab(query.tab)) {
       // Панели не ходят в сеть лентой: готовность отмечаем сразу, а прокрутку
       // восстановит их contentReady после отрисовки содержимого.
@@ -391,9 +403,19 @@ export class ReadingPage {
         page: 1,
         shelf: '',
         list: '',
-        q: isStatusShelfTab(tab) ? this.q() : ''
+        q: isStatusShelfTab(tab) ? this.q() : '',
+        scope: isStatusShelfTab(tab) ? this.scope() : 'books'
       });
     }
+  }
+
+  /** Переключатель «Книги / Серии» на статусной полке: в URL и со сбросом страницы. */
+  protected onScopeChange(raw: string | number): void {
+    const next: ReadingScope = raw === 'series' ? 'series' : 'books';
+    if (next === this.scope() || !isStatusShelfTab(this.tab())) {
+      return;
+    }
+    this.navigateReading({ ...this.currentQuery(), scope: next, page: 1 });
   }
 
   protected selectPage(page: number): void {
@@ -415,14 +437,14 @@ export class ReadingPage {
   /** Выбор полки/списка из панели: состояние храним в URL (назад/ссылки/обновление). */
   protected onShelfChange(event: { id: string; replace: boolean }): void {
     this.navigateReading(
-      { tab: 'shelves', page: 1, shelf: event.id, list: '', q: '' },
+      { tab: 'shelves', page: 1, shelf: event.id, list: '', q: '', scope: 'books' },
       event.replace
     );
   }
 
   protected onSmartListChange(event: { id: string; page: number; replace: boolean }): void {
     this.navigateReading(
-      { tab: 'smartLists', page: event.page > 0 ? event.page : 1, shelf: '', list: event.id, q: '' },
+      { tab: 'smartLists', page: event.page > 0 ? event.page : 1, shelf: '', list: event.id, q: '', scope: 'books' },
       event.replace
     );
   }

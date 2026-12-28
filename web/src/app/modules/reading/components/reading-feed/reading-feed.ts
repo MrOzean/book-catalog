@@ -164,6 +164,8 @@ export class ReadingFeed {
   readonly query = input('');
   /** Сколько порций ленты нужно восстановить при возврате на страницу. */
   readonly restorePages = input(1);
+  /** Режим серий: тулбар поиска остаётся, а выдача публикаций не запрашивается и не рисуется. */
+  readonly seriesView = input(false);
 
   readonly pageChange = output<number>();
   readonly queryChange = output<string>();
@@ -238,11 +240,12 @@ export class ReadingFeed {
       this.clearLiveTimer();
     });
 
-    // Смена вкладки/страницы/поискового запроса в URL пересоздаёт порцию ленты.
+    // Смена вкладки/страницы/поискового запроса/режима в URL пересоздаёт порцию ленты.
     effect(() => {
       this.tab();
       this.page();
       this.query();
+      this.seriesView();
       untracked(() => this.load());
     });
 
@@ -314,6 +317,13 @@ export class ReadingFeed {
   }
 
   protected load(): void {
+    if (this.seriesView()) {
+      this.clearLiveTimer();
+      this.liveRequest?.unsubscribe();
+      this.activeRequest?.unsubscribe();
+      this.loading.set(false);
+      return;
+    }
     // Штатная загрузка сама тянет свежие данные с сервера — отложенный живой
     // запрос уже не нужен.
     this.clearLiveTimer();
@@ -337,7 +347,7 @@ export class ReadingFeed {
   }
 
   protected loadMore(): void {
-    if (!this.infinite() || this.loading() || this.loadingMore() || !this.hasMore()) {
+    if (this.seriesView() || !this.infinite() || this.loading() || this.loadingMore() || !this.hasMore()) {
       return;
     }
     this.moreError.set(false);
@@ -516,7 +526,7 @@ export class ReadingFeed {
   }
 
   private scheduleLiveRefresh(): void {
-    if (!this.online()) {
+    if (!this.online() || this.seriesView()) {
       return;
     }
     this.clearLiveTimer();
@@ -532,7 +542,7 @@ export class ReadingFeed {
    * Параллельно сохраняет свежую первую страницу в офлайн-кэш (без поиска q).
    */
   private quietRefresh(): void {
-    if (!this.online() || this.loading() || this.loadingMore() || this.restoring) {
+    if (this.seriesView() || !this.online() || this.loading() || this.loadingMore() || this.restoring) {
       return;
     }
     this.liveRequest?.unsubscribe();

@@ -5,10 +5,12 @@
       [value]="query()"
       (valueChange)="queryChange.emit($event)"
     />
+    <ng-content select="[feedToolbarExtra]" />
   </div>
 }
 
-@if (error()) {
+@if (seriesView()) {
+} @else if (error()) {
   <nz-alert nzType="error" nzShowIcon [nzMessage]="'common.loadError' | transloco">
     <button nz-alert-action nz-button nzSize="small" type="button" (click)="load()">
       {{ 'common.retry' | transloco }}

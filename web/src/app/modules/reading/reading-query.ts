@@ -7,6 +7,8 @@ export type ReadingTab = ShelfStatus | 'shelves' | 'smartLists' | 'history' | 'd
 
 /** Вкладки с серверной лентой книг (статусы и история). */
 export type ReadingFeedTab = ShelfStatus | 'history';
+/** Режим статусной полки «Моего чтения»: публикации (книги/выпуски) или серии комиксов. */
+export type ReadingScope = 'books' | 'series';
 
 export const READING_TABS: readonly ReadingTab[] = [
   'reading',
@@ -37,6 +39,8 @@ export interface ReadingQuery {
   list: string;
   /** Поисковый запрос на статусных полках (reading/want/done); на остальных вкладках пусто. */
   q: string;
+  /** Переключатель «Книги / Серии» на статусных вкладках (на остальных вкладках всегда books). */
+  scope: ReadingScope;
 }
 
 export function parseReadingQuery(params: ParamMap): ReadingQuery {
@@ -48,7 +52,8 @@ export function parseReadingQuery(params: ParamMap): ReadingQuery {
     page: Number.isInteger(page) && page > 0 ? page : 1,
     shelf: resolvedTab === 'shelves' ? (params.get('shelf') ?? '') : '',
     list: resolvedTab === 'smartLists' ? (params.get('list') ?? '') : '',
-    q: isStatusShelfTab(resolvedTab) ? (params.get('q') ?? '').trim() : ''
+    q: isStatusShelfTab(resolvedTab) ? (params.get('q') ?? '').trim() : '',
+    scope: isStatusShelfTab(resolvedTab) && params.get('scope') === 'series' ? 'series' : 'books'
   };
 }
 
@@ -72,6 +77,9 @@ export function readingQueryToParams(query: ReadingQuery): Record<string, string
   }
   if (isStatusShelfTab(query.tab) && query.q) {
     params['q'] = query.q;
+  }
+  if (isStatusShelfTab(query.tab) && query.scope === 'series') {
+    params['scope'] = 'series';
   }
   return params;
 }

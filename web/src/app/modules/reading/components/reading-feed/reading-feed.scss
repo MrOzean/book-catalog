@@ -11,6 +11,9 @@ nz-spin {
 
 .feed__toolbar {
   display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 
   bc-search-input {
     flex: 1 1 260px;

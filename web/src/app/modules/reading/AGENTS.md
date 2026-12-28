@@ -94,19 +94,38 @@
                             удаление группы через bc-confirm), книги — плоский
                             список, очистка авто-кэша/кэша читалки (bc-confirm),
                             квота, persisted, дозагрузка/удаление, чтение готовых.
-    series-status-shelf/  — блок «Серии» на статусных вкладках (`reading`/`want`/`done`,
-                            рендерится над bc-reading-feed в reading.html @default под
-                            `@if (tab() !== 'history')` — на истории не монтируется):
-                            фильтрует `SeriesStatusStore.bySeriesId` по input `status`
-                            и поисковой строке `query` (`q` из URL), local-first
-                            (работает офлайн и сразу обновляется от sync, гидратация
-                            обложек/издателей батчем через ShelvesStore.hydrateSeries).
-                            Строка серии: обложка, тег «Серия», ссылка на серию
-                            (returnTo), nz-select смены статуса с nzAllowClear (меняет
-                            статус серии через setStatus — серия переезжает на другую
-                            вкладку и исчезает с текущей), ссылка «Все серии в комиксах →»
-                            на `/comics?seriesStatus=<status>`. Скрывается при пустом
-                            списке серий или на вкладке истории/гостем.
+    Переключатель «Книги / Серии» — параметр `scope` (`books`|`series`, по
+                            умолчанию `books`) в `ReadingQuery`/URL на статусных вкладках
+                            (`parseReadingQuery`/`readingQueryToParams`, сохраняется при
+                            переходе между вкладками статусов, `page` сбрасывается в 1).
+                            Сам тумблер `bc-radio-group` в `reading.html` передаётся
+                            в `bc-reading-feed` через слот `[feedToolbarExtra]` в строку
+                            поиска (`.feed__toolbar` flex с gap). При `scope=series`
+                            `ReadingFeed` получает `[seriesView]="true"`: тулбар остаётся,
+                            а лента публикаций не рисуется и не грузится (`load`/`loadMore`/
+                            `quietRefresh`/`scheduleLiveRefresh` выходят сразу; при
+                            возврате в `books` эффект снова вызывает `load()`). Ниже
+                            страницы рендерится `<bc-series-reading-list>`.
+    series-reading-list/  — серийная лента полки: фильтрует `SeriesStatusStore.bySeriesId`
+                            по `status` вкладки и словам поиска `query` (как
+                            `filterReadingRowsByQuery`, ё/е), сортирует по `updatedAt`.
+                            Обложки/издатели — `ShelvesStore.hydrateSeries` (батч
+                            `/comics/series/batch`), прогресс/nextUnread — параллельный
+                            пул (4 запроса) `getApiV1ComicsSeriesDetail` с кэшем на 30 с
+                            (TTL, чтобы не показывать устаревший прогресс после bulk-акций).
+                            Эмитит `contentReady` (однократно после первого тика) для
+                            `onPanelReady()`/восстановления прокрутки; `data-publication-id`
+                            на строке = seriesId (якорь скролла `ReadingPage` работает).
+    series-reading-row/   — карточка серии по точному визуальному паттерну `bc-reading-row`
+                            (`@use '../reading-row/reading-row'` + те же CSS-классы):
+                            обложка, ссылка на `/comics/series/:id` (returnTo), мета
+                            (издатель/манга/«Серия»), строка `statusSince` и прогресс с %,
+                            primary-кнопка «Читать/Продолжить чтение» (онлайн — `readerLink`
+                            на `nextUnreadFileId` или первый доступный выпуск, офлайн — на
+                            страницу серии, где скачанные выпуски читаются офлайн),
+                            `bc-reading-status-control` + кнопка снятия статуса (`close`),
+                            `bc-add-to-shelf [seriesId]`. Кнопки скачивания всей серии
+                            НЕТ намеренно (один жест скачал бы десятки гигабайт).
     shelves-panel/        — «Мои полки»: CRUD полок, смешанный состав: строки
                             выпусков (publicationId) И строки серий комиксов
                             (seriesId). ShelfRow { item, publication, series };

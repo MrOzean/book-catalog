@@ -44,7 +44,8 @@ describe('parseReadingQuery', () => {
       page: 1,
       shelf: '',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
   });
 
@@ -54,14 +55,16 @@ describe('parseReadingQuery', () => {
       page: 3,
       shelf: '',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
     expect(parseReadingQuery(convertToParamMap({ tab: 'history' }))).toEqual({
       tab: 'history',
       page: 1,
       shelf: '',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
   });
 
@@ -71,7 +74,8 @@ describe('parseReadingQuery', () => {
       page: 1,
       shelf: 'shelf-1',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
     expect(
       parseReadingQuery(convertToParamMap({ tab: 'smartLists', list: 'list-1', page: '2' }))
@@ -80,7 +84,8 @@ describe('parseReadingQuery', () => {
       page: 2,
       shelf: '',
       list: 'list-1',
-      q: ''
+      q: '',
+      scope: 'books'
     });
   });
 
@@ -90,14 +95,16 @@ describe('parseReadingQuery', () => {
       page: 1,
       shelf: '',
       list: '',
-      q: 'x'
+      q: 'x',
+      scope: 'books'
     });
     expect(parseReadingQuery(convertToParamMap({ page: 'abc' }))).toEqual({
       tab: 'reading',
       page: 1,
       shelf: '',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
     expect(
       parseReadingQuery(convertToParamMap({ tab: 'shelves', list: 'list-1', page: '2', q: 'x' }))
@@ -106,34 +113,35 @@ describe('parseReadingQuery', () => {
       page: 2,
       shelf: '',
       list: '',
-      q: ''
+      q: '',
+      scope: 'books'
     });
   });
 
   it('parses and serializes shelf search query q only for status shelves', () => {
     const readingQuery = parseReadingQuery(convertToParamMap({ q: '  война  ', page: '2' }));
-    expect(readingQuery).toEqual({ tab: 'reading', page: 2, shelf: '', list: '', q: 'война' });
+    expect(readingQuery).toEqual({ tab: 'reading', page: 2, shelf: '', list: '', q: 'война', scope: 'books' });
     expect(readingQueryToParams(readingQuery)).toEqual({ page: '2', q: 'война' });
 
     const historyQuery = parseReadingQuery(convertToParamMap({ tab: 'history', q: 'война' }));
     expect(historyQuery.q).toBe('');
     expect(
-      readingQueryToParams({ tab: 'want', page: 1, shelf: '', list: '', q: 'толстой' })
+      readingQueryToParams({ tab: 'want', page: 1, shelf: '', list: '', q: 'толстой', scope: 'books' })
     ).toEqual({ tab: 'want', q: 'толстой' });
   });
 
   it('serializes only query params relevant to the active tab', () => {
     expect(
-      readingQueryToParams({ tab: 'shelves', page: 1, shelf: 'shelf-1', list: 'stale', q: 'stale' })
+      readingQueryToParams({ tab: 'shelves', page: 1, shelf: 'shelf-1', list: 'stale', q: 'stale', scope: 'books' })
     ).toEqual({ tab: 'shelves', shelf: 'shelf-1' });
     expect(
-      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: 'stale', list: 'list-1', q: 'stale' })
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: 'stale', list: 'list-1', q: 'stale', scope: 'books' })
     ).toEqual({ tab: 'smartLists', list: 'list-1', page: '2' });
     expect(
-      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: '', list: '', q: 'stale' })
+      readingQueryToParams({ tab: 'smartLists', page: 2, shelf: '', list: '', q: 'stale', scope: 'books' })
     ).toEqual({ tab: 'smartLists' });
     expect(
-      readingQueryToParams({ tab: 'history', page: 2, shelf: 'stale', list: 'stale', q: 'stale' })
+      readingQueryToParams({ tab: 'history', page: 2, shelf: 'stale', list: 'stale', q: 'stale', scope: 'books' })
     ).toEqual({ tab: 'history', page: '2' });
   });
 });

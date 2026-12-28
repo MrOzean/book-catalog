@@ -1,0 +1,62 @@
+<article class="reading-row">
+  <bc-cover
+    class="reading-row__cover"
+    [fileId]="coverFileId()"
+    [alt]="'publication.coverAlt' | transloco: { title: title() }"
+  >
+    <div class="reading-row__cover-placeholder" aria-hidden="true">
+      {{ 'publication.noCover' | transloco }}
+    </div>
+  </bc-cover>
+
+  <div class="reading-row__info">
+    <a class="reading-row__title" [routerLink]="['/comics', 'series', seriesId()]" [queryParams]="returnQueryParams()">
+      {{ title() || ('publication.noTitle' | transloco) }}
+    </a>
+    <p class="reading-row__authors">
+      @if (series()?.publisher) {
+        <span>{{ series()?.publisher }} · </span>
+      }
+      @if (series()?.medium === 'manga') {
+        <span>{{ 'comics.medium.manga' | transloco }} · </span>
+      }
+      <span>{{ 'filter.series' | transloco }}</span>
+    </p>
+    <p class="reading-row__meta">
+      {{ 'reading.statusSince' | transloco: { date: doc().updatedAt | bcDate: 'dd.MM.yyyy' } }}
+    </p>
+    @if (fraction() !== null) {
+      <div class="reading-row__progress">
+        <nz-progress [nzPercent]="percent()" nzSize="small" [nzShowInfo]="false" [nzStrokeWidth]="4" />
+        <span class="reading-row__percent">{{ percent() }}%</span>
+      </div>
+    }
+  </div>
+
+  <div class="reading-row__actions">
+    <div class="reading-row__primary">
+      <a nz-button nzType="primary" class="reading-row__read" [routerLink]="readLink().commands" [queryParams]="readLink().queryParams">
+        <span nz-icon nzType="read"></span>
+        <span class="reading-row__label reading-row__label--full">{{ readLabelKey() | transloco }}</span>
+        <span class="reading-row__label reading-row__label--short">{{ 'publication.read' | transloco }}</span>
+      </a>
+      <bc-reading-status-control [value]="status()" (valueChange)="statusChange.emit($event)" />
+      @if (status() !== 'none') {
+        <button
+          nz-button
+          nzType="text"
+          type="button"
+          class="series-reading-row__clear"
+          [attr.aria-label]="'reading.status.clear' | transloco"
+          [title]="'reading.status.clear' | transloco"
+          (click)="statusChange.emit('none')"
+        >
+          <span nz-icon nzType="close"></span>
+        </button>
+      }
+    </div>
+    <div class="reading-row__secondary">
+      <bc-add-to-shelf [seriesId]="seriesId()" />
+    </div>
+  </div>
+</article>

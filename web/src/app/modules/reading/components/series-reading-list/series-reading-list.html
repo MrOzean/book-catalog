@@ -1,0 +1,16 @@
+@if (rows().length === 0) {
+  <nz-empty [nzNotFoundContent]="emptyKey() | transloco" />
+} @else {
+  <div class="series-list" role="list">
+    @for (row of rows(); track row.doc.seriesId) {
+      <bc-series-reading-row
+        [attr.data-publication-id]="row.doc.seriesId"
+        [doc]="row.doc"
+        [series]="row.series"
+        [detail]="row.detail"
+        [online]="online()"
+        (statusChange)="onStatusChange(row.doc, $event)"
+      />
+    }
+  </div>
+}

@@ -1,0 +1,11 @@
+@use '../reading-row/reading-row';
+
+// Только серийная кнопка снятия статуса — размер в линию с сегментом/селектом (32px).
+.series-reading-row__clear {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

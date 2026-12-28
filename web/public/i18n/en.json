@@ -35,9 +35,10 @@
     "filterStatus": {
       "notstarted": "Not started"
     },
-    "seriesStatusShelf": {
-      "title": "Series",
-      "openInComics": "All series in comics →"
+    "scope": {
+      "books": "Books",
+      "series": "Series",
+      "aria": "Show books or series on this shelf"
     },
     "personalShelves": {
       "title": "My shelves",

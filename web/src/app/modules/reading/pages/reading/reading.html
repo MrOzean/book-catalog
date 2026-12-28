@@ -31,20 +31,34 @@
       />
     }
     @default {
-      @if (tab() !== 'history') {
-        <bc-series-status-shelf [status]="tab()" [query]="q()" />
-      }
       <bc-reading-feed
         [tab]="feedTab()"
         [page]="page()"
         [query]="q()"
         [restorePages]="restorePages()"
+        [seriesView]="scope() === 'series' && isStatusTab()"
         (pageChange)="selectPage($event)"
         (queryChange)="onShelfQueryChange($event)"
         (firstPageReady)="onFeedFirstPageReady()"
         (loadedPagesChange)="onFeedLoadedPages($event)"
         (contentReady)="onFeedReady()"
-      />
+      >
+        @if (isStatusTab()) {
+          <bc-radio-group
+            feedToolbarExtra
+            [options]="[
+              { value: 'books', label: 'reading.scope.books' | transloco },
+              { value: 'series', label: 'reading.scope.series' | transloco }
+            ]"
+            [ngModel]="scope()"
+            (ngModelChange)="onScopeChange($event)"
+            [ariaLabel]="'reading.scope.aria' | transloco"
+          />
+        }
+      </bc-reading-feed>
+      @if (isStatusTab() && scope() === 'series') {
+        <bc-series-reading-list [status]="tab()" [query]="q()" (contentReady)="onPanelReady()" />
+      }
     }
   }
 </section>

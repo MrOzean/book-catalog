@@ -1,0 +1,10 @@
+:host {
+  display: block;
+}
+
+.series-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+}
