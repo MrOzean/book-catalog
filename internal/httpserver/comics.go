@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,64 @@ type ComicService interface {
 	ListFolders(ctx context.Context, query catalog.ComicFolderQuery) (catalog.ComicFolderPage, error)
 	ListFilterValues(ctx context.Context, query catalog.FilterValueQuery) (catalog.FilterValuePage, error)
 	SearchIssues(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
+	ListSeriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error)
+	ListSeriesIssues(ctx context.Context, seriesID uuid.UUID) ([]catalog.Publication, error)
+}
+
+// GetComicSeriesBatchRequest — тело пакетной загрузки серий комиксов.
+type GetComicSeriesBatchRequest struct {
+	IDs []uuid.UUID `json:"ids"`
+}
+
+// GetComicSeriesBatchResponse — найденные серии в порядке входного списка IDs.
+type GetComicSeriesBatchResponse struct {
+	Items []catalog.ComicSeries `json:"items"`
+}
+
+const maxComicSeriesBatch = 200
+
+// handleGetComicSeriesBatch возвращает серии комиксов по списку ID в порядке
+// входного среза (дубликаты схлопываются, ненайденные и удалённые пропускаются).
+//
+//	@Summary		Комиксные серии пакетом
+//	@Description	Возвращает серии комиксов по списку UUID (до 200). Ответ восстановлен в порядок запроса, дубликаты и ненайденные/удалённые ID пропускаются.
+//	@Tags			comics
+//	@Accept			json
+//	@Produce		json
+//	@Param			request	body		GetComicSeriesBatchRequest	true	"Список UUID серий"
+//	@Success		200		{object}	GetComicSeriesBatchResponse
+//	@Failure		400		{object}	ErrorResponse
+//	@Failure		401		{object}	ErrorResponse
+//	@Failure		500		{object}	ErrorResponse
+//	@Router			/api/v1/comics/series/batch [post]
+func (s *Server) handleGetComicSeriesBatch(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Comics == nil {
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "comics service is not configured"})
+		return
+	}
+	var request GetComicSeriesBatchRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(request.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ids is required"})
+		return
+	}
+	if len(request.IDs) > maxComicSeriesBatch {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many ids (max 200)"})
+		return
+	}
+	series, err := s.deps.Comics.ListSeriesByIDs(r.Context(), request.IDs)
+	if err != nil {
+		s.logger.Error("batch load comic series failed", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load comic series"})
+		return
+	}
+	if series == nil {
+		series = []catalog.ComicSeries{}
+	}
+	writeJSON(w, http.StatusOK, GetComicSeriesBatchResponse{Items: series})
 }
 
 // handleSearchComicIssues возвращает страницу выпусков комиксов и манги.
@@ -235,6 +294,7 @@ type ComicPageService interface {
 //	@Param			yearMax		query		int			false	"Максимальный год начала серии"	minimum(0)
 //	@Param			hideRead	query		bool		false	"Скрыть серии, в которых прочитаны все доступные обычные выпуски"
 //	@Param			readingStatus	query	[]string	false	"Статус чтения серии по выпускам (notstarted/want/reading/done)"	collectionFormat(multi)
+//	@Param			seriesStatus	query	[]string	false	"Фильтр по явному статусу серии"	Enums(want,reading,done)	collectionFormat(multi)
 //	@Param			sort		query		string		false	"Поле сортировки"	Enums(name,startingYear,updatedAt,relevance)
 //	@Param			order		query		string		false	"Направление сортировки"	Enums(asc,desc)
 //	@Param			page		query		int			false	"Номер страницы"	minimum(1)
@@ -261,6 +321,45 @@ func (s *Server) handleListComicSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query.EmptyPublisher = emptyPublisher
+	if rawStatuses, present := r.URL.Query()["seriesStatus"]; present {
+		statuses := make([]string, 0, len(rawStatuses))
+		seen := make(map[string]struct{}, len(rawStatuses))
+		for _, raw := range rawStatuses {
+			value := strings.ToLower(strings.TrimSpace(raw))
+			if value == "" {
+				continue
+			}
+			if value != "want" && value != "reading" && value != "done" {
+				writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "seriesStatus must be want, reading or done"})
+				return
+			}
+			if _, ok := seen[value]; !ok {
+				seen[value] = struct{}{}
+				statuses = append(statuses, value)
+			}
+		}
+		if len(statuses) > 0 {
+			if s.deps.ReadingState == nil {
+				writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "reading service unavailable"})
+				return
+			}
+			user, ok := userFromContext(r.Context())
+			if !ok {
+				writeJSON(w, http.StatusUnauthorized, ErrorResponse{Error: "authentication required"})
+				return
+			}
+			ids, err := s.deps.ReadingState.ListSeriesStatusIDs(r.Context(), user.ID, statuses)
+			if err != nil {
+				s.writeReadingError(w, err, "list series status IDs")
+				return
+			}
+			if ids == nil {
+				ids = make([]uuid.UUID, 0)
+			}
+			// Не-nil пустой срез гарантирует пустой результат, а не отсутствие фильтра.
+			query.IDs = ids
+		}
+	}
 	page, err := s.deps.Comics.ListSeries(r.Context(), query)
 	if err != nil {
 		s.writeCatalogError(w, err, "list comic series")

@@ -485,6 +485,33 @@ func (service *Service) ReadUsersChanged(ctx context.Context, publicationID uuid
 	}
 }
 
+// ReadUsersBulkChanged обновляет поисковые документы публикаций после
+// пакетного изменения статусов чтения (SetStatusesBulk). Документы собираются
+// в один Bleve batch на чанк, поэтому readUsers/wantUsers/readingUsers
+// обновляются для всех публикаций сразу. Best-effort, как ReadUsersChanged.
+func (service *Service) ReadUsersBulkChanged(ctx context.Context, publicationIDs []uuid.UUID) {
+	if service.readSet == nil || len(publicationIDs) == 0 {
+		return
+	}
+	const chunkSize = 500
+	for start := 0; start < len(publicationIDs); start += chunkSize {
+		chunk := publicationIDs[start:min(start+chunkSize, len(publicationIDs))]
+		publications, err := service.publications.ListPublicationsByIDs(ctx, chunk)
+		if err != nil {
+			logger().WarnContext(ctx, "bulk reload publications for read users update failed", "error", err)
+			continue
+		}
+		statusUsers, err := service.readSet.ReadStatusUsersByPublications(ctx, chunk)
+		if err != nil {
+			logger().WarnContext(ctx, "bulk load read users for document update failed", "error", err)
+			continue
+		}
+		if err := service.engine.UpdatePublicationsWithStatusUsers(publications, statusUsers); err != nil {
+			logger().WarnContext(ctx, "bulk update publication read users failed", "error", err)
+		}
+	}
+}
+
 // PublicationsChanged переиндексирует указанные публикации после изменения
 // жанровых связей (например, фонового пересчёта после правок алиасов) и
 // сбрасывает кэш значений фильтров. Best-effort: ошибки логируются.

@@ -34,6 +34,14 @@
             [view]="view()"
             (filtersChange)="filtersChange.emit($event)"
           />
+          @if (view() === 'series') {
+            <bc-comic-filter-control
+              kind="seriesStatus"
+              [query]="query()"
+              [view]="view()"
+              (filtersChange)="filtersChange.emit($event)"
+            />
+          }
           <bc-comic-filter-control
             kind="hideRead"
             [query]="query()"

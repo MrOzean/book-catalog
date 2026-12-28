@@ -99,6 +99,25 @@
     gap: 12px;
   }
 
+  &__series-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  &__series-tools-label {
+    color: var(--color-muted);
+    font-size: 13px;
+  }
+
+  &__series-tools-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
   // «Скачать тома с … по …»: контролы одной высоты (кнопки НЕ small —
   // рядом селекты обычного размера).
   &__range {

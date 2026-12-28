@@ -96,6 +96,51 @@
               </div>
             }
 
+            @if (readingEnabled()) {
+              <div class="series__series-tools">
+                <div class="series__series-tools-label">{{ 'comics.filter.seriesStatus' | transloco }}</div>
+                <div class="series__series-tools-row">
+                  <bc-radio-group
+                    [options]="[
+                      { value: 'want', label: 'reading.status.want' | transloco },
+                      { value: 'reading', label: 'reading.status.reading' | transloco },
+                      { value: 'done', label: 'reading.status.done' | transloco }
+                    ]"
+                    [ngModel]="currentSeriesStatus()"
+                    (ngModelChange)="setSeriesStatus($event)"
+                    [ariaLabel]="'comics.filter.seriesStatus' | transloco"
+                  />
+                  @if (currentSeriesStatus() !== 'none') {
+                    <button
+                      nz-button
+                      nzType="text"
+                      type="button"
+                      class="series__status-clear"
+                      [title]="'reading.status.clear' | transloco"
+                      [attr.aria-label]="'reading.status.clear' | transloco"
+                      (click)="setSeriesStatus('none')"
+                    >
+                      <span nz-icon nzType="close"></span>
+                    </button>
+                  }
+                </div>
+                <div class="series__series-tools-row">
+                  <bc-add-to-shelf [seriesId]="seriesInfo.id ?? ''" />
+                  <bc-confirm
+                    buttonType="default"
+                    [danger]="false"
+                    [disabled]="!online() || markingAllRead() || issuesProgress().total === 0"
+                    [loading]="markingAllRead()"
+                    [title]="'comics.markSeriesReadConfirm' | transloco: { count: issuesProgress().total }"
+                    (confirm)="markAllIssuesRead()"
+                  >
+                    <span nz-icon nzType="check"></span>
+                    {{ 'comics.markSeriesRead' | transloco }}
+                  </bc-confirm>
+                </div>
+              </div>
+            }
+
             @if (continueLink(); as link) {
               <div class="series__actions">
                 <a nz-button nzType="primary" [routerLink]="link.commands" [queryParams]="link.queryParams">

@@ -33,7 +33,7 @@
         <section class="panel-drawer__group">
           <h4>{{ group.titleKey | transloco }}</h4>
           @for (option of group.options; track option.key) {
-            @if (!option.issuesOnly || view() === 'issues') {
+            @if ((!option.issuesOnly || view() === 'issues') && (!option.seriesOnly || view() === 'series')) {
               <label
                 nz-checkbox
                 [ngModel]="quickFilters().includes(option.key)"

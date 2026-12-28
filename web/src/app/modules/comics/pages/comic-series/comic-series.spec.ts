@@ -27,6 +27,9 @@ import type { DownloadDoc } from '@app/services/books/download-manager.service';
 import { DownloadManager } from '@app/services/books/download-manager.service';
 import { resetLocalCollectionsForTests } from '@app/services/local-db';
 import { NetworkStatus } from '@app/services/network-status.service';
+import { NzMessageService } from 'ng-zorro-antd/message';
+import { AuthStore } from '@app/services/auth/auth-store';
+import { SyncGateway } from '@app/services/sync/sync-gateway.service';
 import { ComicSeriesPage } from './comic-series';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
@@ -440,6 +443,137 @@ describe('ComicSeriesPage', () => {
     fixture.detectChanges();
     expect(sessionStorage.getItem('bc:comic-series-name:series-offline')).toBe('Batman');
     expect(fixture.nativeElement.querySelector('nz-result')).toBeNull();
+    http.verify();
+  });
+
+  it('sets explicit series status locally and marks all issues read via bulk endpoint then reloads detail', async () => {
+    const params$ = new BehaviorSubject(convertToParamMap({ seriesId: 'series-status-1' }));
+    await TestBed.configureTestingModule({
+      imports: [
+        ComicSeriesPage,
+        TranslocoTestingModule.forRoot({
+          langs: { ru: {}, en: {} },
+          preloadLangs: true,
+          translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
+        })
+      ],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideNzI18n(ru_RU),
+        provideNzIcons([CaretDownOutline, CheckOutline, CloseCircleFill, CloseOutline, DownloadOutline, InfoCircleFill, LeftOutline, LoadingOutline, PlusOutline, ReadOutline]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: { paramMap: convertToParamMap({ seriesId: 'series-status-1' }), queryParamMap: convertToParamMap({}) },
+            paramMap: params$.asObservable(),
+            queryParamMap: new BehaviorSubject(convertToParamMap({})).asObservable()
+          }
+        }
+      ]
+    }).compileComponents();
+
+    const auth = TestBed.inject(AuthStore);
+    auth.applyUser({
+      id: '11111111-1111-1111-1111-111111111111',
+      login: 'reader',
+      role: 'reader',
+      createdAt: '2026-11-01T10:00:00Z',
+      updatedAt: '2026-11-01T10:00:00Z',
+    });
+    auth.state.set('authenticated');
+    vi.spyOn(TestBed.inject(SyncGateway), 'syncNow').mockResolvedValue(undefined);
+
+    const fixture = TestBed.createComponent(ComicSeriesPage);
+    fixture.detectChanges();
+    await tick();
+
+    const http = TestBed.inject(HttpTestingController);
+    const detailPayload = (read: boolean) => ({
+      series: { id: 'series-status-1', name: 'Status Series', coverFileId: 'cover-file' },
+      issues: [
+        {
+          publication: {
+            id: 'pub-1',
+            title: 'Chapter 1',
+            comic: { issueKind: 'regular', isSpecial: false, chapter: '1', pageCount: 20 },
+            file: { id: 'f1', format: 'cbz', availability: 'available', size: 1024 }
+          },
+          progress: { fraction: read ? 1 : 0, isRead: read }
+        },
+        {
+          publication: {
+            id: 'pub-2',
+            title: 'Chapter 2',
+            comic: { issueKind: 'regular', isSpecial: false, chapter: '2', pageCount: 18 },
+            file: { id: 'f2', format: 'cbz', availability: 'available', size: 1024 }
+          },
+          progress: { fraction: read ? 1 : 0, isRead: read }
+        }
+      ],
+      volumes: [],
+      totalPages: 38,
+      readPages: read ? 38 : 0,
+      nextUnreadFileId: read ? undefined : 'f1'
+    });
+    http.expectOne('/api/v1/comics/series/detail?seriesId=series-status-1').flush(detailPayload(false));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const page = fixture.componentInstance as unknown as {
+      setSeriesStatus: (raw: string) => Promise<void>;
+      markAllIssuesRead: () => Promise<void>;
+      currentSeriesStatus: () => string;
+      markingAllRead: () => boolean;
+    };
+    expect(fixture.nativeElement.querySelector('.series__series-tools bc-radio-group')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.series__series-tools bc-confirm')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.series__series-tools bc-add-to-shelf')).not.toBeNull();
+
+    await page.setSeriesStatus('reading');
+    expect(page.currentSeriesStatus()).toBe('reading');
+
+    const messages = TestBed.inject(NzMessageService);
+    const successSpy = vi.spyOn(messages, 'success').mockReturnValue({} as never);
+    const errorSpy = vi.spyOn(messages, 'error').mockReturnValue({} as never);
+
+    const bulk = page.markAllIssuesRead();
+    expect(page.markingAllRead()).toBe(true);
+    await tick();
+    const bulkReq = http.expectOne('/api/v1/reading/series/issues/status');
+    expect(bulkReq.request.method).toBe('POST');
+    expect(JSON.parse(bulkReq.request.body as string)).toEqual({
+      seriesId: 'series-status-1',
+      status: 'done',
+    });
+    bulkReq.flush({ updated: 2 });
+    await bulk;
+    await tick();
+
+    // После успешного массового отмечания карточка серии перезагружается.
+    http.expectOne('/api/v1/comics/series/detail?seriesId=series-status-1').flush(detailPayload(true));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.markingAllRead()).toBe(false);
+    expect(successSpy).toHaveBeenCalledTimes(1);
+    // Явный статус серии массовая операция не меняет.
+    expect(page.currentSeriesStatus()).toBe('reading');
+
+    // Ошибка массовой операции показывает toast и сбрасывает busy.
+    const failedBulk = page.markAllIssuesRead();
+    await tick();
+    http.expectOne('/api/v1/reading/series/issues/status').flush({ error: 'boom' }, { status: 500, statusText: 'Error' });
+    await failedBulk;
+    expect(page.markingAllRead()).toBe(false);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+
+    for (let batch = 0; batch < 5; batch++) {
+      await tick();
+      for (const req of http.match((r) => r.url.startsWith('/api/v1/publications/cover'))) {
+        if (!req.cancelled) req.flush(new Blob(['img']));
+      }
+    }
     http.verify();
   });
 });

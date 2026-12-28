@@ -1231,6 +1231,20 @@ definitions:
       jobId:
         type: string
     type: object
+  httpserver.GetComicSeriesBatchRequest:
+    properties:
+      ids:
+        items:
+          type: string
+        type: array
+    type: object
+  httpserver.GetComicSeriesBatchResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/catalog.ComicSeries'
+        type: array
+    type: object
   httpserver.GetPublicationsBatchRequest:
     properties:
       ids:
@@ -1402,6 +1416,37 @@ definitions:
         type: boolean
       progress:
         $ref: '#/definitions/reading.Progress'
+    type: object
+  httpserver.ReadingSeriesIssuesStatusRequest:
+    properties:
+      deviceId:
+        type: string
+      hlc:
+        type: string
+      seriesId:
+        type: string
+      status:
+        $ref: '#/definitions/reading.Status'
+      updatedAt:
+        type: string
+    type: object
+  httpserver.ReadingSeriesIssuesStatusResponse:
+    properties:
+      updated:
+        type: integer
+    type: object
+  httpserver.ReadingSeriesStatusRequest:
+    properties:
+      deviceId:
+        type: string
+      hlc:
+        type: string
+      seriesId:
+        type: string
+      status:
+        $ref: '#/definitions/reading.Status'
+      updatedAt:
+        type: string
     type: object
   httpserver.ReadingStatusResponse:
     properties:
@@ -1689,6 +1734,19 @@ definitions:
           для cursor-sync M3.
         type: integer
     type: object
+  reading.SeriesStatusRecord:
+    properties:
+      deviceId:
+        type: string
+      hlc:
+        type: string
+      seriesId:
+        type: string
+      status:
+        $ref: '#/definitions/reading.Status'
+      updatedAt:
+        type: string
+    type: object
   reading.Status:
     enum:
     - none
@@ -1718,6 +1776,7 @@ definitions:
     enum:
     - progress
     - status
+    - seriesStatus
     - annotation
     - settings
     - shelf
@@ -1727,6 +1786,7 @@ definitions:
     x-enum-varnames:
     - EntityProgress
     - EntityStatus
+    - EntitySeriesStatus
     - EntityAnnotation
     - EntitySettings
     - EntityShelf
@@ -2891,6 +2951,17 @@ paths:
           type: string
         name: readingStatus
         type: array
+      - collectionFormat: multi
+        description: Фильтр по явному статусу серии
+        in: query
+        items:
+          enum:
+          - want
+          - reading
+          - done
+          type: string
+        name: seriesStatus
+        type: array
       - description: Поле сортировки
         enum:
         - name
@@ -2938,6 +3009,41 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Список комиксных серий
+      tags:
+      - comics
+  /api/v1/comics/series/batch:
+    post:
+      consumes:
+      - application/json
+      description: Возвращает серии комиксов по списку UUID (до 200). Ответ восстановлен
+        в порядок запроса, дубликаты и ненайденные/удалённые ID пропускаются.
+      parameters:
+      - description: Список UUID серий
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.GetComicSeriesBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.GetComicSeriesBatchResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Комиксные серии пакетом
       tags:
       - comics
   /api/v1/comics/series/detail:
@@ -5155,6 +5261,112 @@ paths:
           schema:
             $ref: '#/definitions/httpserver.ErrorResponse'
       summary: Сбросить позицию чтения
+      tags:
+      - reading
+  /api/v1/reading/series-status:
+    get:
+      description: Возвращает явный статус комиксной серии текущего пользователя;
+        если статус не задан — 404.
+      parameters:
+      - description: UUID серии
+        in: query
+        name: seriesId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reading.SeriesStatusRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус чтения серии
+      tags:
+      - reading
+    put:
+      consumes:
+      - application/json
+      description: Задаёт явный статус комиксной серии (want/reading/done) или снимает
+        его (none). Не меняет статусы отдельных выпусков и read_marks.
+      parameters:
+      - description: Статус серии
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.ReadingSeriesStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/reading.SeriesStatusRecord'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус чтения серии (запись)
+      tags:
+      - reading
+  /api/v1/reading/series/issues/status:
+    post:
+      consumes:
+      - application/json
+      description: Массово проставляет статус чтения всем выпускам комиксной серии
+        одной транзакцией (none сбрасывает статусы выпусков). Обновляет read_marks
+        и поисковые документы выпусков и серии. Не меняет явный статус самой серии.
+      parameters:
+      - description: Статус для выпусков серии
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/httpserver.ReadingSeriesIssuesStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/httpserver.ReadingSeriesIssuesStatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/httpserver.ErrorResponse'
+      summary: Статус всех выпусков серии
       tags:
       - reading
   /api/v1/reading/smart-lists/publications:

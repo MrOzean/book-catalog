@@ -389,6 +389,10 @@
     "panel": {
       "cardLayout": "Card layout"
     },
+    "markSeriesRead": "Mark issues as read",
+    "markSeriesReadConfirm": "Mark all issues of this series as read ({{count}})? Issue statuses will be updated; the explicit series status stays unchanged.",
+    "markSeriesReadDone": "Issues marked as read: {{count}}",
+    "markSeriesReadFailed": "Failed to mark issues as read",
     "groups": {
       "main": "General",
       "metadata": "ComicInfo metadata",
@@ -397,6 +401,7 @@
     "filter": {
       "searchChip": "Search",
       "medium": "Medium",
+      "seriesStatus": "Series status",
       "year": "Year",
       "yearMin": "Year from",
       "yearMax": "Year to",

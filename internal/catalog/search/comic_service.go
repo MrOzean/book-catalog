@@ -32,6 +32,25 @@ func (notifiers MultiReadChangeNotifier) ReadUsersChanged(ctx context.Context, p
 	}
 }
 
+// ReadUsersBulkChanged — пакетное обновление документов публикаций и серий
+// после массовой смены статусов выпусков (одна транзакция SetStatusesBulk).
+func (notifiers MultiReadChangeNotifier) ReadUsersBulkChanged(ctx context.Context, publicationIDs []uuid.UUID) {
+	for _, notifier := range notifiers {
+		if notifier == nil {
+			continue
+		}
+		if bulk, ok := notifier.(interface {
+			ReadUsersBulkChanged(ctx context.Context, publicationIDs []uuid.UUID)
+		}); ok {
+			bulk.ReadUsersBulkChanged(ctx, publicationIDs)
+		} else {
+			for _, id := range publicationIDs {
+				notifier.ReadUsersChanged(ctx, id)
+			}
+		}
+	}
+}
+
 // ComicSearchService — полноценный сервис поиска серий комиксов и манги:
 // владеет жизненным циклом Bleve-индекса (первичное наполнение, миграция
 // схемы, реиндексация), кэшем фасетов и декорацией статусами чтения.
@@ -267,5 +286,36 @@ func (service *ComicSearchService) ReadUsersChanged(ctx context.Context, publica
 	if err := service.index.IndexSeries(ctx, *publications[0].Comic.SeriesID); err != nil {
 		logger().WarnContext(ctx, "update comic series status users failed",
 			"series_id", *publications[0].Comic.SeriesID, "error", err)
+	}
+}
+
+// ReadUsersBulkChanged обновляет документы серий комиксов, к которым относятся
+// изменённые выпуски. Серии дедуплицируются и переиндексируются по одному разу,
+// чтобы пакетная отметка сотни выпусков одной серии не переиндексировала её
+// сотни раз. Реализует пакетное расширение reading.ReadChangeNotifier.
+func (service *ComicSearchService) ReadUsersBulkChanged(ctx context.Context, publicationIDs []uuid.UUID) {
+	if service.readSet == nil || service.publications == nil || len(publicationIDs) == 0 {
+		return
+	}
+	seriesIDs := make(map[uuid.UUID]struct{})
+	const chunkSize = 500
+	for start := 0; start < len(publicationIDs); start += chunkSize {
+		end := min(start+chunkSize, len(publicationIDs))
+		publications, err := service.publications.ListPublicationsByIDs(ctx, publicationIDs[start:end])
+		if err != nil {
+			logger().WarnContext(ctx, "bulk reload comic publications for series status update failed", "error", err)
+			continue
+		}
+		for _, publication := range publications {
+			if publication.Comic != nil && publication.Comic.SeriesID != nil {
+				seriesIDs[*publication.Comic.SeriesID] = struct{}{}
+			}
+		}
+	}
+	for seriesID := range seriesIDs {
+		if err := service.index.IndexSeries(ctx, seriesID); err != nil {
+			logger().WarnContext(ctx, "bulk update comic series status users failed",
+				"series_id", seriesID, "error", err)
+		}
 	}
 }

@@ -68,6 +68,20 @@
         </nz-select>
       </bc-select>
     }
+    @case ('seriesStatus') {
+      <bc-select class="filter-control__field" [label]="'comics.filter.seriesStatus' | transloco">
+        <nz-select
+          nzAllowClear
+          [ngModel]="query().seriesStatus || null"
+          [attr.aria-label]="'comics.filter.seriesStatus' | transloco"
+          (ngModelChange)="onSeriesStatusChange($event)"
+        >
+          <nz-option nzValue="want" [nzLabel]="'reading.status.want' | transloco" />
+          <nz-option nzValue="reading" [nzLabel]="'reading.status.reading' | transloco" />
+          <nz-option nzValue="done" [nzLabel]="'reading.status.done' | transloco" />
+        </nz-select>
+      </bc-select>
+    }
     @case ('readingDirection') {
       <bc-select class="filter-control__field" [label]="'comics.filter.readingDirection' | transloco">
         <nz-select

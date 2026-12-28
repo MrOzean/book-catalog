@@ -1393,6 +1393,21 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "array",
+                        "items": {
+                            "enum": [
+                                "want",
+                                "reading",
+                                "done"
+                            ],
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Фильтр по явному статусу серии",
+                        "name": "seriesStatus",
+                        "in": "query"
+                    },
+                    {
                         "enum": [
                             "name",
                             "startingYear",
@@ -1445,6 +1460,58 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/comics/series/batch": {
+            "post": {
+                "description": "Возвращает серии комиксов по списку UUID (до 200). Ответ восстановлен в порядок запроса, дубликаты и ненайденные/удалённые ID пропускаются.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "comics"
+                ],
+                "summary": "Комиксные серии пакетом",
+                "parameters": [
+                    {
+                        "description": "Список UUID серий",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.GetComicSeriesBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.GetComicSeriesBatchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -4659,6 +4726,161 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/series-status": {
+            "get": {
+                "description": "Возвращает явный статус комиксной серии текущего пользователя; если статус не задан — 404.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Статус чтения серии",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "UUID серии",
+                        "name": "seriesId",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/reading.SeriesStatusRecord"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Задаёт явный статус комиксной серии (want/reading/done) или снимает его (none). Не меняет статусы отдельных выпусков и read_marks.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Статус чтения серии (запись)",
+                "parameters": [
+                    {
+                        "description": "Статус серии",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingSeriesStatusRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/reading.SeriesStatusRecord"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reading/series/issues/status": {
+            "post": {
+                "description": "Массово проставляет статус чтения всем выпускам комиксной серии одной транзакцией (none сбрасывает статусы выпусков). Обновляет read_marks и поисковые документы выпусков и серии. Не меняет явный статус самой серии.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reading"
+                ],
+                "summary": "Статус всех выпусков серии",
+                "parameters": [
+                    {
+                        "description": "Статус для выпусков серии",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingSeriesIssuesStatusRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ReadingSeriesIssuesStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httpserver.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/httpserver.ErrorResponse"
                         }
@@ -7995,6 +8217,28 @@ const docTemplate = `{
                 }
             }
         },
+        "httpserver.GetComicSeriesBatchRequest": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "httpserver.GetComicSeriesBatchResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/catalog.ComicSeries"
+                    }
+                }
+            }
+        },
         "httpserver.GetPublicationsBatchRequest": {
             "type": "object",
             "properties": {
@@ -8255,6 +8499,54 @@ const docTemplate = `{
                 },
                 "progress": {
                     "$ref": "#/definitions/reading.Progress"
+                }
+            }
+        },
+        "httpserver.ReadingSeriesIssuesStatusRequest": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "hlc": {
+                    "type": "string"
+                },
+                "seriesId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.Status"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpserver.ReadingSeriesIssuesStatusResponse": {
+            "type": "object",
+            "properties": {
+                "updated": {
+                    "type": "integer"
+                }
+            }
+        },
+        "httpserver.ReadingSeriesStatusRequest": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "hlc": {
+                    "type": "string"
+                },
+                "seriesId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.Status"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -8662,6 +8954,26 @@ const docTemplate = `{
                 }
             }
         },
+        "reading.SeriesStatusRecord": {
+            "type": "object",
+            "properties": {
+                "deviceId": {
+                    "type": "string"
+                },
+                "hlc": {
+                    "type": "string"
+                },
+                "seriesId": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/reading.Status"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "reading.Status": {
             "type": "string",
             "enum": [
@@ -8702,6 +9014,7 @@ const docTemplate = `{
             "enum": [
                 "progress",
                 "status",
+                "seriesStatus",
                 "annotation",
                 "settings",
                 "shelf",
@@ -8711,6 +9024,7 @@ const docTemplate = `{
             "x-enum-varnames": [
                 "EntityProgress",
                 "EntityStatus",
+                "EntitySeriesStatus",
                 "EntityAnnotation",
                 "EntitySettings",
                 "EntityShelf",

@@ -14,15 +14,17 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { CdkDragDrop, DragDropModule } from '@angular/cdk/drag-drop';
 
-import { TranslocoPipe } from '@jsverse/transloco';
+import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
 import { NzCheckboxComponent } from 'ng-zorro-antd/checkbox';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
 import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzInputModule } from 'ng-zorro-antd/input';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
+import { NzTagComponent } from 'ng-zorro-antd/tag';
 import { NzTooltipDirective } from 'ng-zorro-antd/tooltip';
 
+import type { catalog_ComicSeries } from '@app/api/generated/models/catalog_ComicSeries';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
@@ -44,6 +46,7 @@ import { ReadingSplit } from '../reading-split/reading-split';
 interface ShelfRow {
   item: ShelfItemDoc;
   publication: catalog_Publication | null;
+  series: catalog_ComicSeries | null;
 }
 
 /** Вкладка «Мои полки»: ручные полки, добавление/удаление книг, порядок. */
@@ -61,6 +64,7 @@ interface ShelfRow {
     NzIconDirective,
     NzInputModule,
     NzSpinComponent,
+    NzTagComponent,
     NzTooltipDirective,
     Confirm,
     Cover,
@@ -78,6 +82,7 @@ export class ShelvesPanel {
   private readonly router = inject(Router);
   private readonly downloads = inject(DownloadManager);
   private readonly network = inject(NetworkStatus);
+  private readonly transloco = inject(TranslocoService);
   protected readonly online = this.network.online;
   protected readonly localFileIds = signal<Set<string>>(new Set());
 
@@ -196,17 +201,37 @@ export class ShelvesPanel {
       return;
     }
     const items = await this.store.listItems(shelfId);
-    const publications = await this.store.hydratePublications(
-      items.map((item) => item.publicationId),
-    );
+    const pubIds = items
+      .map((item) => item.publicationId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const seriesIds = items
+      .map((item) => item.seriesId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const [publications, seriesMap] = await Promise.all([
+      this.store.hydratePublications(pubIds),
+      seriesIds.length ? this.store.hydrateSeries(seriesIds) : Promise.resolve(new Map<string, catalog_ComicSeries>()),
+    ]);
     if (this.selectedId() !== shelfId) {
       return;
     }
     this.rows.set(
-      items.map((item) => ({
-        item,
-        publication: publications.get(item.publicationId) ?? null,
-      })),
+      items.map((item) => {
+        const seriesId = item.seriesId ?? '';
+        const series =
+          item.seriesId
+            ? seriesMap.get(seriesId) ??
+              ({
+                id: seriesId,
+                ...(item.seriesName ? { name: item.seriesName } : {}),
+                ...(item.seriesCoverFileId ? { coverFileId: item.seriesCoverFileId } : {}),
+              } as catalog_ComicSeries)
+            : null;
+        return {
+          item,
+          publication: item.publicationId ? publications.get(item.publicationId) ?? null : null,
+          series,
+        };
+      }),
     );
     const existing = new Set(items.map((item) => item.id));
     this.selectedItemIds.update((set) => {
@@ -319,6 +344,16 @@ export class ShelvesPanel {
 
   protected authorsLine(publication: catalog_Publication): string {
     return (publication.authors ?? []).map((author) => author.name).filter(Boolean).join(', ');
+  }
+
+  protected seriesMeta(series: catalog_ComicSeries): string {
+    return [series.publisher, series.medium === 'manga' ? this.translocoMediumManga() : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  private translocoMediumManga(): string {
+    return this.transloco.translate('comics.medium.manga');
   }
 
   /** Серия и номер/глава выпуска (для комиксов — основная подпись вместо авторов). */

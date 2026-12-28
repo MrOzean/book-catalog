@@ -7,6 +7,7 @@ import type { syncer_Entry } from '@app/api/generated/models/syncer_Entry';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { createLocalCollection, resetLocalCollectionsForTests } from '@app/services/local-db';
 import type { ShelfDoc, ShelfItemDoc, SmartListDoc } from '@app/services/reading/shelves.service';
+import type { SeriesStatusDoc } from '@app/services/reading/series-status.service';
 import type { OutboxDoc } from './sync-types';
 import { ReaderPositionService } from '@app/services/reading/reader-position';
 import { ReaderAnnotationsStore } from '@app/services/reading/reader-annotations';
@@ -924,5 +925,307 @@ describe('SyncGateway', () => {
       .flush({ changes: [], nextCursor: 0, hasMore: false });
     await cycle;
     expect(gateway.pendingCount()).toBe(1);
+  });
+
+  it('pushes seriesStatus upsert with series UUID and applies server ack and tombstone', async () => {
+    const seriesId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    const hlc = '00000170000000000000000010:000000000:device-a';
+    const collection = createLocalCollection<SeriesStatusDoc>('seriesStatuses');
+    await collection.ready();
+    await collection.insert({
+      id: `${USER.id}:${seriesId}`,
+      userId: USER.id,
+      seriesId,
+      status: 'want',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      hlc,
+      deviceId: 'device-a',
+      seriesName: 'Local label',
+      dirty: true,
+    });
+    await gateway.enqueue({
+      entityType: 'seriesStatus',
+      entityId: seriesId,
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      hlc,
+      data: { status: 'want' },
+    });
+
+    const cycle = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    expect(body.operations).toHaveLength(1);
+    expect(body.operations[0]).toMatchObject({
+      entityType: 'seriesStatus',
+      entityId: seriesId,
+      operation: 'upsert',
+      data: { status: 'want' },
+    });
+    push.flush({
+      results: [
+        {
+          operationId: body.operations[0].operationId,
+          status: 'applied',
+          entity: {
+            seriesId,
+            status: 'want',
+            updatedAt: '2026-12-12T10:00:00.000Z',
+            hlc,
+            deviceId: 'device-a',
+          },
+        },
+      ],
+      nextCursor: 1,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 2,
+            entityType: 'seriesStatus',
+            entityId: seriesId,
+            operation: 'upsert',
+            payload: {
+              seriesId,
+              status: 'done',
+              updatedAt: '2026-12-12T11:00:00.000Z',
+              hlc: '00000170000000000000000011:000000000:device-a',
+              deviceId: 'device-b',
+            },
+          },
+        ],
+        nextCursor: 2,
+        hasMore: false,
+      });
+    await cycle;
+
+    expect(gateway.pendingCount()).toBe(0);
+    // seriesName сохраняется локальным снимком при серверных upsert.
+    expect(await collection.findOne({ id: `${USER.id}:${seriesId}` }, { async: true })).toMatchObject({
+      status: 'done',
+      dirty: false,
+      seriesName: 'Local label',
+    });
+
+    // Tombstone из pull удаляет локальную запись.
+    const cycle2 = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 3,
+            entityType: 'seriesStatus',
+            entityId: seriesId,
+            operation: 'delete',
+            payload: {
+              seriesId,
+              deleted: true,
+              deletedAt: '2026-12-12T12:00:00.000Z',
+              hlc: '00000170000000000000000012:000000000:device-b',
+            },
+          },
+        ],
+        nextCursor: 3,
+        hasMore: false,
+      });
+    await cycle2;
+    expect(await collection.findOne({ id: `${USER.id}:${seriesId}` }, { async: true })).toBeFalsy();
+  });
+
+  it('guards seriesStatus with pending LWW and removes local doc on conflict status none / reset', async () => {
+    const seriesId = '01a1f1c7-3cb7-7cd8-bef5-64fc2cdfa666';
+    const localHlc = '00000170000000000000000020:000000000:device-a';
+    const oldHlc = '00000170000000000000000010:000000000:device-b';
+    const collection = createLocalCollection<SeriesStatusDoc>('seriesStatuses');
+    await collection.ready();
+
+    await gateway.enqueue({
+      entityType: 'seriesStatus',
+      entityId: seriesId,
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      hlc: localHlc,
+      data: { status: 'reading' },
+    });
+    // Отправка уходит без результата по операции — pending остаётся в outbox.
+    const cycle = gateway.syncNow();
+    await tick();
+    http.expectOne('/api/v1/sync/push').flush({ results: [], nextCursor: 0 });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'seriesStatus',
+            entityId: seriesId,
+            operation: 'upsert',
+            payload: {
+              seriesId,
+              status: 'done',
+              updatedAt: '2026-12-11T10:00:00.000Z',
+              hlc: oldHlc,
+            },
+          },
+        ],
+        nextCursor: 1,
+        hasMore: false,
+      });
+    await cycle;
+    // Pending правка не затёрта старой серверной.
+    expect(await collection.findOne({ id: `${USER.id}:${seriesId}` }, { async: true })).toBeFalsy();
+    expect(gateway.pendingCount()).toBe(1);
+
+    // Свежий ответ push (conflict/tombstone blocked upsert с status 'none') снимает локальный статус.
+    await collection.insert({
+      id: `${USER.id}:${seriesId}`,
+      userId: USER.id,
+      seriesId,
+      status: 'reading',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      hlc: localHlc,
+      deviceId: 'device-a',
+      dirty: true,
+    });
+    const cycle2 = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    push.flush({
+      results: [
+        {
+          operationId: body.operations[0].operationId,
+          status: 'conflict',
+          entity: { seriesId, status: 'none', deleted: true, updatedAt: '2026-12-12T10:05:00.000Z', hlc: localHlc },
+        },
+      ],
+      nextCursor: 2,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 2, hasMore: false });
+    await cycle2;
+    expect(await collection.findOne({ id: `${USER.id}:${seriesId}` }, { async: true })).toBeFalsy();
+
+    // reset=true чистит только чистые seriesStatuses, dirty сохраняет.
+    await collection.insert({
+      id: `${USER.id}:clean-series`,
+      userId: USER.id,
+      seriesId: 'clean-series',
+      status: 'want',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      deviceId: 'device-b',
+      dirty: false,
+    });
+    await collection.insert({
+      id: `${USER.id}:dirty-series`,
+      userId: USER.id,
+      seriesId: 'dirty-series',
+      status: 'done',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      deviceId: 'device-a',
+      dirty: true,
+    });
+    const cycle3 = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 2, hasMore: false, reset: true });
+    await cycle3;
+    expect(await collection.findOne({ id: `${USER.id}:clean-series` }, { async: true })).toBeFalsy();
+    expect(await collection.findOne({ id: `${USER.id}:dirty-series` }, { async: true })).toBeTruthy();
+  });
+
+  it('coalesces seriesStatus upsert followed by delete into a clean delete without stale data', async () => {
+    const seriesId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    await gateway.enqueue({
+      entityType: 'seriesStatus',
+      entityId: seriesId,
+      operation: 'upsert',
+      updatedAt: '2026-12-12T10:00:00.000Z',
+      data: { status: 'want' },
+    });
+    await gateway.enqueue({
+      entityType: 'seriesStatus',
+      entityId: seriesId,
+      operation: 'delete',
+      updatedAt: '2026-12-12T10:01:00.000Z',
+    });
+
+    const cycle = gateway.syncNow();
+    await tick();
+    const push = http.expectOne('/api/v1/sync/push');
+    const body = JSON.parse(push.request.body as string);
+    expect(body.operations).toHaveLength(1);
+    expect(body.operations[0].operation).toBe('delete');
+    expect(body.operations[0].entityId).toBe(seriesId);
+    expect('data' in body.operations[0]).toBe(false);
+    push.flush({
+      results: [{ operationId: body.operations[0].operationId, status: 'applied' }],
+      nextCursor: 1,
+    });
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({ changes: [], nextCursor: 1, hasMore: false });
+    await cycle;
+  });
+
+  it('applies shelfItem seriesId payloads and unsets the opposite target field on update', async () => {
+    const shelfId = '84658de5-a3a2-4f86-abe1-7575b872852c';
+    const itemId = 'a7c9d1c8-1381-53de-b778-28ab9b42a8f8';
+    const seriesId = '01a1f1c7-3cb7-7cd8-bef5-64fc2cdfa666';
+    const shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
+    await shelfItems.ready();
+    await shelfItems.insert({
+      id: itemId,
+      userId: USER.id,
+      shelfId,
+      publicationId: 'old-pub',
+      position: '00000001',
+      addedAt: '2026-12-12T09:00:00.000Z',
+      version: 1,
+      updatedAt: '2026-12-12T09:00:00.000Z',
+      deviceId: 'device-a',
+      dirty: false,
+    });
+
+    const cycle = gateway.syncNow();
+    await tick();
+    http
+      .expectOne((r) => r.url.startsWith('/api/v1/sync/pull'))
+      .flush({
+        changes: [
+          {
+            seq: 1,
+            entityType: 'shelfItem',
+            entityId: itemId,
+            operation: 'upsert',
+            payload: {
+              shelfId,
+              seriesId,
+              position: '00000002',
+              addedAt: '2026-12-12T10:00:00.000Z',
+              updatedAt: '2026-12-12T10:00:00.000Z',
+              hlc: '00000170000000000000000030:000000000:device-b',
+            },
+          },
+        ],
+        nextCursor: 1,
+        hasMore: false,
+      });
+    await cycle;
+
+    const item = await shelfItems.findOne({ id: itemId }, { async: true });
+    expect(item).toMatchObject({ shelfId, seriesId, position: '00000002' });
+    expect(item?.publicationId).toBeUndefined();
   });
 });

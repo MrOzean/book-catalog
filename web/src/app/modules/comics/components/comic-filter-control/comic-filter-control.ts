@@ -21,6 +21,7 @@ import {
   type ComicListFilterKey,
   type ComicListParamKey,
   type ComicMedium,
+  type ComicSeriesStatus,
   type ComicsQuery,
   type ComicsView,
 } from '../../comics-query';
@@ -106,6 +107,14 @@ export class ComicFilterControl {
     const next: ComicMedium = medium === 'comic' || medium === 'manga' ? medium : '';
     if (next !== this.query().medium) {
       this.filtersChange.emit({ medium: next, page: 1 });
+    }
+  }
+
+  protected onSeriesStatusChange(raw: string | null): void {
+    const next: ComicSeriesStatus =
+      raw === 'want' || raw === 'reading' || raw === 'done' ? raw : '';
+    if (next !== this.query().seriesStatus) {
+      this.filtersChange.emit({ seriesStatus: next, page: 1 });
     }
   }
 

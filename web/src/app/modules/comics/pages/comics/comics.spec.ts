@@ -406,6 +406,7 @@ describe('ComicsPage', () => {
       yearMax: 0,
       hideRead: false,
       readingStatuses: [],
+      seriesStatus: '',
       sort: '',
       order: 'asc',
       page: 0

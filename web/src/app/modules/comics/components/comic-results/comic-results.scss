@@ -43,6 +43,26 @@ nz-empty {
   z-index: 1;
 }
 
+// Сиблинги поверх ссылки .series-card (вне <a>: кнопки и дропдауны не вкладываем в ссылку).
+.series-card__tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.series-card__status-btn {
+  color: var(--color-accent);
+}
+
+.series-card__status-btn--none {
+  color: var(--color-muted);
+  opacity: 0.75;
+}
+
 .series-card {
   display: flex;
   flex-direction: column;

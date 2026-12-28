@@ -14,6 +14,8 @@ interface QuickOption {
   labelKey: string;
   /** Фильтр доступен только в каталоге выпусков (/comics/issues). */
   issuesOnly?: boolean;
+  /** Фильтр доступен только в каталоге серий (/comics). */
+  seriesOnly?: boolean;
 }
 
 interface QuickOptionGroup {
@@ -28,6 +30,7 @@ const QUICK_GROUPS: readonly QuickOptionGroup[] = [
       { key: 'library', labelKey: 'filter.library' },
       { key: 'medium', labelKey: 'comics.medium.aria' },
       { key: 'readingStatus', labelKey: 'filter.readingStatus' },
+      { key: 'seriesStatus', labelKey: 'comics.filter.seriesStatus', seriesOnly: true },
       { key: 'year', labelKey: 'filter.year' },
       { key: 'hideRead', labelKey: 'filter.hideRead' },
       { key: 'specialOnly', labelKey: 'comics.filter.specialOnly', issuesOnly: true },

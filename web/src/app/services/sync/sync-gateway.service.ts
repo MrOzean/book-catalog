@@ -16,6 +16,7 @@ import type { PositionDoc } from '@app/services/reading/reader-position';
 import type { ReaderAnnotationDoc } from '@app/services/reading/reader-annotations';
 import { canonicalShelfItemId } from '@app/services/reading/shelf-item-id';
 import type { ShelfDoc, ShelfItemDoc, SmartListDoc } from '@app/services/reading/shelves.service';
+import type { SeriesStatusDoc, SeriesStatusValue } from '@app/services/reading/series-status.service';
 import type { SmartListRule } from '@app/services/reading/smart-list-rule';
 import { EnqueueInput, OutboxDoc, SyncApplyEvent, SyncMetadataDoc, newSyncId } from './sync-types';
 
@@ -102,6 +103,7 @@ export class SyncGateway {
   private readonly shelves = createLocalCollection<ShelfDoc>('shelves');
   private readonly shelfItems = createLocalCollection<ShelfItemDoc>('shelfItems');
   private readonly smartLists = createLocalCollection<SmartListDoc>('smartLists');
+  private readonly seriesStatuses = createLocalCollection<SeriesStatusDoc>('seriesStatuses');
 
   /** Число операций в outbox текущего пользователя (для индикатора в профиле). */
   readonly pendingCount = signal(0);
@@ -674,6 +676,11 @@ export class SyncGateway {
         await this.smartLists.removeOne({ id: doc.id });
       }
     }
+    for (const doc of await this.seriesStatuses.find({ userId }, { async: true }).fetch()) {
+      if (!doc.dirty) {
+        await this.seriesStatuses.removeOne({ id: doc.id });
+      }
+    }
   }
 
   private async applyEntry(userId: string, entry: syncer_Entry): Promise<void> {
@@ -759,6 +766,52 @@ export class SyncGateway {
       }
       await this.applyServerEntity(userId, entityType, entityId, annotation);
       this.notifyApplied(userId, entityType, entityId, 'upsert');
+      return;
+    }
+
+    if (entityType === 'seriesStatus') {
+      const payload = isRecord(entry.payload) ? entry.payload : undefined;
+      const localId = `${userId}:${entityId}`;
+      if (entry.operation === 'delete') {
+        // Как и у элементов полок, более свежий локальный повторный upsert
+        // (HLC позже tombstone) не затирается старым удалением.
+        if (
+          pending &&
+          compareEntityClock(
+            pending.hlc,
+            pending.updatedAt,
+            payloadHlc(payload),
+            typeof payload?.['deletedAt'] === 'string' ? payload['deletedAt'] : undefined,
+          ) > 0
+        ) {
+          return;
+        }
+        await this.seriesStatuses.removeOne({ id: localId });
+        if (pending) {
+          await this.outbox.removeOne({ id: pending.id });
+        }
+        this.notifyApplied(userId, entityType, entityId, 'delete');
+        return;
+      }
+      if (
+        !payload ||
+        (payload['status'] !== 'want' && payload['status'] !== 'reading' && payload['status'] !== 'done')
+      ) {
+        return;
+      }
+      if (
+        pending &&
+        compareEntityClock(
+          pending.hlc,
+          pending.updatedAt,
+          payloadHlc(payload),
+          payload['updatedAt'] as string | undefined,
+        ) >= 0
+      ) {
+        return;
+      }
+      await this.applyServerEntity(userId, entityType, entityId, payload);
+      this.notifyApplied(userId, entityType, entityId, 'upsert', payload);
       return;
     }
 
@@ -922,19 +975,59 @@ export class SyncGateway {
       return;
     }
 
+    if (entityType === 'seriesStatus') {
+      if (!isRecord(raw)) {
+        return;
+      }
+      const localId = `${userId}:${entityId}`;
+      if (raw['deleted'] === true || raw['status'] === 'none') {
+        await this.seriesStatuses.removeOne({ id: localId });
+        return;
+      }
+      const status = raw['status'];
+      if (status !== 'want' && status !== 'reading' && status !== 'done') {
+        return;
+      }
+      const existing = await this.seriesStatuses.findOne({ id: localId }, { async: true });
+      const seriesName = typeof raw['seriesName'] === 'string' ? raw['seriesName'] : existing?.seriesName;
+      await this.putSeriesStatus({
+        id: localId,
+        userId,
+        seriesId: entityId,
+        status: status as SeriesStatusValue,
+        updatedAt: typeof raw['updatedAt'] === 'string' && raw['updatedAt'] ? raw['updatedAt'] : new Date().toISOString(),
+        ...(typeof raw['hlc'] === 'string' && raw['hlc'] ? { hlc: raw['hlc'] } : {}),
+        deviceId: typeof raw['deviceId'] === 'string' ? raw['deviceId'] : '',
+        ...(seriesName ? { seriesName } : {}),
+        dirty: false,
+      });
+      return;
+    }
+
     if (entityType === 'shelfItem') {
       if (!isRecord(raw) || raw['deleted'] === true) {
         await this.shelfItems.removeOne({ id: entityId });
         return;
       }
-      if (typeof raw['shelfId'] !== 'string' || typeof raw['publicationId'] !== 'string') {
+      if (
+        typeof raw['shelfId'] !== 'string' ||
+        (typeof raw['publicationId'] !== 'string' && typeof raw['seriesId'] !== 'string')
+      ) {
         return;
       }
+      const existing = await this.shelfItems.findOne({ id: entityId }, { async: true });
+      const seriesName =
+        typeof raw['seriesName'] === 'string' ? raw['seriesName'] : existing?.seriesName;
+      const seriesCoverFileId =
+        typeof raw['seriesCoverFileId'] === 'string' ? raw['seriesCoverFileId'] : existing?.seriesCoverFileId;
       await this.putShelfItem({
         id: entityId,
         userId,
         shelfId: raw['shelfId'],
-        publicationId: raw['publicationId'],
+        ...(typeof raw['publicationId'] === 'string' ? { publicationId: raw['publicationId'] } : {}),
+        ...(typeof raw['seriesId'] === 'string' ? { seriesId: raw['seriesId'] } : {}),
+        ...(seriesName ? { seriesName } : {}),
+        ...(seriesCoverFileId ? { seriesCoverFileId } : {}),
         position: typeof raw['position'] === 'string' ? raw['position'] : '',
         addedAt: typeof raw['addedAt'] === 'string' ? raw['addedAt'] : '',
         version: typeof raw['version'] === 'number' ? raw['version'] : 1,
@@ -994,12 +1087,29 @@ export class SyncGateway {
   }
 
   private async putShelfItem(doc: ShelfItemDoc): Promise<void> {
-    const updated = await this.shelfItems.updateOne({ id: doc.id }, { $set: doc });
+    // При смене типа цели (или сходимости к серверной сущности) поле другого
+    // типа цели не должно оставаться в локальном документе.
+    const unset: Record<string, boolean> = {};
+    if (!doc.publicationId) unset['publicationId'] = true;
+    if (!doc.seriesId) unset['seriesId'] = true;
+    const modifier = Object.keys(unset).length ? { $set: doc, $unset: unset } : { $set: doc };
+    const updated = await this.shelfItems.updateOne({ id: doc.id }, modifier);
     if (updated === 0) {
       try {
         await this.shelfItems.insert(doc);
       } catch {
-        await this.shelfItems.updateOne({ id: doc.id }, { $set: doc });
+        await this.shelfItems.updateOne({ id: doc.id }, modifier);
+      }
+    }
+  }
+
+  private async putSeriesStatus(doc: SeriesStatusDoc): Promise<void> {
+    const updated = await this.seriesStatuses.updateOne({ id: doc.id }, { $set: doc });
+    if (updated === 0) {
+      try {
+        await this.seriesStatuses.insert(doc);
+      } catch {
+        await this.seriesStatuses.updateOne({ id: doc.id }, { $set: doc });
       }
     }
   }
@@ -1051,12 +1161,15 @@ export class SyncGateway {
   }
 
   private async putOutbox(doc: OutboxDoc): Promise<void> {
-    const updated = await this.outbox.updateOne({ id: doc.id }, { $set: doc });
+    // Коалесценция upsert → delete не должна оставлять старый data на операции delete.
+    const modifier =
+      doc.data === undefined ? { $set: doc, $unset: { data: true } } : { $set: doc };
+    const updated = await this.outbox.updateOne({ id: doc.id }, modifier);
     if (updated === 0) {
       try {
         await this.outbox.insert(doc);
       } catch {
-        await this.outbox.updateOne({ id: doc.id }, { $set: doc });
+        await this.outbox.updateOne({ id: doc.id }, modifier);
       }
     }
   }

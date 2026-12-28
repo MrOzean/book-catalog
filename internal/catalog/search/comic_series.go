@@ -750,6 +750,11 @@ func (index *ComicSeriesIndex) Search(
 	if err := catalog.NormalizeComicSeriesQuery(&seriesQuery); err != nil {
 		return nil, 0, false, err
 	}
+	// Не-nil пустой список ID — активный фильтр без совпадений (например,
+	// пользователь не отметил ни одной серии выбранным статусом).
+	if seriesQuery.IDs != nil && len(seriesQuery.IDs) == 0 {
+		return []uuid.UUID{}, 0, false, nil
+	}
 
 	index.indexMu.RLock()
 	defer index.indexMu.RUnlock()
@@ -764,6 +769,15 @@ func (index *ComicSeriesIndex) Search(
 	}
 
 	must := make([]query.Query, 0, 8)
+	if seriesQuery.IDs != nil {
+		// DocIDQuery работает по внутренним ID документов Bleve, которые
+		// равны series.ID.String() при индексации. Учитывается и в total.
+		idStrings := make([]string, 0, len(seriesQuery.IDs))
+		for _, id := range seriesQuery.IDs {
+			idStrings = append(idStrings, id.String())
+		}
+		must = append(must, bleve.NewDocIDQuery(idStrings))
+	}
 	if len(seriesQuery.LibraryIDs) > 0 {
 		libraryQueries := make([]query.Query, 0, len(seriesQuery.LibraryIDs))
 		for _, id := range seriesQuery.LibraryIDs {

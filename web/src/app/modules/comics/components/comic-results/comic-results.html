@@ -79,6 +79,50 @@
                   </div>
                 </div>
               </a>
+              @if (series.id) {
+                <div class="series-card__tools">
+                  @if (seriesStatusEnabled()) {
+                    <button
+                      nz-button
+                      nzType="default"
+                      class="series-card__status-btn"
+                      [class.series-card__status-btn--none]="seriesStatusOf(series.id) === 'none'"
+                      type="button"
+                      nz-dropdown
+                      nzTrigger="click"
+                      [nzDropdownMenu]="menu"
+                      nzPlacement="bottomRight"
+                      [attr.aria-label]="'reading.status.select' | transloco"
+                      [title]="'reading.status.select' | transloco"
+                    >
+                      <span nz-icon [nzType]="seriesStatusIcon(series.id)" aria-hidden="true"></span>
+                    </button>
+                    <nz-dropdown-menu #menu="nzDropdownMenu">
+                      <ul nz-menu>
+                        @for (option of seriesStatusOptions; track option.value) {
+                          <li
+                            nz-menu-item
+                            [nzSelected]="seriesStatusOf(series.id) === option.value"
+                            (click)="emitSeriesStatus(series, option.value)"
+                          >
+                            {{ option.labelKey | transloco }}
+                          </li>
+                        }
+                        <li nz-menu-divider></li>
+                        <li
+                          nz-menu-item
+                          class="series-card__menu-clear"
+                          [nzDisabled]="seriesStatusOf(series.id) === 'none'"
+                          (click)="emitSeriesStatus(series, 'none')"
+                        >
+                          {{ 'reading.status.clear' | transloco }}
+                        </li>
+                      </ul>
+                    </nz-dropdown-menu>
+                  }
+                  <bc-add-to-shelf [seriesId]="series.id" />
+                </div>
+              }
             </li>
           }
         </ul>

@@ -37,6 +37,7 @@ import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { PublicationFacetValues } from '@app/services/publication-filters/publication-facet-values';
+import { SeriesStatusStore, type SeriesStatusValue } from '@app/services/reading/series-status.service';
 import { CoverLoader } from '@app/ui/cover/cover-loader';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
 import { FilterChips, type FilterChipItem } from '@app/ui/filter-chips/filter-chips';
@@ -145,6 +146,7 @@ export class ComicsPage {
   private readonly messages = inject(NzMessageService);
   private readonly coverLoader = inject(CoverLoader);
   private readonly feedCache = inject(ComicFeedCache);
+  protected readonly seriesStatusStore = inject(SeriesStatusStore);
   protected readonly prefs = inject(ComicsPrefs);
 
   protected readonly online = this.network.online;
@@ -176,6 +178,14 @@ export class ComicsPage {
   protected readonly infinite = computed(() => this.prefs.infiniteScroll());
   protected readonly cardLayout = computed(() => this.prefs.cardLayout());
   protected readonly returnUrl = computed(() => this.router.url);
+  protected readonly seriesStatusEnabled = computed(() => this.seriesStatusStore.enabled());
+  protected readonly seriesStatusMap = computed<ReadonlyMap<string, 'want' | 'reading' | 'done' | 'none'>>(() => {
+    const map = new Map<string, 'want' | 'reading' | 'done' | 'none'>();
+    for (const [id, doc] of this.seriesStatusStore.bySeriesId()) {
+      map.set(id, doc.status);
+    }
+    return map;
+  });
   protected readonly libraryName = computed(
     () => this.libraries().find((lib) => lib.id === this.query().libraryId)?.name ?? ''
   );
@@ -321,6 +331,19 @@ export class ComicsPage {
 
   protected retry(): void {
     this.load(this.query());
+  }
+
+  protected async onSeriesStatusChange(event: {
+    seriesId: string;
+    status: SeriesStatusValue | 'none';
+    seriesName?: string;
+  }): Promise<void> {
+    await this.seriesStatusStore.setStatus(event.seriesId, event.status, event.seriesName);
+    const active = this.query().seriesStatus;
+    if (active && event.status !== active) {
+      // Серверная фильтрация по seriesStatus: карточка должна уйти/появиться в выдаче.
+      this.retry();
+    }
   }
 
   /** Догрузка следующей порции в режиме бесконечной ленты. */

@@ -94,9 +94,22 @@
                             удаление группы через bc-confirm), книги — плоский
                             список, очистка авто-кэша/кэша читалки (bc-confirm),
                             квота, persisted, дозагрузка/удаление, чтение готовых.
-    shelves-panel/        — «Мои полки»: CRUD полок, состав (книги и комиксы;
-                            подпись metaLine — серия/номер выпуска, издатель,
-                            когда нет авторов; карточки офлайн гидратируются
+    shelves-panel/        — «Мои полки»: CRUD полок, смешанный состав: строки
+                            выпусков (publicationId) И строки серий комиксов
+                            (seriesId). ShelfRow { item, publication, series };
+                            loadItems гидратирует оба типа параллельно
+                            (hydratePublications + hydrateSeries). Строка серии —
+                            обложка, тег «Серия» (`filter.series`), ссылка на
+                            `/comics/series/:id` (returnQueryParams), издатель /
+                            метка манги; при офлайне и пустом кэше серий —
+                            фолбэк-заглушка из подсказок item.seriesName /
+                            item.seriesCoverFileId (строка не падает в «missing»).
+                            Кнопки «Читать» и bc-save-offline-button — только
+                            на publication-строках. У серийной строки
+                            `data-publication-id` = seriesId (якорь прокрутки
+                            страницы /reading продолжает находить строку).
+                            Подпись выпуска metaLine — серия/номер выпуска, издатель,
+                            когда нет авторов; карточки выпусков офлайн гидратируются
                             также из манифестов скачанного в ShelvesStore),
                             удаление полки/элемента через bc-confirm, массовое
                             удаление чекбоксами, порядок через CDK drag&drop
@@ -135,7 +148,11 @@
                             сохраняются через base в ruleFromPublicationFilters.
 
   Пункт топбара виден всем аутентифицированным (включая open mode).
-  В строке чтения и карточке каталога — bc-add-to-shelf (дровер полок и создания);
+  В строке чтения и карточке каталога — bc-add-to-shelf [publicationId]; на
+  карточке серии комиксов и в шапке страницы серии — bc-add-to-shelf [seriesId]
+  (AddToShelfDrawerState.openForSeries, в AddToShelfDrawerState всегда активна
+  ровно одна цель: publicationId или seriesId; дровер переключает membership/
+  seriesMembership и setMembership/setSeriesMembership).
   на странице публикации — чекбоксы полок с созданием новой; в каталоге — фильтр
   readingStatus и «Сохранить как список» (фильтры/запрос/сортировка из URL).
 ```

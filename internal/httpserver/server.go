@@ -364,6 +364,9 @@ func (s *Server) routes() {
 		s.mux.HandleFunc("POST /api/v1/reading/progress/delete", s.requireAuth(s.handleDeleteReadingProgress))
 		s.mux.HandleFunc("PUT /api/v1/reading/status", s.requireAuth(s.handlePutReadingStatus))
 		s.mux.HandleFunc("GET /api/v1/reading/status", s.requireAuth(s.handleGetReadingStatus))
+		s.mux.HandleFunc("PUT /api/v1/reading/series-status", s.requireAuth(s.handlePutReadingSeriesStatus))
+		s.mux.HandleFunc("GET /api/v1/reading/series-status", s.requireAuth(s.handleGetReadingSeriesStatus))
+		s.mux.HandleFunc("POST /api/v1/reading/series/issues/status", s.requireAuth(s.handleBulkSetComicSeriesIssuesStatus))
 		s.mux.HandleFunc("GET /api/v1/reading/statuses", s.requireAuth(s.handleListReadingStatuses))
 		s.mux.HandleFunc("GET /api/v1/reading/continue", s.requireAuth(s.handleListReadingContinue))
 		s.mux.HandleFunc("GET /api/v1/reading/history", s.requireAuth(s.handleListReadingHistory))
@@ -399,6 +402,7 @@ func (s *Server) routes() {
 	}
 	if s.deps.Comics != nil && s.deps.Users != nil {
 		s.mux.HandleFunc("GET /api/v1/comics/series", s.requireAuth(s.handleListComicSeries))
+		s.mux.HandleFunc("POST /api/v1/comics/series/batch", s.requireAuth(s.handleGetComicSeriesBatch))
 		s.mux.HandleFunc("GET /api/v1/comics/issues", s.requireAuth(s.handleSearchComicIssues))
 		s.mux.HandleFunc("GET /api/v1/comics/filters", s.requireAuth(s.handleListComicFilters))
 		s.mux.HandleFunc("GET /api/v1/comics/publishers", s.requireAuth(s.handleListComicPublishers))

@@ -262,7 +262,8 @@ func (fake *opdsFakeReading) ListShelfItems(_ context.Context, _, shelfID uuid.U
 	if shelfID != fake.shelfID {
 		return nil, reading.ErrShelfNotFound
 	}
-	return []reading.ShelfItem{{ShelfID: fake.shelfID, PublicationID: fake.publicationID}}, nil
+	pubID := fake.publicationID
+	return []reading.ShelfItem{{ShelfID: fake.shelfID, PublicationID: &pubID}}, nil
 }
 
 func (fake *opdsFakeReading) ListSmartLists(_ context.Context, _ uuid.UUID) ([]reading.SmartList, error) {

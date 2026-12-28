@@ -178,7 +178,7 @@ func (store *Store) DeleteShelf(ctx context.Context, userID, shelfID uuid.UUID, 
 
 func (store *Store) GetShelfItem(ctx context.Context, userID, itemID uuid.UUID) (reading.ShelfItem, error) {
 	item, err := scanShelfItem(store.db.Reader().QueryRowContext(ctx, `
-		SELECT id, shelf_id, publication_id, position, added_at, version, updated_at, device_id, hlc
+		SELECT id, shelf_id, publication_id, series_id, position, added_at, version, updated_at, device_id, hlc
 		FROM shelf_items WHERE user_id = ? AND id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(itemID)))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -192,7 +192,7 @@ func (store *Store) GetShelfItem(ctx context.Context, userID, itemID uuid.UUID) 
 
 func (store *Store) ListShelfItems(ctx context.Context, userID, shelfID uuid.UUID) ([]reading.ShelfItem, error) {
 	rows, err := store.db.Reader().QueryContext(ctx, `
-		SELECT id, shelf_id, publication_id, position, added_at, version, updated_at, device_id, hlc
+		SELECT id, shelf_id, publication_id, series_id, position, added_at, version, updated_at, device_id, hlc
 		FROM shelf_items WHERE user_id = ? AND shelf_id = ?
 		ORDER BY position, added_at, id
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(shelfID))
@@ -224,8 +224,8 @@ func (store *Store) SaveShelfItem(ctx context.Context, userID uuid.UUID, item re
 	var version int64
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO shelf_items (
-			id, user_id, shelf_id, publication_id, position, added_at, version, updated_at, device_id, hlc
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+			id, user_id, shelf_id, publication_id, series_id, position, added_at, version, updated_at, device_id, hlc
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			position = excluded.position,
 			version = shelf_items.version + 1,
@@ -235,7 +235,8 @@ func (store *Store) SaveShelfItem(ctx context.Context, userID uuid.UUID, item re
 		WHERE shelf_items.user_id = excluded.user_id AND excluded.hlc > shelf_items.hlc
 		RETURNING version
 	`, sqlite.EncodeUUID(item.ID), sqlite.EncodeUUID(userID), sqlite.EncodeUUID(item.ShelfID),
-		sqlite.EncodeUUID(item.PublicationID), item.Position, item.AddedAt.UnixNano(),
+		optionalUUIDBytes(item.PublicationID), optionalUUIDBytes(item.SeriesID),
+		item.Position, item.AddedAt.UnixNano(),
 		item.UpdatedAt.UnixNano(), item.DeviceID, item.HLC).Scan(&version)
 	applied := true
 	if errors.Is(err, sql.ErrNoRows) {
@@ -438,7 +439,7 @@ func getShelfTx(ctx context.Context, tx *sql.Tx, userID, shelfID uuid.UUID) (rea
 
 func getShelfItemTx(ctx context.Context, tx *sql.Tx, userID, itemID uuid.UUID) (reading.ShelfItem, error) {
 	item, err := scanShelfItem(tx.QueryRowContext(ctx, `
-		SELECT id, shelf_id, publication_id, position, added_at, version, updated_at, device_id, hlc
+		SELECT id, shelf_id, publication_id, series_id, position, added_at, version, updated_at, device_id, hlc
 		FROM shelf_items WHERE user_id = ? AND id = ?
 	`, sqlite.EncodeUUID(userID), sqlite.EncodeUUID(itemID)))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -489,11 +490,12 @@ func scanShelf(scanner rowScanner) (reading.Shelf, error) {
 
 func scanShelfItem(scanner rowScanner) (reading.ShelfItem, error) {
 	var (
-		item                        reading.ShelfItem
-		idRaw, shelfRaw, pubRaw     []byte
-		addedNanos, updatedNanos    int64
+		item                     reading.ShelfItem
+		idRaw, shelfRaw, pubRaw  []byte
+		seriesRaw                []byte
+		addedNanos, updatedNanos int64
 	)
-	if err := scanner.Scan(&idRaw, &shelfRaw, &pubRaw, &item.Position, &addedNanos, &item.Version, &updatedNanos, &item.DeviceID, &item.HLC); err != nil {
+	if err := scanner.Scan(&idRaw, &shelfRaw, &pubRaw, &seriesRaw, &item.Position, &addedNanos, &item.Version, &updatedNanos, &item.DeviceID, &item.HLC); err != nil {
 		return reading.ShelfItem{}, err
 	}
 	var err error
@@ -503,12 +505,31 @@ func scanShelfItem(scanner rowScanner) (reading.ShelfItem, error) {
 	if item.ShelfID, err = sqlite.DecodeUUID(shelfRaw); err != nil {
 		return reading.ShelfItem{}, fmt.Errorf("decode shelf item shelf id: %w", err)
 	}
-	if item.PublicationID, err = sqlite.DecodeUUID(pubRaw); err != nil {
-		return reading.ShelfItem{}, fmt.Errorf("decode shelf item publication id: %w", err)
+	if len(pubRaw) > 0 {
+		pubID, err := sqlite.DecodeUUID(pubRaw)
+		if err != nil {
+			return reading.ShelfItem{}, fmt.Errorf("decode shelf item publication id: %w", err)
+		}
+		item.PublicationID = &pubID
+	}
+	if len(seriesRaw) > 0 {
+		seriesID, err := sqlite.DecodeUUID(seriesRaw)
+		if err != nil {
+			return reading.ShelfItem{}, fmt.Errorf("decode shelf item series id: %w", err)
+		}
+		item.SeriesID = &seriesID
 	}
 	item.AddedAt = time.Unix(0, addedNanos).UTC()
 	item.UpdatedAt = time.Unix(0, updatedNanos).UTC()
 	return item, nil
+}
+
+// optionalUUIDBytes кодирует необязательный UUID для колонки BLOB NULL.
+func optionalUUIDBytes(id *uuid.UUID) any {
+	if id == nil || *id == uuid.Nil {
+		return nil
+	}
+	return sqlite.EncodeUUID(*id)
 }
 
 func scanSmartList(scanner rowScanner) (reading.SmartList, error) {

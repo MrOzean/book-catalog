@@ -20,7 +20,8 @@ import { NzIconDirective } from 'ng-zorro-antd/icon';
   styleUrl: './add-to-shelf.scss',
 })
 export class AddToShelf {
-  readonly publicationId = input.required<string>();
+  readonly publicationId = input<string | undefined>(undefined);
+  readonly seriesId = input<string | undefined>(undefined);
 
   private readonly reading = inject(ReadingStateService);
   private readonly drawer = inject(AddToShelfDrawerState);
@@ -28,7 +29,12 @@ export class AddToShelf {
   protected readonly enabled = this.reading.enabled;
 
   protected openDrawer(): void {
-    const publicationId = this.publicationId();
+    const seriesId = this.seriesId()?.trim();
+    if (seriesId) {
+      this.drawer.openForSeries(seriesId);
+      return;
+    }
+    const publicationId = this.publicationId()?.trim();
     if (!publicationId) return;
     this.drawer.openFor(publicationId);
   }

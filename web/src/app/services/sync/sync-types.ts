@@ -3,6 +3,7 @@
 export type SyncEntityType =
   | 'progress'
   | 'status'
+  | 'seriesStatus'
   | 'annotation'
   | 'settings'
   | 'shelf'

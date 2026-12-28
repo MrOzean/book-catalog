@@ -43,7 +43,7 @@
 
   <!-- Быстрые фильтры: настраиваемое подмножество (шестерёнка справа). -->
   @for (key of quickFilters(); track key) {
-    @if (key !== 'specialOnly' || query().view === 'issues') {
+    @if ((key !== 'specialOnly' || query().view === 'issues') && (key !== 'seriesStatus' || query().view === 'series')) {
       <bc-comic-filter-control
         class="toolbar__filter"
         [class.toolbar__filter--select]="isSelectFilter(key)"

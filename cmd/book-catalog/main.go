@@ -419,6 +419,8 @@ func run() error {
 		importer,
 		importer,
 	)
+	// Резолвер комиксных серий для push seriesStatus и серийных элементов полок.
+	syncService.SetSeriesResolver(publicationStore)
 	// SSE-уведомления после коммита транзакций (REST, sync push и любые
 	// другие пути записи): клиент по событию выполняет обычный pull.
 	readingStore.SetChangeNotifier(syncService.Notify)

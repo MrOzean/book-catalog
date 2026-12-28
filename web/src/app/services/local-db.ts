@@ -14,7 +14,7 @@ import prepareIndexedDB from '@signaldb/indexeddb';
  * Добавление стора или индекса = bump LOCAL_DB_VERSION.
  */
 export const LOCAL_DB_NAME = 'bookcatalog';
-export const LOCAL_DB_VERSION = 7;
+export const LOCAL_DB_VERSION = 8;
 
 /** Реестр сторов: имя → индексируемые поля (кроме id, он keyPath). */
 const LOCAL_DB_SCHEMA = {
@@ -41,7 +41,9 @@ const LOCAL_DB_SCHEMA = {
   /** Умные списки: сохранённые правила фильтров каталога. */
   smartLists: ['userId'] as string[],
   /** Кэш последней выдачи умных списков для офлайна. */
-  smartListCache: ['userId', 'listId'] as string[]
+  smartListCache: ['userId', 'listId'] as string[],
+  /** Явные статусы чтения комиксных серий: ключ `${userId}:${seriesId}`. */
+  seriesStatuses: ['userId'] as string[],
 };
 
 export type LocalStoreName = keyof typeof LOCAL_DB_SCHEMA;

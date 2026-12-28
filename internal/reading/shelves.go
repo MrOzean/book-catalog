@@ -39,18 +39,21 @@ type Shelf struct {
 	DeviceID    string    `json:"deviceId,omitempty"`
 }
 
-// ShelfItem — книга в личной полке. ID детерминирован от
-// (shelf_id, publication_id), position — fractional-index ключ порядка.
+// ShelfItem — книга/выпуск или комиксная серия в личной полке. Ровно одно из
+// PublicationID или SeriesID заполнено. ID детерминирован от цели элемента
+// (shelf_id + publication_id либо shelf_id + series_id), position —
+// fractional-index ключ порядка.
 type ShelfItem struct {
-	ID            uuid.UUID `json:"id"`
-	ShelfID       uuid.UUID `json:"shelfId"`
-	PublicationID uuid.UUID `json:"publicationId"`
-	Position      string    `json:"position,omitempty"`
-	AddedAt       time.Time `json:"addedAt"`
-	Version       int64     `json:"version"`
-	UpdatedAt     time.Time `json:"updatedAt"`
-	HLC           string    `json:"hlc,omitempty"`
-	DeviceID      string    `json:"deviceId,omitempty"`
+	ID            uuid.UUID  `json:"id"`
+	ShelfID       uuid.UUID  `json:"shelfId"`
+	PublicationID *uuid.UUID `json:"publicationId,omitempty"`
+	SeriesID      *uuid.UUID `json:"seriesId,omitempty"`
+	Position      string     `json:"position,omitempty"`
+	AddedAt       time.Time  `json:"addedAt"`
+	Version       int64      `json:"version"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	HLC           string     `json:"hlc,omitempty"`
+	DeviceID      string     `json:"deviceId,omitempty"`
 }
 
 // SmartList — сохранённое динамическое правило фильтров каталога.
@@ -162,8 +165,13 @@ func (service *Service) ListShelfItems(ctx context.Context, userID, shelfID uuid
 
 // SaveShelfItem применяет LWW-upsert элемента полки.
 func (service *Service) SaveShelfItem(ctx context.Context, userID uuid.UUID, item ShelfItem) (ShelfItem, bool, error) {
-	if item.ID == uuid.Nil || item.ShelfID == uuid.Nil || item.PublicationID == uuid.Nil {
-		return ShelfItem{}, false, ValidationError("item id, shelfId and publicationId are required")
+	if item.ID == uuid.Nil || item.ShelfID == uuid.Nil {
+		return ShelfItem{}, false, ValidationError("item id and shelfId are required")
+	}
+	hasPublication := item.PublicationID != nil && *item.PublicationID != uuid.Nil
+	hasSeries := item.SeriesID != nil && *item.SeriesID != uuid.Nil
+	if hasPublication == hasSeries {
+		return ShelfItem{}, false, ValidationError("exactly one of publicationId or seriesId is required")
 	}
 	if len(item.Position) > 1024 {
 		return ShelfItem{}, false, ValidationError("position must be at most 1024 bytes")

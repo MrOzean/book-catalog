@@ -112,14 +112,14 @@
               <li
                 class="shelves-panel__row"
                 cdkDrag
-                [attr.data-publication-id]="row.publication?.id ?? null"
+                [attr.data-publication-id]="row.publication?.id ?? row.item.seriesId ?? null"
               >
                 <label
                   nz-checkbox
                   class="shelves-panel__check"
                   [ngModel]="isItemSelected(row.item.id)"
                   (ngModelChange)="toggleItemSelected(row.item.id, $event)"
-                  [attr.aria-label]="'reading.personalShelves.selectItem' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
+                  [attr.aria-label]="'reading.personalShelves.selectItem' | transloco : { title: (row.publication?.title || row.series?.name || ('publication.noTitle' | transloco)) }"
                 ></label>
                 <div class="shelves-panel__order">
                   <button
@@ -179,6 +179,29 @@
                       <span class="shelves-panel__meta">{{ metaLine(publication) }}</span>
                     }
                   </div>
+                } @else if (row.series; as series) {
+                  <bc-cover
+                    class="shelves-panel__cover"
+                    [fileId]="series.coverFileId"
+                    [alt]="'publication.coverAlt' | transloco: { title: series.name ?? '' }"
+                  >
+                    <div class="shelves-panel__cover-placeholder" aria-hidden="true">
+                      {{ 'publication.noCover' | transloco }}
+                    </div>
+                  </bc-cover>
+                  <div class="shelves-panel__info">
+                    <div><nz-tag>{{ 'filter.series' | transloco }}</nz-tag></div>
+                    <a
+                      class="shelves-panel__title"
+                      [routerLink]="['/comics', 'series', row.item.seriesId]"
+                      [queryParams]="returnQueryParams()"
+                    >
+                      {{ series.name || ('publication.noTitle' | transloco) }}
+                    </a>
+                    @if (seriesMeta(series)) {
+                      <span class="shelves-panel__meta">{{ seriesMeta(series) }}</span>
+                    }
+                  </div>
                 } @else {
                   <div class="shelves-panel__info shelves-panel__info--missing">
                     {{ 'reading.personalShelves.missing' | transloco }}
@@ -221,7 +244,7 @@
                   <bc-confirm
                     buttonType="text"
                     [ariaLabel]="'reading.personalShelves.remove' | transloco"
-                    [title]="'reading.personalShelves.removeConfirm' | transloco : { title: (row.publication?.title || ('publication.noTitle' | transloco)) }"
+                    [title]="'reading.personalShelves.removeConfirm' | transloco : { title: (row.publication?.title || row.series?.name || ('publication.noTitle' | transloco)) }"
                     (confirm)="removeItem(row)"
                   >
                     <span nz-icon nzType="delete"></span>

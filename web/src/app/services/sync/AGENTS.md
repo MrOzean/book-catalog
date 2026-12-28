@@ -8,8 +8,10 @@
   sync/                      — sync-gateway.service (M3): единый клиентский цикл
                                синхронизации личных данных push → pull поверх
                                серверного журнала (/api/v1/sync/*). Локальные сервисы
-                               (позиции, аннотации, полки/элементы/умные списки,
-                               настройки; статусы офлайн-правок из UI) мгновенно пишут
+                               (позиции, аннотации, явные статусы серий seriesStatus,
+                               полки/элементы/умные списки,
+                               настройки; статусы выпусков из UI идут через API или
+                               onDidApply('status')) мгновенно пишут
                                в свои коллекции и ставят операцию в outbox (syncOutbox,
                                ключ `${userId}:${entityType}:${entityId}`, повторная
                                правка заменяет операцию с НОВЫМ operationId — старая
@@ -40,9 +42,26 @@
                                полки или умного списка применяется безусловно (без
                                сравнения deletedAt с локальными часами) и убирает
                                локальную копию и pending-операцию; удаление полки
-                               локально каскадно сносит её элементы. Статусы не имеют
-                               локального стора: входящий status идёт событием
-                               onDidApply, страницы/кэш полок подтягивают данные.
+                               локально каскадно сносит её элементы. Статусы выпусков
+                               не имеют локального стора в gateway: входящий status идёт
+                               событием onDidApply, страницы/кэш полок подтягивают данные.
+                               Статусы серий ('seriesStatus', entityId = UUID серии,
+                               локальный ключ `${userId}:${seriesId}` в коллекции
+                               seriesStatuses): applyEntry валидирует status upsert
+                               (want/reading/done), пропускает входящее при pending outbox
+                               с compareEntityClock >= 0, delete применяет с удалением
+                               локальной копии и pending (новый локальный upsert с HLC
+                               позже tombstone сохраняется, как у shelfItem);
+                               applyServerEntity снимает запись при deleted:true или
+                               status:'none' (tombstone-конфликт push / ack удаления),
+                               иначе putSeriesStatus (dirty:false) с сохранением
+                               локального seriesName. resetCleanCaches при reset=true
+                               удаляет только !dirty записи seriesStatuses. ShelfItem
+                               в applyServerEntity принимает shelfId + (publicationId
+                               ИЛИ seriesId) и через $unset убирает поле другого типа
+                               цели при смене варианта. putOutbox при delete снимает
+                               старое поле data через $unset, чтобы коалесценция
+                               upsert → delete не отправляла протухший payload.
                                Метки для новых правок — HLC из SyncClock
                                (`stamp()` возвращает hlc + updatedAt; receive-правило по
                                serverHlc из pull/push/SSE ready, персист в localStorage),

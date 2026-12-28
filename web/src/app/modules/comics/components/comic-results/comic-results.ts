@@ -13,7 +13,9 @@ import { RouterLink } from '@angular/router';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { NzAlertComponent } from 'ng-zorro-antd/alert';
 import { NzButtonComponent } from 'ng-zorro-antd/button';
+import { NzDropdownModule } from 'ng-zorro-antd/dropdown';
 import { NzEmptyComponent } from 'ng-zorro-antd/empty';
+import { NzIconDirective } from 'ng-zorro-antd/icon';
 import { NzPaginationComponent } from 'ng-zorro-antd/pagination';
 import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
@@ -38,7 +40,9 @@ const SENTINEL_ROOT_MARGIN_PX = 600;
     TranslocoPipe,
     NzAlertComponent,
     NzButtonComponent,
+    NzDropdownModule,
     NzEmptyComponent,
+    NzIconDirective,
     NzPaginationComponent,
     NzSpinComponent,
     NzTagComponent,
@@ -68,6 +72,47 @@ export class ComicResults {
   readonly hierarchyOnly = input(false);
   /** Над списком есть карточки папок — пустой список серий не рисует nz-empty. */
   readonly hasHierarchyCards = input(false);
+  /** Снимок явных статусов серий для кнопки статуса на карточках серий. */
+  readonly seriesStatusMap = input<ReadonlyMap<string, 'want' | 'reading' | 'done' | 'none'>>(new Map());
+  readonly seriesStatusEnabled = input(true);
+  readonly seriesStatusChange = output<{
+    seriesId: string;
+    status: 'want' | 'reading' | 'done' | 'none';
+    seriesName?: string;
+  }>();
+
+  protected readonly seriesStatusOptions = [
+    { value: 'want', labelKey: 'reading.status.want' },
+    { value: 'reading', labelKey: 'reading.status.reading' },
+    { value: 'done', labelKey: 'reading.status.done' },
+  ] as const;
+
+  protected seriesStatusOf(seriesId: string | undefined): 'want' | 'reading' | 'done' | 'none' {
+    return (seriesId && this.seriesStatusMap().get(seriesId)) || 'none';
+  }
+
+  protected seriesStatusIcon(seriesId: string | undefined): string {
+    switch (this.seriesStatusOf(seriesId)) {
+      case 'want':
+        return 'flag';
+      case 'reading':
+        return 'read';
+      case 'done':
+        return 'check';
+      default:
+        return 'flag';
+    }
+  }
+
+  protected emitSeriesStatus(series: catalog_ComicSeries, status: 'want' | 'reading' | 'done' | 'none'): void {
+    if (!series.id) return;
+    if (status === 'none' && this.seriesStatusOf(series.id) === 'none') return;
+    this.seriesStatusChange.emit({
+      seriesId: series.id,
+      status,
+      ...(series.name ? { seriesName: series.name } : {}),
+    });
+  }
 
   /** Пустое состояние — по фактическому числу карточек: на SQLite-browse API не возвращает total. */
   protected readonly hasItems = computed(() =>

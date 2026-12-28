@@ -252,4 +252,46 @@ describe('comics-query', () => {
     expect(removeComicFilterChip(empty, 'emptyPublisher')).toEqual({ emptyPublisher: false, page: 1 });
     expect(resetComicsFiltersPatch().emptyPublisher).toBe(false);
   });
+
+  it('handles explicit seriesStatus only in series view across URL, requests, chips and reset', () => {
+    const series = parseComicsQuery(
+      convertToParamMap({ seriesStatus: 'Want', readingStatus: 'reading' }),
+      'series',
+    );
+    expect(series.seriesStatus).toBe('want');
+    expect(series.readingStatuses).toEqual(['reading']);
+    expect(comicsQueryToParams(series)).toEqual({
+      readingStatus: ['reading'],
+      seriesStatus: 'want',
+    });
+    expect(parseComicsQuery(convertToParamMap(comicsQueryToParams(series)), 'series').seriesStatus).toBe('want');
+    expect(seriesRequestParams(series).seriesStatus).toEqual(['want']);
+
+    const folders = foldersRequestParams({ ...series, group: 'folder', folder: 'DC' });
+    expect(folders.seriesStatus).toBeUndefined();
+
+    const chips = activeComicFilterChips(series);
+    const chip = chips.find((item) => item.id === 'seriesStatus');
+    expect(chip).toEqual({
+      id: 'seriesStatus',
+      labelKey: 'comics.filter.seriesStatus',
+      value: 'want',
+      valueKey: 'reading.status.want',
+    });
+    expect(removeComicFilterChip(series, 'seriesStatus')).toEqual({ seriesStatus: '', page: 1 });
+    expect(resetComicsFiltersPatch().seriesStatus).toBe('');
+
+    // В режиме выпусков параметр игнорируется при парсинге/сериализации и не уходит в API/правило.
+    const issues = parseComicsQuery(convertToParamMap({ seriesStatus: 'done' }), 'issues');
+    expect(issues.seriesStatus).toBe('');
+    expect(comicsQueryToParams({ ...series, view: 'issues' })).toEqual({ readingStatus: ['reading'] });
+    expect('seriesStatus' in issuesRequestParams({ ...series, view: 'issues' })).toBe(false);
+    expect('seriesStatus' in issuesRequestParams(series)).toBe(false);
+    expect('seriesStatus' in (ruleFromComicsQuery(series).comic ?? {})).toBe(false);
+    expect(activeComicFilterChips({ ...series, view: 'issues' }).some((item) => item.id === 'seriesStatus')).toBe(
+      false,
+    );
+
+    expect(parseComicsQuery(convertToParamMap({ seriesStatus: 'bogus' }), 'series').seriesStatus).toBe('');
+  });
 });

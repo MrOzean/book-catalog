@@ -389,6 +389,10 @@
     "panel": {
       "cardLayout": "Вид карточек"
     },
+    "markSeriesRead": "Отметить выпуски прочитанными",
+    "markSeriesReadConfirm": "Отметить прочитанными все выпуски серии ({{count}})? Статусы выпусков обновятся, явный статус серии не изменится.",
+    "markSeriesReadDone": "Отмечено прочитанными выпусков: {{count}}",
+    "markSeriesReadFailed": "Не удалось отметить выпуски прочитанными",
     "groups": {
       "main": "Основные",
       "metadata": "Метаданные ComicInfo",
@@ -397,6 +401,7 @@
     "filter": {
       "searchChip": "Поиск",
       "medium": "Тип издания",
+      "seriesStatus": "Статус серии",
       "year": "Год",
       "yearMin": "Год от",
       "yearMax": "Год до",

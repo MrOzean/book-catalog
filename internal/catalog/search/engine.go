@@ -636,6 +636,25 @@ func (engine *Engine) UpdatePublicationWithStatusUsers(publication catalog.Publi
 	return engine.index.Index(publication.ID.String(), documentFromPublicationWithStatus(publication, statusUsers))
 }
 
+// UpdatePublicationsWithStatusUsers записывает пачку документов с полной
+// декорацией статусов чтения одним Bleve batch.
+func (engine *Engine) UpdatePublicationsWithStatusUsers(publications []catalog.Publication, statusUsers map[uuid.UUID]reading.StatusUsers) error {
+	if len(publications) == 0 {
+		return nil
+	}
+	engine.indexMu.RLock()
+	defer engine.indexMu.RUnlock()
+
+	batch := engine.index.NewBatch()
+	defer batch.Reset()
+	for _, publication := range publications {
+		if err := batch.Index(publication.ID.String(), documentFromPublicationWithStatus(publication, statusUsers[publication.ID])); err != nil {
+			return err
+		}
+	}
+	return engine.index.Batch(batch)
+}
+
 // EndLibrarySync сбрасывает остаток батча в индекс и закрывает синхронизацию
 // библиотеки. Без начатой синхронизации — no-op.
 func (engine *Engine) EndLibrarySync() error {

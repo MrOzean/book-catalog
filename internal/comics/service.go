@@ -108,6 +108,7 @@ func (s *Service) ListSeries(ctx context.Context, query catalog.ComicSeriesQuery
 				!query.Comic.Empty() || query.HideRead || len(query.ReadingStatuses) > 0 {
 				return catalog.ComicSeriesPage{}, err
 			}
+			// SQLite-фолбэк ниже поддерживает и query.IDs, поэтому безопасен.
 			slog.Default().WarnContext(ctx, "comic series Bleve search failed, falling back to SQLite", "error", err)
 		} else {
 			series, err := s.repo.ListComicSeriesByIDs(ctx, ids)
@@ -134,6 +135,71 @@ func (s *Service) ListSeries(ctx context.Context, query catalog.ComicSeriesQuery
 		}
 	}
 	return s.repo.ListComicSeries(ctx, query)
+}
+
+// ListSeriesByIDs загружает активные серии по списку ID и восстанавливает
+// порядок входного среза (дубликаты схлопываются, ненайденные и удалённые
+// серии пропускаются). Результат всегда не-nil.
+func (s *Service) ListSeriesByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error) {
+	ordered := make([]catalog.ComicSeries, 0, len(ids))
+	if len(ids) == 0 {
+		return ordered, nil
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	unique := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			unique = append(unique, id)
+		}
+	}
+	byID := make(map[uuid.UUID]catalog.ComicSeries, len(unique))
+	// Чанки по 500 — лимит переменных SQLite в IN (...).
+	const chunkSize = 500
+	for start := 0; start < len(unique); start += chunkSize {
+		end := min(start+chunkSize, len(unique))
+		batch, err := s.repo.ListComicSeriesByIDs(ctx, unique[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range batch {
+			byID[item.ID] = item
+		}
+	}
+	// Восстанавливаем порядок исходного среза с дедупликацией.
+	added := make(map[uuid.UUID]struct{}, len(byID))
+	for _, id := range ids {
+		if _, ok := added[id]; ok {
+			continue
+		}
+		if item, ok := byID[id]; ok {
+			ordered = append(ordered, item)
+			added[id] = struct{}{}
+		}
+	}
+	return ordered, nil
+}
+
+// ListSeriesIssues возвращает все выпуски комиксной серии в порядке чтения.
+// Несуществующая или удалённая серия — catalog.ErrSeriesNotFound.
+func (s *Service) ListSeriesIssues(ctx context.Context, seriesID uuid.UUID) ([]catalog.Publication, error) {
+	if seriesID == uuid.Nil {
+		return nil, catalog.ErrSeriesNotFound
+	}
+	if _, err := s.repo.GetComicSeries(ctx, seriesID); err != nil {
+		return nil, err
+	}
+	issues, err := s.repo.ListComicSeriesIssues(ctx, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	if issues == nil {
+		issues = []catalog.Publication{}
+	}
+	return issues, nil
 }
 
 // ListPublishers возвращает фасет издателей комиксов.
@@ -218,7 +284,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID, userID uuid.UUID) (ca
 
 	var readSet map[uuid.UUID]struct{}
 	var progressMap map[uuid.UUID]reading.Progress
-	if userID != uuid.Nil && s.progress != nil && len(pubIDs) > 0 {
+	if s.progress != nil && len(pubIDs) > 0 {
 		if readSet, err = s.progress.ReadSet(ctx, userID); err != nil {
 			return catalog.ComicSeriesDetail{}, fmt.Errorf("load read set: %w", err)
 		}
@@ -345,7 +411,7 @@ func (s *Service) neighbours(
 ) (prev *uuid.UUID, prevFormat string, next *uuid.UUID, nextFormat string, nextSize *int64,
 	nextUnread *uuid.UUID, nextUnreadSize *int64) {
 	var readSet map[uuid.UUID]struct{}
-	if userID != uuid.Nil && s.progress != nil {
+	if s.progress != nil {
 		if set, err := s.progress.ReadSet(ctx, userID); err == nil {
 			readSet = set
 		}

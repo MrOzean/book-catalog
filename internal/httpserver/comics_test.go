@@ -20,12 +20,18 @@ import (
 )
 
 type fakeComicService struct {
-	seriesPage catalog.ComicSeriesPage
-	detail     catalog.ComicSeriesDetail
-	manifest   catalog.ComicManifest
+	seriesPage       catalog.ComicSeriesPage
+	detail           catalog.ComicSeriesDetail
+	manifest         catalog.ComicManifest
+	lastSeriesQuery  *catalog.ComicSeriesQuery
+	listSeriesByIDs  func(ids []uuid.UUID) ([]catalog.ComicSeries, error)
+	listSeriesIssues func(seriesID uuid.UUID) ([]catalog.Publication, error)
 }
 
 func (f fakeComicService) ListSeries(_ context.Context, q catalog.ComicSeriesQuery) (catalog.ComicSeriesPage, error) {
+	if f.lastSeriesQuery != nil {
+		*f.lastSeriesQuery = q
+	}
 	return f.seriesPage, nil
 }
 func (f fakeComicService) GetSeries(_ context.Context, _, _ uuid.UUID) (catalog.ComicSeriesDetail, error) {
@@ -49,6 +55,18 @@ func (f fakeComicService) ListFilterValues(_ context.Context, _ catalog.FilterVa
 }
 func (f fakeComicService) SearchIssues(_ context.Context, _ catalog.PublicationQuery) (catalog.PublicationPage, error) {
 	return catalog.PublicationPage{}, nil
+}
+func (f fakeComicService) ListSeriesByIDs(_ context.Context, ids []uuid.UUID) ([]catalog.ComicSeries, error) {
+	if f.listSeriesByIDs != nil {
+		return f.listSeriesByIDs(ids)
+	}
+	return []catalog.ComicSeries{}, nil
+}
+func (f fakeComicService) ListSeriesIssues(_ context.Context, seriesID uuid.UUID) ([]catalog.Publication, error) {
+	if f.listSeriesIssues != nil {
+		return f.listSeriesIssues(seriesID)
+	}
+	return []catalog.Publication{}, nil
 }
 
 type fakeComicPages struct {

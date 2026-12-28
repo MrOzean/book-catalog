@@ -111,6 +111,17 @@ func TestServiceSeriesDetailAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Open mode: userID == uuid.Nil — прогресс серии и следующий непрочитанный
+	// выпуск обязаны читаться под Nil UUID (статусы/прогресс пишутся под ним же).
+	openDetail, err := service.GetSeries(context.Background(), seriesID, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openDetail.ReadPages != detail.ReadPages || openDetail.NextUnreadID == nil ||
+		detail.NextUnreadID == nil || *openDetail.NextUnreadID != *detail.NextUnreadID {
+		t.Fatalf("open mode detail progress mismatch: got %d/%v, want %d/%v",
+			openDetail.ReadPages, openDetail.NextUnreadID, detail.ReadPages, detail.NextUnreadID)
+	}
 	if len(detail.MissingIssues) != 1 || detail.MissingIssues[0] != "23" {
 		t.Fatalf("MissingIssues = %v, want [23]", detail.MissingIssues)
 	}

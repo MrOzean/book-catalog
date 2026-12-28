@@ -62,7 +62,8 @@ func (service *Service) applyShelf(ctx context.Context, userID uuid.UUID, op Pus
 
 type shelfItemPushData struct {
 	ShelfID       uuid.UUID  `json:"shelfId"`
-	PublicationID uuid.UUID  `json:"publicationId"`
+	PublicationID *uuid.UUID `json:"publicationId,omitempty"`
+	SeriesID      *uuid.UUID `json:"seriesId,omitempty"`
 	Position      string     `json:"position,omitempty"`
 	AddedAt       *time.Time `json:"addedAt,omitempty"`
 }
@@ -81,8 +82,14 @@ func (service *Service) applyShelfItem(ctx context.Context, userID uuid.UUID, op
 	if err := decodePushData(op.Data, &data); err != nil {
 		return OperationResult{}, err
 	}
-	if data.ShelfID == uuid.Nil || data.PublicationID == uuid.Nil {
-		return OperationResult{OperationID: op.OperationID, Status: StatusRejected, Error: "shelfId and publicationId are required"}, nil
+	hasPublication := data.PublicationID != nil && *data.PublicationID != uuid.Nil
+	hasSeries := data.SeriesID != nil && *data.SeriesID != uuid.Nil
+	if data.ShelfID == uuid.Nil || hasPublication == hasSeries {
+		return OperationResult{
+			OperationID: op.OperationID,
+			Status:      StatusRejected,
+			Error:       "shelfId and exactly one of publicationId or seriesId are required",
+		}, nil
 	}
 	// ID элемента детерминирован (shelfId+publicationId), поэтому повторное
 	// добавление книги после удаления приходит с тем же id. Tombstone сильнее
@@ -106,6 +113,14 @@ func (service *Service) applyShelfItem(ctx context.Context, userID uuid.UUID, op
 	} else if tombstone != nil {
 		return deletedConflictResult(op.OperationID, map[string]any{"id": op.EntityID, "shelfId": data.ShelfID, "deleted": true})
 	}
+	if hasSeries && service.series != nil {
+		if _, err := service.series.GetComicSeries(ctx, *data.SeriesID); err != nil {
+			if errors.Is(err, catalog.ErrSeriesNotFound) {
+				return OperationResult{OperationID: op.OperationID, Status: StatusRejected, Error: "series not found"}, nil
+			}
+			return OperationResult{}, err
+		}
+	}
 	updatedAt := time.Unix(0, timestamp.Physical).UTC()
 	addedAt := updatedAt
 	if data.AddedAt != nil && !data.AddedAt.IsZero() {
@@ -115,6 +130,7 @@ func (service *Service) applyShelfItem(ctx context.Context, userID uuid.UUID, op
 		ID:            op.EntityID,
 		ShelfID:       data.ShelfID,
 		PublicationID: data.PublicationID,
+		SeriesID:      data.SeriesID,
 		Position:      data.Position,
 		AddedAt:       addedAt,
 		UpdatedAt:     updatedAt,
@@ -131,9 +147,9 @@ func (service *Service) applyShelfItem(ctx context.Context, userID uuid.UUID, op
 }
 
 type smartListPushData struct {
-	Name string          `json:"name"`
-	Rule json.RawMessage `json:"rule"`
-	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	Name      string          `json:"name"`
+	Rule      json.RawMessage `json:"rule"`
+	CreatedAt *time.Time      `json:"createdAt,omitempty"`
 }
 
 func (service *Service) applySmartList(ctx context.Context, userID uuid.UUID, op PushOperation, deviceID string) (OperationResult, error) {

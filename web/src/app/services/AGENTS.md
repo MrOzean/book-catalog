@@ -13,7 +13,7 @@ services/                    — публичные сервисы прилож�
                                здесь (settings, readerPrefs, readerPositions,
                                readerAnnotations, syncOutbox, syncMetadata, downloads,
                                readingCache, shelves, shelfItems, smartLists,
-                               smartListCache) — адаптер
+                               smartListCache, seriesStatuses) — адаптер
                                при открытии удаляет сторы вне schema, а два
                                prepareIndexedDB с разными схемами на одну БД ломают
                                друг друга. Новый стор/индекс = bump LOCAL_DB_VERSION.
@@ -71,7 +71,9 @@ services/                    — публичные сервисы прилож�
                                селектора — update + insert с fallback при гонке
   reading/                   — shelves.service.ts: local-first ShelvesStore и SmartListsStore
                                (коллекции shelves/shelfItems/smartLists/smartListCache,
-                               LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
+                               LOCAL_DB_VERSION 8): полки (элементы-выпуски и
+                               элементы-серии сериализуются в outbox строго со своим
+                               целевым ID) и правила мгновенно пишутся
                                в SignalDB + outbox (shelf/shelfItem/smartList),
                                гидратация карточек полок батчем, выдача умного списка
                                с сервера (page/pageSize или cursor) + кэш последней
@@ -92,8 +94,11 @@ services/                    — публичные сервисы прилож�
                                (LWW-выбор по updatedAt, при равенстве — серверная).
                                Списки (continue/shelf/history) отдают Observable как есть;
                                page/pageSize-режим API (с total), cursor-режим — keyset
-                               для полок/истории. Здесь же reader-locator (opaque
-                               ReaderLocator любого типа) и local-first stores
+                               для полок/истории. Здесь же series-status.service.ts
+                               (SeriesStatusStore — local-first явные статусы комиксных
+                               серий в коллекции seriesStatuses, синхронизация сущностью
+                               seriesStatus) и reader-locator (opaque ReaderLocator
+                               любого типа), local-first stores
                                reader-position/reader-annotations (плюс shelves.service
                                выше): они общие для sync и читалки/каталога, поэтому
                                не живут в modules/reader; исходящие правки идут через

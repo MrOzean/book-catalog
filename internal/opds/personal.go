@@ -247,7 +247,12 @@ func (s *Service) ShelfFeed(ctx context.Context, userID, shelfID uuid.UUID, requ
 	pageItems := items[start:end]
 	ids := make([]uuid.UUID, 0, len(pageItems))
 	for _, item := range pageItems {
-		ids = append(ids, item.PublicationID)
+		// Серийные элементы полок в OPDS-ленте публикаций пропускаются:
+		// OPDS-карточки строятся только для публикаций (книг и выпусков).
+		if item.PublicationID == nil {
+			continue
+		}
+		ids = append(ids, *item.PublicationID)
 	}
 	entries, err := s.publicationEntries(ctx, lang, base, ids, request, nil)
 	if err != nil {

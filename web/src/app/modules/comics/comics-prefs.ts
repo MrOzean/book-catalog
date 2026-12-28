@@ -7,6 +7,7 @@ export const COMIC_QUICK_FILTER_KEYS = [
   'library',
   'medium',
   'readingStatus',
+  'seriesStatus',
   'year',
   'hideRead',
   'specialOnly',

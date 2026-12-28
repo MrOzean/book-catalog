@@ -249,17 +249,17 @@ type ComicPage struct {
 // ComicManifest — манифест для читалки: упорядоченный список страниц
 // архива и сведения о выпуске.
 type ComicManifest struct {
-	FileID           uuid.UUID             `json:"fileId"`
-	PublicationID    uuid.UUID             `json:"publicationId"`
-	SeriesID         *uuid.UUID            `json:"seriesId,omitempty"`
-	SeriesName       string                `json:"seriesName,omitempty"`
-	Title            string                `json:"title"`
-	Volume           string                `json:"volume,omitempty"`
-	Number           string                `json:"number,omitempty"`
-	Chapter          string                `json:"chapter,omitempty"`
-	IssueKind        ComicIssueKind        `json:"issueKind"`
-	ReadingDirection ComicReadingDirection `json:"readingDirection"`
-	Pages            []ComicPage           `json:"pages"`
+	FileID             uuid.UUID             `json:"fileId"`
+	PublicationID      uuid.UUID             `json:"publicationId"`
+	SeriesID           *uuid.UUID            `json:"seriesId,omitempty"`
+	SeriesName         string                `json:"seriesName,omitempty"`
+	Title              string                `json:"title"`
+	Volume             string                `json:"volume,omitempty"`
+	Number             string                `json:"number,omitempty"`
+	Chapter            string                `json:"chapter,omitempty"`
+	IssueKind          ComicIssueKind        `json:"issueKind"`
+	ReadingDirection   ComicReadingDirection `json:"readingDirection"`
+	Pages              []ComicPage           `json:"pages"`
 	PreviousFileID     *uuid.UUID            `json:"previousFileId,omitempty"`
 	PreviousFileFormat string                `json:"previousFileFormat,omitempty"`
 	NextFileID         *uuid.UUID            `json:"nextFileId,omitempty"`
@@ -275,9 +275,9 @@ type ComicSeriesQuery struct {
 	Search     string
 	// Publisher и Medium — одиночные фильтры обратной совместимости;
 	// при нормализации объединяются с Comic.Publishers и Comic.Mediums.
-	Publisher       string
-	Medium          ComicMedium
-	Comic           ComicIssueFilter
+	Publisher string
+	Medium    ComicMedium
+	Comic     ComicIssueFilter
 	// FilterByFolder включает фильтр по папке серии (навигация group=folder).
 	// Пустой FolderPath означает корень библиотеки; IncludeSubfolders
 	// расширяет выборку на всё поддерево папки.
@@ -288,12 +288,18 @@ type ComicSeriesQuery struct {
 	// издателей), в отличие от подстрокового фильтра Publisher/Comic.Publishers.
 	PublisherExact string
 	// EmptyPublisher — только серии без указанного издателя.
-	EmptyPublisher bool
-	YearMin        int
+	EmptyPublisher  bool
+	YearMin         int
 	YearMax         int
 	HideRead        bool
 	ReadingStatuses []string
 	ReaderID        uuid.UUID
+	// IDs — внутреннее ограничение списка серий (заполняется HTTP-слоем
+	// после разрешения личного фильтра seriesStatus). nil — без ограничения;
+	// не-nil пустой срез — пустой результат. Нормализация не трогает срез,
+	// чтобы различать nil и пустой не-nil. Пользовательские страницы серий
+	// в результат-кэше не хранятся (кэшируются только фасеты).
+	IDs []uuid.UUID
 	// Sort: relevance (при непустом Search), name, startingYear, updatedAt.
 	Sort     string
 	Order    SortOrder

@@ -30,6 +30,11 @@ type PublicationResolver interface {
 	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
 }
 
+// SeriesResolver резолвит комиксную серию каталога по ID.
+type SeriesResolver interface {
+	GetComicSeries(ctx context.Context, id uuid.UUID) (catalog.ComicSeries, error)
+}
+
 // Service — оркестратор синхронизации: отдаёт журнал через Pull и применяет
 // пакеты Push через доменные сервисы reading/users (сохраняя автостатус,
 // read_marks и атомарную запись в sync_journal).
@@ -44,6 +49,7 @@ type Service struct {
 	users        *users.Service
 	files        FileResolver
 	publications PublicationResolver
+	series       SeriesResolver
 	now          func() time.Time
 
 	eventsMu         sync.Mutex
@@ -61,7 +67,7 @@ func NewService(
 	files FileResolver,
 	publications PublicationResolver,
 ) *Service {
-	return &Service{
+	service := &Service{
 		store:        store,
 		reading:      readingService,
 		users:        userService,
@@ -69,6 +75,16 @@ func NewService(
 		publications: publications,
 		now:          time.Now,
 	}
+	if resolver, ok := publications.(SeriesResolver); ok {
+		service.series = resolver
+	}
+	return service
+}
+
+// SetSeriesResolver подключает резолвер комиксных серий для проверки
+// существования серии при push seriesStatus и серийных элементов полок.
+func (service *Service) SetSeriesResolver(resolver SeriesResolver) {
+	service.series = resolver
 }
 
 // ServerHLC возвращает текущую HLC сервера для receive-правила клиента.
@@ -231,7 +247,7 @@ func (service *Service) applyIdempotent(
 		return OperationResult{}, ValidationError("operationId is required (max 128 characters)")
 	}
 	if !op.EntityType.valid() {
-		return OperationResult{}, ValidationError("entityType must be progress, status, annotation, settings, shelf, shelfItem or smartList")
+		return OperationResult{}, ValidationError("entityType must be progress, status, annotation, settings, shelf, shelfItem, smartList or seriesStatus")
 	}
 	if op.EntityID == uuid.Nil && op.EntityType != EntitySettings {
 		return OperationResult{}, ValidationError("entityId is required")
@@ -290,6 +306,8 @@ func (service *Service) apply(ctx context.Context, userID uuid.UUID, op PushOper
 		return service.applyProgress(ctx, userID, op, deviceID)
 	case EntityStatus:
 		return service.applyStatus(ctx, userID, op, deviceID)
+	case EntitySeriesStatus:
+		return service.applySeriesStatus(ctx, userID, op, deviceID)
 	case EntityAnnotation:
 		return service.applyAnnotation(ctx, userID, op, deviceID)
 	case EntitySettings:

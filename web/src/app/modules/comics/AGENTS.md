@@ -15,7 +15,12 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          inker/colorist/letterer/editor/translator/issueKind/
          readingDirection, specialOnly (только /comics/issues), yearMin/yearMax
          (поддержка legacy ?year= и swap инвертированного диапазона, как в
-         книжном каталоге), hideRead, readingStatus[], sort/order/page;
+         книжном каталоге), hideRead, readingStatus[] (статусы выпусков),
+         seriesStatus (явный статус серии want|reading|done — только при
+         view=series; маппится в seriesStatus[] серверного /comics/series,
+         в issuesRequestParams/ruleFromComicsQuery НЕ входит — умные списки
+         и фильтры выпусков про выпуски, в foldersRequestParams явно undefined),
+         sort/order/page;
          ViewStateLocator с раздельными ключами 'comics:series' и
          'comics:issues' (у каждого списка свои фильтры и позиция прокрутки;
          keyOf без page, infiniteItems и якорь data-series-id /
@@ -24,15 +29,17 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          ViewStateService независима от книжного каталога (none/menu/always,
          настраивается в профиле; /comics и /comics/issues в MENU_STATE_KEYS).
          comics-prefs.ts — ComicsPrefs (localStorage per-device, как
-         CatalogPrefs): quickFilters — любой из 23 фильтров (основные:
-         library/medium/readingStatus/year/hideRead/specialOnly, дефолт
-         medium+hideRead; метаданные ComicInfo: publisher/imprint/ageRating/
+         CatalogPrefs): quickFilters — любой из 24 фильтров (основные:
+         library/medium/readingStatus/seriesStatus/year/hideRead/specialOnly,
+         дефолт medium+hideRead — seriesStatus только opt-in через дровер
+         настроек панели; метаданные ComicInfo: publisher/imprint/ageRating/
          comicFormat/storyArc/readingDirection/issueKind; создатели и мир:
          writer/artist/inker/colorist/letterer/editor/translator/character/
          team/location), infiniteScroll, compactPanel (дефолт — телефон через
          чистый detectFormFactor), cardLayout ('grid' | 'list' | 'compact').
-         Редактируются и в дровере настроек панели (сгруппированы по секциям;
-         specialOnly скрыт в режиме серий), и в профиле (группа «Комиксы»).
+         Редактируются в дровере настроек панели (сгруппированы по секциям;
+         specialOnly скрыт в режиме серий, seriesStatus помечен seriesOnly и
+         скрыт в режиме выпусков — там же и в тулбаре в series-режиме select).
          comic-feed-cache.ts — ComicFeedCache: in-memory LRU-кеш страниц и
          порций ленты серий/выпусков (TTL 10 мин, ключ с userId и view;
          опциональное meta в порции хранит карточки папок для мгновенного
@@ -42,7 +49,8 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          панели и дровера: 15 suggest-полей ComicInfo (COMIC_SUGGEST_FIELD_MAP),
          enum-мультиселекты readingDirection/issueKind, библиотека, medium
          (в тулбаре — радиогруппа, в дровере — селект),
-         статус чтения, год (режимы «точный год» yearMin===yearMax / «диапазон»
+         статус чтения выпусков и seriesStatus (явный статус серии,
+         селект want/reading/done только при view=series), год (режимы «точный год» yearMin===yearMax / «диапазон»
          со сдвигом второй границы, как PublicationFilterControl), hideRead,
          specialOnly. Дровер фильтров переиспользует его для всех секций.
          components/comic-toolbar/ — sticky-тулбар: поиск, переключатель
@@ -58,7 +66,8 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          components/comic-panel-drawer/ — дровер настроек панели: компактная
          панель, бесконечная лента, вид карточек и быстрые фильтры.
          components/comic-filters-drawer/ — дровер фильтров (основные:
-         библиотека, medium, статус чтения, hideRead, specialOnly (только
+         библиотека, medium, статус чтения выпусков, seriesStatus (только
+         /comics — серии), hideRead, specialOnly (только
          /comics/issues), год; метаданные ComicInfo и всегда раскрытая
          группа «Создатели и мир»);
          контент монтируется только при open=true, чтобы закрытый дровер
@@ -72,8 +81,15 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          /comics/issues backend не отдаёт total, ComicsPage подставляет оценку
          pageTotalOrEstimate для nz-pagination; пейджер nz-pagination по total
          или сентинел бесконечной ленты (rootMargin 600px + ручная проверка
-         позиции кадром). bc-add-to-shelf стоит только у выпусков (shelf_items
-         хранит publication_id выпуска), на карточках серий его нет.
+         позиции кадром). На карточках выпусков — bc-add-to-shelf (выпуск).
+         На карточках серий у `<a class="series-card">` есть СИБЛИНГ-оверлей
+         `.series-card__tools` (вне ссылки — кнопки/меню не вкладываются в `<a>`):
+         кнопка статуса на nz-dropdown (иконка flag/read/check из APP_ICONS по
+         статусу, для none приглушена токеном --color-muted; меню want/reading/
+         done + divider + пункт снятия статуса reading.status.clear)
+         и `<bc-add-to-shelf [seriesId]>` (элемент полки с seriesId). Входы
+         seriesStatusMap, seriesStatusEnabled (гейт = SeriesStatusStore.enabled),
+         выход seriesStatusChange { seriesId, status, seriesName }.
          pages/comics/ — координатор: URL, бесконечная лента (серии —
          догрузка по page+1, выпуски — по cursor), кэш ComicFeedCache,
          восстановление фильтров и позиции прокрутки (порциями до 100).
@@ -89,6 +105,18 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
          missingIssues, список выпусков в порядке чтения с бейджами прочитано/%.
          Контент обёрнут в .series__body (flex-column, gap 16px), а не в
          nz-spin-контейнер, иначе .ant-spin-container разрывает отступы.
+         После блока прогресса и ДО условного `.series__actions` (т.е. виден
+         и при недоступных файлах серии, когда continueLink() === null) —
+         `@if (readingEnabled()) .series__series-tools`: явный статус серии
+         (`bc-radio-group` want/reading/done + кнопка сброса close через
+         SeriesStatusStore.setStatus — локально мгновенно + outbox seriesStatus),
+         кнопка полки `<bc-add-to-shelf [seriesId]>` и `<bc-confirm>` массового
+         «Отметить выпуски прочитанными» → `POST /api/v1/reading/series/issues/status`
+         `{ seriesId, status: 'done' }` (ReadingService.postApiV1ReadingSeriesIssuesStatus:
+         одна транзакция на сервере ставит выпускам reading_status='done' +
+         read_marks и журналирует status-записи синка; ЯВНЫЙ статус самой серии
+         не меняется), тост с count `res.updated` (comics.markSeriesReadDone /
+         markSeriesReadFailed), после успеха retry() перезагружает detail.
          «Скачать с … по …»: селекты позиционного диапазона — опции это
          доступные выпуски в порядке чтения, МЕТКИ — названия глав (comicIssueLabel,
          не числа: главы манги бывают «A0», «B1.1»), значения — fileId;
@@ -138,10 +166,11 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
 сохраняет `kind`/`comic` при редактировании базовых полей в форме и открывает
 результат ссылкой на `/comics/issues` (`ruleToComicsParams`).
 
-**Полки и офлайн:** карточки выпусков в `bc-comic-results` и строки выпусков
-в `bc-comic-series-issue-row` содержат `bc-add-to-shelf` (добавление на
+**Полки и офлайн:** карточки выпусков в `bc-comic-results`, карточки серий
+(оверлей `.series-card__tools`, `[seriesId]` — shelfItem с `seriesId`) и строки
+выпусков в `bc-comic-series-issue-row` содержат `bc-add-to-shelf` (добавление на
 пользовательскую полку; в режиме выбора на строках скрыто вместе с кнопкой
-сохранения). Офлайн `/comics` и `/comics/issues` показывают помимо инфо-алерта
+сохранения). Страница серии также ставит серию на полку через `[seriesId]`. Офлайн `/comics` и `/comics/issues` показывают помимо инфо-алерта
 сетку скачанных выпусков из готовых манифестов `DownloadManager`
 (`state === 'ready'`, `kind === 'comics'` или комиксный формат) через общий
 `downloadToPublication`, с локальным фильтром по `search` (по названию,
@@ -152,4 +181,10 @@ comics/  comics.routes.ts + comics-query.ts (раздельные маршрут
 ссылками в `/comics` и `/reading?tab=downloads`; при возврате сети серия
 перезагружается автоматически.
 
-Все API-запросы — только через сгенерированный `ComicsService`. Ссылки на читалку строятся через `readerLink` из `modules/reader/readable-formats`. На странице книжной публикации `/catalog/:id` при наличии `publication.comic.seriesId` серия ссылается на `/comics/series/:seriesId`.
+`seriesStatus` на странице каталога (`ComicsPage`): снимок берётся из
+`SeriesStatusStore.bySeriesId`, изменение с карточки вызывает `setStatus`
+(и перезагрузку ленты при активном серверном фильтре `seriesStatus`, если
+карточка перестала ему соответствовать).
+
+Все API-запросы списков и деталей — только через сгенерированный `ComicsService`
+(массовый статус выпусков — через сгенерированный `ReadingService`). Ссылки на читалку строятся через `readerLink` из `modules/reader/readable-formats`. На странице книжной публикации `/catalog/:id` при наличии `publication.comic.seriesId` серия ссылается на `/comics/series/:seriesId`.

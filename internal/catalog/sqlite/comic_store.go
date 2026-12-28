@@ -385,6 +385,22 @@ func (store *PublicationStore) ListComicSeries(
 	}
 	where := "WHERE s.deleted = 0"
 	args := make([]any, 0, len(query.LibraryIDs)+3)
+	if query.IDs != nil {
+		if len(query.IDs) == 0 {
+			where += " AND 1=0"
+		} else {
+			// Чанки объединяем OR, чтобы не превысить лимит переменных SQLite.
+			orParts := make([]string, 0, (len(query.IDs)+excludeIDsChunkSize-1)/excludeIDsChunkSize)
+			for start := 0; start < len(query.IDs); start += excludeIDsChunkSize {
+				chunk := query.IDs[start:min(start+excludeIDsChunkSize, len(query.IDs))]
+				orParts = append(orParts, "s.id IN ("+sqlPlaceholders(len(chunk))+")")
+				for _, id := range chunk {
+					args = append(args, encodeUUID(id))
+				}
+			}
+			where += " AND (" + strings.Join(orParts, " OR ") + ")"
+		}
+	}
 	if len(query.LibraryIDs) > 0 {
 		where += " AND s.library_id IN (" + sqlPlaceholders(len(query.LibraryIDs)) + ")"
 		for _, id := range query.LibraryIDs {

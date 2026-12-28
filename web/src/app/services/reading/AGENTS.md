@@ -7,9 +7,25 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
 ```text
   reading/                   — shelves.service.ts: local-first ShelvesStore и SmartListsStore
                                (коллекции shelves/shelfItems/smartLists/smartListCache,
-                               LOCAL_DB_VERSION 7): полки и правила мгновенно пишутся
-                               в SignalDB + outbox (shelf/shelfItem/smartList),
-                               гидратация карточек полок батчем (онлайн), а офлайн/
+                               LOCAL_DB_VERSION 8): полки и правила мгновенно пишутся
+                               в SignalDB + outbox (shelf/shelfItem/smartList).
+                               ShelfItemDoc — цель строго XOR: publicationId? (выпуск) ИЛИ
+                               seriesId? (комиксная серия), плюс необязательные локальные
+                               подсказки seriesName/seriesCoverFileId для офлайна (в push
+                               data не входят; itemSyncData формирует data только с
+                               присутствующим целевым ключом и используется и в addToShelf,
+                               и в addSeriesToShelf, и в reorderShelf — перестановка не
+                               теряет тип цели). ID серии на полке — seriesShelfItemId
+                               (`${shelfId}:series:${seriesId}` в том же UUIDv5 namespace,
+                               ID выпусков shelfItemId не менялись). Методы
+                               addSeriesToShelf(shelfId, seriesId, meta?) (идемпотентно),
+                               seriesMembership, setSeriesMembership (опционально meta
+                               для подсказок), hydrateSeries(ids) (POST /comics/series/batch
+                               чанками по 200 онлайн + service-level Map снимок
+                               seriesSnapshotCache для офлайна/сбоя чанков). Пуш
+                               shelfItem seriesId поддерживается SyncGateway (applyServerEntity
+                               делает $unset полю другого типа цели).
+                               Гидратация карточек выпусков полок батчем (онлайн), а офлайн/
                                при сбое — из ReadingCacheService с финальным
                                фолбэком на готовые манифесты DownloadManager
                                (через общий downloadToPublication — так на полках
@@ -48,6 +64,20 @@ ShelvesStore, SmartListsStore, ReadingStateService и общие local-first с�
                                для полок/истории. Локальные позиции, аннотации, полки,
                                элементы полок и умные списки синхронизируются через
                                SyncGateway/outbox (HLC, tombstones, baseVersion).
+                               Здесь же series-status.service.ts — SeriesStatusStore:
+                               явные статусы чтения серий want/reading/done в коллекции
+                               seriesStatuses (локальный id `${userId}:${seriesId}`,
+                               sync entityId = UUID серии seriesId). Реактивный
+                               bySeriesId (ReadonlyMap) обновляется оптимистично сразу
+                               в setStatus, перечитывается на смену пользователя/enabled
+                               и по onDidApply('seriesStatus') с коалесцированием
+                               таймера 60 мс (reloadSeq защищает от гонок). Снятие
+                               статуса — status='none' → локальное удаление + outbox
+                               delete (без data); постановка — outbox upsert с data
+                               { status } (никогда не 'none' и без seriesName).
+                               Онлайн после enqueue вызывает sync.syncNow(). statusOf,
+                               listByStatus(status) (сортировка updatedAt desc), enabled
+                               = ReadingStateService.enabled.
                                Здесь же reader-locator (opaque ReaderLocator любого
                                типа) и local-first stores reader-position/
                                reader-annotations: они общие для sync и читалки,

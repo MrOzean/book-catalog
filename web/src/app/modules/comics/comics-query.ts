@@ -16,6 +16,7 @@ export type ComicsView = 'series' | 'issues';
 export type ComicsGroup = 'none' | 'folder' | 'publisher';
 export type ComicMedium = '' | 'comic' | 'manga';
 export type ComicReadingStatus = 'notstarted' | 'want' | 'reading' | 'done';
+export type ComicSeriesStatus = '' | 'want' | 'reading' | 'done';
 export type ComicsSortOrder = 'asc' | 'desc';
 
 export const COMIC_READING_STATUSES: readonly ComicReadingStatus[] = ['notstarted', 'want', 'reading', 'done'];
@@ -101,6 +102,8 @@ export interface ComicsQuery {
   yearMax: number;
   hideRead: boolean;
   readingStatuses: ComicReadingStatus[];
+  /** Явный статус чтения серии — только в режиме view === 'series'. */
+  seriesStatus: ComicSeriesStatus;
   sort: string;
   order: ComicsSortOrder;
   page: number;
@@ -137,6 +140,7 @@ export const EMPTY_COMICS_QUERY: ComicsQuery = {
   yearMax: 0,
   hideRead: false,
   readingStatuses: [],
+  seriesStatus: '',
   sort: '',
   order: 'asc',
   page: 1
@@ -198,6 +202,11 @@ export function parseComicsQuery(params: ParamMap, view: ComicsView = 'series'):
       (COMIC_READING_STATUSES as readonly string[]).includes(status)
     );
   const rawOrder = params.get('order')?.trim().toLowerCase();
+  const rawSeriesStatus = view === 'series' ? params.get('seriesStatus')?.trim().toLowerCase() : '';
+  const seriesStatus: ComicSeriesStatus =
+    rawSeriesStatus === 'want' || rawSeriesStatus === 'reading' || rawSeriesStatus === 'done'
+      ? rawSeriesStatus
+      : '';
   const search = params.get('search')?.trim() ?? '';
   const sort = params.get('sort')?.trim() ?? '';
 
@@ -226,6 +235,7 @@ export function parseComicsQuery(params: ParamMap, view: ComicsView = 'series'):
     includeSubfolders: group === 'folder' && params.get('includeSubfolders') === 'true',
     emptyPublisher: group === 'publisher' && params.get('emptyPublisher') === 'true',
     readingStatuses,
+    seriesStatus,
     specialOnly: params.get('specialOnly') === 'true',
     yearMin,
     yearMax,
@@ -286,6 +296,9 @@ export function comicsQueryToParams(query: ComicsQuery): Record<string, string |
   if (query.readingStatuses.length > 0) {
     params['readingStatus'] = query.readingStatuses;
   }
+  if (query.view === 'series' && query.seriesStatus) {
+    params['seriesStatus'] = query.seriesStatus;
+  }
   const defaultSort = defaultComicsSort(query.view, query.search);
   if (query.sort && query.sort !== defaultSort) {
     params['sort'] = query.sort;
@@ -326,6 +339,7 @@ export function resetComicsFiltersPatch(): Partial<ComicsQuery> {
     yearMax: 0,
     hideRead: false,
     readingStatuses: [],
+    seriesStatus: '',
     page: 1
   };
   return patch;
@@ -369,6 +383,14 @@ export function activeComicFilterChips(query: ComicsQuery): FilterChipItem[] {
       status === 'notstarted' ? 'reading.filterStatus.notstarted' : `reading.status.${status}`;
     chips.push({ id: `readingStatus:${status}`, labelKey: 'filter.readingStatus', value: status, valueKey });
   }
+  if (query.view === 'series' && query.seriesStatus) {
+    chips.push({
+      id: 'seriesStatus',
+      labelKey: 'comics.filter.seriesStatus',
+      value: query.seriesStatus,
+      valueKey: `reading.status.${query.seriesStatus}`,
+    });
+  }
   return chips;
 }
 
@@ -390,6 +412,8 @@ export function removeComicFilterChip(query: ComicsQuery, id: string): Partial<C
         return { yearMax: 0, page: 1 };
       case 'hideRead':
         return { hideRead: false, page: 1 };
+      case 'seriesStatus':
+        return { seriesStatus: '', page: 1 };
       default:
         return { page: 1 };
     }
@@ -452,6 +476,7 @@ export function seriesRequestParams(query: ComicsQuery) {
     yearMax: query.yearMax > 0 ? query.yearMax : undefined,
     hideRead: query.hideRead || undefined,
     readingStatus: listParam(query.readingStatuses),
+    seriesStatus: query.view === 'series' && query.seriesStatus ? [query.seriesStatus] : undefined,
     sort: (query.sort || defaultComicsSort('series', query.search)) as 'relevance' | 'name' | 'startingYear' | 'updatedAt',
     order: query.order,
     page: query.page,
@@ -469,7 +494,9 @@ export function foldersRequestParams(query: ComicsQuery) {
     includeSubfolders: query.includeSubfolders || undefined,
     publisher: listParam(query.publishers),
     publisherExact: undefined,
-    emptyPublisher: undefined
+    emptyPublisher: undefined,
+    // /comics/folders фильтрует по issue-статусам, явный статус серий сюда не передаём.
+    seriesStatus: undefined
   };
 }
 
@@ -536,7 +563,8 @@ const ISSUE_SMART_SORTS: readonly string[] = ['id', 'title', 'createdAt', 'relev
  * Умный список матчит ВЫПУСКИ (релизы — выдача PublicationPage бэкенда), а не
  * сущности серий: поэтому правило всегда имеет kind='comics' и объект `comic`
  * с фильтрами ComicIssueFilter. Контекст только режима серий
- * (`group`/`folder`/`includeSubfolders`/`emptyPublisher`) в правило не входит,
+ * (`group`/`folder`/`includeSubfolders`/`emptyPublisher`/`seriesStatus` — явный
+ * статус серий, а не выпусков) в правило не входит,
  * а серийные сортировки переводятся в допустимые для выпусков (`name` → `title`,
  * `startingYear`/`updatedAt` → `createdAt`).
  */

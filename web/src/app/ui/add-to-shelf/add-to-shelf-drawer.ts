@@ -35,52 +35,82 @@ export class AddToShelfDrawer {
   protected readonly membership = signal<ReadonlySet<string>>(new Set());
   protected readonly busy = signal(false);
   protected newName = '';
+  private refreshSeq = 0;
 
   constructor() {
     effect(() => {
       const open = this.state.open();
       const publicationId = this.state.publicationId();
-      if (open && publicationId && this.reading.enabled()) {
-        void this.refresh(publicationId);
+      const seriesId = this.state.seriesId();
+      if (open && (publicationId || seriesId) && this.reading.enabled()) {
+        void this.refresh();
       }
     });
   }
 
-  private async refresh(publicationId: string): Promise<void> {
+  private async refresh(): Promise<void> {
+    const seq = ++this.refreshSeq;
+    const publicationId = this.state.publicationId();
+    const seriesId = this.state.seriesId();
+    if (!this.state.open() || (!publicationId && !seriesId)) return;
     const [shelves, membership] = await Promise.all([
       this.store.listShelves(),
-      this.store.membership(publicationId),
+      seriesId ? this.store.seriesMembership(seriesId) : this.store.membership(publicationId),
     ]);
-    if (this.state.publicationId() !== publicationId) return;
+    if (
+      seq !== this.refreshSeq ||
+      !this.state.open() ||
+      this.state.publicationId() !== publicationId ||
+      this.state.seriesId() !== seriesId
+    ) {
+      return;
+    }
     this.shelves.set(shelves);
     this.membership.set(membership);
   }
 
   protected closeDrawer(): void {
+    this.refreshSeq += 1;
     this.state.close();
   }
 
   protected async toggle(shelfId: string, member: boolean): Promise<void> {
     if (this.busy()) return;
     const publicationId = this.state.publicationId();
-    if (!publicationId) return;
+    const seriesId = this.state.seriesId();
+    if (!publicationId && !seriesId) return;
     this.busy.set(true);
-    await this.store.setMembership(shelfId, publicationId, member);
-    await this.refresh(publicationId);
-    this.busy.set(false);
+    try {
+      if (seriesId) {
+        await this.store.setSeriesMembership(shelfId, seriesId, member);
+      } else {
+        await this.store.setMembership(shelfId, publicationId, member);
+      }
+      await this.refresh();
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async createAndAdd(): Promise<void> {
     const name = this.newName.trim();
     const publicationId = this.state.publicationId();
-    if (!name || !publicationId || this.busy()) return;
+    const seriesId = this.state.seriesId();
+    if (!name || (!publicationId && !seriesId) || this.busy()) return;
     this.busy.set(true);
-    const shelf = await this.store.createShelf(name);
-    if (shelf) {
-      await this.store.addToShelf(shelf.id, publicationId);
-      this.newName = '';
-      await this.refresh(publicationId);
+    try {
+      const shelf = await this.store.createShelf(name);
+      if (shelf) {
+        if (seriesId) {
+          await this.store.addSeriesToShelf(shelf.id, seriesId);
+        } else {
+          await this.store.addToShelf(shelf.id, publicationId);
+        }
+        this.newName = '';
+        await this.refresh();
+      }
+    } finally {
+      this.busy.set(false);
     }
-    this.busy.set(false);
   }
 }

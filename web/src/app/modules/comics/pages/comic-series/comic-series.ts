@@ -11,6 +11,7 @@ import {
   viewChild
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
 import { ActivatedRoute, Router, RouterLink, UrlTree } from '@angular/router';
 
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
@@ -26,6 +27,8 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 import { NzTagComponent } from 'ng-zorro-antd/tag';
 
 import { ComicsService } from '@app/api/generated/services/ComicsService';
+import { ReadingService } from '@app/api/generated/services/ReadingService';
+import type { reading_Status } from '@app/api/generated/models/reading_Status';
 import type { catalog_ComicSeriesDetail } from '@app/api/generated/models/catalog_ComicSeriesDetail';
 import type { catalog_ComicSeriesIssue } from '@app/api/generated/models/catalog_ComicSeriesIssue';
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
@@ -36,9 +39,12 @@ import { formatBytes } from '@app/services/format';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { NavigationHistoryService } from '@app/services/navigation/navigation-history.service';
 import { internalReturnTo } from '@app/services/navigation/return-url';
+import { ReadingStateService } from '@app/services/reading/reading.service';
+import { SeriesStatusStore, type SeriesStatusValue } from '@app/services/reading/series-status.service';
 import { AddToShelf } from '@app/ui/add-to-shelf/add-to-shelf';
 import { Cover } from '@app/ui/cover/cover';
 import { PublicationCard } from '@app/ui/publication-card/publication-card';
+import { RadioGroup } from '@app/ui/radio-group/radio-group';
 import { Select } from '@app/ui/select/select';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { readerLink } from '@app/modules/reader/readable-formats';
@@ -75,6 +81,7 @@ const MISSING_CONFIRM_BYTES = 2 * 1024 * 1024 * 1024;
     Confirm,
     Cover,
     PublicationCard,
+    RadioGroup,
     ComicSeriesIssueRow,
     Select
   ],
@@ -87,11 +94,20 @@ export class ComicSeriesPage {
   private readonly location = inject(Location);
   private readonly navigationHistory = inject(NavigationHistoryService);
   private readonly comicsService = inject(ComicsService);
+  private readonly readingApi = inject(ReadingService);
+  private readonly reading = inject(ReadingStateService);
+  private readonly seriesStatusStore = inject(SeriesStatusStore);
   private readonly downloads = inject(DownloadManager);
   private readonly network = inject(NetworkStatus);
   private readonly messages = inject(NzMessageService);
   private readonly transloco = inject(TranslocoService);
   protected readonly online = this.network.online;
+  protected readonly readingEnabled = this.reading.enabled;
+  protected readonly currentSeriesStatus = computed<reading_Status>(() => {
+    const id = this.detail()?.series?.id;
+    return id ? this.seriesStatusStore.bySeriesId().get(id)?.status ?? 'none' : 'none';
+  });
+  protected readonly markingAllRead = signal(false);
 
   protected readonly detail = signal<catalog_ComicSeriesDetail | null>(null);
   protected readonly loading = signal(true);
@@ -581,6 +597,40 @@ export class ComicSeriesPage {
 
   protected retry(): void {
     this.load(this.currentSeriesId);
+  }
+
+  protected async setSeriesStatus(raw: string | reading_Status): Promise<void> {
+    const allowed: readonly string[] = ['want', 'reading', 'done', 'none'];
+    if (!allowed.includes(raw)) return;
+    const id = this.detail()?.series?.id;
+    if (!id || !this.readingEnabled()) return;
+    await this.seriesStatusStore.setStatus(id, raw as SeriesStatusValue | 'none', this.detail()?.series?.name);
+  }
+
+  /** Массово отмечает выпуски серии прочитанными; явный статус серии не трогает. */
+  protected async markAllIssuesRead(): Promise<void> {
+    const seriesId = this.detail()?.series?.id;
+    if (!seriesId || !this.online() || this.markingAllRead() || !this.readingEnabled()) return;
+    this.markingAllRead.set(true);
+    let succeeded = false;
+    try {
+      const response = await firstValueFrom(
+        this.readingApi.postApiV1ReadingSeriesIssuesStatus({
+          request: { seriesId, status: 'done' },
+        }),
+      );
+      this.messages.success(
+        this.transloco.translate('comics.markSeriesReadDone', { count: response.updated ?? 0 }),
+      );
+      succeeded = true;
+    } catch {
+      this.messages.error(this.transloco.translate('comics.markSeriesReadFailed'));
+    } finally {
+      this.markingAllRead.set(false);
+    }
+    if (succeeded) {
+      this.retry();
+    }
   }
 
   private seriesNameCacheKey(seriesId: string): string {

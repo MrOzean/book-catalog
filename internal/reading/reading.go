@@ -328,6 +328,7 @@ type StatusUsers struct {
 type Service struct {
 	store            Store
 	shelves          shelfStore
+	seriesStatuses   seriesStatusStore
 	kosync           kosyncProgressStore
 	annotations      AnnotationStore
 	notifier         ReadChangeNotifier
@@ -343,15 +344,17 @@ func NewService(store Store, annotations AnnotationStore, notifier ReadChangeNot
 		sessionGap = DefaultSessionGap
 	}
 	shelves, _ := store.(shelfStore)
+	ss, _ := store.(seriesStatusStore)
 	ks, _ := store.(kosyncProgressStore)
 	return &Service{
-		store:       store,
-		shelves:     shelves,
-		kosync:      ks,
-		annotations: annotations,
-		notifier:    notifier,
-		sessionGap:  sessionGap,
-		now:         time.Now,
+		store:          store,
+		shelves:        shelves,
+		seriesStatuses: ss,
+		kosync:         ks,
+		annotations:    annotations,
+		notifier:       notifier,
+		sessionGap:     sessionGap,
+		now:            time.Now,
 	}
 }
 

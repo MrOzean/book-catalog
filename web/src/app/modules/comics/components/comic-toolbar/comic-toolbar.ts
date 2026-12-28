@@ -160,7 +160,7 @@ export class ComicToolbar {
   }
 
   protected isSelectFilter(key: ComicQuickFilterKey): boolean {
-    return key === 'library' || key === 'readingStatus' || key === 'readingDirection' || key === 'issueKind';
+    return key === 'library' || key === 'readingStatus' || key === 'seriesStatus' || key === 'readingDirection' || key === 'issueKind';
   }
 
   protected isSuggestFilter(key: ComicQuickFilterKey): boolean {

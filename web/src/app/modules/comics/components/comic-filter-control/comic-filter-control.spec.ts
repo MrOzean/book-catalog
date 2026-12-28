@@ -19,7 +19,7 @@ import { EMPTY_COMICS_QUERY } from '../../comics-query';
 
 describe('ComicFilterControl', () => {
   async function setup(
-    kind: 'year' | 'writer',
+    kind: 'year' | 'writer' | 'seriesStatus',
     query = EMPTY_COMICS_QUERY,
     yearRangeMode = false
   ) {
@@ -92,5 +92,22 @@ describe('ComicFilterControl', () => {
 
     expect(patches).toEqual([{ writers: ['Alan Moore'], page: 1 }]);
     http.verify();
+  });
+
+  it('renders seriesStatus select and emits validated value or reset', async () => {
+    const fixture = await setup('seriesStatus', { ...EMPTY_COMICS_QUERY, seriesStatus: 'want' });
+    const patches: unknown[] = [];
+    fixture.componentInstance.filtersChange.subscribe((patch) => patches.push(patch));
+
+    expect(fixture.nativeElement.querySelector('bc-select')).not.toBeNull();
+    fixture.componentInstance['onSeriesStatusChange']('done');
+    fixture.componentRef.setInput('query', { ...EMPTY_COMICS_QUERY, seriesStatus: 'done' });
+    // Повтор текущего значения не эмитит.
+    fixture.componentInstance['onSeriesStatusChange']('done');
+    fixture.componentInstance['onSeriesStatusChange'](null);
+    fixture.componentRef.setInput('query', { ...EMPTY_COMICS_QUERY, seriesStatus: '' });
+    fixture.componentInstance['onSeriesStatusChange']('invalid');
+
+    expect(patches).toEqual([{ seriesStatus: 'done', page: 1 }, { seriesStatus: '', page: 1 }]);
   });
 });

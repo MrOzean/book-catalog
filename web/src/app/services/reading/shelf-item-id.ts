@@ -83,6 +83,11 @@ export function shelfItemId(shelfId: string, publicationId: string): string {
   return uuidV5(ITEM_NAMESPACE, `${shelfId}:${publicationId}`);
 }
 
+/** ID элемента-полки для серии: отдельное имя в namespace, ID выпусков не меняются. */
+export function seriesShelfItemId(shelfId: string, seriesId: string): string {
+  return uuidV5(ITEM_NAMESPACE, `${shelfId}:series:${seriesId}`);
+}
+
 const LEGACY_SHELF_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{20}$/i;
 
 /**
