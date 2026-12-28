@@ -535,9 +535,18 @@ export class ComicViewer implements ReaderViewer {
 
   private updatePanState(): void {
     const vp = this.comicPrefs.flow === 'scrolled' ? this.scroller : this.viewport;
-    const pannable =
-      this.comicPrefs.zoomPanEnabled && !!vp && (vp.scrollWidth > vp.clientWidth + 1 || vp.scrollHeight > vp.clientHeight + 1);
+    // Порог совпадает с ComicGestureController: пару пикселей округления
+    // не считаем прокруткой, иначе браузер снова перехватит разрешённый свайп.
+    const horizontalPan = this.comicPrefs.zoomPanEnabled && !!vp && vp.scrollWidth > vp.clientWidth + 2;
+    const pannable = this.comicPrefs.zoomPanEnabled && !!vp && (horizontalPan || vp.scrollHeight > vp.clientHeight + 1);
     this.root?.classList.toggle('comic-viewer--pannable', pannable);
+    if (this.viewport && this.comicPrefs.flow === 'paginated') {
+      // Viewport — ближайший scroll-контейнер к точке касания, поэтому именно
+      // его touch-action решает, уйдёт ли жест браузеру. Без горизонтальной
+      // прокрутки оставляем нативную только вертикаль: иначе Chrome забирает
+      // свайп себе, эмитит pointercancel, и перелистывание не срабатывает.
+      this.viewport.style.touchAction = horizontalPan ? 'pan-x pan-y' : 'pan-y';
+    }
   }
 
   private render(): void {

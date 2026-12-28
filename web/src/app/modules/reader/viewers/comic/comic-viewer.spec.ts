@@ -190,6 +190,35 @@ describe('ComicViewer', () => {
     viewer.destroy();
   });
 
+  it('keeps touch swipes available in paginated mode and honors the swipe setting', async () => {
+    const { viewer } = await openViewer(makeManifest(), withComic({ flow: 'paginated', columns: 1 }));
+    const root = host.querySelector<HTMLElement>('.comic-viewer')!;
+    const viewport = host.querySelector<HTMLElement>('.comic-viewer__viewport')!;
+    // На 1× горизонталь не нужна нативному скроллу: жест должен доходить
+    // до pointerup ComicGestureController, а не отменяться браузером.
+    expect(viewport.style.touchAction).toBe('pan-y');
+
+    const swipe = (fromX: number, toX: number) => {
+      for (const [type, x] of [['pointerdown', fromX], ['pointermove', toX], ['pointerup', toX]] as const) {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 300 });
+        Object.defineProperties(event, {
+          pointerType: { value: 'touch' },
+          isPrimary: { value: true },
+          pointerId: { value: 1 }
+        });
+        root.dispatchEvent(event);
+      }
+    };
+
+    swipe(300, 100);
+    expect(locations.at(-1)!.locator).toEqual({ type: 'page', page: 1, total: 4 });
+
+    viewer.setPreferences({ ...DEFAULT_READER_PREFS, ...withComic({ flow: 'paginated', columns: 1 }), swipeTurn: false });
+    swipe(300, 100);
+    expect(locations.at(-1)!.locator).toEqual({ type: 'page', page: 1, total: 4 });
+    viewer.destroy();
+  });
+
   it('sizes the paginated scroll frame as base times zoom', async () => {
     const { viewer } = await openViewer(makeManifest(), withComic({ fit: 'width' }));
     const viewport = host.querySelector<HTMLElement>('.comic-viewer__viewport')!;
