@@ -158,6 +158,8 @@ describe('ComicViewer', () => {
     expect(root.dataset['fit']).toBe('custom');
     expect(root.style.getPropertyValue('--comic-fit-width')).toBe('150%');
     expect(host.querySelectorAll('.comic-viewer__scrolled-page')).toHaveLength(4);
+    // Постраничный layout-фрейм не должен попадать в DOM ленты.
+    expect(host.querySelector('.comic-viewer__spread-frame')).toBeNull();
     // Пропорции из манифеста задают aspect-ratio плейсхолдерам.
     expect(host.querySelector<HTMLElement>('.comic-viewer__scrolled-page')?.style.aspectRatio).toBe('800 / 1200');
     viewer.destroy();
@@ -185,6 +187,89 @@ describe('ComicViewer', () => {
     viewer.next();
     expect(zooms.at(-1)).toBe(1);
     expect(spread.style.transform).toBe('');
+    viewer.destroy();
+  });
+
+  it('sizes the paginated scroll frame as base times zoom', async () => {
+    const { viewer } = await openViewer(makeManifest(), withComic({ fit: 'width' }));
+    const viewport = host.querySelector<HTMLElement>('.comic-viewer__viewport')!;
+    const frame = host.querySelector<HTMLElement>('.comic-viewer__spread-frame')!;
+    const spread = host.querySelector<HTMLElement>('.comic-viewer__spread')!;
+    const img = spread.querySelector<HTMLImageElement>('.comic-viewer__page')!;
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 360 },
+      clientHeight: { value: 640 }
+    });
+    // Эмулируем высокую страницу 2:1 в реальном layout.
+    Object.defineProperty(spread, 'offsetHeight', {
+      get: () => (Number.parseFloat(spread.style.width) || 360) * 2
+    });
+    await vi.waitFor(() => expect(typeof img.onload).toBe('function'));
+    img.onload!(new Event('load'));
+    expect(frame.style.width).toBe('360px');
+    expect(frame.style.height).toBe('720px');
+
+    viewer.zoom.zoomOut();
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 20);
+      }
+    });
+    // Скролл-область уменьшается вместе со страницей: margin:auto может её центрировать.
+    expect(frame.style.width).toBe('288px');
+    expect(frame.style.height).toBe('576px');
+    expect(spread.style.width).toBe('360px');
+    expect(spread.style.transform).toContain('scale(0.8)');
+    viewer.destroy();
+  });
+
+  it('remeasures fit height after the full header changes the stage height', async () => {
+    const { viewer } = await openViewer(makeManifest(), withComic({ fit: 'height', header: 'compact' }));
+    const viewport = host.querySelector<HTMLElement>('.comic-viewer__viewport')!;
+    const frame = host.querySelector<HTMLElement>('.comic-viewer__spread-frame')!;
+    const img = host.querySelector<HTMLImageElement>('.comic-viewer__page')!;
+    let stageHeight = 700;
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 500 },
+      clientHeight: { get: () => stageHeight }
+    });
+    await vi.waitFor(() => expect(typeof img.onload).toBe('function'));
+    img.onload!(new Event('load'));
+    expect(frame.style.height).toBe('700px');
+
+    viewer.setPreferences({ ...DEFAULT_READER_PREFS, ...withComic({ fit: 'height', header: 'full' }) });
+    // Angular применил полную шапку: stage стал ниже на 40px до кадра перемера.
+    stageHeight = 660;
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 20);
+      }
+    });
+    expect(frame.style.height).toBe('660px');
+    viewer.destroy();
+  });
+
+  it('keeps zoom across page turns when keepZoomOnTurn is enabled', async () => {
+    const { viewer, zooms } = await openViewer(makeManifest(), withComic({ keepZoomOnTurn: true }));
+    viewer.zoom.zoomIn();
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 20);
+      }
+    });
+    expect(zooms.at(-1)).toBeCloseTo(1.25);
+
+    viewer.next();
+    // Разворот пересоздан, зум сохранился и применён заново.
+    expect(zooms.at(-1)).toBeCloseTo(1.25);
+    const spread = host.querySelector<HTMLElement>('.comic-viewer__spread')!;
+    expect(spread.style.transform).toContain('scale(1.25)');
     viewer.destroy();
   });
 

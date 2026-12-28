@@ -152,6 +152,12 @@
             >
               {{ 'reader.comic.zoomPan.enabled' | transloco }}
             </label>
+            <label nz-checkbox
+              [ngModel]="prefsService.prefs().comic.keepZoomOnTurn"
+              (ngModelChange)="prefsService.updateComic({ keepZoomOnTurn: $event })"
+            >
+              {{ 'reader.comic.keepZoomOnTurn' | transloco }}
+            </label>
           </div>
           <span class="reader__setting-hint">{{ 'reader.comic.zoomPan.hint' | transloco }}</span>
         </div>

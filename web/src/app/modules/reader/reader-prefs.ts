@@ -82,6 +82,8 @@ export interface ReaderComicPrefs {
   turnDirection: ComicReadingDirectionPref;
   /** Жесты зума и перетаскивания страницы (pinch, Ctrl+wheel, двойной тап, drag). */
   zoomPanEnabled: boolean;
+  /** Не сбрасывать зум при перелистывании (полезно для мелкого текста на телефоне). */
+  keepZoomOnTurn: boolean;
   /** Вписывание страницы (экран, ширина, высота, оригинал, своя ширина). */
   fit: ComicFitMode;
   /** Ширина страницы в % от области чтения для fit='custom'. */
@@ -221,6 +223,7 @@ export const DEFAULT_READER_COMIC: ReaderComicPrefs = {
   direction: 'auto',
   turnDirection: 'ltr',
   zoomPanEnabled: true,
+  keepZoomOnTurn: false,
   fit: 'screen',
   fitWidth: 100,
   header: 'full',
@@ -408,6 +411,7 @@ function parseComicPrefs(
     direction: enumOf(raw.direction ?? legacy.direction, COMIC_DIRECTIONS, defaults.direction),
     turnDirection: enumOf(raw.turnDirection, COMIC_DIRECTIONS, defaults.turnDirection),
     zoomPanEnabled: booleanOf(raw.zoomPanEnabled, defaults.zoomPanEnabled),
+    keepZoomOnTurn: booleanOf(raw.keepZoomOnTurn, defaults.keepZoomOnTurn),
     fit: enumOf(raw.fit ?? legacy.fit, COMIC_FITS, defaults.fit),
     fitWidth: numberOf(raw.fitWidth, COMIC_FIT_WIDTH_MIN, COMIC_FIT_WIDTH_MAX, defaults.fitWidth),
     header: enumOf(raw.header ?? legacy.header, HEADERS, defaults.header),

@@ -230,10 +230,20 @@ export class ComicGestureController {
     this.zoomValue = nextZoom;
     this.options.applyZoom(nextZoom);
     if (vp && (ox !== 0 || oy !== 0 || (cRect && cRect.width > 0))) {
-      // transform-origin: 0 0 — точка под курсором/центром щипка остаётся на месте,
-      // а scrollLeft/scrollTop сами клампятся границами прокручиваемой области.
-      vp.scrollLeft += ox + (focalX - ox) * ratio - focalX;
-      vp.scrollTop += oy + (focalY - oy) * ratio - focalY;
+      if (this.options.flow() === 'paginated' && vRect && cRect && content) {
+        // Фрейм разворота меняет auto-margin вместе с зумом. Измеряем новую
+        // геометрию и оставляем точку под фокусом неподвижной независимо от
+        // центрирования; простая формула origin 0 0 здесь даёт скачок.
+        const contentX = (focalX - ox) / previousZoom;
+        const contentY = (focalY - oy) / previousZoom;
+        const nextRect = content.getBoundingClientRect();
+        vp.scrollLeft += nextRect.left - vRect.left + contentX * nextZoom - focalX;
+        vp.scrollTop += nextRect.top - vRect.top + contentY * nextZoom - focalY;
+      } else {
+        // Вебтун: transform-origin 0 0 и spacer сохраняют прежнюю механику.
+        vp.scrollLeft += ox + (focalX - ox) * ratio - focalX;
+        vp.scrollTop += oy + (focalY - oy) * ratio - focalY;
+      }
     }
     this.options.onZoomChange(nextZoom);
     this.options.onViewChange?.();

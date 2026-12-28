@@ -75,7 +75,9 @@ export class ComicViewer implements ReaderViewer {
   private host: HTMLElement | null = null;
   private root: HTMLElement | null = null;
   private viewport: HTMLElement | null = null;
+  private spreadFrame: HTMLElement | null = null;
   private spread: HTMLElement | null = null;
+  private spreadBase: { width: number; height: number } | null = null;
   private scroller: HTMLElement | null = null;
   private spacer: HTMLElement | null = null;
   private strip: HTMLElement | null = null;
@@ -87,6 +89,7 @@ export class ComicViewer implements ReaderViewer {
   private currentPage = 0;
   private generation = 0;
   private resizeObserver: ResizeObserver | null = null;
+  private layoutFrame = 0;
   private scrollFrame = 0;
   /** Текущий зум ленты (spacer пересчитывается по нему после загрузок/ресайза). */
   private stripZoom = 1;
@@ -173,9 +176,12 @@ export class ComicViewer implements ReaderViewer {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
         if (this.comicPrefs.flow === 'scrolled') {
-          // Базовая ширина strip зависит от ширины скроллера.
           this.applyZoom(this.stripZoom);
           this.scheduleScrolledSync();
+        } else {
+          // clientWidth вьюпорта меняется при появлении скроллбара: базовая
+          // ширина разворота обязана следовать за ним, иначе появляется горизонталь.
+          this.applyZoom(this.stripZoom, true);
         }
         this.gestures?.refresh();
       });
@@ -210,6 +216,7 @@ export class ComicViewer implements ReaderViewer {
       previous.columns !== next.columns ||
       this.resolveDirection(previous) !== this.resolveDirection(next);
     const fitChanged = !previous || previous.fit !== next.fit || previous.fitWidth !== next.fitWidth;
+    const chromeChanged = !!previous && (previous.header !== next.header || previous.footer !== next.footer);
     if (layoutChanged || fitChanged) {
       this.gestures?.reset();
       this.render();
@@ -224,6 +231,11 @@ export class ComicViewer implements ReaderViewer {
       }
       this.applyFit(this.root);
       this.updatePanState();
+    }
+    if (chromeChanged) {
+      // Effect настроек может отработать до новой высоты header/footer в DOM.
+      // На следующем кадре stage уже имеет конечную высоту — перемеряем fit.
+      this.schedulePaginatedRebase();
     }
   }
 
@@ -297,6 +309,10 @@ export class ComicViewer implements ReaderViewer {
     this.generation += 1;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    if (this.layoutFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.layoutFrame);
+      this.layoutFrame = 0;
+    }
     if (this.scrollFrame && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.scrollFrame);
       this.scrollFrame = 0;
@@ -309,7 +325,9 @@ export class ComicViewer implements ReaderViewer {
     this.host?.replaceChildren();
     this.root = null;
     this.viewport = null;
+    this.spreadFrame = null;
     this.spread = null;
+    this.spreadBase = null;
     this.scroller = null;
     this.spacer = null;
     this.strip = null;
@@ -417,7 +435,7 @@ export class ComicViewer implements ReaderViewer {
     }
   }
 
-  private applyZoom(zoom: number): void {
+  private applyZoom(zoom: number, rebase = false): void {
     this.stripZoom = zoom;
     // Во время жеста зума скролл балансирует сам setZoom вокруг фокусной
     // точки — если якорь тут же «дожмёт» scrollTop к старому смещению,
@@ -445,9 +463,74 @@ export class ComicViewer implements ReaderViewer {
       }
       return;
     }
-    if (this.spread) {
-      this.spread.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
+    const viewport = this.viewport;
+    const frame = this.spreadFrame;
+    const spread = this.spread;
+    if (!viewport || !frame || !spread) {
+      return;
     }
+    if (rebase || !this.spreadBase) {
+      this.spreadBase = this.measureSpreadBase(viewport, spread);
+    }
+    const { width, height } = this.spreadBase;
+    // Transform не меняет layout-размер. Фрейм задаёт реальные границы
+    // скролла и центрируется margin:auto, а spread остаётся базового размера.
+    frame.style.width = `${width * zoom}px`;
+    frame.style.height = `${height * zoom}px`;
+    spread.style.width = `${width}px`;
+    spread.style.height = `${height}px`;
+    spread.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
+  }
+
+  private schedulePaginatedRebase(): void {
+    if (this.comicPrefs.flow !== 'paginated') {
+      return;
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      this.applyZoom(this.stripZoom, true);
+      return;
+    }
+    if (this.layoutFrame) {
+      return;
+    }
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      if (this.comicPrefs.flow === 'paginated' && this.viewport) {
+        this.applyZoom(this.stripZoom, true);
+        this.gestures?.refresh();
+      }
+    });
+  }
+
+  /** Базовый размер разворота до зума, уже с учётом реальных скроллбаров. */
+  private measureSpreadBase(viewport: HTMLElement, spread: HTMLElement): { width: number; height: number } {
+    const viewportRect = viewport.getBoundingClientRect();
+    const hostRect = this.host?.getBoundingClientRect();
+    const viewportWidth = viewport.clientWidth || viewportRect.width || hostRect?.width || 800;
+    const viewportHeight = viewport.clientHeight || viewportRect.height || hostRect?.height || 600;
+    const fit = this.comicPrefs.fit;
+    let width = viewportWidth;
+    let height = viewportHeight;
+    // Измеряем содержимое, не очищая размеры внешнего фрейма: исчезновение
+    // скроллбара на время замера иначе создаёт цикл ResizeObserver.
+    spread.style.minWidth = '0';
+    spread.style.minHeight = '0';
+    if (fit === 'width' || fit === 'custom') {
+      width = viewportWidth * (fit === 'custom' ? this.comicPrefs.fitWidth / 100 : 1);
+      spread.style.width = `${width}px`;
+      spread.style.height = 'max-content';
+      height = Math.max(viewportHeight, spread.offsetHeight);
+    } else if (fit === 'height') {
+      spread.style.width = 'max-content';
+      spread.style.height = `${height}px`;
+      width = Math.max(viewportWidth, spread.offsetWidth);
+    } else if (fit === 'original') {
+      spread.style.width = 'max-content';
+      spread.style.height = 'max-content';
+      width = Math.max(viewportWidth, spread.offsetWidth);
+      height = Math.max(viewportHeight, spread.offsetHeight);
+    }
+    return { width, height };
   }
 
   private updatePanState(): void {
@@ -462,6 +545,13 @@ export class ComicViewer implements ReaderViewer {
       return;
     }
     const generation = ++this.generation;
+    if (this.layoutFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.layoutFrame);
+      this.layoutFrame = 0;
+    }
+    this.spreadBase = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver?.observe(this.root);
     this.applyFit(this.root);
     this.unbindScroll();
     this.pageImages.clear();
@@ -504,6 +594,7 @@ export class ComicViewer implements ReaderViewer {
       this.spacer = spacer;
       this.strip = strip;
       this.viewport = null;
+      this.spreadFrame = null;
       this.spread = null;
       this.spreadLoader = null;
       this.applyZoom(1);
@@ -518,6 +609,8 @@ export class ComicViewer implements ReaderViewer {
     this.strip = null;
     const viewport = document.createElement('div');
     viewport.className = 'comic-viewer__viewport';
+    const frame = document.createElement('div');
+    frame.className = 'comic-viewer__spread-frame';
     const spread = document.createElement('div');
     spread.className = 'comic-viewer__spread';
     for (const index of this.visibleSpread()) {
@@ -526,6 +619,12 @@ export class ComicViewer implements ReaderViewer {
       img.alt = this.deps.translate('reader.comic.pageAlt', { page: index + 1 });
       img.draggable = false;
       img.dataset['page'] = String(index);
+      const page = this.manifest?.pages?.[index];
+      if (page?.width && page.height) {
+        // Пропорции известны до сети: первый расчёт fit не ждёт onload.
+        img.width = page.width;
+        img.height = page.height;
+      }
       spread.append(img);
       this.pageImages.set(index, img);
     }
@@ -534,11 +633,19 @@ export class ComicViewer implements ReaderViewer {
     loader.hidden = true;
     loader.innerHTML = '<span class="comic-viewer__spinner" aria-hidden="true"></span>';
     spread.append(loader);
-    viewport.append(spread);
+    frame.append(spread);
+    viewport.append(frame);
     this.root.append(viewport);
     this.viewport = viewport;
+    this.spreadFrame = frame;
     this.spread = spread;
     this.spreadLoader = loader;
+    this.resizeObserver?.observe(viewport);
+    // Разворот пересоздан — восстанавливаем текущий зум (keepZoomOnTurn).
+    this.applyZoom(this.stripZoom, true);
+    // Контрольный замер после Angular-кадра: header/footer могли изменить
+    // высоту stage уже после синхронного создания DOM разворота.
+    this.schedulePaginatedRebase();
     this.updatePanState();
     // Позицию сообщаем сразу при переключении страницы, не дожидаясь сети:
     // восстановление прогресса и кнопки навигации не должны зависеть от загрузки картинки.
@@ -782,7 +889,7 @@ export class ComicViewer implements ReaderViewer {
     // Порядок важен: сначала возвращаем скролл к якорю (восстановление
     // подавлено самим applyZoom), затем пересчитываем размеры spacer.
     this.restoreScrollAnchor();
-    this.applyZoom(this.stripZoom);
+    this.applyZoom(this.stripZoom, true);
     this.gestures?.refresh();
   }
 
@@ -850,7 +957,11 @@ export class ComicViewer implements ReaderViewer {
       this.cache?.prefetch(nextPage);
       return;
     }
-    this.gestures?.reset();
+    // По умолчанию зум сбрасывается к вписыванию; настройка keepZoomOnTurn
+    // оставляет его (полезно для мелкого текста на телефоне).
+    if (!this.comicPrefs.keepZoomOnTurn) {
+      this.gestures?.reset();
+    }
     this.render();
   }
 

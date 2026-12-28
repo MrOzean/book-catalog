@@ -531,7 +531,8 @@
         "enabled": "Zoom & pan gestures",
         "toggle": "Toggle zoom & pan mode",
         "hint": "Pinch, Ctrl+wheel, double-tap/click and drag to pan. Disabling resets zoom; mouse wheel and scrollbars still scroll tall pages."
-      }
+      },
+      "keepZoomOnTurn": "Keep zoom when turning pages"
     },
     "theme": {
       "title": "Theme",

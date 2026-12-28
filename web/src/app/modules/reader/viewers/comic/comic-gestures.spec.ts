@@ -146,6 +146,24 @@ describe('ComicGestureController', () => {
     expect(scrollTop).toBe(0);
   });
 
+  it('keeps the focal point when paginated auto-centering turns off above 1x', () => {
+    // При zoom < 1 узкий фрейм центрирован; при zoom > 1 он прижат к нулю
+    // и открывает горизонтальный скролл. Формула без учёта нового margin
+    // ошибочно даёт scrollLeft 500 вместо 250.
+    content.getBoundingClientRect = () => {
+      const width = 1000 * zoom;
+      const left = width < 1000 ? (1000 - width) / 2 : -scrollLeft;
+      return new DOMRect(left, -scrollTop, width, 3000 * zoom);
+    };
+    controller.zoomBy(0.5, { x: 500, y: 400 });
+    expect(zoom).toBe(0.5);
+    controller.zoomBy(3, { x: 500, y: 400 });
+    expect(zoom).toBe(1.5);
+    expect(scrollLeft).toBe(250);
+    // Базовая координата 500 после зума: 500 * 1.5 - 250 = фокус 500.
+    expect(500 * zoom - scrollLeft).toBe(500);
+  });
+
   it('zooms on double-tap and supports two-finger pinch', () => {
     pointer('pointerdown', 500, 400, 1);
     pointer('pointerup', 500, 400, 1);
