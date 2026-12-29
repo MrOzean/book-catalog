@@ -141,7 +141,7 @@ func (fake *opdsFakeStore) ListPublications(_ context.Context, query catalog.Pub
 	return catalog.PublicationPage{Items: items[start:end], Page: page, PageSize: pageSize, HasMore: hasMore}, nil
 }
 
-func (fake *opdsFakeStore) ListAuthorFacets(_ context.Context, _ uuid.UUID, offset, limit int) ([]catalog.AuthorFacet, bool, error) {
+func (fake *opdsFakeStore) ListAuthorFacets(_ context.Context, _ uuid.UUID, _ catalog.LibraryKind, offset, limit int) ([]catalog.AuthorFacet, bool, error) {
 	if offset > len(fake.authors) {
 		offset = len(fake.authors)
 	}
@@ -157,7 +157,7 @@ func (fake *opdsFakeStore) GetAuthorFacet(_ context.Context, _ uuid.UUID) (catal
 	return catalog.AuthorFacet{}, catalog.ErrAuthorNotFound
 }
 
-func (fake *opdsFakeStore) ListSeriesFacets(_ context.Context, _ uuid.UUID, offset, limit int) ([]catalog.SeriesFacet, bool, error) {
+func (fake *opdsFakeStore) ListSeriesFacets(_ context.Context, _ uuid.UUID, _ catalog.LibraryKind, offset, limit int) ([]catalog.SeriesFacet, bool, error) {
 	if offset > len(fake.series) {
 		offset = len(fake.series)
 	}
@@ -173,7 +173,7 @@ func (fake *opdsFakeStore) GetSeriesFacet(_ context.Context, _ string) (catalog.
 	return catalog.SeriesFacet{}, catalog.ErrSeriesNotFound
 }
 
-func (fake *opdsFakeStore) ListGenreFacets(_ context.Context, _ uuid.UUID, offset, limit int) ([]catalog.GenreFacet, bool, error) {
+func (fake *opdsFakeStore) ListGenreFacets(_ context.Context, _ uuid.UUID, _ catalog.LibraryKind, offset, limit int) ([]catalog.GenreFacet, bool, error) {
 	if offset > len(fake.genres) {
 		offset = len(fake.genres)
 	}

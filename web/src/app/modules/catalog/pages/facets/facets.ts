@@ -17,6 +17,7 @@ import { NzSpinComponent } from 'ng-zorro-antd/spin';
 
 import { SearchService } from '@app/api/generated/services/SearchService';
 import { DownloadManager } from '@app/services/books/download-manager.service';
+import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
@@ -209,6 +210,7 @@ export class FacetsPage {
         query: query.q || query.letter || undefined,
         match: query.q ? 'contains' : query.letter ? 'prefix' : undefined,
         libraryId: query.libraryId || undefined,
+        kind: LIBRARY_KIND_BOOKS,
         limit: LIMIT
       })
       .subscribe({

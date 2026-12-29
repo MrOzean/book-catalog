@@ -5578,6 +5578,13 @@ paths:
         in: query
         name: libraryId
         type: string
+      - description: Тип библиотеки
+        enum:
+        - books
+        - comics
+        in: query
+        name: kind
+        type: string
       - description: Максимум значений
         in: query
         maximum: 2000

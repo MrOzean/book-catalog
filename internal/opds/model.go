@@ -190,6 +190,15 @@ func (request Request) withMedium(path string) string {
 	return path + separator + "medium=" + url.QueryEscape(string(request.Medium))
 }
 
+// publicationKind возвращает тип библиотек для лент публикаций: комиксный для
+// ветки /comics, иначе books (пустой Kind не должен означать «все типы»).
+func (request Request) publicationKind() catalog.LibraryKind {
+	if request.Kind != "" {
+		return request.Kind
+	}
+	return catalog.LibraryKindBooks
+}
+
 func (request Request) comicsTitle(lang i18n.Lang) string {
 	switch request.Medium {
 	case catalog.ComicMediumComic:

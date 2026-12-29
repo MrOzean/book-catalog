@@ -692,7 +692,11 @@ type FilterValueQuery struct {
 	Search    string
 	Match     FilterValueMatch
 	LibraryID uuid.UUID
-	Limit     int
+	// Kind — опциональный фильтр по типу библиотеки ("books" или "comics").
+	Kind LibraryKind
+	// LibraryIDs заполняется сервисом из Kind (не задаётся в HTTP напрямую).
+	LibraryIDs []uuid.UUID
+	Limit      int
 }
 
 // NormalizeFilterValueQuery нормализует и валидирует запрос подсказки
@@ -711,6 +715,10 @@ func NormalizeFilterValueQuery(query *FilterValueQuery) error {
 	query.Search = strings.ToLower(strings.TrimSpace(query.Search))
 	if len(query.Search) > MaxPublicationSearch {
 		return ValidationError(fmt.Sprintf("query must be at most %d characters", MaxPublicationSearch))
+	}
+	query.Kind = LibraryKind(strings.ToLower(strings.TrimSpace(string(query.Kind))))
+	if query.Kind != "" && !query.Kind.valid() {
+		return ValidationError("kind must be \"books\" or \"comics\"")
 	}
 	if query.Match == "" {
 		query.Match = FilterValueMatchContains

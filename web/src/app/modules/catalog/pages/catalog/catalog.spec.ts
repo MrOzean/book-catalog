@@ -130,6 +130,7 @@ describe('CatalogPage cursor pagination', () => {
 
     // Страница 1 — по номеру, backend возвращает курсор продолжения.
     const first = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(first.request.url).toContain('kind=books');
     expect(first.request.url).toContain('page=1');
     expect(first.request.url).not.toContain('cursor=');
     first.flush({ items: [], page: 1, pageSize: 24, hasMore: true, nextCursor: 'cursor-page-2' });

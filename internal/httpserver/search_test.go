@@ -239,6 +239,29 @@ func TestListSearchFiltersRejectsInvalidMatch(t *testing.T) {
 	}
 }
 
+func TestListSearchFiltersKind(t *testing.T) {
+	t.Parallel()
+
+	searcher := &fakePublicationSearcher{filterValues: catalog.FilterValuePage{Items: []string{}}}
+	handler := New(testLogger(), Dependencies{Search: searcher}).Handler()
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search/filters?field=authors&kind=comics", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if searcher.filterValueQuery.Kind != catalog.LibraryKindComics {
+		t.Errorf("filter query Kind = %q, want comics", searcher.filterValueQuery.Kind)
+	}
+
+	invalid := httptest.NewRecorder()
+	handler.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/api/v1/search/filters?field=authors&kind=audio", nil))
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid kind status = %d, want %d", invalid.Code, http.StatusBadRequest)
+	}
+}
+
 func TestSearchPublicationsParsesHideDuplicates(t *testing.T) {
 	t.Parallel()
 

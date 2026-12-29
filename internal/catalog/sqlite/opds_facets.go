@@ -47,16 +47,21 @@ func (store *PublicationStore) GetPublication(ctx context.Context, id uuid.UUID)
 func (store *PublicationStore) ListAuthorFacets(
 	ctx context.Context,
 	libraryID uuid.UUID,
+	kind catalog.LibraryKind,
 	offset, limit int,
 ) ([]catalog.AuthorFacet, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("author facets limit must be positive")
 	}
 	where := availablePublicationCond
-	args := make([]any, 0, 3)
+	args := make([]any, 0, 4)
 	if libraryID != uuid.Nil {
 		where += " AND p.library_id = ?"
 		args = append(args, encodeUUID(libraryID))
+	}
+	if kind != "" {
+		where += " AND p.library_id IN (SELECT id FROM libraries WHERE kind = ?)"
+		args = append(args, string(kind))
 	}
 	args = append(args, limit+1, offset)
 	// INDEXED BY + CROSS JOIN намеренно фиксируют план: без INDEXED BY
@@ -133,16 +138,21 @@ func (store *PublicationStore) GetAuthorFacet(ctx context.Context, id uuid.UUID)
 func (store *PublicationStore) ListSeriesFacets(
 	ctx context.Context,
 	libraryID uuid.UUID,
+	kind catalog.LibraryKind,
 	offset, limit int,
 ) ([]catalog.SeriesFacet, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("series facets limit must be positive")
 	}
 	where := availablePublicationCond + " AND p.sort_series_name != ''"
-	args := make([]any, 0, 3)
+	args := make([]any, 0, 4)
 	if libraryID != uuid.Nil {
 		where += " AND p.library_id = ?"
 		args = append(args, encodeUUID(libraryID))
+	}
+	if kind != "" {
+		where += " AND p.library_id IN (SELECT id FROM libraries WHERE kind = ?)"
+		args = append(args, string(kind))
 	}
 	args = append(args, limit+1, offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `
@@ -201,16 +211,21 @@ func (store *PublicationStore) GetSeriesFacet(ctx context.Context, sortName stri
 func (store *PublicationStore) ListGenreFacets(
 	ctx context.Context,
 	libraryID uuid.UUID,
+	kind catalog.LibraryKind,
 	offset, limit int,
 ) ([]catalog.GenreFacet, bool, error) {
 	if limit < 1 {
 		return nil, false, fmt.Errorf("genre facets limit must be positive")
 	}
 	existsCond := availablePublicationCond
-	args := make([]any, 0, 3)
+	args := make([]any, 0, 4)
 	if libraryID != uuid.Nil {
 		existsCond += " AND p.library_id = ?"
 		args = append(args, encodeUUID(libraryID))
+	}
+	if kind != "" {
+		existsCond += " AND p.library_id IN (SELECT id FROM libraries WHERE kind = ?)"
+		args = append(args, string(kind))
 	}
 	args = append(args, limit+1, offset)
 	rows, err := store.db.Reader().QueryContext(ctx, `

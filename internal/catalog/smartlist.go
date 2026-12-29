@@ -127,6 +127,11 @@ func (rule SmartListRule) ToPublicationQuery() (PublicationQuery, error) {
 		if query.Kind == "" {
 			query.Kind = LibraryKindComics
 		}
+	} else if query.Kind == "" {
+		// Правило без ComicInfo-фильтров и явного kind — книжный список.
+		// Пустой Kind означал бы «все типы библиотек» и подхватывал бы комиксы
+		// и будущие типы (например, документы).
+		query.Kind = LibraryKindBooks
 	}
 	if err := NormalizePublicationQuery(&query); err != nil {
 		return PublicationQuery{}, err

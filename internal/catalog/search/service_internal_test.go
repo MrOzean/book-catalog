@@ -491,3 +491,107 @@ func TestListFilterValuesUsesAndInvalidatesCache(t *testing.T) {
 		t.Errorf("filter values after sync = %v, want %v", third.Items, first.Items)
 	}
 }
+
+func TestListFilterValuesByLibraryKind(t *testing.T) {
+	t.Parallel()
+
+	engine, err := Open(filepath.Join(t.TempDir(), "kind.bleve"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer engine.Close()
+
+	bookLibID := uuid.Must(uuid.NewV7())
+	comicLibID := uuid.Must(uuid.NewV7())
+	ctx := context.Background()
+	bookPub := testPublication(bookLibID, "Возвышение Хоруса", "Дэн Абнетт", "ru", "fb2", time.Now().UTC())
+	comicPub := testPublication(comicLibID, "Batman", "Tom King", "en", "cbz", time.Now().UTC())
+	for libID, pub := range map[uuid.UUID]catalog.Publication{bookLibID: bookPub, comicLibID: comicPub} {
+		if err := engine.BeginLibrarySync(ctx, libID); err != nil {
+			t.Fatalf("BeginLibrarySync: %v", err)
+		}
+		if err := engine.IndexPublication(pub); err != nil {
+			_ = engine.EndLibrarySync()
+			t.Fatalf("index publication: %v", err)
+		}
+		if err := engine.EndLibrarySync(); err != nil {
+			t.Fatalf("EndLibrarySync: %v", err)
+		}
+	}
+
+	libraries := &fakeLibraryRepository{libraries: []catalog.Library{
+		{ID: bookLibID, Name: "Books", Kind: catalog.LibraryKindBooks},
+		{ID: comicLibID, Name: "Comics", Kind: catalog.LibraryKindComics},
+	}}
+	service := NewService(engine, &fakePublicationRepository{}, libraries)
+
+	books, err := service.ListFilterValues(ctx, catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, Kind: catalog.LibraryKindBooks, Limit: 10})
+	if err != nil {
+		t.Fatalf("ListFilterValues(books) error = %v", err)
+	}
+	if len(books.Items) != 1 || books.Items[0] != "Дэн Абнетт" {
+		t.Errorf("books authors = %v, want только Дэн Абнетт", books.Items)
+	}
+
+	comics, err := service.ListFilterValues(ctx, catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, Kind: catalog.LibraryKindComics, Limit: 10})
+	if err != nil {
+		t.Fatalf("ListFilterValues(comics) error = %v", err)
+	}
+	if len(comics.Items) != 1 || comics.Items[0] != "Tom King" {
+		t.Errorf("comics authors = %v, want только Tom King", comics.Items)
+	}
+
+	// Повторный запрос к books не должен попасть в кэш comics (разный kind в ключе).
+	cachedBooks, err := service.ListFilterValues(ctx, catalog.FilterValueQuery{Field: catalog.FilterValueAuthors, Kind: catalog.LibraryKindBooks, Limit: 10})
+	if err != nil || len(cachedBooks.Items) != 1 || cachedBooks.Items[0] != "Дэн Абнетт" {
+		t.Errorf("cached books authors = %v (err=%v), want Дэн Абнетт", cachedBooks.Items, err)
+	}
+
+	// Скоуп чужой библиотеки с указанным kind даёт пустой список без обращения к Bleve.
+	mismatch, err := service.ListFilterValues(ctx, catalog.FilterValueQuery{
+		Field: catalog.FilterValueAuthors, Kind: catalog.LibraryKindComics, LibraryID: bookLibID, Limit: 10,
+	})
+	if err != nil || len(mismatch.Items) != 0 {
+		t.Errorf("mismatched library/kind items = %v (err=%v), want пусто", mismatch.Items, err)
+	}
+}
+
+func TestSearchScopesQueryToLibraryKind(t *testing.T) {
+	t.Parallel()
+
+	bookA := uuid.Must(uuid.NewV7())
+	bookB := uuid.Must(uuid.NewV7())
+	comicLib := uuid.Must(uuid.NewV7())
+	libraries := &fakeLibraryRepository{libraries: []catalog.Library{
+		{ID: bookA, Kind: catalog.LibraryKindBooks},
+		{ID: bookB, Kind: catalog.LibraryKindBooks},
+		{ID: comicLib, Kind: catalog.LibraryKindComics},
+	}}
+	repo := &fakePublicationRepository{page: catalog.PublicationPage{Items: []catalog.Publication{}, PageSize: 24}}
+	service := NewService(nil, repo, libraries)
+	ctx := context.Background()
+
+	// Без явного libraryId kind=books подставляет все книжные библиотеки и не пускает комиксную.
+	if _, err := service.Search(ctx, catalog.PublicationQuery{Kind: catalog.LibraryKindBooks, PageSize: 24}); err != nil {
+		t.Fatalf("Search(books) error = %v", err)
+	}
+	got := map[uuid.UUID]bool{}
+	for _, id := range repo.lastListQuery.LibraryIDs {
+		got[id] = true
+	}
+	if len(got) != 2 || !got[bookA] || !got[bookB] {
+		t.Errorf("LibraryIDs = %v, want ровно bookA и bookB", repo.lastListQuery.LibraryIDs)
+	}
+
+	// Явно выбранная комиксная библиотека при kind=books пересекается в пустой результат без запроса к SQLite.
+	callsBefore := repo.listCalls
+	empty, err := service.Search(ctx, catalog.PublicationQuery{
+		Kind: catalog.LibraryKindBooks, LibraryIDs: []uuid.UUID{comicLib}, PageSize: 24,
+	})
+	if err != nil {
+		t.Fatalf("Search(books, comic library) error = %v", err)
+	}
+	if len(empty.Items) != 0 || repo.listCalls != callsBefore {
+		t.Errorf("empty = %+v, listCalls delta = %d, want 0 вызовов SQLite", empty.Items, repo.listCalls-callsBefore)
+	}
+}

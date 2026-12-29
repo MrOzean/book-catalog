@@ -64,7 +64,7 @@ api/generated/               — swagger-gen клиенты. НЕ РЕДАКТИ
 - `npm run build` перезаписывает `internal/webui/dist` — после него Go-бинарник нужно пересобрать, а запущенный dev-инстанс (`go run`) отдаёт СТАРЫЙ встроенный UI до перезапуска. Осторожно: `go run` плодит процессы — перед проверкой в браузере убеждаться, что порт 8080 не держит старый инстанс.
 - Бюджеты бандла в `angular.json` подняты под zorro css (~1.5MB warning / 3MB error initial).
 - Пагинация: API отдаёт только `hasMore` без total — `total` для nz-pagination имитируется в `pages/catalog` (см. комментарий в коде).
-- Каталог всегда ходит через `/api/v1/search/publications` (backend сам отдаёт browse-запросы в SQLite). `/api/v1/libraries/publications` — админский endpoint, из UI каталога не использовать.
+- Каталог всегда ходит через `/api/v1/search/publications` (backend сам отдаёт browse-запросы в SQLite) и обязательно с `kind: LIBRARY_KIND_BOOKS` (`catalogSearchParams`): без `kind` API отдаёт и выпуски комиксов (во время их импорта — сразу чанками в SQLite). `/api/v1/libraries/publications` — админский endpoint, из UI каталога не использовать.
 - Обложки: рендерятся только через `bc-cover` — голый `<img src>` не используем, т.к. браузер не отменяет такие запросы при уходе со страницы. `bc-cover` грузит blob через HttpClient (отписка отменяет запрос), по умолчанию ждёт видимости (IntersectionObserver, замена `loading="lazy"`; `eager` — грузить сразу). `/api/v1/publications/cover` отвечает **204 без тела**, если обложки нет — пустой blob трактуется как «нет обложки», показывается проецируемый плейсхолдер. В тестах jsdom не имеет IntersectionObserver и URL.createObjectURL — стабы см. в `cover.spec.ts`.
 
 ## Грабли (накопано на практике, проверять при правках UI)

@@ -116,9 +116,10 @@ services/                    — публичные сервисы прилож�
                                (каталог мержит патч в URL, умные списки — в форму);
                                publication-facet-values.ts — кэш библиотек/языков/жанров
                                (/libraries, /search/filters) для контролов каталога и
-                               умных списков; библиотеки кэшируются отдельно на kind
-                               (каталог/списки — 'books', комиксы — 'comics',
-                               фильтрация серверная через ?kind=); language-names.ts —
+                               умных списков; библиотеки и фасетки языков/жанров
+                               кэшируются отдельно на kind (каталог/списки — 'books',
+                               комиксы — 'comics', фильтрация серверная через ?kind=);
+                               language-names.ts —
                                человеческие названия языков (Intl.DisplayNames + компактный фолбэк)
   genres/                    — genre-dictionary + genre-tree: справочник жанров с backend
                                (`GET /api/v1/genres`, genres.sqlite поверх канонического JSON,

@@ -72,6 +72,7 @@ type Service struct {
 // библиотекой, поисковой подстрокой, режимом сопоставления и лимитом.
 type filterCacheKey struct {
 	libraryID uuid.UUID
+	kind      catalog.LibraryKind
 	field     catalog.FilterValueField
 	search    string
 	match     catalog.FilterValueMatch
@@ -545,6 +546,7 @@ func (service *Service) ListFilterValues(
 
 	key := filterCacheKey{
 		libraryID: query.LibraryID,
+		kind:      query.Kind,
 		field:     query.Field,
 		search:    query.Search,
 		match:     query.Match,
@@ -552,11 +554,34 @@ func (service *Service) ListFilterValues(
 	}
 	if page, ok := service.lookupFilterCache(key); ok {
 		logger().DebugContext(ctx, "filter values cache hit",
-			"field", string(query.Field), "library_id", query.LibraryID)
+			"field", string(query.Field), "library_id", query.LibraryID, "kind", string(query.Kind))
 		return page, nil
 	}
 	logger().DebugContext(ctx, "filter values cache miss",
-		"field", string(query.Field), "library_id", query.LibraryID)
+		"field", string(query.Field), "library_id", query.LibraryID, "kind", string(query.Kind))
+
+	if query.Kind != "" {
+		if service.libraries == nil {
+			return catalog.FilterValuePage{Items: []string{}}, nil
+		}
+		libraries, err := service.libraries.List(ctx)
+		if err != nil {
+			return catalog.FilterValuePage{}, fmt.Errorf("list libraries for kind filter: %w", err)
+		}
+		ids := make([]uuid.UUID, 0, len(libraries))
+		for _, library := range libraries {
+			if library.Kind == query.Kind && (query.LibraryID == uuid.Nil || library.ID == query.LibraryID) {
+				ids = append(ids, library.ID)
+			}
+		}
+		if len(ids) == 0 {
+			page := catalog.FilterValuePage{Items: []string{}}
+			service.storeFilterCache(key, page)
+			return page, nil
+		}
+		query.LibraryIDs = ids
+		query.LibraryID = uuid.Nil
+	}
 
 	page, err := service.engine.FilterValues(ctx, query)
 	if err != nil {

@@ -5182,6 +5182,16 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "books",
+                            "comics"
+                        ],
+                        "type": "string",
+                        "description": "Тип библиотеки",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
                         "maximum": 2000,
                         "minimum": 1,
                         "type": "integer",

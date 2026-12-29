@@ -17,7 +17,7 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import type { catalog_Publication } from '@app/api/generated/models/catalog_Publication';
 import { AuthStore } from '@app/services/auth/auth-store';
 import { DownloadManager } from '@app/services/books/download-manager.service';
-import { LIBRARY_KIND_COMICS } from '@app/services/library-kind';
+import { LIBRARY_KIND_BOOKS, LIBRARY_KIND_COMICS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { ReadingRow, ReadingCacheService } from '@app/services/reading/reading-cache.service';
 import { ReadingStateService } from '@app/services/reading/reading.service';
@@ -233,6 +233,7 @@ export class HomePage {
     this.recentError.set(false);
     this.searchService
       .getApiV1SearchPublications({
+        kind: LIBRARY_KIND_BOOKS,
         page: 1,
         pageSize: RECENT_PAGE_SIZE,
         sort: 'createdAt',

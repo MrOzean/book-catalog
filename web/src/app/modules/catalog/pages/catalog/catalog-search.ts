@@ -1,4 +1,5 @@
 import type { SearchService } from '@app/api/generated/services/SearchService';
+import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
 import { CatalogQuery } from '../../catalog-query';
 
 export const CATALOG_PAGE_SIZE = 24;
@@ -16,6 +17,9 @@ export function catalogSearchParams(
 ): CatalogSearchParams {
   const list = (values: string[]): string[] | undefined => (values.length ? values : undefined);
   return {
+    // Только книжные библиотеки: иначе выпуски комиксов из общей таблицы
+    // publications (в т.ч. чанки во время импорта) попадают в каталог книг.
+    kind: LIBRARY_KIND_BOOKS,
     libraryId: list(query.libraryIds),
     // page и cursor несовместимы: с известным курсором номер страницы не отправляем.
     page: cursor ? undefined : pageNumber,

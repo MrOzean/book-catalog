@@ -46,29 +46,35 @@ export class PublicationFacetValues {
   }
 
   /** Коды языков каталога в порядке популярности (backend сортирует по числу книг). */
-  languages(libraryId: string): Promise<string[]> {
-    return this.values('languages', libraryId, 100);
+  languages(libraryId: string, kind: LibraryKind = LIBRARY_KIND_BOOKS): Promise<string[]> {
+    return this.values('languages', libraryId, 100, kind);
   }
 
   /**
    * Коды жанров каталога. UI фоном выкачивает полный список и отсекает
    * из справочного дерева жанры, которых в библиотеке нет.
    */
-  genreCodes(libraryId: string): Promise<string[]> {
-    return this.values('genres', libraryId, 1000);
+  genreCodes(libraryId: string, kind: LibraryKind = LIBRARY_KIND_BOOKS): Promise<string[]> {
+    return this.values('genres', libraryId, 1000, kind);
   }
 
-  private values(field: 'languages' | 'genres', libraryId: string, limit: number): Promise<string[]> {
+  private values(
+    field: 'languages' | 'genres',
+    libraryId: string,
+    limit: number,
+    kind: LibraryKind
+  ): Promise<string[]> {
     if (!this.network.online()) {
       return Promise.resolve([]);
     }
-    const key = `${field}:${libraryId || '*'}`;
+    const key = `${kind}:${field}:${libraryId || '*'}`;
     let pending = this.cache.get(key);
     if (!pending) {
       pending = firstValueFrom(
         this.searchService.getApiV1SearchFilters({
           field,
           libraryId: libraryId || undefined,
+          kind,
           limit
         })
       )

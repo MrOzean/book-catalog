@@ -1292,6 +1292,7 @@ func (s *Server) handleMaintenanceStatus(w http.ResponseWriter, r *http.Request)
 //	@Param			query		query		string	false	"Строка поиска значения"	maxlength(500)
 //	@Param			match		query		string	false	"Режим сопоставления: contains — подстрока (по умолчанию), prefix — значения, у которых со строки начинается любое слово"	Enums(contains,prefix)
 //	@Param			libraryId	query		string	false	"UUID библиотеки"
+//	@Param			kind		query		string	false	"Тип библиотеки"	Enums(books,comics)
 //	@Param			limit		query		int		false	"Максимум значений"	minimum(1)	maximum(2000)
 //	@Success		200			{object}	catalog.FilterValuePage
 //	@Failure		400			{object}	ErrorResponse
@@ -1303,6 +1304,7 @@ func (s *Server) handleListSearchFilters(w http.ResponseWriter, r *http.Request)
 		Field:  catalog.FilterValueField(queryValues.Get("field")),
 		Search: queryValues.Get("query"),
 		Match:  catalog.FilterValueMatch(queryValues.Get("match")),
+		Kind:   catalog.LibraryKind(queryValues.Get("kind")),
 	}
 	if query.Field == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "field is required"})

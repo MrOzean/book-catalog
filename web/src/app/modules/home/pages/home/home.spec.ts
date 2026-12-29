@@ -68,7 +68,9 @@ describe('HomePage', () => {
   async function flushBase(): Promise<void> {
     await tick();
     http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({ items: [] });
-    http.expectOne((r) => r.url.startsWith('/api/v1/search/publications')).flush({ items: [], hasMore: false });
+    const recent = http.expectOne((r) => r.url.startsWith('/api/v1/search/publications'));
+    expect(recent.request.url).toContain('kind=books');
+    recent.flush({ items: [], hasMore: false });
     await tick();
   }
 

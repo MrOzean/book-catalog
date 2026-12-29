@@ -9,6 +9,7 @@ import { NzOptionComponent, NzSelectComponent } from 'ng-zorro-antd/select';
 
 import { ComicsService } from '@app/api/generated/services/ComicsService';
 import { SearchService } from '@app/api/generated/services/SearchService';
+import { LIBRARY_KIND_BOOKS } from '@app/services/library-kind';
 import { NetworkStatus } from '@app/services/network-status.service';
 import { Select } from '@app/ui/select/select';
 
@@ -146,6 +147,7 @@ export class SuggestInput {
                   field: field as BookSuggestField,
                   query: query || undefined,
                   libraryId: this.libraryId() || undefined,
+                  kind: LIBRARY_KIND_BOOKS,
                   limit: this.limit()
                 });
           return request.pipe(catchError(() => of(null)));

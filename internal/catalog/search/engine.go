@@ -1625,7 +1625,7 @@ func (engine *Engine) FilterValues(
 	if isComicFilterValueField(filterQuery.Field) && !hasComicInfo {
 		return catalog.FilterValuePage{}, ErrIndexSchemaMismatchComic
 	}
-	if filterQuery.LibraryID == uuid.Nil {
+	if filterQuery.LibraryID == uuid.Nil && len(filterQuery.LibraryIDs) == 0 {
 		return engine.filterValuesFromDictionary(filterQuery, field)
 	}
 	return engine.filterValuesFromFacet(ctx, filterQuery, field)
@@ -1757,7 +1757,18 @@ func (engine *Engine) filterValuesFromFacet(
 	matchField := filterMatchFields[filterQuery.Field]
 
 	must := make([]query.Query, 0, 2)
-	must = append(must, termFilter("libraryId", filterQuery.LibraryID.String()))
+	switch {
+	case len(filterQuery.LibraryIDs) > 0:
+		libraryQueries := make([]query.Query, 0, len(filterQuery.LibraryIDs))
+		for _, libraryID := range filterQuery.LibraryIDs {
+			libraryQueries = append(libraryQueries, termFilter("libraryId", libraryID.String()))
+		}
+		must = append(must, query.NewDisjunctionQuery(libraryQueries))
+	case filterQuery.LibraryID != uuid.Nil:
+		must = append(must, termFilter("libraryId", filterQuery.LibraryID.String()))
+	default:
+		must = append(must, bleve.NewMatchAllQuery())
+	}
 	if filterQuery.Search != "" {
 		value := sanitizeWildcardValue(filterQuery.Search)
 		if filterQuery.Match == catalog.FilterValueMatchPrefix {

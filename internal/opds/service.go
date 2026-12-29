@@ -94,11 +94,11 @@ type PublicationStore interface {
 	GetPublication(ctx context.Context, id uuid.UUID) (catalog.Publication, error)
 	ListPublications(ctx context.Context, query catalog.PublicationQuery) (catalog.PublicationPage, error)
 	ListPublicationsByIDs(ctx context.Context, ids []uuid.UUID) ([]catalog.Publication, error)
-	ListAuthorFacets(ctx context.Context, libraryID uuid.UUID, offset, limit int) ([]catalog.AuthorFacet, bool, error)
+	ListAuthorFacets(ctx context.Context, libraryID uuid.UUID, kind catalog.LibraryKind, offset, limit int) ([]catalog.AuthorFacet, bool, error)
 	GetAuthorFacet(ctx context.Context, id uuid.UUID) (catalog.AuthorFacet, error)
-	ListSeriesFacets(ctx context.Context, libraryID uuid.UUID, offset, limit int) ([]catalog.SeriesFacet, bool, error)
+	ListSeriesFacets(ctx context.Context, libraryID uuid.UUID, kind catalog.LibraryKind, offset, limit int) ([]catalog.SeriesFacet, bool, error)
 	GetSeriesFacet(ctx context.Context, sortName string) (catalog.SeriesFacet, error)
-	ListGenreFacets(ctx context.Context, libraryID uuid.UUID, offset, limit int) ([]catalog.GenreFacet, bool, error)
+	ListGenreFacets(ctx context.Context, libraryID uuid.UUID, kind catalog.LibraryKind, offset, limit int) ([]catalog.GenreFacet, bool, error)
 }
 
 // Searcher — полнотекстовый поиск каталога.
@@ -564,6 +564,9 @@ func (s *Service) LibraryFeed(ctx context.Context, libraryID uuid.UUID, request 
 	}
 	facetSort := effectiveSort(sort, "title")
 	query := catalog.PublicationQuery{
+		// Лента конкретной библиотеки ограничена её типом (комиксная библиотека
+		// по прямой ссылке продолжает отдавать выпуски комиксов).
+		Kind:         library.Kind,
 		LibraryIDs:   []uuid.UUID{libraryID},
 		Availability: "available",
 		Page:         page,
@@ -745,7 +748,7 @@ func (s *Service) NewFeed(ctx context.Context, request Request) (Feed, error) {
 	}
 	facetSort := effectiveSort(sort, "new")
 	query := catalog.PublicationQuery{
-		Kind:         request.Kind,
+		Kind:         request.publicationKind(),
 		Availability: "available",
 		Page:         page,
 		PageSize:     pageSize,
@@ -796,7 +799,7 @@ func (s *Service) TitlesFeed(ctx context.Context, request Request) (Feed, error)
 	}
 	facetSort := effectiveSort(sort, "title")
 	query := catalog.PublicationQuery{
-		Kind:         request.Kind,
+		Kind:         request.publicationKind(),
 		Availability: "available",
 		Page:         page,
 		PageSize:     pageSize,
@@ -841,7 +844,7 @@ func (s *Service) Authors(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	items, hasMore, err := s.publications.ListAuthorFacets(ctx, uuid.Nil, (page-1)*pageSize, pageSize)
+	items, hasMore, err := s.publications.ListAuthorFacets(ctx, uuid.Nil, request.publicationKind(), (page-1)*pageSize, pageSize)
 	if err != nil {
 		return Feed{}, err
 	}
@@ -883,6 +886,7 @@ func (s *Service) AuthorFeed(ctx context.Context, authorID uuid.UUID, request Re
 	}
 	facetSort := effectiveSort(sort, "title")
 	query := catalog.PublicationQuery{
+		Kind:         request.publicationKind(),
 		Authors:      []string{author.SortName},
 		Availability: "available",
 		Page:         page,
@@ -933,7 +937,7 @@ func (s *Service) Series(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	items, hasMore, err := s.publications.ListSeriesFacets(ctx, uuid.Nil, (page-1)*pageSize, pageSize)
+	items, hasMore, err := s.publications.ListSeriesFacets(ctx, uuid.Nil, request.publicationKind(), (page-1)*pageSize, pageSize)
 	if err != nil {
 		return Feed{}, err
 	}
@@ -979,6 +983,7 @@ func (s *Service) SeriesFeed(ctx context.Context, seriesKey string, request Requ
 	}
 	facetSort := effectiveSort(sort, "title")
 	query := catalog.PublicationQuery{
+		Kind:         request.publicationKind(),
 		Series:       []string{series.SortName},
 		Availability: "available",
 		Page:         page,
@@ -1056,7 +1061,7 @@ func (s *Service) Genres(ctx context.Context, request Request) (Feed, error) {
 	if err != nil {
 		return Feed{}, err
 	}
-	items, hasMore, err := s.publications.ListGenreFacets(ctx, uuid.Nil, (page-1)*pageSize, pageSize)
+	items, hasMore, err := s.publications.ListGenreFacets(ctx, uuid.Nil, request.publicationKind(), (page-1)*pageSize, pageSize)
 	if err != nil {
 		return Feed{}, err
 	}
@@ -1106,6 +1111,7 @@ func (s *Service) GenreFeed(ctx context.Context, genreID string, request Request
 	}
 	facetSort := effectiveSort(sort, "title")
 	query := catalog.PublicationQuery{
+		Kind:         request.publicationKind(),
 		Genres:       []string{genreID},
 		Availability: "available",
 		Page:         page,
@@ -1171,6 +1177,7 @@ func (s *Service) Search(ctx context.Context, searchQuery SearchQuery, request R
 		return feed, nil
 	}
 	query := catalog.PublicationQuery{
+		Kind:              request.publicationKind(),
 		Search:            searchQuery.Q,
 		SearchTitle:       searchQuery.Title,
 		SearchAuthor:      searchQuery.Author,

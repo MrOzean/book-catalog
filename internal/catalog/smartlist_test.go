@@ -100,6 +100,29 @@ func TestSmartListRuleComicFilterDefaultsKind(t *testing.T) {
 	}
 }
 
+func TestSmartListRuleDefaultsToBooksKind(t *testing.T) {
+	t.Parallel()
+
+	// Правило без kind и без ComicInfo-фильтров ограничивается книжными библиотеками.
+	query, err := catalog.ParseSmartListRule(json.RawMessage(`{"query":"космос","format":["fb2"]}`))
+	if err != nil {
+		t.Fatalf("ParseSmartListRule() error = %v", err)
+	}
+	if query.Kind != catalog.LibraryKindBooks {
+		t.Fatalf("Kind = %q, want default books", query.Kind)
+	}
+	// Канонизация фиксирует kind=books явно, чтобы старые правила не расползались.
+	if canonical := catalog.SmartListRuleFromQuery(query); canonical.Kind != catalog.LibraryKindBooks {
+		t.Fatalf("canonical Kind = %q, want books", canonical.Kind)
+	}
+
+	// Явный kind=comics без фильтров ComicInfo сохраняется.
+	comics, err := catalog.ParseSmartListRule(json.RawMessage(`{"kind":"comics","format":["cbz"]}`))
+	if err != nil || comics.Kind != catalog.LibraryKindComics {
+		t.Fatalf("Kind = %q (err=%v), want comics", comics.Kind, err)
+	}
+}
+
 func TestSmartListRuleRejectsInvalidKindAndMedium(t *testing.T) {
 	t.Parallel()
 

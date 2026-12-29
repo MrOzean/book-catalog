@@ -233,8 +233,9 @@ export class SmartListsPanel {
         return;
       }
       const libraryId = this.facetLibraryId();
+      const kind = this.formRuleKind() === LIBRARY_KIND_COMICS ? LIBRARY_KIND_COMICS : LIBRARY_KIND_BOOKS;
       const request = ++this.languageRequest;
-      void this.facetValues.languages(libraryId).then((codes) => {
+      void this.facetValues.languages(libraryId, kind).then((codes) => {
         if (request === this.languageRequest) {
           this.languageCodes.set(codes);
         }

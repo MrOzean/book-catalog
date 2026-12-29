@@ -21,6 +21,7 @@ describe('catalogSearchParams', () => {
 
     const params = catalogSearchParams(query, 3, 'cursor-3');
     expect(params).toMatchObject({
+      kind: 'books',
       page: undefined,
       cursor: 'cursor-3',
       pageSize: CATALOG_PAGE_SIZE,
