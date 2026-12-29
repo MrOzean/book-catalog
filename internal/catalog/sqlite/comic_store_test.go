@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -166,6 +167,82 @@ func TestComicImportPreservesSeriesAndPublicationIdentity(t *testing.T) {
 		publishers[1].Name != "Marvel" || publishers[1].SeriesCount != 1 {
 		t.Fatalf("publishers = %+v, want DC (2 series, cover) + Marvel (1 series)", publishers)
 	}
+}
+
+func TestMangaImportOrdersVolumelessVolXXAfterNumberedVolumes(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(t.TempDir()+"/catalog.sqlite", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := storage.MigrateCatalog(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	relPaths := []string{
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch168 (213) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol01/Onepunchman_Vol01_Ch01 (1) [Уроборос].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch167 (212) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol33/Onepunchman_Vol33_Ch166 (211) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol01/Onepunchman_Vol01_Ch01.5 (Extra) [Extra] [Уроборос].zip",
+	}
+	for _, rel := range relPaths {
+		writeTestComicArchive(t, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+
+	libraryStore := NewLibraryStore(db)
+	pubStore := NewPublicationStore(db)
+	pubStore.SetImportChunkSize(2)
+	lib := catalog.Library{
+		ID:            uuid.Must(uuid.NewV7()),
+		Name:          "Manga",
+		Kind:          catalog.LibraryKindComics,
+		SourceType:    catalog.SourceTypeFolder,
+		RootPath:      root,
+		ParserProfile: catalog.ParserProfileManga,
+		Enabled:       true,
+	}
+	if err := libraryStore.Create(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	importer := importing.NewService(libraryStore, pubStore, importing.OSFolderScanner{}, comics.Scanner{States: pubStore}, nil)
+	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: lib.ID}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	assertOrder := func(stage string) {
+		t.Helper()
+		seriesPage, err := pubStore.ListComicSeries(ctx, catalog.ComicSeriesQuery{LibraryIDs: []uuid.UUID{lib.ID}})
+		if err != nil || len(seriesPage.Items) != 1 {
+			t.Fatalf("%s: series = %+v, err = %v", stage, seriesPage.Items, err)
+		}
+		series := seriesPage.Items[0]
+		issues, err := pubStore.ListComicSeriesIssues(ctx, series.ID)
+		if err != nil || len(issues) != 5 {
+			t.Fatalf("%s: issues = %d, err = %v", stage, len(issues), err)
+		}
+		got := make([]string, len(issues))
+		for i, issue := range issues {
+			got[i] = issue.SeriesNumber
+		}
+		want := []string{"1", "166", "167", "168", "1.5"}
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("%s: reading order = %v, want %v", stage, got, want)
+		}
+		if series.CoverFileID == nil || issues[0].File == nil || *series.CoverFileID != issues[0].File.ID {
+			t.Fatalf("%s: series coverFileId = %v, want file of first chapter %s", stage, series.CoverFileID, issues[0].File.ID)
+		}
+	}
+
+	assertOrder("first import")
+	// Повторный импорт без изменений файлов (переиспользование индекса архивов)
+	// тоже обязан пересчитать sort_key и сохранить порядок чтения.
+	if _, err := importer.ImportLibrary(ctx, catalog.ImportLibraryRequest{LibraryID: lib.ID}); err != nil {
+		t.Fatalf("second import: %v", err)
+	}
+	assertOrder("second import")
 }
 
 func writeTestComicArchive(t *testing.T, path string) {

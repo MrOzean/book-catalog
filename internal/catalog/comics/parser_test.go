@@ -3,6 +3,7 @@ package comics
 import (
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -240,6 +241,35 @@ func TestParseFileSubtitleVariants(t *testing.T) {
 		if got.Version != tc.version {
 			t.Errorf("Version for %q = %d, want %d", tc.path, got.Version, tc.version)
 		}
+	}
+}
+
+func TestBuildSortKeyOrdersVolumelessChaptersAfterVolumes(t *testing.T) {
+	paths := []string{
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch168 (213) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol01/Onepunchman_Vol01_Ch01 (1) [Уроборос].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch167 (212) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol33/Onepunchman_Vol33_Ch166 (211) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_VolXX/Onepunchman_VolXX_Ch167 (212) (v1) [Japit Comics].zip",
+		"Onepunchman/Onepunchman_Vol01/Onepunchman_Vol01_Ch01.5 (Extra) [Extra] [Уроборос].zip",
+	}
+	matches := make([]FileMatch, len(paths))
+	for i, p := range paths {
+		matches[i] = ParseFile(catalog.ParserProfileManga, p, nil)
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		return BuildSortKey(matches[i]) < BuildSortKey(matches[j])
+	})
+	got := make([]string, len(matches))
+	for i, m := range matches {
+		got[i] = m.Number + "v" + strconv.Itoa(m.Version)
+	}
+	want := []string{"1v0", "166v0", "167v0", "167v1", "168v0", "1.5v0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reading order = %v, want %v", got, want)
+	}
+	if matches[len(matches)-1].IsSpecial == false {
+		t.Fatalf("expected [Extra] to be special and last, got %+v", matches[len(matches)-1])
 	}
 }
 
