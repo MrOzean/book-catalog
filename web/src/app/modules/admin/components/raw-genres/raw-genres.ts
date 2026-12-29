@@ -22,7 +22,7 @@ import { NetworkStatus } from '@app/services/network-status.service';
 import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/view-state.service';
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { DataTable } from '@app/ui/data-table/data-table';
-import { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
+import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -80,6 +80,7 @@ const EMPTY_FILTERS: RawGenreFilters = { search: '', libraryId: '', page: 1 };
     NzOptionComponent,
     NzSelectComponent,
     DataTable,
+    FilterChips,
     FilterDrawer,
     Input,
     Select,

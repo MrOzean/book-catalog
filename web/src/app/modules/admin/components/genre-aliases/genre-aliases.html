@@ -25,8 +25,6 @@
 
       <bc-filter-drawer
         [activeCount]="chips().length"
-        [chips]="chips()"
-        (chipRemove)="removeFilter($event)"
         (opened)="syncDraft()"
         (apply)="applyFilters()"
         (reset)="resetFilters()"
@@ -80,6 +78,16 @@
         </bc-select>
       </bc-filter-drawer>
     </div>
+
+    @if (chips().length > 0) {
+      <div dataTableFilters>
+        <bc-filter-chips
+          [items]="chips()"
+          [attr.aria-label]="'common.filtersAria' | transloco"
+          (removed)="removeFilter($event)"
+        />
+      </div>
+    }
 
     <ng-template #head>
       <tr>

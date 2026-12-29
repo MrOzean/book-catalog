@@ -199,45 +199,51 @@
 
           @if (readingEnabled()) {
             <div class="publication__reading">
-              <h2>{{ 'reading.title' | transloco }}</h2>
-              <div class="publication__reading-row">
-                <bc-radio-group
-                  [options]="[
-                    { value: 'want', label: 'reading.status.want' | transloco },
-                    { value: 'reading', label: 'reading.status.reading' | transloco },
-                    { value: 'done', label: 'reading.status.done' | transloco }
-                  ]"
-                  [ngModel]="status()"
-                  (ngModelChange)="setStatus($event)"
-                  [disabled]="statusSaving()"
-                />
-                @if (status() !== 'none') {
-                  <button
-                    nz-button
-                    nzType="text"
-                    [nzTooltipTitle]="'reading.status.clear' | transloco"
-                    nz-tooltip
-                    (click)="setStatus('none')"
-                  >
-                    <span nz-icon nzType="close"></span>
-                  </button>
-                }
-                @if (progressPercent(); as percent) {
-                  <span class="publication__reading-progress">
-                    {{ 'reading.progress' | transloco: { percent } }}
-                  </span>
-                }
+              <div class="publication__reading-status">
+                <h2>{{ 'reading.title' | transloco }}</h2>
+                <div class="publication__reading-row">
+                  <bc-radio-group
+                    [options]="[
+                      { value: 'want', label: 'reading.status.want' | transloco },
+                      { value: 'reading', label: 'reading.status.reading' | transloco },
+                      { value: 'done', label: 'reading.status.done' | transloco }
+                    ]"
+                    [ngModel]="status()"
+                    (ngModelChange)="setStatus($event)"
+                    [disabled]="statusSaving()"
+                  />
+                  @if (status() !== 'none') {
+                    <button
+                      nz-button
+                      nzType="text"
+                      [nzTooltipTitle]="'reading.status.clear' | transloco"
+                      nz-tooltip
+                      (click)="setStatus('none')"
+                    >
+                      <span nz-icon nzType="close"></span>
+                    </button>
+                  }
+                  @if (progressPercent(); as percent) {
+                    <span class="publication__reading-progress">
+                      {{ 'reading.progress' | transloco: { percent } }}
+                    </span>
+                  }
+                </div>
               </div>
               <div class="publication__shelves">
                 <h2>{{ 'reading.personalShelves.title' | transloco }}</h2>
-                @for (shelf of shelves(); track shelf.id) {
-                  <label
-                    nz-checkbox
-                    [ngModel]="shelfMembership().has(shelf.id)"
-                    (ngModelChange)="toggleShelf(shelf.id, $event)"
-                  >
-                    {{ shelf.name }}
-                  </label>
+                @if (shelves().length > 0) {
+                  <div class="publication__shelves-list">
+                    @for (shelf of shelves(); track shelf.id) {
+                      <label
+                        nz-checkbox
+                        [ngModel]="shelfMembership().has(shelf.id)"
+                        (ngModelChange)="toggleShelf(shelf.id, $event)"
+                      >
+                        {{ shelf.name }}
+                      </label>
+                    }
+                  </div>
                 }
                 <div class="publication__shelf-add">
                   <input

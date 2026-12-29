@@ -21,7 +21,15 @@ import type { catalog_Library } from '@app/api/generated/models/catalog_Library'
 import { NetworkStatus } from '@app/services/network-status.service';
 import { JobLauncher } from '../../job-launcher';
 import { AdminLibrariesPage } from './libraries';
-import { buildCreateInput, buildUpdateInput, canSaveLibrary, emptyLibraryForm, libraryFormFrom } from './library-form';
+import {
+  buildCreateInput,
+  buildUpdateInput,
+  canSaveLibrary,
+  emptyLibraryForm,
+  libraryFormFrom,
+  rootPathHintKey,
+  rootPathLabelKey
+} from './library-form';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
 
@@ -69,6 +77,20 @@ describe('library-form helpers', () => {
       coversPath: undefined,
       parserProfile: 'manga'
     });
+  });
+
+  it('changes rootPath label and hint by library kind and source type', () => {
+    const form = emptyLibraryForm();
+    expect(rootPathLabelKey(form)).toBe('admin.libraries.fieldRootPath');
+    expect(rootPathHintKey(form)).toBe('admin.libraries.rootPathHintInpx');
+
+    form.sourceType = 'folder';
+    expect(rootPathLabelKey(form)).toBe('admin.libraries.fieldRootPathFolder');
+    expect(rootPathHintKey(form)).toBe('admin.libraries.rootPathHintFolder');
+
+    form.kind = 'comics';
+    expect(rootPathLabelKey(form)).toBe('admin.libraries.fieldRootPathComics');
+    expect(rootPathHintKey(form)).toBe('admin.libraries.rootPathHintComics');
   });
 
   it('builds an update payload without immutable kind/sourceType', () => {

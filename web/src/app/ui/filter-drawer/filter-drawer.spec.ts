@@ -2,7 +2,7 @@ import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
-import { CloseOutline, FilterOutline } from '@ant-design/icons-angular/icons';
+import { FilterOutline } from '@ant-design/icons-angular/icons';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
 
 import { FilterDrawer } from './filter-drawer';
@@ -12,8 +12,6 @@ import { FilterDrawer } from './filter-drawer';
   template: `
     <bc-filter-drawer
       [activeCount]="2"
-      [chips]="[{ id: 'status', labelKey: 't.status', value: 'running' }]"
-      (chipRemove)="removedChip = $event"
       (opened)="openedCount = openedCount + 1"
       (apply)="appliedCount = appliedCount + 1"
       (reset)="resetCount = resetCount + 1"
@@ -23,7 +21,6 @@ import { FilterDrawer } from './filter-drawer';
   `
 })
 class HostComponent {
-  removedChip = '';
   openedCount = 0;
   appliedCount = 0;
   resetCount = 0;
@@ -42,7 +39,7 @@ describe('FilterDrawer', () => {
           translocoConfig: { availableLangs: ['ru', 'en'], defaultLang: 'ru' }
         })
       ],
-      providers: [provideNzIcons([CloseOutline, FilterOutline])]
+      providers: [provideNzIcons([FilterOutline])]
     }).compileComponents();
 
     const fixture = TestBed.createComponent(HostComponent);
@@ -99,16 +96,5 @@ describe('FilterDrawer', () => {
     await tick();
 
     expect(fixture.componentInstance.resetCount).toBe(1);
-  });
-
-  it('re-emits chip removal', async () => {
-    const fixture = await setup();
-    const host = fixture.nativeElement as HTMLElement;
-
-    const close = host.querySelector('.ant-tag .ant-tag-close-icon') as HTMLElement;
-    expect(close).not.toBeNull();
-    close.click();
-
-    expect(fixture.componentInstance.removedChip).toBe('status');
   });
 });

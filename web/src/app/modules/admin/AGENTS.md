@@ -12,7 +12,11 @@
            для всех страниц админки
            /admin/libraries — CRUD источников (library-form.ts — чистые хелперы формы,
            правила полей повторяют валидацию backend), форма создания/редактирования —
-           дровер на контролах с плавающими лейблами (bc-input/bc-select),
+           дровер на контролах с плавающими лейблами (bc-input/bc-select); подпись и
+           подсказка rootPath зависят от kind/sourceType (rootPathLabelKey/rootPathHintKey),
+           для comics sourceType принудительно folder и его селект disabled;
+           чипы фильтров raw-genres/genre-aliases выводятся в слоте [dataTableFilters]
+           под шапкой таблицы, а не внутри bc-filter-drawer,
            запуск импорта/reindex одного источника и полного reindex всех источников
            (POST /search/reindex с пустым request, 409 → warning);
            /admin/libraries/:id — детали библиотеки: статистика (nz-statistic + skeleton

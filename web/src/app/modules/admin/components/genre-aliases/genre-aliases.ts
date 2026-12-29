@@ -22,7 +22,7 @@ import { ViewStateService, ViewStateSnapshot } from '@app/services/navigation/vi
 import { ViewStateLocator } from '@app/services/navigation/view-state-locator';
 import { Confirm } from '@app/ui/confirm/confirm';
 import { DataTable } from '@app/ui/data-table/data-table';
-import { FilterChipItem } from '@app/ui/filter-chips/filter-chips';
+import { FilterChipItem, FilterChips } from '@app/ui/filter-chips/filter-chips';
 import { FilterDrawer } from '@app/ui/filter-drawer/filter-drawer';
 import { Input } from '@app/ui/input/input';
 import { Select } from '@app/ui/select/select';
@@ -101,6 +101,7 @@ interface AliasForm {
     NzTagComponent,
     Confirm,
     DataTable,
+    FilterChips,
     FilterDrawer,
     Input,
     Select,

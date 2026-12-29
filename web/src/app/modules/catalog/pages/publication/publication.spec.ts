@@ -198,6 +198,32 @@ describe('PublicationPage', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('.publication__reading')).not.toBeNull();
   });
 
+  it('renders personal shelves as a separate list block with its own add form', async () => {
+    await setup();
+    authenticate();
+    const fixture = await openPage();
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/status')).flush({ status: { publicationId: 'pub-1', status: 'none' } });
+    http.expectOne((r) => r.url.startsWith('/api/v1/reading/progress')).flush({ items: [] });
+    await tick();
+    await tick();
+
+    const page = fixture.componentInstance as unknown as {
+      shelves: { set(value: Array<{ id: string; name: string }>): void };
+      shelfMembership: { set(value: Set<string>): void };
+    };
+    page.shelves.set([{ id: 's1', name: 'Читаю' }, { id: 's2', name: 'Любимое' }]);
+    page.shelfMembership.set(new Set(['s1']));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const shelves = host.querySelector('.publication__shelves')!;
+    const list = shelves.querySelector('.publication__shelves-list')!;
+    expect(shelves.parentElement?.classList.contains('publication__reading')).toBe(true);
+    expect(list.querySelectorAll('label[nz-checkbox]').length).toBe(2);
+    expect(shelves.querySelector(':scope > .publication__shelf-add')).not.toBeNull();
+  });
+
   it('updates the status optimistically and keeps it on success', async () => {
     await setup();
     authenticate();

@@ -33,7 +33,9 @@ import {
   buildUpdateInput,
   canSaveLibrary,
   emptyLibraryForm,
-  libraryFormFrom
+  libraryFormFrom,
+  rootPathHintKey,
+  rootPathLabelKey
 } from './library-form';
 
 @Component({
@@ -155,6 +157,14 @@ export class AdminLibrariesPage {
     if (this.form.kind === LIBRARY_KIND_COMICS) {
       this.form.sourceType = 'folder';
     }
+  }
+
+  protected rootPathLabel(): string {
+    return rootPathLabelKey(this.form);
+  }
+
+  protected rootPathHint(): string {
+    return rootPathHintKey(this.form);
   }
 
   protected canSave(): boolean {

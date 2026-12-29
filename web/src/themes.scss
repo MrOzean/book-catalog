@@ -106,6 +106,53 @@
   color: var(--color-muted);
 }
 
+// Disabled-контролы: у zorro статика #f5f5f5 и color rgba(0,0,0,.25).
+// Селекторы зеркалим точно: у .ant-select-disabled... .ant-select-selector
+// специфичность (0-4-0) выше нашей базовой (0-3-0) — без зеркала disabled
+// селект в тёмной теме становился почти белым с ярким текстом (наш
+// .ant-select-selection-item красил текст в --color-text поверх #f5f5f5).
+.ant-input-disabled,
+.ant-input-number-disabled,
+.ant-input-affix-wrapper-disabled {
+  color: var(--color-muted);
+  background-color: color-mix(in srgb, var(--color-text) 6%, var(--color-field));
+  border-color: var(--color-border);
+}
+
+.ant-input-disabled:hover,
+.ant-input-number-disabled:hover,
+.ant-input-affix-wrapper-disabled:hover {
+  border-color: var(--color-border);
+}
+
+.ant-select-disabled.ant-select:not(.ant-select-customize-input) .ant-select-selector,
+.ant-select-disabled.ant-select-multiple.ant-select .ant-select-selector {
+  color: var(--color-muted);
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-field));
+  border-color: var(--color-border);
+}
+
+.ant-select-disabled .ant-select-selection-item,
+.ant-select-disabled.ant-select-multiple.ant-select .ant-select-selection-item {
+  color: var(--color-muted);
+}
+
+.ant-select-disabled.ant-select-multiple.ant-select .ant-select-selection-item {
+  background: var(--color-code);
+  border-color: var(--color-border);
+}
+
+.ant-select-disabled .ant-select-arrow,
+.ant-input-affix-wrapper-disabled .ant-input,
+.ant-input-number-disabled .ant-input-number-input {
+  color: var(--color-muted);
+}
+
+.ant-input-affix-wrapper-disabled .ant-input,
+.ant-input-number-disabled .ant-input-number-input {
+  background: transparent;
+}
+
 .ant-input-number-handler-wrap {
   background: var(--color-surface);
   border-inline-start-color: var(--color-border);

@@ -11,10 +11,6 @@
       {{ 'common.filters' | transloco }}
     </button>
   </nz-badge>
-
-  @if (chips().length) {
-    <bc-filter-chips [items]="chips()" (removed)="chipRemove.emit($event)" />
-  }
 </div>
 
 <nz-drawer

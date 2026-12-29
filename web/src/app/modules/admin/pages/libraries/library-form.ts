@@ -48,6 +48,22 @@ export function libraryFormFrom(library: catalog_Library): LibraryForm {
   };
 }
 
+/** Подпись корневого пути зависит от типа библиотеки и типа источника. */
+export function rootPathLabelKey(form: LibraryForm): string {
+  if (form.kind === LIBRARY_KIND_COMICS) {
+    return 'admin.libraries.fieldRootPathComics';
+  }
+  return form.sourceType === 'inpx' ? 'admin.libraries.fieldRootPath' : 'admin.libraries.fieldRootPathFolder';
+}
+
+/** Подсказка под корневым путём: структура папки у INPX, книжной папки и комиксов разная. */
+export function rootPathHintKey(form: LibraryForm): string {
+  if (form.kind === LIBRARY_KIND_COMICS) {
+    return 'admin.libraries.rootPathHintComics';
+  }
+  return form.sourceType === 'inpx' ? 'admin.libraries.rootPathHintInpx' : 'admin.libraries.rootPathHintFolder';
+}
+
 export function canSaveLibrary(form: LibraryForm): boolean {
   if (!form.name.trim() || !form.rootPath.trim()) {
     return false;

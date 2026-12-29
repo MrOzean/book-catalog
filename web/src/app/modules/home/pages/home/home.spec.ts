@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Component } from '@angular/core';
+import { provideRouter, Router, Routes } from '@angular/router';
 
 import { TranslocoTestingModule } from '@jsverse/transloco';
 import { provideNzIcons } from 'ng-zorro-antd/icon';
@@ -18,7 +19,10 @@ describe('HomePage', () => {
   let http: HttpTestingController;
   let applyListeners: Set<(event: SyncApplyEvent) => void>;
 
-  async function setup() {
+  @Component({ template: '' })
+  class StubPage {}
+
+  async function setup(routes: Routes = []) {
     OpenAPI.BASE = '';
     applyListeners = new Set();
     const fakeSync = {
@@ -37,7 +41,7 @@ describe('HomePage', () => {
         })
       ],
       providers: [
-        provideRouter([]),
+        provideRouter(routes),
         provideHttpClient(),
         provideHttpClientTesting(),
         provideNzIcons([]),
@@ -189,6 +193,37 @@ describe('HomePage', () => {
     await tick();
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).querySelector('.home__continue')).toBeNull();
+  });
+
+  it('navigates book libraries to /catalog and comic libraries to /comics', async () => {
+    await setup([
+      { path: 'catalog', component: StubPage },
+      { path: 'comics', component: StubPage }
+    ]);
+    const fixture = TestBed.createComponent(HomePage);
+    fixture.detectChanges();
+    await tick();
+    http.expectOne((r) => r.url.startsWith('/api/v1/libraries')).flush({
+      items: [
+        { id: 'lib-books', name: 'Books', kind: 'books', sourceType: 'inpx', rootPath: '/books', enabled: true },
+        { id: 'lib-comics', name: 'Manga', kind: 'comics', sourceType: 'folder', rootPath: '/manga', enabled: true }
+      ]
+    });
+    http.expectOne((r) => r.url.startsWith('/api/v1/search/publications')).flush({ items: [], hasMore: false });
+    await tick();
+    fixture.detectChanges();
+
+    const cards = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('nz-card.library');
+    expect(cards.length).toBe(2);
+    const router = TestBed.inject(Router);
+
+    cards[0].click();
+    await fixture.whenStable();
+    expect(router.url).toBe('/catalog?libraryId=lib-books');
+
+    cards[1].click();
+    await fixture.whenStable();
+    expect(router.url).toBe('/comics?libraryId=lib-comics');
   });
 
   it('shows an error state with retry when continue loading fails', async () => {

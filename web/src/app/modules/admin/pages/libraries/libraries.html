@@ -158,9 +158,12 @@
         <p class="admin-libraries__locked-hint">{{ 'admin.libraries.kindLockedHint' | transloco }}</p>
       }
 
-      <bc-input [label]="'admin.libraries.fieldRootPath' | transloco" [required]="true">
-        <input nz-input [(ngModel)]="form.rootPath" required placeholder=" " />
-      </bc-input>
+      <div class="admin-libraries__field">
+        <bc-input [label]="rootPathLabel() | transloco" [required]="true">
+          <input nz-input [(ngModel)]="form.rootPath" required placeholder=" " />
+        </bc-input>
+        <p class="admin-libraries__locked-hint">{{ rootPathHint() | transloco }}</p>
+      </div>
 
       @if (form.sourceType === 'inpx') {
         <bc-input [label]="'admin.libraries.fieldCatalogPath' | transloco" [required]="true">

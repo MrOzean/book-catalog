@@ -28,7 +28,6 @@
            чтобы не раздвигать кнопки шапки. -->
       <bc-filter-drawer
         [activeCount]="chips().length"
-        (chipRemove)="removeFilter($event)"
         (opened)="syncDraft()"
         (apply)="applyFilters()"
         (reset)="resetFilters()"
@@ -75,15 +74,15 @@
       </bc-filter-drawer>
     </div>
 
-    <div dataTableFilters>
-      @if (chips().length > 0) {
+    @if (chips().length > 0) {
+      <div dataTableFilters>
         <bc-filter-chips
           [items]="chips()"
-          [attr.aria-label]="'catalog.filtersAria' | transloco"
+          [attr.aria-label]="'common.filtersAria' | transloco"
           (removed)="removeFilter($event)"
         />
-      }
-    </div>
+      </div>
+    }
 
     <ng-template #head>
       <tr>

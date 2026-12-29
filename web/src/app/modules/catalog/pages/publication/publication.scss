@@ -116,13 +116,24 @@ nz-spin {
 }
 
 .publication__reading {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
   h2 {
-    margin: 0 0 8px;
+    margin: 0;
     font-size: 0.85rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--color-muted);
   }
+}
+
+.publication__reading-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .publication__reading-row {
@@ -137,9 +148,40 @@ nz-spin {
   font-size: 0.9rem;
 }
 
+// Полки — отдельная секция с единым ритмом отступов между заголовком,
+// списком чекбоксов и формой создания. Чекбоксы идут колонкой: у zorro
+// соседние inline-чекбоксы получают margin-inline-start и выстраиваются
+// «лесенкой» со скачущими отступами.
+.publication__shelves {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.publication__shelves-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+
+  .ant-checkbox-wrapper,
+  .ant-checkbox-wrapper + .ant-checkbox-wrapper {
+    margin-inline-start: 0;
+  }
+}
+
 .publication__shelf-add {
   display: flex;
-  gap: 12px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 480px;
+
+  input {
+    flex: 1;
+    min-width: 0;
+  }
 }
 
 @media (max-width: 720px) {

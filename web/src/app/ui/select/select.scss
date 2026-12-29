@@ -52,6 +52,12 @@
   .select:focus-within & {
     color: var(--color-accent);
   }
+
+  // У disabled-селекта фон чуть темнее --color-field: подложка зафиксированного
+  // лейбла повторяет его, чтобы на рамке не было светлой плашки.
+  .select:has(.ant-select-disabled) & {
+    background: color-mix(in srgb, var(--color-text) 6%, var(--color-field));
+  }
 }
 
 // Обязательное поле: вертикальная метка по левому краю внутри поля.

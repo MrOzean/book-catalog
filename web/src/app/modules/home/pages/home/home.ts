@@ -250,6 +250,11 @@ export class HomePage {
       });
   }
 
+  /** Книжная библиотека ведёт в /catalog, комиксная/манговая — в /comics (серии с фильтром по библиотеке). */
+  protected libraryLink(library: catalog_Library): string[] {
+    return library.kind === LIBRARY_KIND_COMICS ? ['/comics'] : ['/catalog'];
+  }
+
   protected kindKey(library: catalog_Library): string {
     return library.kind === LIBRARY_KIND_COMICS ? 'library.kind.comics' : 'library.kind.books';
   }

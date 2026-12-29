@@ -23,6 +23,12 @@
   gap: 16px;
 }
 
+.admin-libraries__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .admin-libraries__locked-hint {
   margin: 0;
   color: var(--color-muted);
