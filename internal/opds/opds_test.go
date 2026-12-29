@@ -17,6 +17,7 @@ func TestFormatMIME(t *testing.T) {
 		"epub": "application/epub+zip",
 		"txt":  "text/plain; charset=utf-8",
 		"md":   "text/markdown; charset=utf-8",
+		"pdf":  "application/pdf",
 	}
 	for format, want := range cases {
 		if got := FormatMIME(format); got != want {
@@ -160,6 +161,70 @@ func TestBuildEntryOpenAccessWithoutCollection(t *testing.T) {
 		if strings.HasPrefix(key, RelAcquisition+"|") {
 			t.Errorf("entry still has generic acquisition link %q", key)
 		}
+	}
+}
+
+func TestPDFFacetAndAcquisitionLink(t *testing.T) {
+	t.Parallel()
+
+	format, _, err := normalizeFacetOptions(Request{Format: ".PDF"})
+	if err != nil || format != "pdf" {
+		t.Fatalf("normalizeFacetOptions(pdf) = %q, err = %v; want pdf, nil", format, err)
+	}
+	if _, _, err := normalizeFacetOptions(Request{Format: "djvu"}); err == nil || !strings.Contains(err.Error(), "pdf") {
+		t.Errorf("unknown format facet error = %v, want message mentioning pdf", err)
+	}
+
+	const mediaType = "application/atom+xml;profile=opds-catalog;kind=acquisition"
+	service := &Service{}
+	bookFeed := Feed{}
+	service.addFacets(&bookFeed, "http://example.test", "/opds/new", nil, "pdf", "", true, i18n.RU, mediaType)
+	pdfFacetFound := false
+	for _, link := range bookFeed.Links {
+		if link.Rel == RelFacet && link.Title == "PDF" {
+			pdfFacetFound = true
+			if !link.ActiveFacet || !strings.Contains(link.Href, "format=pdf") {
+				t.Errorf("PDF facet link = %+v, want active with format=pdf", link)
+			}
+		}
+	}
+	if !pdfFacetFound {
+		t.Errorf("book feed facets have no PDF link: %+v", bookFeed.Links)
+	}
+
+	comicFeed := Feed{}
+	service.addFacets(&comicFeed, "http://example.test", "/opds/comics/new", nil, "", "", true, i18n.RU, mediaType, catalog.LibraryKindComics)
+	for _, link := range comicFeed.Links {
+		if strings.Contains(link.Href, "format=pdf") {
+			t.Errorf("comic feed must not advertise PDF facet: %+v", link)
+		}
+	}
+
+	publication := catalog.Publication{
+		ID:    uuid.Must(uuid.NewV7()),
+		Title: "PDF-книга",
+		File: &catalog.MediaFile{
+			ID:           uuid.Must(uuid.NewV7()),
+			Format:       "pdf",
+			RelativePath: "dir/book.pdf",
+			Availability: "available",
+		},
+	}
+	entry := service.buildEntry(i18n.RU, "http://example.test", publication, genreNamesCache{}, Request{})
+	pdfLinkFound := false
+	for _, link := range entry.Links {
+		if link.Rel != RelAcquisitionOpenAccess {
+			continue
+		}
+		if strings.Contains(link.Href, "convert=") {
+			t.Errorf("PDF entry must not have convert link: %+v", link)
+		}
+		if link.Type == "application/pdf" {
+			pdfLinkFound = true
+		}
+	}
+	if !pdfLinkFound {
+		t.Errorf("PDF entry has no application/pdf acquisition link: %+v", entry.Links)
 	}
 }
 

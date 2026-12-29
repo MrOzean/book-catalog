@@ -19,6 +19,8 @@ export type ReaderFooterMode = 'full' | 'bar' | 'off';
 export class ReaderFooter {
   readonly mode = input<ReaderFooterMode>('full');
   readonly progress = input(0);
+  /** Постраничная подпись («Стр. 12 / 340») для PDF — рядом с процентом. */
+  readonly positionLabel = input('');
 
   readonly previous = output<void>();
   readonly next = output<void>();

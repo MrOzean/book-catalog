@@ -7,7 +7,7 @@ export interface PublicationFilters {
   q: string;
   /** Библиотеки фильтра (OR); пустой список — все библиотеки. */
   libraryIds: string[];
-  /** Форматы файлов (OR): fb2/epub. */
+  /** Форматы файлов (OR): fb2/epub/pdf. */
   formats: string[];
   availability: '' | 'available' | 'missing';
   /** Языки (OR). */
@@ -133,7 +133,7 @@ export function applyPublicationFilterPatch(
   }
   if (patch['format'] !== undefined) {
     next.formats = cleanList(Array.isArray(patch['format']) ? patch['format'] : null).filter(
-      (format) => format === 'fb2' || format === 'epub',
+      (format) => format === 'fb2' || format === 'epub' || format === 'pdf',
     );
   }
   if (patch['availability'] !== undefined) {

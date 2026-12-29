@@ -211,6 +211,54 @@ func TestOSINPXScannerSkipsDeletedAndFiltersFormats(t *testing.T) {
 	}
 }
 
+func TestOSINPXScannerPDFFormatFilter(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "fb2-000000-000999.zip"), "archive body is not read")
+
+	inp := "Автор,Пятый,:\x04sf:\x04PDF-книга\x04\x04\x045\x04500\x045\x040\x04pdf\x042010-01-06\x045\x04ru\x04\x04\x04\x04flibusta\x04\r\n"
+	inpxPath := buildINPX(t, map[string]string{
+		"structure.info":       testStructureFlibusta,
+		"fb2-000000-000999.inp": inp,
+	})
+
+	// С дефолтными опциями pdf входит в Formats — запись EXT=pdf импортируется.
+	defaultResult := scanINPX(t, inpxPath, root)
+	if len(defaultResult.publications) != 1 || defaultResult.summary.Skipped != 0 {
+		t.Fatalf("default scan: publications = %d, skipped = %d, want 1/0",
+			len(defaultResult.publications), defaultResult.summary.Skipped)
+	}
+	book := findPublication(t, defaultResult.publications, "inpx:flibusta:libid=5:ext=pdf")
+	if book.File == nil || book.File.Format != "pdf" || book.File.InnerPath != "5.pdf" {
+		t.Errorf("pdf book file = %+v", book.File)
+	}
+
+	// Без pdf в Formats запись пропускается фильтром форматов.
+	filtered := inpxScanResult{}
+	summary, err := OSINPXScanner{}.Scan(
+		context.Background(),
+		inpxPath,
+		root,
+		catalog.ImportOptions{Formats: []string{"fb2"}, IncludeSubdirectories: true},
+		func(publication catalog.Publication) error {
+			filtered.publications = append(filtered.publications, publication)
+			return nil
+		},
+		func(issue catalog.ScanIssue) error {
+			filtered.issues = append(filtered.issues, issue)
+			return nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("filtered Scan() error = %v", err)
+	}
+	if len(filtered.publications) != 0 || summary.Skipped != 1 {
+		t.Errorf("filtered scan: publications = %d, skipped = %d, want 0/1",
+			len(filtered.publications), summary.Skipped)
+	}
+}
+
 func TestOSINPXScannerSupportsOldLibRusEcFormatWithoutStructureInfo(t *testing.T) {
 	t.Parallel()
 

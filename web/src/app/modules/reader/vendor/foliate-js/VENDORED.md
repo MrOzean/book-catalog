@@ -14,8 +14,10 @@
 
 **Локальные изменения** (помечены `// PATCH(book-catalog):` в коде):
 
-1. `pdf.js` заменён заглушкой (оригинал тянет `vendor/pdfjs/pdf.mjs`, ~12 МБ;
-   PDF-читалка — отдельный пункт M2 roadmap).
+1. `pdf.js` заменён заглушкой (оригинал тянет `vendor/pdfjs/pdf.mjs`, ~12 МБ).
+   PDF открывает **отдельный** `PdfViewer` (`viewers/pdf/`) напрямую на npm-пакете
+   `pdfjs-dist` (worker и cmaps/standard_fonts/wasm — из `node_modules/pdfjs-dist`
+   в `/assets/pdfjs/`), вендоренный foliate `pdf.js` не используется и не возвращается.
 2. `paginator.js`, четыре места — поддержка режима прокрутки в
    веб-интеграции:
    - `scrollBy` в scrolled-режиме не клампится к `#scrollBounds` (±экран от

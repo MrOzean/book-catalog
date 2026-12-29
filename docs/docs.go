@@ -3118,7 +3118,10 @@ const docTemplate = `{
                         "items": {
                             "enum": [
                                 "fb2",
-                                "epub"
+                                "epub",
+                                "txt",
+                                "md",
+                                "pdf"
                             ],
                             "type": "string"
                         },
@@ -5274,7 +5277,10 @@ const docTemplate = `{
                         "items": {
                             "enum": [
                                 "fb2",
-                                "epub"
+                                "epub",
+                                "txt",
+                                "md",
+                                "pdf"
                             ],
                             "type": "string"
                         },

@@ -27,6 +27,12 @@ export class ReaderViewerRegistry {
         const { FoliateViewer } = await import('./viewers/foliate/foliate-viewer');
         return new FoliateViewer();
       }
+      case 'pdf': {
+        const { PdfViewer } = await import('./viewers/pdf/pdf-viewer');
+        return new PdfViewer({
+          translate: (key, params) => this.transloco.translate(key, params)
+        });
+      }
       case 'cbz':
       case 'cbr':
       case 'cb7':

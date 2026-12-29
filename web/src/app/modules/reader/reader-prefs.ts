@@ -70,6 +70,27 @@ export type ComicReadingDirectionPref = 'auto' | 'ltr' | 'rtl';
 /** Вписывание страниц комикса в область чтения. */
 export type ComicFitMode = 'screen' | 'width' | 'height' | 'original' | 'custom';
 
+/** Вписывание страницы PDF до множителя зума. */
+export type PdfFitMode = 'screen' | 'width' | 'height' | 'original' | 'custom';
+
+/** Настройки PDF-читалки: режим листания, fit, обрезка полей и цвета страниц. */
+export interface ReaderPdfPrefs {
+  /** Режим чтения: одна/две страницы (paginated) или непрерывная лента (scrolled). */
+  flow: ReaderFlow;
+  /** Страниц в постраничном развороте: 1 или 2 (для книжных разворотов). */
+  columns: 1 | 2;
+  /** Базовое вписывание страницы. */
+  fit: PdfFitMode;
+  /** Масштаб при fit='custom', % от PDF scale 1.0 (1 PDF pt = 1 CSS px). */
+  customScale: number;
+  /** Автообрезка белых полей по нарисованному содержимому страницы. */
+  cropMargins: boolean;
+  /** Инверсия цвета страниц (ночное чтение светлых сканов). */
+  invert: boolean;
+  /** Не сбрасывать зум при перелистывании страниц. */
+  keepZoomOnTurn: boolean;
+}
+
 /** Настройки комиксов и манги, независимые от режима чтения текстовых книг. */
 export interface ReaderComicPrefs {
   /** Режим чтения: постраничный разворот или непрерывная лента webtoon. */
@@ -148,6 +169,8 @@ export interface ReaderPrefs {
   swipeTurn: boolean;
   /** Отдельные настройки режима чтения, разворота и вписывания комиксов. */
   comic: ReaderComicPrefs;
+  /** Настройки PDF-страниц (fit, обрезка полей, разворот). */
+  pdf: ReaderPdfPrefs;
 }
 
 export const READER_FONT_SIZE_MIN = 50;
@@ -164,6 +187,9 @@ export const READER_INLINE_SIZE_STEP = 8;
 export const COMIC_FIT_WIDTH_MIN = 20;
 export const COMIC_FIT_WIDTH_MAX = 250;
 export const COMIC_FIT_WIDTH_STEP = 5;
+export const PDF_CUSTOM_SCALE_MIN = 25;
+export const PDF_CUSTOM_SCALE_MAX = 400;
+export const PDF_CUSTOM_SCALE_STEP = 25;
 
 /** dataURL картинки живёт в документе настроек — ограничиваем размер. */
 export const READER_CUSTOM_IMAGE_MAX_CHARS = 4_000_000;
@@ -230,6 +256,16 @@ export const DEFAULT_READER_COMIC: ReaderComicPrefs = {
   footer: 'full'
 };
 
+export const DEFAULT_READER_PDF: ReaderPdfPrefs = {
+  flow: 'paginated',
+  columns: 1,
+  fit: 'width',
+  customScale: 100,
+  cropMargins: false,
+  invert: false,
+  keepZoomOnTurn: false
+};
+
 export const DEFAULT_READER_PREFS: ReaderPrefs = {
   theme: 'light',
   flow: 'paginated',
@@ -255,7 +291,8 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   clickTurn: true,
   wheelTurn: true,
   swipeTurn: true,
-  comic: { ...DEFAULT_READER_COMIC }
+  comic: { ...DEFAULT_READER_COMIC },
+  pdf: { ...DEFAULT_READER_PDF }
 };
 
 const THEMES: readonly ReaderTheme[] = ['light', 'sepia', 'dark', 'custom'];
@@ -281,6 +318,7 @@ const CHROMES: readonly ReaderChrome[] = ['app', 'book', 'transparent'];
 const IMAGE_MODES: readonly ReaderImageMode[] = ['tile', 'cover'];
 const COMIC_DIRECTIONS: readonly ComicReadingDirectionPref[] = ['auto', 'ltr', 'rtl'];
 const COMIC_FITS: readonly ComicFitMode[] = ['screen', 'width', 'height', 'original', 'custom'];
+const PDF_FITS: readonly PdfFitMode[] = ['screen', 'width', 'height', 'original', 'custom'];
 const FOOTNOTE_MODES: readonly ReaderFootnoteMode[] = ['popup', 'navigate'];
 const ANNOTATION_POPUP_MODES: readonly ReaderAnnotationPopupMode[] = ['floating', 'bottom'];
 
@@ -292,10 +330,16 @@ export function defaultReaderPrefs(formFactor: DeviceFormFactor): ReaderPrefs {
       flow: 'scrolled',
       header: 'compact',
       footer: 'bar',
-      comic: { ...DEFAULT_READER_COMIC, flow: 'scrolled', header: 'compact', footer: 'bar' }
+      comic: { ...DEFAULT_READER_COMIC, flow: 'scrolled', header: 'compact', footer: 'bar' },
+      pdf: { ...DEFAULT_READER_PDF, flow: 'scrolled' }
     };
   }
-  return { ...DEFAULT_READER_PREFS, custom: { ...DEFAULT_READER_CUSTOM }, comic: { ...DEFAULT_READER_COMIC } };
+  return {
+    ...DEFAULT_READER_PREFS,
+    custom: { ...DEFAULT_READER_CUSTOM },
+    comic: { ...DEFAULT_READER_COMIC },
+    pdf: { ...DEFAULT_READER_PDF }
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -419,10 +463,31 @@ function parseComicPrefs(
   };
 }
 
+/** Разбор настроек PDF; при отсутствии — дефолты. */
+function parsePdfPrefs(value: unknown, defaults: ReaderPdfPrefs): ReaderPdfPrefs {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Partial<
+    Record<keyof ReaderPdfPrefs, unknown>
+  >;
+  return {
+    flow: enumOf(raw.flow, FLOWS, defaults.flow),
+    columns: raw.columns === 1 ? 1 : raw.columns === 2 ? 2 : defaults.columns,
+    fit: enumOf(raw.fit, PDF_FITS, defaults.fit),
+    customScale: numberOf(raw.customScale, PDF_CUSTOM_SCALE_MIN, PDF_CUSTOM_SCALE_MAX, defaults.customScale),
+    cropMargins: booleanOf(raw.cropMargins, defaults.cropMargins),
+    invert: booleanOf(raw.invert, defaults.invert),
+    keepZoomOnTurn: booleanOf(raw.keepZoomOnTurn, defaults.keepZoomOnTurn)
+  };
+}
+
 /** Разбор сохранённых настроек: битые данные не должны ломать читалку. */
 export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEFAULT_READER_PREFS): ReaderPrefs {
   if (!raw) {
-    return { ...defaults, custom: { ...defaults.custom }, comic: { ...defaults.comic } };
+    return {
+      ...defaults,
+      custom: { ...defaults.custom },
+      comic: { ...defaults.comic },
+      pdf: { ...defaults.pdf }
+    };
   }
   try {
     const parsed = JSON.parse(raw) as Partial<Record<keyof ReaderPrefs, unknown>> & {
@@ -479,10 +544,16 @@ export function parseReaderPrefs(raw: string | null, defaults: ReaderPrefs = DEF
               footer: parsed.footer
             },
         defaults.comic
-      )
+      ),
+      pdf: parsePdfPrefs(parsed.pdf, defaults.pdf)
     };
   } catch {
-    return { ...defaults, custom: { ...defaults.custom }, comic: { ...defaults.comic } };
+    return {
+      ...defaults,
+      custom: { ...defaults.custom },
+      comic: { ...defaults.comic },
+      pdf: { ...defaults.pdf }
+    };
   }
 }
 
@@ -556,6 +627,11 @@ export class ReaderPrefsService {
   /** Точечное обновление настроек комиксов (не влияет на книжный режим). */
   updateComic(patch: Partial<ReaderComicPrefs>): void {
     this.update({ comic: { ...this.prefs().comic, ...patch } });
+  }
+
+  /** Точечное обновление настроек PDF (не влияет на книги и комиксы). */
+  updatePdf(patch: Partial<ReaderPdfPrefs>): void {
+    this.update({ pdf: { ...this.prefs().pdf, ...patch } });
   }
 
   /** Переименование загруженного шрифта (имя семейства в @font-face). */

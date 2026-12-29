@@ -63,14 +63,15 @@ func TestSPAHandler(t *testing.T) {
 	t.Parallel()
 
 	handler, err := NewHandler(fstest.MapFS{
-		"index.html":           {Data: []byte("<!doctype html><app-root></app-root>")},
-		"main-PHGFGEOF.js":     {Data: []byte("console.log('ok')")},
-		"genres.json":          {Data: []byte(`{"sf":"Science fiction"}`)},
-		"manifest.webmanifest": {Data: []byte(`{"name":"Book Catalog"}`)},
-		"ngsw-worker.js":       {Data: []byte("self.addEventListener('fetch', () => {})")},
-		"reader/worker.js":     {Data: []byte("postMessage('ready')")},
-		"reader/nested/file":   {Data: []byte("asset without extension")},
-		"reader/nested/dir/x":  {Data: []byte("nested asset")},
+		"index.html":                      {Data: []byte("<!doctype html><app-root></app-root>")},
+		"main-PHGFGEOF.js":                {Data: []byte("console.log('ok')")},
+		"genres.json":                     {Data: []byte(`{"sf":"Science fiction"}`)},
+		"manifest.webmanifest":            {Data: []byte(`{"name":"Book Catalog"}`)},
+		"assets/pdfjs/pdf.worker.min.mjs": {Data: []byte(`export const ok = 1;`)},
+		"ngsw-worker.js":                  {Data: []byte("self.addEventListener('fetch', () => {})")},
+		"reader/worker.js":                {Data: []byte("postMessage('ready')")},
+		"reader/nested/file":              {Data: []byte("asset without extension")},
+		"reader/nested/dir/x":             {Data: []byte("nested asset")},
 	})
 	if err != nil {
 		t.Fatalf("create UI handler: %v", err)
@@ -130,6 +131,13 @@ func TestSPAHandler(t *testing.T) {
 			requestPath:      "/manifest.webmanifest",
 			wantStatus:       http.StatusOK,
 			wantContentType:  "application/manifest+json; charset=utf-8",
+			wantCacheControl: "no-cache",
+		},
+		{
+			name:             "mjs worker module is served as javascript not windows text/plain",
+			requestPath:      "/assets/pdfjs/pdf.worker.min.mjs",
+			wantStatus:       http.StatusOK,
+			wantContentType:  "text/javascript; charset=utf-8",
 			wantCacheControl: "no-cache",
 		},
 		{

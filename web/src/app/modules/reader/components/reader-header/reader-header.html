@@ -42,7 +42,7 @@
   </button>
   <div class="reader__title" [title]="title()">{{ title() }}</div>
   @if (footerMode() !== 'full') {
-    <span class="reader__bar-progress">{{ progress() }}%</span>
+    <span class="reader__bar-progress">{{ progressText() }}</span>
   }
   <div class="reader__actions">
     @if (searchAvailable()) {

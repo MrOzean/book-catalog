@@ -229,8 +229,8 @@ export class ReaderPage {
   }
 
   protected onStageClick(event: MouseEvent): void {
-    // Комиксный viewer сам обрабатывает клики по своим зонам и гасит всплытие.
-    if (this.session.capabilities().comicLayout) {
+    // Комиксный и PDF viewer сами обрабатывают клики/зоны и свои ссылки.
+    if (this.session.capabilities().comicLayout || this.session.capabilities().pdfLayout) {
       return;
     }
     this.input.onStageClick(event);
@@ -370,7 +370,7 @@ export class ReaderPage {
     }
     if (
       this.session.capabilities().zoom &&
-      this.prefsService.prefs().comic.zoomPanEnabled &&
+      (this.session.capabilities().pdfLayout || this.prefsService.prefs().comic.zoomPanEnabled) &&
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey

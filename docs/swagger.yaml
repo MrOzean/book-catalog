@@ -4136,6 +4136,9 @@ paths:
           enum:
           - fb2
           - epub
+          - txt
+          - md
+          - pdf
           type: string
         name: format
         type: array
@@ -5650,6 +5653,9 @@ paths:
           enum:
           - fb2
           - epub
+          - txt
+          - md
+          - pdf
           type: string
         name: format
         type: array

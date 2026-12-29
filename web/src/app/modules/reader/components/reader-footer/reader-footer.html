@@ -17,6 +17,9 @@
       nzTooltipVisible="never"
       (nzOnAfterChange)="onSeek($event)"
     />
+    @if (positionLabel()) {
+      <span class="reader__position">{{ positionLabel() }}</span>
+    }
     <span class="reader__progress">{{ progress() }}%</span>
     <button
       nz-button

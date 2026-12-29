@@ -115,8 +115,31 @@ describe('ReaderSourceService', () => {
     expect(source).toMatchObject({ sourceFormat: 'cbz', localFormat: 'cbz', blob: cached });
   });
 
+  it('loads PDF natively without convert and caches it in OPFS as pdf', async () => {
+    const promise = service.load('file-pdf', 'pdf', 'pub-1', new AbortController().signal);
+    await tick();
+    const request = http.expectOne('/api/v1/publications/file?fileId=file-pdf&format=pdf');
+    request.flush(new Blob(['%PDF-1.7\n'], { type: 'application/pdf' }));
+    const source = await promise;
+
+    expect(source).toMatchObject({ sourceFormat: 'pdf', localFormat: 'pdf', publicationId: 'pub-1' });
+    expect(source.file.name).toBe('book.pdf');
+    expect(TestBed.inject(BookFileStore).put).toHaveBeenCalledWith(
+      'file-pdf',
+      'pdf',
+      expect.any(Blob)
+    );
+  });
+
+  it('opens a PDF from OPFS without network when cached', async () => {
+    online = false;
+    cached = new Blob(['%PDF-1.7\n']);
+    const source = await service.load('file-pdf', 'pdf', 'pub-1', new AbortController().signal);
+    expect(source).toMatchObject({ sourceFormat: 'pdf', localFormat: 'pdf', blob: cached });
+  });
+
   it('does not request unsupported formats', async () => {
-    await expect(service.load('file-1', 'pdf', 'pub-1', new AbortController().signal)).rejects.toMatchObject({
+    await expect(service.load('file-1', 'djvu', 'pub-1', new AbortController().signal)).rejects.toMatchObject({
       state: 'unsupported'
     });
   });

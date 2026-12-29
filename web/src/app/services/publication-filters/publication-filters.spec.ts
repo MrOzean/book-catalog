@@ -4,7 +4,7 @@ describe('applyPublicationFilterPatch', () => {
   it('maps singular query-param keys to model fields and clears on null', () => {
     const withValues = applyPublicationFilterPatch(DEFAULT_PUBLICATION_FILTERS, {
       libraryId: ['lib-1'],
-      format: ['fb2', 'epub', 'pdf'],
+      format: ['fb2', 'epub', 'pdf', 'mobi', 'djvu'],
       language: ['ru'],
       author: ['Лем'],
       genre: ['sf'],
@@ -12,7 +12,7 @@ describe('applyPublicationFilterPatch', () => {
       availability: 'missing',
     });
     expect(withValues.libraryIds).toEqual(['lib-1']);
-    expect(withValues.formats).toEqual(['fb2', 'epub']);
+    expect(withValues.formats).toEqual(['fb2', 'epub', 'pdf']);
     expect(withValues.languages).toEqual(['ru']);
     expect(withValues.authors).toEqual(['Лем']);
     expect(withValues.genres).toEqual(['sf']);

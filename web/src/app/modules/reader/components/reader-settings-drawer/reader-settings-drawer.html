@@ -163,6 +163,86 @@
         </div>
       }
 
+      @if (pdfLayout()) {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'paginated', label: 'reader.flow.paginated' | transloco },
+              { value: 'scrolled', label: 'reader.flow.scrolled' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().pdf.flow"
+            (ngModelChange)="prefsService.updatePdf({ flow: $event })"
+          />
+        </div>
+
+        @if (prefsService.prefs().pdf.flow === 'paginated') {
+          <div class="reader__setting">
+            <span class="reader__setting-label">{{ 'reader.columns.title' | transloco }}</span>
+            <bc-radio-group
+              [options]="[
+                { value: 1, label: 'reader.comic.columns.single' | transloco },
+                { value: 2, label: 'reader.comic.columns.double' | transloco }
+              ]"
+              [ngModel]="prefsService.prefs().pdf.columns"
+              (ngModelChange)="prefsService.updatePdf({ columns: $event })"
+            />
+          </div>
+        }
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.comic.fit.title' | transloco }}</span>
+          <bc-radio-group
+            [options]="[
+              { value: 'screen', label: 'reader.comic.fit.screen' | transloco },
+              { value: 'width', label: 'reader.comic.fit.width' | transloco },
+              { value: 'height', label: 'reader.comic.fit.height' | transloco },
+              { value: 'original', label: 'reader.comic.fit.original' | transloco },
+              { value: 'custom', label: 'reader.pdf.customScale' | transloco }
+            ]"
+            [ngModel]="prefsService.prefs().pdf.fit"
+            (ngModelChange)="prefsService.updatePdf({ fit: $event })"
+          />
+          @if (prefsService.prefs().pdf.fit === 'custom') {
+            <div class="reader__fit-width">
+              <nz-slider
+                [nzMin]="pdfScaleMin"
+                [nzMax]="pdfScaleMax"
+                [nzStep]="pdfScaleStep"
+                [ngModel]="prefsService.prefs().pdf.customScale"
+                (ngModelChange)="prefsService.updatePdf({ customScale: $event })"
+              />
+              <span class="reader__fit-width-value">{{ prefsService.prefs().pdf.customScale }}%</span>
+            </div>
+          }
+        </div>
+
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.pdf.pageOptions' | transloco }}</span>
+          <div class="reader__checkboxes">
+            <label nz-checkbox
+              [ngModel]="prefsService.prefs().pdf.cropMargins"
+              (ngModelChange)="prefsService.updatePdf({ cropMargins: $event })"
+            >
+              {{ 'reader.pdf.cropMargins' | transloco }}
+            </label>
+            <label nz-checkbox
+              [ngModel]="prefsService.prefs().pdf.invert"
+              (ngModelChange)="prefsService.updatePdf({ invert: $event })"
+            >
+              {{ 'reader.pdf.invert' | transloco }}
+            </label>
+            <label nz-checkbox
+              [ngModel]="prefsService.prefs().pdf.keepZoomOnTurn"
+              (ngModelChange)="prefsService.updatePdf({ keepZoomOnTurn: $event })"
+            >
+              {{ 'reader.comic.keepZoomOnTurn' | transloco }}
+            </label>
+          </div>
+          <span class="reader__setting-hint">{{ 'reader.pdf.pdfHint' | transloco }}</span>
+        </div>
+      }
+
       @if (typography()) {
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.flow.title' | transloco }}</span>
@@ -402,29 +482,33 @@
         }
       </div>
 
-      <div class="reader__setting">
-        <span class="reader__setting-label">{{ 'reader.input.title' | transloco }}</span>
-        <div class="reader__checkboxes">
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().clickTurn"
-            (ngModelChange)="prefsService.update({ clickTurn: $event })"
-          >
-            {{ (comicLayout() ? 'reader.comic.input.click' : (prefsService.prefs().flow === 'scrolled' ? 'reader.input.clickScrolled' : 'reader.input.clickPaginated')) | transloco }}
-          </label>
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().wheelTurn"
-            (ngModelChange)="prefsService.update({ wheelTurn: $event })"
-          >
-            {{ ((comicLayout() ? prefsService.prefs().comic.flow : prefsService.prefs().flow) === 'scrolled' ? 'reader.input.wheelScrolled' : 'reader.input.wheelPaginated') | transloco }}
-          </label>
-          <label nz-checkbox
-            [ngModel]="prefsService.prefs().swipeTurn"
-            (ngModelChange)="prefsService.update({ swipeTurn: $event })"
-          >
-            {{ (comicLayout() ? (prefsService.prefs().comic.flow === 'scrolled' ? 'reader.comic.input.swipeScrolled' : 'reader.comic.input.swipePaged') : (prefsService.prefs().flow === 'scrolled' ? 'reader.input.swipeScrolled' : 'reader.input.swipePaginated')) | transloco }}
-          </label>
+      @if (!pdfLayout() || prefsService.prefs().pdf.flow === 'paginated') {
+        <div class="reader__setting">
+          <span class="reader__setting-label">{{ 'reader.input.title' | transloco }}</span>
+          <div class="reader__checkboxes">
+            <label nz-checkbox
+              [ngModel]="prefsService.prefs().clickTurn"
+              (ngModelChange)="prefsService.update({ clickTurn: $event })"
+            >
+              {{ (comicLayout() ? 'reader.comic.input.click' : 'reader.input.clickPaginated') | transloco }}
+            </label>
+            @if (!pdfLayout()) {
+              <label nz-checkbox
+                [ngModel]="prefsService.prefs().wheelTurn"
+                (ngModelChange)="prefsService.update({ wheelTurn: $event })"
+              >
+                {{ ((comicLayout() ? prefsService.prefs().comic.flow : prefsService.prefs().flow) === 'scrolled' ? 'reader.input.wheelScrolled' : 'reader.input.wheelPaginated') | transloco }}
+              </label>
+              <label nz-checkbox
+                [ngModel]="prefsService.prefs().swipeTurn"
+                (ngModelChange)="prefsService.update({ swipeTurn: $event })"
+              >
+                {{ (comicLayout() ? (prefsService.prefs().comic.flow === 'scrolled' ? 'reader.comic.input.swipeScrolled' : 'reader.comic.input.swipePaged') : (prefsService.prefs().flow === 'scrolled' ? 'reader.input.swipeScrolled' : 'reader.input.swipePaginated')) | transloco }}
+              </label>
+            }
+          </div>
         </div>
-      </div>
+      }
 
       @if (typography()) {
         <div class="reader__setting">

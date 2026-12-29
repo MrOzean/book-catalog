@@ -853,7 +853,7 @@ func (s *Server) handleLibraryStats(w http.ResponseWriter, r *http.Request) {
 //	@Param			pageSize	query		int			false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
 //	@Param			cursor		query		string		false	"Cursor из nextCursor; режим бесконечного скролла"
 //	@Param			query		query		string		false	"Поиск по названию и исходному пути"	maxlength(500)
-//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub)
+//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub,txt,md,pdf)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
 //	@Param			language	query		[]string	false	"Фильтр языка, например ru или en; параметр повторяется (OR)"	collectionFormat(multi)
 //	@Param			author		query		[]string	false	"Фильтр автора; параметр повторяется, объединение — authorOperation"	collectionFormat(multi)
@@ -902,7 +902,7 @@ func (s *Server) handleListPublications(w http.ResponseWriter, r *http.Request) 
 //	@Param			cursor		query		string		false	"Cursor из nextCursor предыдущей страницы; keyset-пагинация без деградации на глубоких страницах"
 //	@Param			pageSize	query		int			false	"Размер страницы"	default(50)	minimum(1)	maximum(200)
 //	@Param			query		query		string		false	"Поисковый запрос"	maxlength(500)
-//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub)
+//	@Param			format		query		[]string	false	"Фильтр формата; параметр повторяется (OR)"	collectionFormat(multi)	Enums(fb2,epub,txt,md,pdf)
 //	@Param			availability	query	string	false	"Фильтр доступности файла"	Enums(available,missing)
 //	@Param			language	query		[]string	false	"Фильтр языка (ISO 639-1, например ru, en, uk); параметр повторяется (OR)"	collectionFormat(multi)
 //	@Param			author		query		[]string	false	"Фильтр автора (по подстроке); параметр повторяется, объединение — authorOperation"	collectionFormat(multi)
@@ -1069,6 +1069,8 @@ func (s *Server) handleDownloadPublicationFile(w http.ResponseWriter, r *http.Re
 		contentType = "application/xml"
 	case "epub":
 		contentType = "application/epub+zip"
+	case "pdf":
+		contentType = "application/pdf"
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", file.Name))

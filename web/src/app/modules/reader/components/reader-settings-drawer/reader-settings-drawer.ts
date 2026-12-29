@@ -28,6 +28,9 @@ import {
   COMIC_FIT_WIDTH_MAX,
   COMIC_FIT_WIDTH_MIN,
   COMIC_FIT_WIDTH_STEP,
+  PDF_CUSTOM_SCALE_MAX,
+  PDF_CUSTOM_SCALE_MIN,
+  PDF_CUSTOM_SCALE_STEP,
   customFontNameOf,
   defaultCustomFontName,
   fontFormatOf,
@@ -88,6 +91,8 @@ export class ReaderSettingsDrawer {
   readonly typography = input(true);
   /** Постраничный движок комиксов: разворот, направление LTR/RTL и fit. */
   readonly comicLayout = input(false);
+  /** PDF-страницы: свой flow, fit, обрезка полей и инверсия цвета. */
+  readonly pdfLayout = input(false);
 
   readonly openChange = output<boolean>();
 
@@ -105,6 +110,9 @@ export class ReaderSettingsDrawer {
   protected readonly comicFitWidthMin = COMIC_FIT_WIDTH_MIN;
   protected readonly comicFitWidthMax = COMIC_FIT_WIDTH_MAX;
   protected readonly comicFitWidthStep = COMIC_FIT_WIDTH_STEP;
+  protected readonly pdfScaleMin = PDF_CUSTOM_SCALE_MIN;
+  protected readonly pdfScaleMax = PDF_CUSTOM_SCALE_MAX;
+  protected readonly pdfScaleStep = PDF_CUSTOM_SCALE_STEP;
 
   /** Встроенные варианты шрифта + системный по имени. */
   protected readonly fontOptions: readonly { value: ReaderBuiltinFont | 'system'; labelKey: string }[] = [

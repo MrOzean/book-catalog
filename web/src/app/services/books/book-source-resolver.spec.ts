@@ -49,8 +49,18 @@ describe('book source resolver', () => {
     });
   });
 
+  it('keeps PDF unconverted for PdfViewer', () => {
+    expect(resolveBookSource('f1', 'pdf')).toEqual({
+      fileId: 'f1',
+      sourceFormat: 'pdf',
+      localFormat: 'pdf',
+      downloadUrl: '/api/v1/publications/file?fileId=f1&format=pdf',
+      opfsFormat: 'pdf',
+    });
+  });
+
   it('does not guess unsupported sources or an empty file id', () => {
-    for (const format of ['pdf', 'djvu', 'mobi', '']) {
+    for (const format of ['djvu', 'mobi', '']) {
       expect(resolveBookSource('file-1', format)).toBeNull();
     }
     expect(resolveBookSource('', 'fb2')).toBeNull();
@@ -64,8 +74,9 @@ describe('book source resolver', () => {
     expect(isBookSourceFormat('cbz')).toBe(true);
     expect(isBookSourceFormat('CBR')).toBe(true);
     expect(isBookSourceFormat('cb7')).toBe(true);
-    expect(isBookSourceFormat('pdf')).toBe(false);
+    expect(isBookSourceFormat('pdf')).toBe(true);
     expect(isBookSourceFormat('djvu')).toBe(false);
+    expect(isBookSourceFormat('mobi')).toBe(false);
     expect(isBookSourceFormat()).toBe(false);
     expect(isBookSourceFormat(null)).toBe(false);
   });

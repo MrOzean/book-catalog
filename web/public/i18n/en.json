@@ -501,6 +501,17 @@
     "settings": "Reading settings",
     "prevPage": "Previous page",
     "nextPage": "Next page",
+    "pdf": {
+      "pagePosition": "Page {{page}} / {{total}}",
+      "pagePositionLabel": "Page {{page}} / {{total}} · {{label}}",
+      "wholeDocument": "Whole document",
+      "pageError": "Could not render page {{page}}",
+      "customScale": "Scale",
+      "pageOptions": "Page margins & color",
+      "cropMargins": "Crop white margins",
+      "invert": "Invert page colors",
+      "pdfHint": "Zoom: Ctrl+wheel, pinch, double-click, and +, −, 0 keys. Fit presets and margin cropping make scans and formulas easier to read."
+    },
     "comic": {
       "flow": {
         "title": "Reading mode",

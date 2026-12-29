@@ -42,11 +42,25 @@
   flex: 1;
 }
 
+.reader__position {
+  white-space: nowrap;
+  color: var(--reader-chrome-muted, var(--color-muted));
+  font-variant-numeric: tabular-nums;
+}
+
 .reader__progress {
   min-width: 44px;
   text-align: right;
   color: var(--reader-chrome-muted, var(--color-muted));
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 576px) {
+  .reader__position {
+    max-width: 38vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 // Компактный вид прогресса: тонкая полоса у нижней кромки.

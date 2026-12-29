@@ -4,6 +4,7 @@
     [footerMode]="activeFooter()"
     [title]="session.title()"
     [progress]="session.progress()"
+    [positionLabel]="session.positionLabel()"
     [backLink]="backLink()"
     [canGoBack]="session.canGoBack()"
     [canGoForward]="session.canGoForward()"
@@ -13,7 +14,7 @@
     [tocAvailable]="session.toc().length > 0"
     [previousIssueAvailable]="!!session.previousIssueFileId()"
     [nextIssueAvailable]="!!session.nextIssueFileId()"
-    [zoomPanAvailable]="!!session.capabilities().zoom && session.state() === 'ready'"
+    [zoomPanAvailable]="!!session.capabilities().zoom && session.capabilities().comicLayout && session.state() === 'ready'"
     [zoomPanEnabled]="prefsService.prefs().comic.zoomPanEnabled"
     [headerPeek]="headerPeek()"
     (historyBack)="session.historyBack()"
@@ -54,7 +55,7 @@
     />
 
     <bc-reader-comic-hud
-      [zoomVisible]="!!session.capabilities().zoom && session.state() === 'ready' && prefsService.prefs().comic.zoomPanEnabled"
+      [zoomVisible]="!!session.capabilities().zoom && session.state() === 'ready' && (session.capabilities().pdfLayout || prefsService.prefs().comic.zoomPanEnabled)"
       [zoom]="session.zoom()"
       [previousIssueVisible]="session.state() === 'ready' && !!session.previousIssueFileId() && (session.progress() >= 100 || isFirstSection())"
       [nextIssueVisible]="session.state() === 'ready' && session.progress() >= 100 && !!session.nextIssueFileId()"
@@ -85,6 +86,7 @@
     <bc-reader-footer
       [mode]="activeFooter()"
       [progress]="session.progress()"
+      [positionLabel]="session.positionLabel()"
       (previous)="session.prev()"
       (next)="session.next()"
       (seek)="onSeek($event)"
@@ -142,6 +144,7 @@
     [chromeVars]="chromeVars()"
     [typography]="session.capabilities().typography"
     [comicLayout]="session.capabilities().comicLayout"
+    [pdfLayout]="session.capabilities().pdfLayout ?? false"
     (openChange)="settingsOpen.set($event)"
   />
 </section>

@@ -15,8 +15,9 @@ import (
 )
 
 // OSFolderScanner сканирует folder-источник напрямую по файловой системе.
-// Метаданные книг читаются из самих файлов (FB2/EPUB); файлы без метаданных
+// Метаданные книг читаются из самих файлов (FB2/EPUB/PDF); файлы без метаданных
 // не пропускаются — запись импортируется с заголовком из имени файла.
+// Поддерживаемые форматы задаются options.Formats (по умолчанию fb2/epub/txt/md/pdf).
 // TXT и Markdown индексируются без парсера (встроенных метаданных нет),
 // в браузере читаются через серверную конвертацию в FB2 (convert=fb2).
 type OSFolderScanner struct{}
@@ -165,7 +166,7 @@ func (OSFolderScanner) Scan(
 }
 
 // readFileMetadata открывает файл из fs.FS и разбирает метаданные по формату.
-// EPUB — zip-контейнер, поэтому нужен io.ReaderAt; для fs.FS без ReaderAt
+// EPUB (zip-контейнер) и PDF требуют io.ReaderAt; для fs.FS без ReaderAt
 // файл читается в память целиком (резервный путь).
 func readFileMetadata(filesystem fs.FS, path string, format string, size int64) (metadata.Metadata, error) {
 	file, err := filesystem.Open(path)
@@ -182,8 +183,11 @@ func readFileMetadata(filesystem fs.FS, path string, format string, size int64) 
 		// возьмётся из имени файла (fallback в Scan), кодировка и разметка —
 		// при конвертации в FB2.
 		return metadata.Metadata{}, nil
-	case "epub":
+	case "epub", "pdf":
 		if readerAt, ok := file.(io.ReaderAt); ok {
+			if format == "pdf" {
+				return metadata.ParsePDF(readerAt, size)
+			}
 			return metadata.ParseEPUB(readerAt, size)
 		}
 		// Резервный путь для fs.FS, не поддерживающих ReaderAt. Обычный os.DirFS
@@ -191,6 +195,9 @@ func readFileMetadata(filesystem fs.FS, path string, format string, size int64) 
 		content, err := io.ReadAll(io.LimitReader(file, size))
 		if err != nil {
 			return metadata.Metadata{}, err
+		}
+		if format == "pdf" {
+			return metadata.ParsePDF(bytes.NewReader(content), int64(len(content)))
 		}
 		return metadata.ParseEPUB(bytes.NewReader(content), int64(len(content)))
 	default:

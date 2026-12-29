@@ -12,6 +12,8 @@ export interface ReaderCapabilities {
   search: boolean;
   /** Постраничный движок комиксов: настройки разворота, направления и fit. */
   comicLayout: boolean;
+  /** Движок PDF-страниц: свои fit/flow/обрезка полей, постраничный локатор. */
+  pdfLayout?: boolean;
   /** Масштабирование страниц и панорамирование зажатой мышью/тачем. */
   zoom?: boolean;
 }
@@ -41,6 +43,8 @@ export interface ReaderLocation {
   fraction: number;
   tocHref: string;
   tocLabel: string;
+  /** Подпись позиции в хроме (для PDF — «Стр. 12 / 340» и печатный номер). */
+  positionLabel?: string;
 }
 
 /** Края прокрутки текущего фрагмента (использует scrolled-ввод Foliate). */
@@ -99,6 +103,8 @@ export interface ReaderOpenCallbacks {
   onNavigateFile?: (fileId: string, publicationId?: string) => void;
   /** Изменение масштаба страницы комикса (1 — вписывание). */
   onZoomChange?: (zoom: number) => void;
+  /** Отложенное построение оглавления после открытия (например, по заголовкам PDF). */
+  onTocChange?: (toc: ReaderTocItem[], sections?: ReaderSectionInfo[]) => void;
 }
 
 /** Аннотация, переданная в renderer движка. */

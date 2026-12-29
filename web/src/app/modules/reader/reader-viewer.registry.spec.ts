@@ -49,7 +49,21 @@ describe('ReaderViewerRegistry', () => {
     second.destroy();
   });
 
+  it('creates PdfViewer for pdf without loading pdf.js into the shell eagerly', async () => {
+    const viewer = await registry.create('pdf');
+    expect(viewer.capabilities).toMatchObject({
+      pdfLayout: true,
+      comicLayout: false,
+      typography: false,
+      seek: true,
+      search: true,
+      zoom: true
+    });
+    expect(viewer.search).toBeDefined();
+    viewer.destroy();
+  });
+
   it('rejects a format without a registered viewer', async () => {
-    await expect(registry.create('pdf')).rejects.toBeInstanceOf(UnsupportedReaderFormatError);
+    await expect(registry.create('djvu')).rejects.toBeInstanceOf(UnsupportedReaderFormatError);
   });
 });

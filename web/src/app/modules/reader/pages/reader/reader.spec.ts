@@ -299,7 +299,7 @@ describe('ReaderPage', () => {
   });
 
   it('shows unsupported state for non-readable formats without requesting the file', async () => {
-    const fixture = await setup({ format: 'pdf' });
+    const fixture = await setup({ format: 'djvu' });
     await settle();
     http.expectNone((r) => r.url.includes('/api/v1/publications/file'));
     expect(sessionOf(fixture).state()).toBe('unsupported');

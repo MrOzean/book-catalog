@@ -1013,10 +1013,10 @@ type ImportOptions struct {
 }
 
 // DefaultImportOptions возвращает опции импорта по умолчанию: форматы
-// «fb2», «epub», «txt» и «md», обход подкаталогов включён.
+// «fb2», «epub», «txt», «md» и «pdf», обход подкаталогов включён.
 func DefaultImportOptions() ImportOptions {
 	return ImportOptions{
-		Formats:               []string{"fb2", "epub", "txt", "md"},
+		Formats:               []string{"fb2", "epub", "txt", "md", "pdf"},
 		IncludeSubdirectories: true,
 	}
 }
@@ -1028,7 +1028,7 @@ func (request ImportLibraryRequest) NormalizedOptions() (ImportOptions, error) {
 }
 
 // NormalizedOptionsForKind приводит запрос к опциям импорта для указанного
-// типа библиотеки: для книг — fb2/epub/txt/md, для комиксов — cbz/cbr/cb7
+// типа библиотеки: для книг — fb2/epub/txt/md/pdf, для комиксов — cbz/cbr/cb7
 // и обычные zip/rar/7z-архивы со сканами.
 func (request ImportLibraryRequest) NormalizedOptionsForKind(kind LibraryKind) (ImportOptions, error) {
 	options := DefaultImportOptions()
@@ -1049,7 +1049,7 @@ func (request ImportLibraryRequest) NormalizedOptionsForKind(kind LibraryKind) (
 				if kind == LibraryKindComics {
 					return ImportOptions{}, ValidationError("comic formats support only \"cbz\", \"cbr\", \"cb7\", \"zip\", \"rar\" and \"7z\"")
 				}
-				return ImportOptions{}, ValidationError("formats currently support only \"fb2\", \"epub\", \"txt\" and \"md\"")
+				return ImportOptions{}, ValidationError("formats currently support only \"fb2\", \"epub\", \"txt\", \"md\" and \"pdf\"")
 			}
 			if _, duplicate := seen[format]; duplicate {
 				continue

@@ -134,6 +134,57 @@ func TestHandleDownloadPublicationFileStreamsContent(t *testing.T) {
 	}
 }
 
+func TestHandleDownloadPublicationFileServesPDF(t *testing.T) {
+	t.Parallel()
+
+	pdfBody := "%PDF-1.4\n" + strings.Repeat("0123456789abcdef\n", 8) + "%%EOF\n"
+	newHandler := func() http.Handler {
+		return New(testLogger(), Dependencies{
+			Content: fakeContentService{file: content.File{
+				Reader:  io.NopCloser(strings.NewReader(pdfBody)),
+				Seeker:  strings.NewReader(pdfBody),
+				Name:    "document.pdf",
+				Format:  "pdf",
+				Size:    int64(len(pdfBody)),
+				ModTime: time.Now().UTC(),
+			}},
+		}).Handler()
+	}
+
+	t.Run("full download", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/publications/file?fileId="+uuid.Must(uuid.NewV7()).String(), nil)
+		response := httptest.NewRecorder()
+		newHandler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200: %s", response.Code, response.Body.String())
+		}
+		if contentType := response.Header().Get("Content-Type"); contentType != "application/pdf" {
+			t.Errorf("Content-Type = %q, want application/pdf", contentType)
+		}
+		if response.Body.String() != pdfBody {
+			t.Errorf("body length/content mismatch: got %d bytes, want %d", response.Body.Len(), len(pdfBody))
+		}
+	})
+
+	t.Run("range request", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/publications/file?fileId="+uuid.Must(uuid.NewV7()).String(), nil)
+		request.Header.Set("Range", "bytes=0-7")
+		response := httptest.NewRecorder()
+		newHandler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusPartialContent {
+			t.Fatalf("status = %d, want 206: %s", response.Code, response.Body.String())
+		}
+		if contentType := response.Header().Get("Content-Type"); contentType != "application/pdf" {
+			t.Errorf("Content-Type = %q, want application/pdf", contentType)
+		}
+		if response.Body.String() != pdfBody[:8] {
+			t.Errorf("range body = %q, want %q", response.Body.String(), pdfBody[:8])
+		}
+	})
+}
+
 func TestHandleDownloadPublicationFileValidatesQuery(t *testing.T) {
 	t.Parallel()
 

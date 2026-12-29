@@ -7,7 +7,9 @@ book-source-resolver, OPFS/BookFileStore, DownloadManager, StoragePolicyService,
 ```text
   books/                     — book-source-resolver: единые правила sourceFormat →
                                localFormat/convert/downloadUrl/OPFS-формата (TXT/MD →
-                               FB2) для читалки и DownloadManager; book-file-store:
+                               FB2, RAR/7z-комиксы → CBZ, PDF идёт без convert как
+                               localFormat 'pdf' и OPFS `<fileId>.pdf`) для читалки
+                               и DownloadManager; book-file-store:
                                файлы книг в OPFS (каталог books,
                                имя `<fileId>.<format>` — расширение нужно движку;
                                незавершённые загрузки — `<fileId>.<format>.part`

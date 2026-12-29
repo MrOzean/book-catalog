@@ -83,12 +83,17 @@ describe('parseCatalogQuery', () => {
     expect(query.isbns).toEqual(['978-5-17-000000-0', '978-5-17-000000-1']);
   });
 
-  it('ignores invalid values', () => {
+  it('keeps supported formats and ignores invalid values', () => {
     const query = parseCatalogQuery(
-      convertToParamMap({ format: 'pdf', availability: 'unknown', sort: 'size', page: '-2' }),
+      convertToParamMap({
+        format: ['fb2', 'pdf', 'mobi', 'epub', 'djvu'],
+        availability: 'unknown',
+        sort: 'size',
+        page: '-2',
+      }),
     );
 
-    expect(query.formats).toEqual([]);
+    expect(query.formats).toEqual(['fb2', 'pdf', 'epub']);
     expect(query.availability).toBe('');
     expect(query.sort).toBe('title');
     expect(query.page).toBe(1);

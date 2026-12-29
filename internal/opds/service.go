@@ -288,13 +288,13 @@ func facetQuery(format, sort string, fixed url.Values) url.Values {
 func normalizeFacetOptions(request Request) (format, sort string, err error) {
 	format = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(request.Format)), ".")
 	switch format {
-	case "", "fb2", "epub", "txt", "md":
+	case "", "fb2", "epub", "txt", "md", "pdf":
 	case "cbz", "cbr", "cb7", "zip", "rar", "7z":
 		if request.Kind != catalog.LibraryKindComics {
 			return "", "", catalog.ValidationError("comic format facet requires a comic library feed")
 		}
 	default:
-		return "", "", catalog.ValidationError("format facet must be fb2, epub, txt, md or a comic archive format")
+		return "", "", catalog.ValidationError("format facet must be fb2, epub, txt, md, pdf or a comic archive format")
 	}
 	sort = strings.ToLower(strings.TrimSpace(request.Sort))
 	switch sort {
@@ -359,6 +359,7 @@ func (s *Service) addFacets(feed *Feed, base, path string, fixed url.Values, for
 			{"epub", "EPUB"},
 			{"txt", "TXT"},
 			{"md", "Markdown"},
+			{"pdf", "PDF"},
 		}
 	}
 	for _, item := range formats {

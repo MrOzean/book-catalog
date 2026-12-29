@@ -54,6 +54,7 @@ export class ReaderSession {
   readonly title = signal('');
   readonly toc = signal<ReaderBookManifest['toc']>([]);
   readonly progress = signal(0);
+  readonly positionLabel = signal('');
   readonly currentTocHref = signal('');
   readonly currentTocLabel = signal('');
   readonly currentLocator = signal<ReaderLocator | null>(null);
@@ -129,6 +130,7 @@ export class ReaderSession {
     this.capabilities.set(NO_CAPABILITIES);
     this.state.set('loading');
     this.progress.set(0);
+    this.positionLabel.set('');
     this.canGoBack.set(false);
     this.canGoForward.set(false);
     this.sectionMetas.set([]);
@@ -186,6 +188,15 @@ export class ReaderSession {
           if (isCurrent()) {
             this.zoom.set(zoom);
             callbacks.onZoomChange?.(zoom);
+          }
+        },
+        onTocChange: (toc, sections) => {
+          if (isCurrent()) {
+            this.toc.set(toc);
+            if (sections) {
+              this.sectionMetas.set(sections);
+            }
+            callbacks.onTocChange?.(toc, sections);
           }
         }
       };
@@ -290,6 +301,7 @@ export class ReaderSession {
   private onRelocate(location: ReaderLocation): void {
     const fraction = Number.isFinite(location.fraction) ? Math.min(1, Math.max(0, location.fraction)) : 0;
     this.progress.set(Math.round(fraction * 100));
+    this.positionLabel.set(location.positionLabel ?? '');
     this.currentTocHref.set(location.tocHref);
     this.currentTocLabel.set(location.tocLabel);
     this.currentLocator.set(location.locator);

@@ -5,7 +5,7 @@ describe('readable formats facade', () => {
     expect(isReadableFormat('FB2')).toBe(true);
     expect(isReadableFormat('txt')).toBe(true);
     expect(isReadableFormat('md')).toBe(true);
-    expect(isReadableFormat('pdf')).toBe(false);
+    expect(isReadableFormat('pdf')).toBe(true);
     expect(isReadableFormat('cbz')).toBe(true);
     expect(isReadableFormat('cbr')).toBe(true);
     expect(isReadableFormat('djvu')).toBe(false);
@@ -16,7 +16,11 @@ describe('readable formats facade', () => {
       commands: ['/read', 'file-1'],
       queryParams: { format: 'txt', publication: 'pub-1' }
     });
-    expect(readerLink('file-1', 'pdf', 'pub-1')).toBeNull();
+    expect(readerLink('file-1', 'pdf', 'pub-1')).toEqual({
+      commands: ['/read', 'file-1'],
+      queryParams: { format: 'pdf', publication: 'pub-1' }
+    });
+    expect(readerLink('file-1', 'djvu', 'pub-1')).toBeNull();
     expect(readerLink(undefined, 'fb2', 'pub-1')).toBeNull();
     expect(readerLink('file-1', 'fb2', undefined)).toBeNull();
   });

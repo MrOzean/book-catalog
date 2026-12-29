@@ -23,6 +23,8 @@ export class ReaderHeader {
   readonly footerMode = input<ReaderHeaderFooterMode>('full');
   readonly title = input('');
   readonly progress = input(0);
+  /** Постраничная подпись позиции; если пусто — показывается процент. */
+  readonly positionLabel = input('');
   readonly backLink = input<string | readonly unknown[] | UrlTree>('/catalog');
   readonly canGoBack = input(false);
   readonly canGoForward = input(false);
@@ -47,4 +49,8 @@ export class ReaderHeader {
   readonly toggleZoomPan = output<void>();
   readonly settings = output<void>();
   readonly headerPeekChange = output<boolean>();
+
+  protected progressText(): string {
+    return this.positionLabel() || `${this.progress()}%`;
+  }
 }

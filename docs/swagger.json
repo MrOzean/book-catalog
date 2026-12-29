@@ -3112,7 +3112,10 @@
                         "items": {
                             "enum": [
                                 "fb2",
-                                "epub"
+                                "epub",
+                                "txt",
+                                "md",
+                                "pdf"
                             ],
                             "type": "string"
                         },
@@ -5268,7 +5271,10 @@
                         "items": {
                             "enum": [
                                 "fb2",
-                                "epub"
+                                "epub",
+                                "txt",
+                                "md",
+                                "pdf"
                             ],
                             "type": "string"
                         },

@@ -30,7 +30,8 @@
       "resources": {
         "files": [
           "/i18n/*.json",
-          "/genres.json"
+          "/genres.json",
+          "/assets/pdfjs/**"
         ]
       }
     }

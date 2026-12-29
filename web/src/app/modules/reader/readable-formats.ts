@@ -8,8 +8,8 @@ import { readerReturnTo } from '@app/services/navigation/return-url';
 export { readerReturnTo } from '@app/services/navigation/return-url';
 
 /**
- * Форматы, которые умеет открывать читалка (foliate-js). TXT и Markdown
- * открываются через серверную конвертацию в FB2. Общие сетевые/OPFS-правила
+ * Форматы, которые умеет открывать читалка (Foliate — FB2/EPUB, TXT/MD через FB2,
+ * PDF — PdfViewer, комиксы — ComicViewer). Общие сетевые/OPFS-правила
  * живут в book-source-resolver, здесь остаётся лёгкий фасад для routerLink.
  */
 export const READABLE_FORMATS: readonly string[] = BOOK_SOURCE_FORMATS;

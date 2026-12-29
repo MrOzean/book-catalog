@@ -61,7 +61,9 @@ export function parseCatalogQuery(params: ParamMap): CatalogQuery {
   return {
     q,
     libraryIds: parseList(params, 'libraryId'),
-    formats: parseList(params, 'format').filter((format) => format === 'fb2' || format === 'epub'),
+    formats: parseList(params, 'format').filter(
+      (format) => format === 'fb2' || format === 'epub' || format === 'pdf',
+    ),
     availability: availability === 'available' || availability === 'missing' ? availability : '',
     languages: parseList(params, 'language'),
     authors: parseList(params, 'author'),

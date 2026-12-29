@@ -149,7 +149,7 @@ type Request struct {
 	Language i18n.Lang
 	Page     int
 	PageSize int
-	// Format/Sort — выбранные facets acquisition-ленты: format=fb2|epub|txt|md,
+	// Format/Sort — выбранные facets acquisition-ленты: format=fb2|epub|txt|md|pdf,
 	// sort=new|title (пустые — значения по умолчанию конкретной ленты).
 	Format string
 	Sort   string
