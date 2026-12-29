@@ -15,8 +15,17 @@
   .ant-btn {
     color: inherit;
 
-    &:not(:disabled):hover {
+    &:not(:disabled):hover,
+    &:not(:disabled):focus {
+      background: color-mix(in srgb, var(--reader-chrome-accent, var(--color-accent)) 12%, transparent);
+      border-color: transparent;
       color: var(--reader-chrome-accent, var(--color-accent));
+    }
+
+    &:disabled,
+    &:disabled:hover {
+      background: transparent;
+      color: var(--reader-chrome-muted, var(--color-muted));
     }
   }
 

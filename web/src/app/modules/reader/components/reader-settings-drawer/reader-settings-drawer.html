@@ -1,6 +1,7 @@
 <nz-drawer
   [nzVisible]="open()"
   nzPlacement="right"
+  nzWrapClassName="reader-palette-surface"
   [nzWidth]="360"
   [nzTitle]="'reader.settings' | transloco"
   (nzOnClose)="openChange.emit(false)"
@@ -273,6 +274,7 @@
         <div class="reader__setting">
           <span class="reader__setting-label">{{ 'reader.font.title' | transloco }}</span>
           <nz-select
+            nzDropdownClassName="reader-palette-surface"
             [ngModel]="prefsService.prefs().font"
             [attr.aria-label]="'reader.font.title' | transloco"
             (ngModelChange)="prefsService.update({ font: $event })"

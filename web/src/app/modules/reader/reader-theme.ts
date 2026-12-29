@@ -1,3 +1,4 @@
+import { isDarkBackground } from '@app/services/theme.service';
 import { customFontNameOf } from './reader-prefs';
 import type {
   ReaderBuiltinFont,
@@ -81,4 +82,26 @@ export function themePalette(prefs: ReaderPrefs): ReaderThemePalette {
     return { background: prefs.custom.background, color: prefs.custom.color, link: prefs.custom.color };
   }
   return READER_THEME_PALETTES[prefs.theme];
+}
+
+/**
+ * CSS-переменные палитры читалки для CDK-оверлеев (дроверы и их выпадающие списки),
+ * которые монтируются в <body> вне DOM читалки. ReaderPage ставит их на <html>,
+ * а класс .reader-palette-surface в styles.scss переносит в токены --color-* и --ant-*.
+ */
+export function readerOverlayVars(prefs: ReaderPrefs): Record<string, string> {
+  const palette = themePalette(prefs);
+  const bg = palette.background;
+  const text = palette.color;
+  const scheme = prefs.theme === 'dark' || (prefs.theme === 'custom' && isDarkBackground(bg)) ? 'dark' : 'light';
+  return {
+    '--reader-palette-scheme': scheme,
+    '--reader-palette-bg': bg,
+    '--reader-palette-field': `color-mix(in srgb, ${text} 4%, ${bg})`,
+    '--reader-palette-code': `color-mix(in srgb, ${text} 9%, ${bg})`,
+    '--reader-palette-text': text,
+    '--reader-palette-muted': `color-mix(in srgb, ${text} 62%, ${bg})`,
+    '--reader-palette-border': `color-mix(in srgb, ${text} 22%, ${bg})`,
+    '--reader-palette-accent': palette.link
+  };
 }

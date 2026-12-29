@@ -718,6 +718,31 @@ describe('ReaderPage', () => {
     expect(sheetVars['background-size']).toBe('cover');
   });
 
+  it('exposes reader palette vars for CDK drawers and cleans them up on destroy', async () => {
+    const fixture = await setup();
+    await openBook(fixture);
+    const rootStyle = document.documentElement.style;
+
+    // Тема читалки — сепия, даже если тема приложения в тестах светлая.
+    const prefs = (fixture.componentInstance as unknown as { prefsService: { update: (p: object) => void } })
+      .prefsService;
+    prefs.update({ theme: 'sepia', chrome: 'app' });
+    fixture.detectChanges();
+    expect(rootStyle.getPropertyValue('--reader-palette-bg')).toBe('#f7eeda');
+    expect(rootStyle.getPropertyValue('--reader-palette-text')).toBe('#4b3a26');
+    expect(rootStyle.getPropertyValue('--reader-palette-accent')).toBe('#8a5a2b');
+    expect(rootStyle.getPropertyValue('--reader-palette-scheme')).toBe('light');
+
+    prefs.update({ theme: 'dark' });
+    fixture.detectChanges();
+    expect(rootStyle.getPropertyValue('--reader-palette-bg')).toBe('#15171c');
+    expect(rootStyle.getPropertyValue('--reader-palette-scheme')).toBe('dark');
+
+    fixture.destroy();
+    expect(rootStyle.getPropertyValue('--reader-palette-bg')).toBe('');
+    expect(rootStyle.getPropertyValue('--reader-palette-scheme')).toBe('');
+  });
+
   it('turns pages by clicks on the page margins outside the book iframe', async () => {
     const fixture = await setup();
     await openBook(fixture);

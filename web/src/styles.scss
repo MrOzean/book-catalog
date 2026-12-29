@@ -137,6 +137,41 @@ a:focus-visible {
   max-width: 100vw;
 }
 
+// Палитра читалки для CDK-оверлеев (дроверы настроек/оглавления/поиска/аннотаций и
+// выпадающие списки внутри них): оверлеи живут под <body> вне .reader, поэтому
+// класс переносит выставленные ReaderPage на <html> переменные --reader-palette-*
+// в локальные --color-*/--ant-*. Глобальные правила themes.scss с var(--color-*)
+// автоматически красят в них фон, шапку, кнопки и контролы без своих селекторов.
+.reader-palette-surface {
+  color-scheme: var(--reader-palette-scheme, light);
+  --color-background: var(--reader-palette-bg, #fff);
+  --color-surface: var(--reader-palette-bg, #fff);
+  --color-field: var(--reader-palette-field, #fff);
+  --color-code: var(--reader-palette-code, #eae7df);
+  --color-text: var(--reader-palette-text, #20241f);
+  --color-muted: var(--reader-palette-muted, #646a61);
+  --color-border: var(--reader-palette-border, #dcd9d0);
+  --color-accent: var(--reader-palette-accent, #8d4f35);
+
+  --ant-primary-color: var(--color-accent);
+  --ant-primary-color-hover: color-mix(in srgb, var(--color-accent) 85%, #fff);
+  --ant-primary-color-active: color-mix(in srgb, var(--color-accent) 85%, #000);
+  --ant-primary-color-outline: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  --ant-primary-1: color-mix(in srgb, var(--color-accent) 8%, #fff);
+  --ant-primary-2: color-mix(in srgb, var(--color-accent) 16%, #fff);
+  --ant-primary-3: color-mix(in srgb, var(--color-accent) 40%, #fff);
+  --ant-primary-4: color-mix(in srgb, var(--color-accent) 60%, #fff);
+  --ant-primary-5: var(--ant-primary-color-hover);
+  --ant-primary-7: var(--ant-primary-color-active);
+  --ant-primary-color-deprecated-t-20: color-mix(in srgb, var(--color-accent) 80%, #fff);
+  --ant-primary-color-deprecated-t-50: color-mix(in srgb, var(--color-accent) 50%, #fff);
+  --ant-primary-color-deprecated-l-20: color-mix(in srgb, var(--color-accent) 55%, #fff);
+  --ant-primary-color-deprecated-l-35: color-mix(in srgb, var(--color-accent) 25%, #fff);
+  --ant-primary-color-deprecated-f-12: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --ant-primary-color-active-deprecated-f-30: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --ant-primary-color-active-deprecated-d-02: var(--ant-primary-1);
+}
+
 .ant-modal {
   max-width: calc(100vw - 24px);
 }

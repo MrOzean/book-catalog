@@ -1,7 +1,8 @@
-import { NgStyle } from '@angular/common';
+import { DOCUMENT, NgStyle } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   computed,
   effect,
@@ -15,7 +16,7 @@ import { ActivatedRoute, Router, UrlTree } from '@angular/router';
 import { LanguageService } from '@app/services/i18n/language.service';
 import { readerBackTarget } from '../../readable-formats';
 import { ReaderAnnotationSession } from '../../reader-annotation-session';
-import { themePalette } from '../../reader-theme';
+import { readerOverlayVars, themePalette } from '../../reader-theme';
 import { bookStyles } from '../../viewers/foliate/book-styles';
 import type {
   ReaderFootnoteDetail,
@@ -180,6 +181,25 @@ export class ReaderPage {
       const prefs = this.prefsService.prefs();
       this.session.setPreferences(prefs);
       this.footnote()?.view.renderer.setStyles(bookStyles(prefs));
+    });
+
+    // Дроверы и дропдауны читалки живут в CDK-оверлеях под <body> (вне .reader),
+    // поэтому их палитру пробрасываем переменными на <html>; при уходе снимаем.
+    const document = inject(DOCUMENT);
+    const rootStyle = document.documentElement.style;
+    const overlayVarNames: string[] = [];
+    effect(() => {
+      const vars = readerOverlayVars(this.prefsService.prefs());
+      for (const [name, value] of Object.entries(vars)) {
+        rootStyle.setProperty(name, value);
+      }
+      overlayVarNames.length = 0;
+      overlayVarNames.push(...Object.keys(vars));
+    });
+    inject(DestroyRef).onDestroy(() => {
+      for (const name of overlayVarNames) {
+        rootStyle.removeProperty(name);
+      }
     });
     // Переход на соседний выпуск серии переиспользует компонент читалки:
     // при смене fileId в маршруте открываем новый источник той же сессией.
