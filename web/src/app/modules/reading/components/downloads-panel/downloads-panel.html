@@ -155,7 +155,7 @@
       <div class="downloads__meta">
         <nz-tag>{{ item.localFormat.toUpperCase() }}</nz-tag>
         @if (item.origin === 'auto') {
-          <nz-tag nzColor="default">{{ 'downloads.originAuto' | transloco }}</nz-tag>
+          <nz-tag>{{ 'downloads.originAuto' | transloco }}</nz-tag>
         }
         @if (item.state === 'ready') {
           <span>{{ formatBytes(item.bytesReceived) }}</span>

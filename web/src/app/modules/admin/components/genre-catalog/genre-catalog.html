@@ -67,7 +67,7 @@
             <h3>{{ groupName(group) }}</h3>
             <span class="genre-catalog__code">{{ group.id }}</span>
             <nz-tag>{{ 'admin.genres.order' | transloco }}: {{ group.order ?? 0 }}</nz-tag>
-            <nz-tag [nzColor]="group.origin === 'custom' ? 'blue' : 'default'">
+            <nz-tag [nzColor]="group.origin === 'custom' ? 'blue' : ''">
               {{ 'admin.genres.origin.' + (group.origin || 'builtin') | transloco }}
             </nz-tag>
             <nz-tag>{{ 'admin.genres.genresCount' | transloco : { count: (group.genres ?? []).length } }}</nz-tag>
@@ -130,7 +130,7 @@
                       <span class="genre-catalog__genre-name">{{ genreName(genre) }}</span>
                       <span class="genre-catalog__code">{{ genre.id }}</span>
                       <span class="genre-catalog__order">{{ genre.order ?? 0 }}</span>
-                      <nz-tag [nzColor]="genre.origin === 'custom' ? 'blue' : 'default'">
+                      <nz-tag [nzColor]="genre.origin === 'custom' ? 'blue' : ''">
                         {{ 'admin.genres.origin.' + (genre.origin || 'builtin') | transloco }}
                       </nz-tag>
                     </div>

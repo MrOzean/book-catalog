@@ -13,7 +13,7 @@
         <div class="profile__fact">
           <dt>{{ 'profile.roleLabel' | transloco }}</dt>
           <dd>
-            <nz-tag [nzColor]="current.role === 'admin' ? 'gold' : 'default'">
+            <nz-tag [nzColor]="current.role === 'admin' ? 'gold' : ''">
               {{ ('admin.users.role.' + current.role) | transloco }}
             </nz-tag>
             @if (current.identities?.length) {

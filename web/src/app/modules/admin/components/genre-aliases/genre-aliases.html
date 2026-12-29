@@ -98,7 +98,7 @@
       </td>
       <td>{{ store.genreLabel(alias.genreId) }}</td>
       <td>
-        <nz-tag [nzColor]="alias.origin === 'builtin' ? 'default' : 'blue'">
+        <nz-tag [nzColor]="alias.origin === 'builtin' ? '' : 'blue'">
           {{ 'admin.genres.origin.' + (alias.origin || 'builtin') | transloco }}
         </nz-tag>
       </td>

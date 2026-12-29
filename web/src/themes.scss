@@ -142,6 +142,27 @@
   color: var(--color-text);
 }
 
+// Text-кнопки: у zorro текст #000000d9, а фон hover почти прозрачный —
+// названия полок/списков и кнопки-иконки оставались чёрными.
+.ant-btn-text {
+  color: var(--color-text);
+}
+
+.ant-btn-text:hover,
+.ant-btn-text:focus,
+.ant-btn-text:active {
+  background: var(--color-code);
+  border-color: transparent;
+  color: var(--color-text);
+}
+
+// Hover default-кнопок у zorro идёт общим .ant-btn:hover с фоном #fff.
+.ant-btn-default:hover,
+.ant-btn-default:focus,
+.ant-btn-default:active {
+  background: var(--color-field);
+}
+
 // Смена «голая кнопка → тип» не должна анимироваться (transition: all у
 // zorro): фон и рамка переключаются мгновенно (у text/link-кнопок рамка
 // уходит в transparent — анимированная обводка выглядела вспышкой),
@@ -194,6 +215,25 @@
   color: var(--color-text);
 }
 
+// Крестик удаления тега: у zorro rgba(0,0,0,.45)/.85. Цветные теги
+// (.ant-tag-has-color, preset blue и т.п.) не трогаем — у них свой контраст.
+.ant-tag:not(.ant-tag-has-color) .ant-tag-close-icon {
+  color: var(--color-muted);
+}
+
+.ant-tag:not(.ant-tag-has-color) .ant-tag-close-icon:hover {
+  color: var(--color-text);
+}
+
+// Крестик удаления значения в мультиселекте (специфичность зеркалит zorro).
+.ant-select-multiple.ant-select .ant-select-selection-item-remove {
+  color: var(--color-muted);
+}
+
+.ant-select-multiple.ant-select .ant-select-selection-item-remove:hover {
+  color: var(--color-text);
+}
+
 // Карточки, модалки, дроверы.
 .ant-card,
 .ant-modal-content,
@@ -224,6 +264,41 @@
 
 .ant-modal-close,
 .ant-drawer-close {
+  color: var(--color-muted);
+}
+
+// :hover/:focus крестика у zorro — #000000bf с тем же приоритетом (0-2-0).
+.ant-modal-close:hover,
+.ant-modal-close:focus,
+.ant-drawer-close:hover,
+.ant-drawer-close:focus {
+  color: var(--color-text);
+}
+
+// Секции (collapse): цвет заголовка у zorro #000000d9 — его наследуют
+// вложенные заголовки групп (h3) и стрелка. Селектор зеркалит специфичность
+// zorro (0-3-0), disabled остаётся приглушённым.
+.ant-collapse:not(.ant-collapse-ghost) {
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.ant-collapse > .ant-collapse-item > .ant-collapse-header {
+  color: var(--color-text);
+}
+
+.ant-collapse .ant-collapse-item-disabled > .ant-collapse-header {
+  color: var(--color-muted);
+}
+
+// Статистика (сводка в карточке библиотеки): значения у zorro #000000d9.
+.ant-statistic,
+.ant-statistic-content {
+  color: var(--color-text);
+}
+
+.ant-statistic-title {
   color: var(--color-muted);
 }
 
@@ -342,9 +417,13 @@
 
 // Отключённые text/link: у zorro статик-цвет #00000040 (невидим на тёмной).
 .ant-btn-text:disabled,
+.ant-btn-text:disabled:hover,
 .ant-btn-text[disabled],
+.ant-btn-text[disabled]:hover,
 .ant-btn-link:disabled,
-.ant-btn-link[disabled] {
+.ant-btn-link:disabled:hover,
+.ant-btn-link[disabled],
+.ant-btn-link[disabled]:hover {
   background: transparent;
   border-color: transparent;
   color: var(--color-muted);
